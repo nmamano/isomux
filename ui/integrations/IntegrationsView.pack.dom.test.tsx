@@ -321,12 +321,12 @@ describe("a pack that gives an area at read only", () => {
     [
       "mcp",
       () => {
-        fake
-          .scope("Stephen")
-          .servers.push(
-            server("linear"),
-            server("notion", { oauth: { clientId: null, signedIn: false } }),
-          );
+        fake.scope("Stephen").servers.push(
+          server("linear"),
+          server("notion", {
+            oauth: { clientId: null, signedIn: false, signInNeeded: true },
+          }),
+        );
       },
       [
         "[data-integrations-add]",

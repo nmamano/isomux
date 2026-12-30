@@ -29,7 +29,12 @@ import {
   createMcpServerStore,
   type McpServerStore,
 } from "./mcp-server-store.ts";
-import { oauthAccessToken, oauthSignInNeeded } from "./mcp-oauth-tokens.ts";
+import {
+  oauthAccessToken,
+  oauthSignInNeeded,
+  oauthSignInState,
+  type OAuthSignInState,
+} from "./mcp-oauth-tokens.ts";
 import {
   createSecretStore,
   type SecretScope,
@@ -146,6 +151,21 @@ export function setMcpOAuthPlaceholderProvider(
   return previous;
 }
 
+// The OAuth sign-in state of a scope's server, for the step asks: null when
+// there is no server of this name, `oauth` null when it has no OAuth.
+export function mcpServerSignIn(
+  sources: McpServerSources,
+  scope: SecretScope,
+  name: string,
+): { oauth: OAuthSignInState | null } | null {
+  const server = sources.servers.list(scope).find((s) => s.name === name);
+  if (!server) return null;
+  const { url, oauth } = server;
+  return {
+    oauth: oauth && oauthSignInState(scope, name, url, oauth.signedIn),
+  };
+}
+
 type CredentialProblem = McpServerProblem | "unreadable";
 
 // A signed-in server with no token yet, before the refresh after a restart:
@@ -157,8 +177,10 @@ function rowProblem(
 ): McpServerProblem | null {
   if (problem === "unreadable") return null;
   if (problem !== "sign_in" || !server.oauth) return problem;
+  // The mark, not signedIn: a sign-in started at another authorization server
+  // removes the refresh token of a refused one.
   if (oauthSignInNeeded(scope, server.name)) return "sign_in_again";
-  return server.oauth.signedIn ? null : "sign_in";
+  return server.oauth.signInNeeded ? "sign_in" : null;
 }
 
 // The one rule for a registration's secret: it exists in the same scope and

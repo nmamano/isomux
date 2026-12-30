@@ -9,4 +9,4 @@ Some settings are not a value: a Claude or Codex sign-in, an MCP server's OAuth 
 - `{kind:"browser-pairing"}`: your manager's Chrome.
 - `{kind:"github-link"}`: your room's GitHub issue link (an office owner).
 
-Errors: 400 `invalid_request` for a step that is not one of these, a `link` with a step, or a personal sign-in or browser pairing for a member other than your manager; 403 `member_not_allowed` when the member may not do the step (an office step needs an office owner); 422 `unknown_mcp_server`; 409 `not_oauth` for a server that does not sign in with OAuth; 409 `step_done` when the step is done.
+Errors: 400 `invalid_request` for a step that is not one of these, a `link` with a step, or a personal sign-in or browser pairing for a member other than your manager; 403 `member_not_allowed` when the member may not do the step (an office step needs an office owner); 422 `unknown_mcp_server`; 409 `not_oauth` for a server that does not sign in with OAuth; 409 `step_done` when the step is done, for an MCP server when its sign-in works; 409 `sign_in_not_checked` when the office has not checked an MCP server's sign-in since its last start: try again in a minute.

@@ -54,6 +54,7 @@ import type {
 } from "../shared/voice.ts";
 import type { AskStore } from "./asks.ts";
 import type { SecretScope } from "./secret-store.ts";
+import type { OAuthSignInState } from "./mcp-oauth-tokens.ts";
 import type { StorageApplied } from "./office-storage-routes.ts";
 import type {
   WhatsAppChatSeen,
@@ -99,12 +100,13 @@ export interface StepAskDeps {
     provider: ProviderAccountProvider,
     scope: ProviderAccountScope,
   ) => Promise<boolean>;
-  // An MCP server of the scope: whether it signs in with OAuth, and whether
-  // it holds a sign-in. Null when the scope has no server of this name.
+  // An MCP server of the scope: the state of its OAuth sign-in, null when it
+  // does not sign in with OAuth. Null when the scope has no server of this
+  // name.
   mcpServer: (
     scope: SecretScope,
     name: string,
-  ) => { oauth: boolean; signedIn: boolean } | null;
+  ) => { oauth: OAuthSignInState | null } | null;
   browserPaired: (userId: string) => boolean;
   roomLinked: (roomId: string) => boolean;
   // The step is done: a system line in the agent's chat, and the same line

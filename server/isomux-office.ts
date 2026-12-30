@@ -494,6 +494,7 @@ import {
   mcpServerRows,
   setMcpOAuthPlaceholderProvider,
   setMcpPlaceholderProvider,
+  mcpServerSignIn,
 } from "./mcp-servers.ts";
 import { setOpenCodePlaceholderCheck } from "./backends/opencode/supervisor.ts";
 import {
@@ -1075,19 +1076,20 @@ setMcpPlaceholderProvider((scope, name) =>
 setMcpOAuthPlaceholderProvider((scope, name, url) =>
   secretsRuntime.oauthPlaceholderOf(scope, name, url),
 );
-// Each access-token change (a sign-in, a renewal, a drop) reaches the proxy,
-// so the placeholder a live session carries resolves to the current token.
+// Each access-token change (a sign-in, a renewal, a drop) reaches the proxy, so
+// a session's placeholder resolves to the current token; then sign-in asks close.
 onOAuthTokensChanged(
   () =>
     void secretsRuntime
       .oauthTokensChanged()
-      .catch(() => console.log("[secret-proxy] oauth_change_failed")),
+      .catch(() => console.log("[secret-proxy] oauth_change_failed"))
+      .then(stepsChanged),
 );
-// Step asks (task c71cb60f): made with the routes. Every hook that may have
-// done a step calls stepsChanged.
+// Step asks (task c71cb60f): made with the routes. Every hook that may have done
+// a step calls stepsChanged; before the restore no agent could hear the close.
 let stepAsks: StepAsks | undefined;
 function stepsChanged(): void {
-  void stepAsks?.reconcile();
+  if (agentsRestored) void stepAsks?.reconcile();
 }
 // The office settings as office.getSettings answers them.
 function officeSettingsNow(): OfficeSettingsRes {
@@ -3729,14 +3731,7 @@ function buildExecutorDeps(
           account.scope === scope &&
           account.accountStatus === "connected",
       ),
-    mcpServer: (scope, name) => {
-      const server = mcpSources.servers
-        .list(scope)
-        .find((row) => row.name === name);
-      return server
-        ? { oauth: server.oauth !== null, signedIn: !!server.oauth?.signedIn }
-        : null;
-    },
+    mcpServer: (scope, name) => mcpServerSignIn(mcpSources, scope, name),
     browserPaired: (userId) => !!extensionService?.store.paired(userId),
     roomLinked: (roomId) => githubLinks.get(roomId) !== null,
     settled: (agentId, askId, line, memberUserId) =>
@@ -5117,8 +5112,8 @@ function buildExecutorDeps(
               : readManagedUserEnv(scope.userId)) ?? {};
           return Object.hasOwn(values, name) ? values[name] : null;
         },
-        mcpServerExists: (scope, name) =>
-          mcpSources.servers.list(scope).some((server) => server.name === name),
+        mcpServer: (scope, name) =>
+          mcpSources.servers.list(scope).find((s) => s.name === name) ?? null,
         connectDiscordBot: (userId, token) =>
           discordSupervisor.connect(userId, token),
         connectTelegramBot: async (userId, token) => {
@@ -5229,7 +5224,6 @@ function buildExecutorDeps(
           targets,
           fields: [],
         }),
-      signedIn: stepsChanged,
       isOfficeOwnerUserId: (userId) =>
         buildLiveGuardDeps().isOfficeOwnerUserId(userId),
       userIdForUsername: (username) =>

@@ -226,8 +226,8 @@ export function setup(
         discord.calls.push([userId, token]);
         return discord.connect(userId, token);
       },
-      mcpServerExists: (scope, name) =>
-        sources.servers.list(scope).some((s) => s.name === name),
+      mcpServer: (scope, name) =>
+        sources.servers.list(scope).find((s) => s.name === name) ?? null,
       settled: (agentId, requestId, outcome, line, answeredBy) =>
         settled.push({ agentId, requestId, outcome, line, answeredBy }),
     });

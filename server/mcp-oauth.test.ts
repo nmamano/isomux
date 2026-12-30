@@ -159,7 +159,11 @@ describe("the sign-in", () => {
       hosts: ["mcp.example.test"],
     });
     const [server] = context.sources.servers.list(member);
-    expect(server.oauth).toEqual({ clientId: "client-dcr-1", signedIn: true });
+    expect(server.oauth).toEqual({
+      clientId: "client-dcr-1",
+      signedIn: true,
+      signInNeeded: false,
+    });
     const [row] = mcpServerRows(context.sources, "u1", false).filter(
       (r) => r.scope === "personal",
     );
@@ -188,8 +192,11 @@ describe("the sign-in", () => {
       context.sources.secrets.readSecretValues(member, names.refreshToken),
     ).toBeNull();
     expect(context.sources.servers.oauthOwnedSecrets(member)).toEqual([]);
-    expect(context.sources.servers.list(member)[0].oauth?.signedIn).toBe(false);
-    // The new access token still works until it expires.
+    // The new access token still works until it expires: no sign-in needed.
+    expect(context.sources.servers.list(member)[0].oauth).toMatchObject({
+      signedIn: false,
+      signInNeeded: false,
+    });
     expect(engineShapes(context.sources)).toContain(
       `Bearer ${context.rig.access()}`,
     );
@@ -267,6 +274,7 @@ describe("the sign-in", () => {
     expect(context.sources.servers.list(member)[0].oauth).toEqual({
       clientId: null,
       signedIn: false,
+      signInNeeded: true,
     });
   });
 
@@ -459,6 +467,20 @@ describe("the refresh", () => {
     expect(engineShapes(context.sources)).not.toContain("Bearer");
     expect(problemOf(context)).toBe("sign_in_again");
     expect(logs.join("\n")).not.toContain(LEAK);
+    // The list says it too, and the refresh token stays stored.
+    const listed = () => context.sources.servers.list(member)[0].oauth;
+    expect(listed()).toMatchObject({ signedIn: true, signInNeeded: true });
+    // A sign-in started at another issuer drops the old refresh token: still
+    // a new sign-in, not a first one.
+    context.rig.mcpIssuer = OTHER_ISSUER;
+    expect((await context.oauth.startSignIn(member, "mail", "u1")).ok).toBe(
+      true,
+    );
+    expect(listed()).toMatchObject({ signedIn: false, signInNeeded: true });
+    expect(problemOf(context)).toBe("sign_in_again");
+    await signIn(context);
+    expect(listed()).toMatchObject({ signedIn: true, signInNeeded: false });
+    expect(problemOf(context)).toBeNull();
   });
 
   it("shows sign in again when the stored refresh token is gone, and logs it once", async () => {
@@ -561,7 +583,12 @@ describe("a refresh with a slow answer", () => {
     });
     expect(await within(context.oauth.refreshDue())).toBeUndefined();
     expectOneLineFor("mail");
+    // No answer is no refusal.
     expect(oauthSignInNeeded(member, "mail")).toBe(false);
+    expect(context.sources.servers.list(member)[0].oauth).toMatchObject({
+      signedIn: true,
+      signInNeeded: false,
+    });
     expect(await within(context.oauth.refreshDue())).toBeUndefined();
     expect(sent).toBe(2);
   });
@@ -775,6 +802,7 @@ describe("a change to the registration", () => {
     expect(context.sources.servers.list(member)[0].oauth).toEqual({
       clientId: null,
       signedIn: false,
+      signInNeeded: true,
     });
   });
 
@@ -875,6 +903,7 @@ describe("a pasted client and the authorization server (task df618608)", () => {
     expect(context.sources.servers.list(member)[0].oauth).toEqual({
       clientId: "client-other-1",
       signedIn: true,
+      signInNeeded: false,
     });
   });
 
@@ -935,6 +964,7 @@ describe("a pasted client and the authorization server (task df618608)", () => {
     expect(context.sources.servers.list(member)[0].oauth).toEqual({
       clientId: "client-other-1",
       signedIn: true,
+      signInNeeded: false,
     });
   });
 

@@ -133,6 +133,27 @@ export function oauthSignInNeeded(scope: SecretScope, name: string): boolean {
   return signInNeeded.has(registrationPrefix(scope, name));
 }
 
+// What the office knows of a registration's sign-in. "unknown": a sign-in is
+// stored, and no refresh has answered since the boot (the tokens and the
+// refusals are in memory only), so nothing shows whether it still works.
+export type OAuthSignInState = "good" | "needed" | "unknown";
+
+// `signedIn`: a refresh token is stored (McpServerWire).
+export function oauthSignInState(
+  scope: SecretScope,
+  name: string,
+  url: string,
+  signedIn: boolean,
+  now: number = Date.now(),
+): OAuthSignInState {
+  if (oauthSignInNeeded(scope, name)) return "needed";
+  // Also without a refresh token: some providers give none.
+  if (oauthAccessToken(scope, name, url, now)) return "good";
+  if (!signedIn) return "needed";
+  // An expired token: its refresh got no answer, which is no refusal.
+  return tokens.has(oauthTokenKey(scope, name, url)) ? "good" : "unknown";
+}
+
 // No notification: each public change notifies once, when it is complete,
 // so a renewal never shows the proxy a registration without a token.
 function drop(scope: SecretScope, name: string): void {

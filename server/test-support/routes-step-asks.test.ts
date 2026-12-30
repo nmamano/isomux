@@ -9,7 +9,7 @@
 // Seams: fake provider account clients, a fake GitHub, the MCP OAuth stub
 // behind connectionTestFetch. No LLM, no network.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { startTestServer, type TestServer } from "./harness.ts";
 import {
   extensionSocket,
@@ -18,12 +18,15 @@ import {
 } from "./browser-extension-route-fixture.ts";
 import { FakeGithub } from "./fake-github.ts";
 import { MCP_URL, stubRig } from "./mcp-oauth-stub.ts";
-import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { getAgentTokenRaw, mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
 import { createSecretStore } from "../secret-store.ts";
 import { createGithubLinkStore } from "../github-sync.ts";
 import { officeAuditStore } from "../audit-store.ts";
-import { resetOAuthTokens } from "../mcp-oauth-tokens.ts";
+import { createMcpOAuth } from "../mcp-oauth.ts";
+import { resetOAuthTokens, setOAuthAccessToken } from "../mcp-oauth-tokens.ts";
+import { createMcpServerSources } from "../mcp-servers.ts";
+import { agentManager } from "../office-managers.ts";
 import { DEFAULT_GITHUB_SYNC_SECRET } from "../../shared/github-sync.ts";
 import type { AskEntry } from "../../shared/types.ts";
 
@@ -43,6 +46,10 @@ const accountClient = (name: keyof typeof provider) => () =>
     close: async () => {},
   }) as never;
 
+// Set by a test: runs once in the next boot, when its agent manager is made
+// and its restore has not started.
+let beforeRestore: (() => void) | null = null;
+
 async function boot() {
   provider.claude = false;
   provider.codex = false;
@@ -54,6 +61,15 @@ async function boot() {
       connectionTestFetch: rig.fetch,
       createClaudeAccountClient: accountClient("claude"),
       createCodexAccountClient: accountClient("codex"),
+      // startServer reads this option between the two.
+      enterpriseSeats: {
+        get url() {
+          const run = beforeRestore;
+          beforeRestore = null;
+          run?.();
+          return undefined;
+        },
+      },
     },
   });
   server = srv;
@@ -272,6 +288,158 @@ describe("a step ask closes itself when the member does the step", () => {
     }
     expect(stepLines(w.srv, w.agent.id)).toEqual([
       "systemEntries.stepAsk.browserPaired",
+    ]);
+  });
+});
+
+// Task b32e6781: the authorization server refuses the stored refresh token.
+// Isomux keeps that token, and the refusal is in memory only.
+describe("an MCP server whose sign-in is refused", () => {
+  const STEP = { kind: "mcp-sign-in", name: "mail" };
+  const baseOf = (w: World) => `/api/users/${w.owner.username}/mcp-servers`;
+
+  // The office's own refresh pass: the harness runs no timers. `later` is
+  // how far its clock is ahead, so that a live token is due.
+  const refresh = (w: World, later = 0) => {
+    const { servers, secrets } = createMcpServerSources();
+    return createMcpOAuth({
+      servers,
+      secrets,
+      fetch: w.rig.fetch,
+      redirectUri: () => "https://office.example.test/api/mcp-oauth/callback",
+      now: () => Date.now() + later,
+    }).refreshDue();
+  };
+
+  async function signIn(w: World) {
+    const started = (await json(
+      await memberRequest(w.srv, w.owner, "POST", `${baseOf(w)}/mail/sign-in`),
+    )) as { authorizationUrl: string };
+    const { code, state } = w.rig.authorize(started.authorizationUrl);
+    const back = await w.srv.http(
+      `/api/mcp-oauth/callback?code=${code}&state=${state}`,
+      { rawSessionId: w.owner.rawSessionId },
+    );
+    expect(await back.text()).toContain("mcpSignIn=ok");
+  }
+
+  // The list as the member and as their privileged agent read it: the same
+  // answer.
+  async function listed(w: World) {
+    const oauthOf = async (response: Response) =>
+      (
+        (await json(response)) as {
+          servers: { oauth: { signedIn: boolean; signInNeeded: boolean } }[];
+        }
+      ).servers.map(({ oauth }) => [oauth.signedIn, oauth.signInNeeded]);
+    const mine = await oauthOf(
+      await memberRequest(w.srv, w.owner, "GET", baseOf(w)),
+    );
+    const reader = mintAgentToken(
+      "mcp-list-reader",
+      getUserByName(w.owner.username)!.id,
+      true,
+    );
+    expect(
+      await oauthOf(
+        await w.srv.http(baseOf(w), {
+          headers: { Authorization: `Bearer ${reader}` },
+        }),
+      ),
+    ).toEqual(mine);
+    return mine;
+  }
+
+  // Signed in once, then refused, with the agent's ask open.
+  async function refused() {
+    const w = await boot();
+    const made = await memberRequest(w.srv, w.owner, "POST", baseOf(w), {
+      name: "mail",
+      url: MCP_URL,
+      secret: null,
+      oauth: {},
+    });
+    expect(made.status).toBe(201);
+    await signIn(w);
+    expect((await ask(w, w.srv, STEP)).status).toBe(409);
+    expect(await listed(w)).toEqual([[true, false]]);
+    w.rig.refuseRefresh = true;
+    await refresh(w, 3600_000);
+    expect(await listed(w)).toEqual([[true, true]]);
+    const opened = await ask(w, w.srv, STEP);
+    expect(opened.status).toBe(201);
+    return { w, askId: opened.body.id };
+  }
+
+  // An office restart as the process sees it: no token and no refusal left.
+  async function restart(w: World) {
+    const next = await w.srv.restart({ beforeBoot: resetOAuthTokens });
+    server = next;
+    w.srv = next;
+    // The reconcile of the boot ran.
+    await Bun.sleep(50);
+  }
+
+  it("the agent's ask opens, and the member's new sign-in closes it", async () => {
+    const { w, askId } = await refused();
+    await signIn(w);
+    await waitUntil(
+      async () => (await askStatus(w, w.srv, askId)) === "done",
+      "the ask closes",
+    );
+    expect(await listed(w)).toEqual([[true, false]]);
+    expect(stepLines(w.srv, w.agent.id)).toEqual([
+      "systemEntries.stepAsk.mcpSignedIn",
+    ]);
+  });
+
+  it("the ask stays open over a restart until a refresh is good", async () => {
+    const { w, askId } = await refused();
+    await restart(w);
+    expect(await askStatus(w, w.srv, askId)).toBe("open");
+    await refresh(w);
+    expect(await listed(w)).toEqual([[true, true]]);
+    expect(await askStatus(w, w.srv, askId)).toBe("open");
+    await restart(w);
+    w.rig.refuseRefresh = false;
+    await refresh(w);
+    await waitUntil(
+      async () => (await askStatus(w, w.srv, askId)) === "done",
+      "the good refresh closes the ask",
+    );
+    expect(stepLines(w.srv, w.agent.id)).toEqual([
+      "systemEntries.stepAsk.mcpSignedIn",
+    ]);
+  });
+
+  it("a refresh that is good before the agents are back closes the ask when they are, so the agent hears it", async () => {
+    const { w, askId } = await refused();
+    const reached: string[] = [];
+    beforeRestore = () => {
+      const restore = agentManager.restoreAgents;
+      const spy = spyOn(agentManager, "restoreAgents");
+      spy.mockImplementation(async (opts) => {
+        setOAuthAccessToken(
+          { kind: "user", userId: getUserByName(w.owner.username)!.id },
+          "mail",
+          MCP_URL,
+          { accessToken: "fake-token", expiresAt: null },
+        );
+        await Bun.sleep(50);
+        reached.push(`agents: ${agentManager.getAllAgents().length}`);
+        spy.mockRestore();
+        return restore(opts);
+      });
+    };
+    await restart(w);
+    // The enabling condition: the token came while no agent was back.
+    expect(reached).toEqual(["agents: 0"]);
+    await waitUntil(
+      async () => (await askStatus(w, w.srv, askId)) === "done",
+      "the ask closes after the restore",
+    );
+    expect(stepLines(w.srv, w.agent.id)).toEqual([
+      "systemEntries.stepAsk.mcpSignedIn",
     ]);
   });
 });

@@ -11,6 +11,7 @@ import {
   onOAuthTokensChanged,
   oauthAccessToken,
   oauthSignInNeeded,
+  oauthSignInState,
   resetOAuthTokens,
   setOAuthAccessToken,
 } from "./mcp-oauth-tokens.ts";
@@ -51,6 +52,85 @@ function cacheNow(): string[] {
       `${token.scope.kind === "office" ? "office" : token.scope.userId}/${token.name}/${token.accessToken}`,
   );
 }
+
+// Task b32e6781: a stored refresh token says only that the member signed in
+// once. "unknown" is that and nothing else, as after an office restart.
+describe("oauthSignInState", () => {
+  const NOW = 1_800_000_000_000;
+  const token = (expiresAt: number | null) => ({
+    accessToken: "fake-token",
+    expiresAt,
+  });
+  const cases: [string, () => void, stored: string, none: string][] = [
+    ["nothing in memory", () => {}, "unknown", "needed"],
+    [
+      "a live token",
+      () => setOAuthAccessToken(MIA, "mail", URL, token(NOW + 1)),
+      "good",
+      "good",
+    ],
+    [
+      "a token with no expiry",
+      () => setOAuthAccessToken(MIA, "mail", URL, token(null)),
+      "good",
+      "good",
+    ],
+    // Its refresh got no answer: no refusal.
+    [
+      "an expired token",
+      () => setOAuthAccessToken(MIA, "mail", URL, token(NOW)),
+      "good",
+      "needed",
+    ],
+    [
+      "a token for another URL",
+      () => setOAuthAccessToken(MIA, "mail", `${URL}/old`, token(null)),
+      "unknown",
+      "needed",
+    ],
+    [
+      "a refusal after a token",
+      () => {
+        setOAuthAccessToken(MIA, "mail", URL, token(null));
+        markOAuthSignInNeeded(MIA, "mail");
+      },
+      "needed",
+      "needed",
+    ],
+    [
+      "a token after a refusal",
+      () => {
+        markOAuthSignInNeeded(MIA, "mail");
+        setOAuthAccessToken(MIA, "mail", URL, token(null));
+      },
+      "good",
+      "good",
+    ],
+    [
+      "a refusal in another scope and of another server",
+      () => {
+        markOAuthSignInNeeded(OFFICE, "mail");
+        markOAuthSignInNeeded(MIA, "mail2");
+      },
+      "unknown",
+      "needed",
+    ],
+  ];
+  it("tells a sign-in that works, one that is needed and one not checked yet, with and without a stored refresh token", () => {
+    const seen = cases.map(([what, arrange]) => {
+      resetOAuthTokens();
+      arrange();
+      return [
+        what,
+        oauthSignInState(MIA, "mail", URL, true, NOW),
+        oauthSignInState(MIA, "mail", URL, false, NOW),
+      ];
+    });
+    expect(seen).toEqual(
+      cases.map(([what, , stored, none]) => [what, stored, none]),
+    );
+  });
+});
 
 describe("onOAuthTokensChanged", () => {
   it("tells a listener once per change, after the change is complete, until it unsubscribes", () => {

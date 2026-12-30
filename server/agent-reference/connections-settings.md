@@ -29,7 +29,7 @@ Voice and pager:
 - `GET /api/office/voice` returns `{voiceInput,voiceOutput,voiceName,keys}`: the default for members who have not picked for themselves, and the keys that every member gets. `PATCH /api/office/voice` with any of the three changes it, for office owners; `browser` or null clears one. The default gives a member an engine only when a usable key for it reaches them, their own included, and then that key pays; otherwise they keep the browser.
 - `GET /api/users/:username/pager-settings` returns where the member's pages go, with the webhook URL masked. `PATCH /api/users/:username/pager-settings` with `{webhookUrl?,discordUserId?,repeatMinutes?,askRings?}` changes it: `askRings` is `once` (after a ring, new asks stay silent until the member opens the Inbox, for 4 hours at most; P0 always rings) or `every`; `POST /api/users/:username/pager-settings/test` sends a test page.
 
-You never read a value. Variable values and a secret's Show stay with members. An MCP server comes back with its `host` in place of its URL. A member signs in to an MCP server that uses OAuth on the Integrations page.
+You never read a value. Variable values and a secret's Show stay with members. An MCP server comes back with its `host` in place of its URL. A member signs in to an MCP server that uses OAuth: ask with an `mcp-sign-in` step (`ask-steps` page) when its `oauth.signInNeeded` is true. `oauth.signedIn` stays true after its provider refused the sign-in.
 
 You cannot add a host to a saved secret: 403 `secret_host_add_refused`. You can remove hosts, and you set them when you save a new secret.
 

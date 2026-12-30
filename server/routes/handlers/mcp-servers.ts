@@ -54,8 +54,6 @@ export interface McpServersDeps {
   // The audit row of a finished sign-in: the callback is a GET, which the
   // executor does not audit.
   auditSignIn: (ctx: Parameters<RouteHandler>[0], targets: string[]) => void;
-  // A sign-in finished (step asks, task c71cb60f).
-  signedIn?: () => void;
   isOfficeOwnerUserId: (userId: string) => boolean;
   userIdForUsername: (username: string) => string | null;
   usernameForUserId: (userId: string) => string | null;
@@ -286,7 +284,6 @@ function callbackHandler(deps: McpServersDeps): RouteHandler {
     // The sign-in completes the server's headers, so the OpenCode servers
     // take them as after a save. The redirect carries no field.
     pushOpenCodeSettings(deps.pushOpenCodeSettings, result.scope);
-    deps.signedIn?.();
     return backToIntegrations("ok", result.askId);
   };
 }

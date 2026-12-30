@@ -516,7 +516,9 @@ export class IntegrationsFake {
             url: String(body.url),
             secret: (body.secret as string | null) ?? null,
             note: (body.note as string) ?? null,
-            oauth: body.oauth ? { clientId: null, signedIn: false } : null,
+            oauth: body.oauth
+              ? { clientId: null, signedIn: false, signInNeeded: true }
+              : null,
           }),
         );
         return {};

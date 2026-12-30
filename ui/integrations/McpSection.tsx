@@ -117,13 +117,16 @@ function rowsOf(result: unknown): McpRow[] | null {
 }
 
 // Why a server is left out of agent sessions, from its own list and the
-// secrets of its scope. The caller's connections list knows one more reason
-// (sign_in_again), and the page prefers it where it has it.
+// secrets of its scope. The page prefers the reason of the caller's
+// connections list where it has it.
 function problemOf(
   server: McpServerWire,
   secrets: SecretWire[],
 ): McpServerProblem | null {
-  if (server.oauth) return server.oauth.signedIn ? null : "sign_in";
+  if (server.oauth) {
+    if (!server.oauth.signInNeeded) return null;
+    return server.oauth.signedIn ? "sign_in_again" : "sign_in";
+  }
   if (!server.secret) return null;
   const secret = secrets.find((s) => s.name === server.secret);
   // A restored member's secret without a value is missing to the agents.
@@ -503,9 +506,9 @@ function statusOf(
   secrets: SecretWire[],
 ): { key: StatusKey; tone: Tone } {
   if (server.oauth)
-    return server.oauth.signedIn
-      ? { key: "integrations.mcp.status.signedIn", tone: "green" }
-      : { key: "integrations.mcp.status.needsSignIn", tone: "orange" };
+    return server.oauth.signInNeeded
+      ? { key: "integrations.mcp.status.needsSignIn", tone: "orange" }
+      : { key: "integrations.mcp.status.signedIn", tone: "green" };
   if (server.secret) {
     // Its secret is gone, or has no value (a restored member's, task
     // 321e7b8e): no token is saved.
@@ -564,7 +567,7 @@ function McpItem({
   const status = server ? statusOf(server, secrets) : null;
   const here =
     (mode.kind === "edit" || mode.kind === "remove") && mode.name === row.name;
-  const needsSignIn = !!server?.oauth && !server.oauth.signedIn;
+  const needsSignIn = !!server?.oauth?.signInNeeded;
   const credential = server
     ? server.oauth
       ? null
@@ -798,7 +801,7 @@ function McpEditor({
       }
       if (!alive.current) return;
       const signInNext =
-        auth === "oauth" && (!editing?.oauth || !editing.oauth.signedIn);
+        auth === "oauth" && (!editing?.oauth || editing.oauth.signInNeeded);
       await onSaved();
       if (signInNext) onSignIn(editing?.name ?? name.trim());
     } catch (caught) {
@@ -935,7 +938,7 @@ function McpEditor({
           <p style={{ ...hintText, margin: "8px 0 0" }}>
             {t("integrations.mcp.oauthHint")}
           </p>
-          {editing?.oauth?.signedIn && (
+          {editing?.oauth && !editing.oauth.signInNeeded && (
             <div style={{ marginTop: 6 }}>
               <Btn
                 kind="link"
@@ -977,7 +980,7 @@ function McpEditor({
         ready={!!ready}
         busy={busy}
         saveLabel={
-          auth === "oauth" && (!editing?.oauth || !editing.oauth.signedIn)
+          auth === "oauth" && (!editing?.oauth || editing.oauth.signInNeeded)
             ? t("integrations.mcp.saveAndSignIn")
             : t("common.save")
         }

@@ -90,7 +90,7 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
         return deps.providerConnected(memberUserId, step.provider, step.scope);
       case "mcp-sign-in": {
         const scope = stepScope(step);
-        return !!scope && !!deps.mcpServer(scope, step.name)?.signedIn;
+        return !!scope && deps.mcpServer(scope, step.name)?.oauth === "good";
       }
       case "browser-pairing":
         return deps.browserPaired(memberUserId);
@@ -280,6 +280,14 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
           status: 409,
           code: "not_oauth",
           message: "this MCP server does not sign in with OAuth",
+        };
+      if (server.oauth === "unknown")
+        return {
+          ok: false,
+          status: 409,
+          code: "sign_in_not_checked",
+          message:
+            "the office has not checked this MCP server's sign-in since its last start: try again in a minute",
         };
     }
     return null;

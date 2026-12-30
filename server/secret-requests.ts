@@ -34,7 +34,10 @@ import {
   type PassOnValueRequest,
   type SecretAskRequest,
 } from "../shared/types.ts";
-import type { SecretRequestReq } from "../shared/contract-shapes.ts";
+import type {
+  McpServerWire,
+  SecretRequestReq,
+} from "../shared/contract-shapes.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { type AskStore } from "./asks.ts";
 import { AsksUnavailableError } from "./ask-persistence.ts";
@@ -108,9 +111,13 @@ export interface SecretRequestDeps {
   // The variable and MCP server writes, as the Integrations routes make them
   // (task c71cb60f).
   writes: Pick<ConnectionWrites, "setVariable" | "createMcpServer">;
-  // Whether the scope has a variable, or an MCP server, with this name.
+  // Whether the scope has a variable with this name.
   variableExists: (scope: SecretScope, name: string) => boolean;
-  mcpServerExists: (scope: SecretScope, name: string) => boolean;
+  // The scope's MCP server with this name, or null.
+  mcpServer: (
+    scope: SecretScope,
+    name: string,
+  ) => Pick<McpServerWire, "oauth"> | null;
   // A variable's value in the scope, or null when it has none: the source
   // of a copyFrom save (task 8956535e). Absent: no variable copy.
   readVariable?: (scope: SecretScope, name: string) => string | null;
@@ -1150,8 +1157,17 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         !deps.store.list(scope).some((s) => s.name === proposedSecret)
       )
         return mcpFailure({ ok: false, kind: "secret_not_found" });
-      if (deps.mcpServerExists(scope, name))
-        return mcpFailure({ ok: false, kind: "exists" });
+      const existing = deps.mcpServer(scope, name);
+      if (existing) {
+        const failure = mcpFailure({ ok: false, kind: "exists" });
+        // The agent may want a new sign-in to it, which is an ask's step.
+        return existing.oauth
+          ? {
+              ...failure,
+              message: `${failure.message}: to ask for a new sign-in, open an ask with step ${JSON.stringify({ kind: "mcp-sign-in", name, scope: scopeName })}`,
+            }
+          : failure;
+      }
       secret = {
         ...base,
         kind,

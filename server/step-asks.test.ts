@@ -13,6 +13,7 @@ import type { AskEntry, StepAskRequest } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { createAskStore } from "./asks.ts";
 import { createAskFilePersistence } from "./ask-persistence.ts";
+import type { OAuthSignInState } from "./mcp-oauth-tokens.ts";
 import { createStepAsks } from "./step-asks.ts";
 import type { SecretScope } from "./secret-store.ts";
 
@@ -44,7 +45,7 @@ function setup() {
     // "<userId>|<provider>|<scope>"
     connected: new Set<string>(),
     // "<scope key>|<name>": the scope key is "office" or the user id.
-    servers: new Map<string, { oauth: boolean; signedIn: boolean }>(),
+    servers: new Map<string, { oauth: OAuthSignInState | null }>(),
     paired: new Set<string>(),
     linked: new Set<string>(),
     // While set, every provider read waits on it.
@@ -129,8 +130,8 @@ const openIds = (t: { asks: T["asks"] }) =>
 describe("the step check", () => {
   it("completes each kind's step and gives the tab its link opens", async () => {
     const t = setup();
-    t.state.servers.set(`${ALICE}|mail`, { oauth: true, signedIn: false });
-    t.state.servers.set("office|wiki", { oauth: true, signedIn: false });
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "needed" });
+    t.state.servers.set("office|wiki", { oauth: "needed" });
     const cases: [unknown, Parameters<typeof input>[1], unknown][] = [
       [
         { kind: "provider-sign-in", provider: "claude" },
@@ -220,9 +221,10 @@ describe("the step check", () => {
 
   it("refuses a step that is not one, one the member may not do, and one that is done", async () => {
     const t = setup();
-    t.state.servers.set(`${ALICE}|mail`, { oauth: true, signedIn: false });
-    t.state.servers.set(`${ALICE}|plain`, { oauth: false, signedIn: false });
-    t.state.servers.set("office|wiki", { oauth: true, signedIn: false });
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "needed" });
+    t.state.servers.set(`${ALICE}|plain`, { oauth: null });
+    t.state.servers.set("office|wiki", { oauth: "needed" });
+    t.state.servers.set(`${ALICE}|fresh`, { oauth: "unknown" });
     const refused: [string, unknown, Parameters<typeof input>[1], string][] = [
       ["not an object", "browser-pairing", {}, "400 invalid_request"],
       ["an unknown kind", { kind: "voice" }, {}, "400 invalid_request"],
@@ -310,6 +312,13 @@ describe("the step check", () => {
         {},
         "409 not_oauth",
       ],
+      // Neither done nor open: no refresh answered since the boot.
+      [
+        "a server whose sign-in is not checked yet",
+        { kind: "mcp-sign-in", name: "fresh" },
+        {},
+        "409 sign_in_not_checked",
+      ],
     ];
     expect(
       await Promise.all(
@@ -331,7 +340,7 @@ describe("the step check", () => {
       ),
     ).toBe("ok");
     t.state.connected.add(`${ALICE}|claude|personal`);
-    t.state.servers.set(`${ALICE}|mail`, { oauth: true, signedIn: true });
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "good" });
     t.state.paired.add(ALICE);
     t.state.linked.add("r1");
     const done: [unknown, Parameters<typeof input>[1]][] = [
@@ -351,7 +360,7 @@ describe("the step check", () => {
 describe("the reconcile", () => {
   it("closes each ask whose step is done, with its line, and leaves the rest open", async () => {
     const t = setup();
-    t.state.servers.set(`${ALICE}|mail`, { oauth: true, signedIn: false });
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "needed" });
     const claude = await open(t, {
       kind: "provider-sign-in",
       provider: "claude",
@@ -381,13 +390,13 @@ describe("the reconcile", () => {
     t.state.connected.add(`${OWNER}|codex|personal`);
     t.state.paired.add(BOB);
     t.state.linked.add("r2");
-    t.state.servers.set("office|mail", { oauth: true, signedIn: true });
+    t.state.servers.set("office|mail", { oauth: "good" });
     await t.steps.reconcile();
     expect(t.settled).toEqual([]);
     expect(openIds(t)).toHaveLength(6);
 
     t.state.connected.add(`${ALICE}|claude|personal`);
-    t.state.servers.set(`${ALICE}|mail`, { oauth: true, signedIn: true });
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "good" });
     t.state.paired.add(ALICE);
     t.state.linked.add("r1");
     await t.steps.reconcile();
@@ -442,6 +451,22 @@ describe("the reconcile", () => {
       },
     ]);
     expect(openIds(t)).toEqual([plain.entry.id]);
+  });
+
+  // Task b32e6781: a restart forgets a refusal.
+  it("an MCP sign-in the office has not checked yet closes no ask", async () => {
+    const t = setup();
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "needed" });
+    const mail = await open(t, { kind: "mcp-sign-in", name: "mail" });
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "unknown" });
+    await t.steps.reconcile();
+    expect([openIds(t), t.settled]).toEqual([[mail.id], []]);
+    t.state.servers.set(`${ALICE}|mail`, { oauth: "good" });
+    await t.steps.reconcile();
+    expect([openIds(t), t.settled.map((s) => s.askId)]).toEqual([
+      [],
+      [mail.id],
+    ]);
   });
 
   it("two reconciles at once close an ask once", async () => {

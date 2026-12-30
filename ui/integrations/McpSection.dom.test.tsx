@@ -207,11 +207,11 @@ it("adds an OAuth server with a pasted client, keeps the client secret out of th
 });
 
 it("signs in from the row of a server that needs it", async () => {
-  fake
-    .scope("alice")
-    .servers.push(
-      server("mail", { oauth: { clientId: null, signedIn: false } }),
-    );
+  fake.scope("alice").servers.push(
+    server("mail", {
+      oauth: { clientId: null, signedIn: false, signInNeeded: true },
+    }),
+  );
   const assign = spyOn(window.location, "assign").mockImplementation(() => {});
   const view = await mount();
   const row = view.container.querySelector('[data-mcp-server-name="mail"]')!;
@@ -222,6 +222,65 @@ it("signs in from the row of a server that needs it", async () => {
   assign.mockRestore();
 });
 
+// Task b32e6781: the stored sign-in was refused. The connections list has no
+// row for these servers, so the reason comes from the server list too.
+it("offers a sign-in for a server whose old one is refused, on its row and at its save", async () => {
+  fake.scope("alice").servers.push(
+    server("mail", {
+      oauth: { clientId: "c1", signedIn: true, signInNeeded: true },
+    }),
+    // No refresh token was given: the sign-in still works.
+    server("notes", {
+      oauth: { clientId: "c2", signedIn: false, signInNeeded: false },
+    }),
+  );
+  const assign = spyOn(window.location, "assign").mockImplementation(() => {});
+  const view = await mount();
+  const row = (name: string) =>
+    view.container.querySelector(`[data-mcp-server-name="${name}"]`)!;
+  const shown = (name: string) => ({
+    needs: row(name).textContent.includes(
+      t("integrations.mcp.status.needsSignIn"),
+    ),
+    signIn: !!row(name).querySelector("[data-mcp-sign-in]"),
+    test: !!row(name).querySelector("[data-connection-test]"),
+    problem:
+      row(name)
+        .querySelector("[data-mcp-problem]")
+        ?.getAttribute("data-mcp-problem") ?? null,
+  });
+  expect([shown("mail"), shown("notes")]).toEqual([
+    { needs: true, signIn: true, test: false, problem: "sign_in_again" },
+    { needs: false, signIn: false, test: true, problem: null },
+  ]);
+  await click(row("mail").querySelector("[data-mcp-sign-in]"));
+  expect(fake.requests("POST", `${PATH}/mail/sign-in`)).toHaveLength(1);
+  expect(assign).toHaveBeenCalledWith("https://auth.example.com/authorize");
+
+  // Its editor saves and signs in; the other one only saves, and offers the
+  // sign-in as a link.
+  const editor = async (name: string) => {
+    await click(row(name).querySelector("[data-mcp-edit]"));
+    const seen = {
+      save: view.container.querySelector("[data-panel-save]")!.textContent,
+      link: !!view.container.querySelector("[data-mcp-sign-in-again]"),
+    };
+    await click(view.container.querySelector("[data-panel-save]"));
+    return seen;
+  };
+  expect(await editor("mail")).toEqual({
+    save: t("integrations.mcp.saveAndSignIn"),
+    link: false,
+  });
+  expect(fake.requests("POST", `${PATH}/mail/sign-in`)).toHaveLength(2);
+  expect(await editor("notes")).toEqual({
+    save: t("common.save"),
+    link: true,
+  });
+  expect(fake.requests("POST", `${PATH}/notes/sign-in`)).toEqual([]);
+  assign.mockRestore();
+});
+
 it("explains a refused sign-in redirect by its code", async () => {
   setApiShim(async (method, path) => {
     if (path === "/api/me/connections") return EMPTY_CONNECTIONS;
@@ -229,7 +288,9 @@ it("explains a refused sign-in redirect by its code", async () => {
     if (method === "GET")
       return {
         servers: [
-          server("mail", { oauth: { clientId: "c1", signedIn: true } }),
+          server("mail", {
+            oauth: { clientId: "c1", signedIn: true, signInNeeded: false },
+          }),
         ],
       };
     throw new ApiError(502, "sign_in_failed", "x", {
@@ -255,7 +316,9 @@ it("explains a registration the service refused, in the form and in the returned
     if (method === "GET")
       return {
         servers: [
-          server("mail", { oauth: { clientId: "c1", signedIn: true } }),
+          server("mail", {
+            oauth: { clientId: "c1", signedIn: true, signInNeeded: false },
+          }),
         ],
       };
     throw new ApiError(502, "sign_in_failed", "x", {
@@ -287,7 +350,9 @@ it("names the secret in the way of a sign-in as data", async () => {
     if (method === "GET")
       return {
         servers: [
-          server("mail", { oauth: { clientId: "c1", signedIn: true } }),
+          server("mail", {
+            oauth: { clientId: "c1", signedIn: true, signInNeeded: false },
+          }),
         ],
       };
     throw new ApiError(502, "sign_in_failed", "x", {

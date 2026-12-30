@@ -174,7 +174,11 @@ function stateOf(row: RowState): {
     sources: sourcesFor(
       {
         office: [],
-        member: [wire({ oauth: { clientId: null, signedIn: true } })],
+        member: [
+          wire({
+            oauth: { clientId: null, signedIn: true, signInNeeded: false },
+          }),
+        ],
       },
       {},
     ),

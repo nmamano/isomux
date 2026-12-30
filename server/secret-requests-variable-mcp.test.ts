@@ -251,6 +251,16 @@ describe("a variable request", () => {
 // edits the URL and picks the secret in the ask, and the server is created as
 // the Integrations page creates it. The URL can carry a token, so no line,
 // answer or log holds it.
+// Whether the refusal of a request for a server that exists names the step
+// that asks for a new sign-in: an agent on /mcp reads no reference page (task
+// b32e6781).
+function refusalNamesSignIn(t: ReturnType<typeof setup>): boolean {
+  const refusal = t.requests.open("a1", MCP_ASK);
+  if (refusal.ok || refusal.code !== "mcp_server_exists")
+    throw new Error("not refused as existing");
+  return !!refusal.message?.includes("mcp-sign-in");
+}
+
 describe("an MCP server request", () => {
   const URL = MCP_ASK.url;
   // A URL with a key in its query, as some servers take it.
@@ -363,6 +373,8 @@ describe("an MCP server request", () => {
     ).toBe("ok");
     t.servers.create(alice, { name: "docs", url: URL, secret: null });
     expect(failureOf("a1", MCP_ASK)).toBe("409 mcp_server_exists");
+    // It has no sign-in to ask for (below, one that has).
+    expect(refusalNamesSignIn(t)).toBe(false);
     expect(failureOf("a1", { ...MCP_ASK, name: "docs2" })).toBe("ok");
     expect(failureOf("a1", { ...MCP_ASK, name: "docs2" })).toBe(
       "409 request_open",
@@ -497,11 +509,15 @@ describe("an MCP server request", () => {
     ).toEqual({ ok: true, name: "docs" });
     expect(
       t.servers.list(alice).map((s) => [s.name, s.secret, s.oauth]),
-    ).toEqual([["docs", null, { clientId: null, signedIn: false }]]);
+    ).toEqual([
+      ["docs", null, { clientId: null, signedIn: false, signInNeeded: true }],
+    ]);
     expect(t.pushes).toEqual([
       { scope: alice, variables: [], servers: ["docs"] },
     ]);
     expect(outcomes(t)).toEqual([["a1", requestId, "saved", "u-alice"]]);
+    // Asked again for the server that is there now.
+    expect(refusalNamesSignIn(t)).toBe(true);
   });
 
   it("refuses at open an OAuth flag with a secret, a flag that is not true, and an OAuth server on plain http", () => {

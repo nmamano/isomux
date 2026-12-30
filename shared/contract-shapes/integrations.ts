@@ -359,7 +359,14 @@ export interface McpServerWire {
   note: string | null;
   // The MCP authorization flow (integrations A2b): null for a server with a
   // static credential or none. `clientId` is the pasted or registered client.
-  oauth: { clientId: string | null; signedIn: boolean } | null;
+  // `signedIn`: a refresh token is stored, also one that the authorization
+  // server refused. `signInNeeded`: the member must sign in, for the first
+  // time or again.
+  oauth: {
+    clientId: string | null;
+    signedIn: boolean;
+    signInNeeded: boolean;
+  } | null;
 }
 // A pasted client; absent fields mean dynamic client registration.
 export interface McpServerOAuthReq {

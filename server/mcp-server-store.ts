@@ -33,6 +33,7 @@ import {
 import { checkSecretName } from "../shared/secret-hosts.ts";
 import type { McpServerWire } from "../shared/contract-shapes.ts";
 import type { SecretScope } from "./secret-store.ts";
+import { oauthSignInState } from "./mcp-oauth-tokens.ts";
 import { checkConnectionNote } from "../shared/connection-notes.ts";
 
 export const MCP_SERVERS_DIR = "mcp-servers";
@@ -143,7 +144,8 @@ function isStoredServer(entry: unknown): entry is StoredMcpServer {
   );
 }
 
-function toWire(server: StoredMcpServer): McpServerWire {
+function toWire(scope: SecretScope, server: StoredMcpServer): McpServerWire {
+  const signedIn = !!server.oauth && server.oauth.refreshToken !== null;
   return {
     name: server.name,
     url: server.url,
@@ -154,7 +156,10 @@ function toWire(server: StoredMcpServer): McpServerWire {
     oauth: server.oauth
       ? {
           clientId: server.oauth.clientId,
-          signedIn: server.oauth.refreshToken !== null,
+          signedIn,
+          signInNeeded:
+            oauthSignInState(scope, server.name, server.url, signedIn) ===
+            "needed",
         }
       : null,
   };
@@ -269,7 +274,7 @@ export function createMcpServerStore(
 
   return {
     list(scope: SecretScope): McpServerWire[] {
-      return read(scope).map(toWire);
+      return read(scope).map((server) => toWire(scope, server));
     },
 
     // The whole stored record, for the OAuth flow only (server/mcp-oauth.ts).
@@ -365,7 +370,7 @@ export function createMcpServerStore(
         ...(oauth ? { oauth } : {}),
       };
       write(scope, [...servers, server]);
-      return { ok: true, server: toWire(server) };
+      return { ok: true, server: toWire(scope, server) };
     },
 
     // `oauth`: the record the flow built for the new state; undefined keeps
@@ -410,7 +415,7 @@ export function createMcpServerStore(
       server.updatedAt = Date.now();
       beforeWrite?.();
       write(scope, servers);
-      return { ok: true, server: toWire(server) };
+      return { ok: true, server: toWire(scope, server) };
     },
 
     remove(scope: SecretScope, name: string): boolean {

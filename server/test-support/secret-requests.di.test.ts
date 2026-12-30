@@ -150,7 +150,7 @@ async function world() {
       },
     },
     variableExists: () => false,
-    mcpServerExists: () => false,
+    mcpServer: () => null,
     connectDiscordBot: () => Promise.reject(new Error("not used")),
     settled: (agentId, requestId, outcome, line, answeredBy) =>
       mgr.emitAgentSecretRequestSettled(

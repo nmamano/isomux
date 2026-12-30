@@ -69,7 +69,9 @@ beforeEach(() => {
     "Ricky",
     "Beth",
   ]).install();
-  const signedIn = { oauth: { clientId: null, signedIn: true } };
+  const signedIn = {
+    oauth: { clientId: null, signedIn: true, signInNeeded: false },
+  };
   fake.scope("office").servers.push(server("linear", signedIn));
   fake.scope("Ricky").servers.push(server("notes", signedIn));
   fake.scope("Beth").servers.push(server("linear", signedIn));

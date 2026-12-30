@@ -26,6 +26,7 @@ import {
   POLICY_FACTS_INVALID,
 } from "./policy/core.ts";
 import { takePolicyEvents } from "./policy/policy-events.ts";
+import type { OAuthSignInState } from "./mcp-oauth-tokens.ts";
 import { createStepAsks, type StepRunDeps } from "./step-asks.ts";
 import {
   plantFactsInvalid,
@@ -71,7 +72,7 @@ const NAME_OF: Record<string, string> = {
 interface World {
   extendable: boolean;
   email: string;
-  mcp: { oauth: boolean; signedIn: boolean } | null;
+  mcp: { oauth: OAuthSignInState | null } | null;
   strands: boolean;
   lastOwner: boolean;
   roleByGroup: boolean;
@@ -81,7 +82,7 @@ interface World {
 const WORLD: World = {
   extendable: true,
   email: "old@example.com",
-  mcp: { oauth: true, signedIn: false },
+  mcp: { oauth: "needed" },
   strands: false,
   lastOwner: false,
   roleByGroup: false,
