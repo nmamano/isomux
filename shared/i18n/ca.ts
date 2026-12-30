@@ -1114,6 +1114,8 @@ Coses que pots fer per ell:
     "Última còpia de seguretat {when}, parcial: no ha copiat les converses d'OpenCode d'alguns agents.",
   "settings.storage.lastBackupAlsoOpenCode":
     "Tampoc no ha copiat les converses d'OpenCode d'alguns agents.",
+  "settings.storage.lastBackupTriesAgain":
+    "La pròxima còpia ho tornarà a provar.",
   "settings.storage.lastBackupFailed":
     "Última còpia de seguretat {when} FALLIDA.",
   "settings.storage.lastBackupFailedWith":

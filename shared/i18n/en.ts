@@ -1097,6 +1097,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Last backup {when}, partial: it did not copy the OpenCode conversations of some agents.",
   "settings.storage.lastBackupAlsoOpenCode":
     "It also did not copy the OpenCode conversations of some agents.",
+  "settings.storage.lastBackupTriesAgain": "The next backup tries again.",
   "settings.storage.lastBackupFailed": "Last backup {when} FAILED.",
   "settings.storage.lastBackupFailedWith": "Last backup {when} FAILED: {error}",
   "settings.storage.oldBackupsStay":

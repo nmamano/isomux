@@ -924,12 +924,14 @@ function BackupBlock({
             {backup.openCodeSkipped
               ? ` ${t("settings.storage.lastBackupAlsoOpenCode")}`
               : null}
+            {` ${t("settings.storage.lastBackupTriesAgain")}`}
           </span>
         ) : backup.ok && backup.openCodeSkipped ? (
           <span style={{ color: "var(--orange-text)" }}>
             {t("settings.storage.lastBackupPartialOpenCode", {
               when: age(backup.lastRunAt),
             })}
+            {` ${t("settings.storage.lastBackupTriesAgain")}`}
           </span>
         ) : backup.ok ? (
           t("settings.storage.lastBackupOk", {
