@@ -330,7 +330,7 @@ A webhook lets an outside service, such as GitHub, send a message to an agent or
 - **What reaches the agent.** The messages arrive in a data block, as for webhooks. A contact can still write text that the model follows.
 - **Replies.** By default a reply opens an ask, and it goes out only when the member answers Send from a browser session. The agent cannot edit a draft after the member can see it. The member can turn off the Send step for one chat, from a browser session. Then the agent sends as the member, to that chat only. A reply can attach files, checked and copied as on Discord (section 4.9).
 - **Saved messages.** The last 100 messages of each chosen chat are kept for that chat's agent only.
-- **Files.** Photos, videos, audio and documents up to 20 MB are saved with the agent's chat files, only when their message goes to the agent. The server downloads them from WhatsApp's media servers (`*.whatsapp.net`) and checks their signature. A sender cannot make it connect to another host. A file's key is kept with the saved messages until the agent gets the message. View-once messages are never saved.
+- **Files.** Photos, videos, audio and documents up to 20 MB are saved with the agent's chat files, only when their message goes to the agent. The server downloads them only from WhatsApp's media servers (`*.whatsapp.net`): a sender cannot make it connect to another host.
 
 ### 4.9 Discord
 
