@@ -2,7 +2,15 @@
 // authorization server and a stub MCP server, both behind the fetch seam: no
 // real provider, no network.
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+  spyOn,
+} from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -678,6 +686,171 @@ describe("a refresh with a slow answer", () => {
     clock += 3600_000;
     await context.oauth.refreshDue();
     expect(context.rig.tokenBodies).toHaveLength(1);
+  });
+});
+
+// Task 409ef2d6: a session start after a restart waits for the first refresh
+// of its server's registration.
+describe("the first token of a registration after a restart", () => {
+  const LIMIT_MS = 1000;
+  const settled = (wait: Promise<void>) => {
+    const state = { done: false };
+    void wait.then(() => (state.done = true));
+    return state;
+  };
+  async function flushMicrotasks() {
+    for (let i = 0; i < 100; i++) await Promise.resolve();
+  }
+  // A signed-in server with no token in memory, and a refresh the test ends.
+  async function restarted(deps: Partial<McpOAuthDeps> = {}) {
+    const { rig, sources, oauth: before } = setup();
+    register(before);
+    await signIn({ rig, sources, oauth: before });
+    resetOAuthTokens();
+    rig.tokenBodies.length = 0;
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    const oauth = createMcpOAuth({
+      servers: sources.servers,
+      secrets: sources.secrets,
+      fetch: async (url, init) => {
+        const answer = await rig.fetch(url, init);
+        if (url === `${ISSUER}/token`) {
+          asked.resolve();
+          await reply.promise;
+        }
+        return answer;
+      },
+      redirectUri: () => REDIRECT,
+      now: () => clock,
+      startWaitMs: LIMIT_MS,
+      ...deps,
+    });
+    const [server] = sources.servers.list(member);
+    return {
+      rig,
+      sources,
+      oauth,
+      server,
+      firstToken: () => oauth.firstToken(member, server),
+      hasToken: () => engineShapes(sources).includes("Bearer"),
+      asked: asked.promise,
+      reply: reply.resolve,
+    };
+  }
+
+  // MUTANTS: firstToken that sends a refresh of its own (dies on the request
+  // count); the end of the refresh not remembered (dies on the last null).
+  it("joins the refresh that runs, ends with its token, and sends nothing itself", async () => {
+    const context = await restarted();
+    // No refresh runs: nothing to wait for, and none is sent.
+    expect(context.firstToken()).toBeNull();
+    expect(context.oauth.firstTokensPending()).toBe(false);
+    const refresh = context.oauth.refreshDue();
+    await context.asked;
+    expect(context.oauth.firstTokensPending()).toBe(true);
+    const wait = context.firstToken();
+    expect(wait).not.toBeNull();
+    // Another registration has no refresh that runs.
+    expect(context.oauth.firstToken(office, context.server)).toBeNull();
+    const state = settled(wait!);
+    await Bun.sleep(5);
+    expect(state.done).toBe(false);
+    context.reply();
+    await wait;
+    expect(context.hasToken()).toBe(true);
+    await refresh;
+    expect(context.rig.tokenBodies).toHaveLength(1);
+    expect(context.firstToken()).toBeNull();
+    expect(context.oauth.firstTokensPending()).toBe(false);
+  });
+
+  // The proxy gets the token after the cache does. MUTANTS: tokensApplied not
+  // awaited (dies on the first wait); a start between the token and the proxy
+  // that does not wait (dies on the second).
+  it("lasts until the proxy has the token, also for a start after the token came", async () => {
+    const applied = Promise.withResolvers<void>();
+    const context = await restarted({ tokensApplied: () => applied.promise });
+    void context.oauth.refreshDue();
+    await context.asked;
+    const wait = context.firstToken();
+    expect(wait).not.toBeNull();
+    const state = settled(wait!);
+    context.reply();
+    const deadline = Date.now() + 1000;
+    while (!context.hasToken() && Date.now() < deadline) await Bun.sleep(2);
+    expect(context.hasToken()).toBe(true);
+    await flushMicrotasks();
+    expect(state.done).toBe(false);
+    const late = context.firstToken();
+    expect(late).not.toBeNull();
+    applied.resolve();
+    await Promise.all([wait, late]);
+    expect(context.firstToken()).toBeNull();
+  });
+
+  it("does not wait for the renewal of a token that is still cached", async () => {
+    const context = await restarted();
+    setOAuthAccessToken(member, "mail", MCP_URL, {
+      accessToken: `${LEAK}access-old`,
+      expiresAt: clock + 60_000,
+    });
+    const refresh = context.oauth.refreshDue();
+    await context.asked;
+    expect(context.firstToken()).toBeNull();
+    context.reply();
+    await refresh;
+    expect(context.rig.tokenBodies).toHaveLength(1);
+  });
+
+  // MUTANTS: a deadline per start (dies on the second wait); no mark when a
+  // wait ran out (dies on the null after it).
+  it("holds all starts to one limit, then none; the late answer is still kept", async () => {
+    const context = await restarted();
+    const refresh = context.oauth.refreshDue();
+    await context.asked;
+    jest.useFakeTimers();
+    try {
+      const firstWait = context.firstToken();
+      expect(firstWait).not.toBeNull();
+      const first = settled(firstWait!);
+      jest.advanceTimersByTime(LIMIT_MS - 1);
+      const second = settled(context.firstToken()!);
+      await flushMicrotasks();
+      expect([first.done, second.done]).toEqual([false, false]);
+      jest.advanceTimersByTime(1);
+      await flushMicrotasks();
+      expect([first.done, second.done]).toEqual([true, true]);
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(context.hasToken()).toBe(false);
+    expect(context.firstToken()).toBeNull();
+    context.reply();
+    await refresh;
+    expect(context.hasToken()).toBe(true);
+  });
+
+  it("ends when the refresh fails, and a later try holds no start", async () => {
+    let answers = 0;
+    const later = Promise.withResolvers<void>();
+    const context = await restarted({
+      fetch: async () => {
+        answers += 1;
+        if (answers > 1) await later.promise;
+        return new Response("", { status: 503 });
+      },
+    });
+    const refresh = context.oauth.refreshDue();
+    const wait = context.firstToken();
+    expect(wait).not.toBeNull();
+    await Promise.all([wait, refresh]);
+    const again = context.oauth.refreshDue();
+    // The enabling condition: the second try runs, and there is no token.
+    expect([answers, context.hasToken()]).toEqual([2, false]);
+    expect(context.firstToken()).toBeNull();
+    later.resolve();
+    await again;
   });
 });
 

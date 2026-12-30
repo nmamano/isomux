@@ -396,6 +396,9 @@ interface HandlerDeps {
     agentId: string,
     managed: ManagedAgent,
   ) => Promise<unknown> | null;
+  // What the agent's next session start waits for, or null
+  // (server/agent-affordances.ts).
+  mcpWaitOf: (managed: ManagedAgent) => Promise<void> | null;
   // A rejected turn, after the caller handled its session swaps: the same
   // lines and end state as a member's send (agent-manager ownedTurnFailure).
   // `frame` words an error it cannot classify.
@@ -1790,8 +1793,12 @@ export function createCommandHandling(deps: HandlerDeps) {
     // /clear or /isomux-diff, but wrong for skills that actually run the
     // model. Multi-step pending flows still take the immediate path: the
     // user's reply during /resume etc. is a pick, not a skill.
-    // Also while older messages are on their way (queueGoesFirst).
-    if (queueGoesFirst(managed) && !inMultiStepFlow(managed)) {
+    // Also while older messages are on their way (queueGoesFirst), and when
+    // the session waits for an MCP server (mcpWaitOf).
+    if (
+      (queueGoesFirst(managed) || deps.mcpWaitOf(managed)) &&
+      !inMultiStepFlow(managed)
+    ) {
       const result = deps.enqueueMessage(agentId, {
         sender,
         text: rawText,

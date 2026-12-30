@@ -27,6 +27,7 @@ export interface SessionWakeDeps {
   restartWakeWaits(agentId: string, managed: ManagedAgent): boolean;
   signedOut(managed: ManagedAgent): boolean;
   modelUnset(managed: ManagedAgent): boolean;
+  mcpWaitOf(managed: ManagedAgent): Promise<void> | null;
   alignAccount(
     agentId: string,
     managed: ManagedAgent,
@@ -125,6 +126,13 @@ export function createSessionWake(deps: SessionWakeDeps): SessionWake {
   async function startForCall(agentId: string): Promise<void> {
     const managed = deps.agent(agentId);
     if (!managed || !resumableForCall(agentId, managed)) return;
+    // In the order of flushQueue. Words that come during this wait go in the
+    // queue, and their flush starts the session.
+    const mcpWait = deps.mcpWaitOf(managed);
+    if (mcpWait) {
+      await mcpWait;
+      if (!resumableForCall(agentId, managed)) return;
+    }
     const accountCheck = deps.alignAccount(agentId, managed);
     if (accountCheck && (await accountCheck) === "failed") return;
     // Again: a message, a new conversation or a second call can have come

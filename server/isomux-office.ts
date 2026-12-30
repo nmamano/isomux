@@ -492,6 +492,7 @@ import { createMcpServerStore } from "./mcp-server-store.ts";
 import {
   createMcpServerSources,
   mcpServerRows,
+  setMcpFirstTokens,
   setMcpOAuthPlaceholderProvider,
   setMcpPlaceholderProvider,
   mcpServerSignIn,
@@ -5209,7 +5210,9 @@ function buildExecutorDeps(
     fetch: connectionTestFetch,
     redirectUri: () => `${buildPublicOrigin().origin}/api/mcp-oauth/callback`,
     secretsRemoved: stepsChanged,
+    tokensApplied: () => secretsRuntime.whenApplied(),
   });
+  setMcpFirstTokens(mcpOAuth);
   register(
     mcpServersHandlers({
       store: mcpSources.servers,

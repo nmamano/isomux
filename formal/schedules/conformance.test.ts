@@ -810,12 +810,13 @@ describe("Runs conformance", () => {
     );
   });
 
-  // RECHECK_AFTER_AWAIT, the two paths of an isolated member's job: the
-  // maker is demoted right after the limit check passed, before the awaits
-  // of the start; the run is refused with the limit's reason and starts
-  // nothing. MUTANT: no recheck in startMemberRun or fireCommandJob (dies:
-  // the site is not in the measured set).
-  it("RECHECK_AFTER_AWAIT: an isolated member's session and command are refused after a demotion that came after their check", async () => {
+  // RECHECK_AFTER_AWAIT, the two paths of an isolated member's job and the
+  // office session that waits for an MCP server: the maker is demoted after
+  // the limit check passed, before the start; the run is refused with the
+  // limit's reason and starts nothing. MUTANT: no recheck in
+  // startAfterChecks or fireCommandJob (dies: the site is not in the
+  // measured set).
+  it("RECHECK_AFTER_AWAIT: an isolated member's session and command, and an office session that waits, are refused after a demotion that came after their check", async () => {
     const userId = await isolated();
     const refused: string[] = [];
     const reasonKey = (run: CronjobRun | null | undefined) =>
@@ -877,6 +878,39 @@ describe("Runs conformance", () => {
         refused.push("memberCommand");
     }
 
+    // An office session run that waits for an MCP server's first token.
+    {
+      let endWait = () => {};
+      const wait = new Promise<void>((resolve) => (endWait = resolve));
+      const w = runsWorld({ mcpStartWait: () => wait });
+      const j = w.mgr.addCronjob(job());
+      const run = w.mgr.runCronjobNow(j.id, "Nil")!;
+      await settle();
+      // The enabling condition: the check passed, and the run waits.
+      expect([
+        w.limits.checks,
+        w.fake.createSessionCount,
+        w.mgr.findRun(j.id, run.id)?.status,
+      ]).toEqual([1, 0, "running"]);
+      w.limits.ok = false;
+      endWait();
+      await waitFor(
+        () =>
+          w.fake.createSessionCount === 1 ||
+          w.mgr.findRun(j.id, run.id)?.status !== "running",
+        "session start or end",
+      );
+      await settle();
+      const first = w.mgr.findRun(j.id, run.id);
+      if (
+        w.fake.createSessionCount === 0 &&
+        first?.status === "failed" &&
+        reasonKey(first) === limitKey
+      )
+        refused.push("officeSession");
+      w.fake.sessions.forEach((s) => s.close());
+    }
+
     const declared = strings(
       runsDef("RECHECK_AFTER_AWAIT"),
       "RECHECK_AFTER_AWAIT",
@@ -884,9 +918,10 @@ describe("Runs conformance", () => {
     expect(sorted(refused)).toEqual(declared);
   });
 
-  // The office paths are one synchronous step: the check and the start
-  // happen inside the call that fires the run (RunOffice: no gap). MUTANT:
-  // an await before startRunSession in fire() (dies: no session yet).
+  // With nothing to wait for, the office paths are one synchronous step: the
+  // check and the start happen inside the call that fires the run (RunOffice:
+  // no gap). MUTANT: an await before startRunSession in fire() (dies: no
+  // session yet).
   it("an office session run checks and starts within the fire call", () => {
     const w = runsWorld();
     const j = w.mgr.addCronjob(job());

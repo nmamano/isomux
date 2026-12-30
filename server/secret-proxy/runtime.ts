@@ -104,6 +104,8 @@ export function createSecretsRuntime(deps: SecretsRuntimeDeps) {
   let systemRoots: string | null = null;
   let supervisor: ProxySupervisor | null = null;
   let starting: Promise<number> | null = null;
+  // Settles when every change so far has ended (whenApplied).
+  let applied: Promise<void> = Promise.resolve();
   // scopeId -> the set signature agents of that scope were last given.
   let signatures = new Map<string, string>();
   // An environment was asked for while no child had listened yet, so it got
@@ -396,7 +398,13 @@ export function createSecretsRuntime(deps: SecretsRuntimeDeps) {
   // After a secret or an OAuth access-token change: pushes the new snapshot
   // (or starts the proxy), and marks the scopes whose set of secrets or
   // placeholders changed.
-  async function applyChange(): Promise<void> {
+  function applyChange(): Promise<void> {
+    const run = applyOneChange();
+    applied = Promise.allSettled([applied, run]).then(() => {});
+    return run;
+  }
+
+  async function applyOneChange(): Promise<void> {
     if (!enabled) return;
     const scopes = refresh();
     if (!supervisor) {
@@ -610,6 +618,13 @@ export function createSecretsRuntime(deps: SecretsRuntimeDeps) {
     // changed(). A renewal keeps the placeholder, so only the snapshot moves.
     async oauthTokensChanged(): Promise<void> {
       await applyChange();
+    },
+
+    // Resolves when every change started so far has ended: the proxy
+    // listens or was given up on, and the sessions the change marks are
+    // marked. Never rejects.
+    whenApplied(): Promise<void> {
+      return applied;
     },
 
     async stop(): Promise<void> {

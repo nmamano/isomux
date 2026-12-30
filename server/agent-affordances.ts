@@ -13,6 +13,8 @@ import type { AgentHost } from "./agent-host.ts";
 import { FS_TIMEOUT_MS } from "./agent-runner/client.ts";
 import { basename } from "path";
 import {
+  agentAccessOf,
+  belowStandard,
   stopHasFolder,
   stopHasPack,
   type AgentAccess,
@@ -48,6 +50,7 @@ import { officeMcpToolNames } from "./mcp-endpoint.ts";
 import {
   createMcpServerSources,
   mcpServersForUserId,
+  mcpStartWait,
   type AgentMcpServer,
 } from "./mcp-servers.ts";
 import type { createMessageQueue } from "./message-queue.ts";
@@ -270,6 +273,18 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
 
   function agentMcpServers(userId: string | null | undefined) {
     return mcpServersForUserId(mcpSources, userId);
+  }
+
+  // What the next start of a sleeping agent waits for: the MCP servers with
+  // a sign-in, after a restart. Null: nothing. flushQueue waits, and so does
+  // the early start for a call (session-wake.ts); a send that would start the
+  // session goes in the queue instead. An agent below standard gets none of
+  // these servers (createSession), and an agent that is not dormant keeps the
+  // paths of a broken session.
+  function mcpWaitOf(managed: ManagedAgent): Promise<void> | null {
+    if (managed.sessionManager.session || !managed.info.dormant) return null;
+    if (belowStandard(agentAccessOf(managed.info))) return null;
+    return mcpStartWait(mcpSources, managed.info.userId);
   }
 
   function tokenUserIdFor(info: AgentInfo): string | null {
@@ -920,6 +935,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     folderFilesServerFor,
     officeToolsFor,
     agentMcpServers,
+    mcpWaitOf,
     tokenUserIdFor,
     emitAgentEditRequest,
     emitAgentTerminalCommand,

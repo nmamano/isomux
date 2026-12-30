@@ -295,6 +295,152 @@ describe("the start of a member's session run", () => {
     expect(mgr.findRun(job.id, run.id)?.status).toBe("running");
   });
 
+  // Task 409ef2d6: a run that starts while the first refresh of one of its
+  // MCP servers runs, as in the first tick of a boot.
+  describe("while an MCP server of the run has no token yet", () => {
+    const SERVERS = [
+      { name: "isomux-mail", url: "https://mcp.example.test/mcp", headers: {} },
+    ];
+    // The servers are there only once the wait ends.
+    function waiting(over: Partial<CronDeps> = {}) {
+      const gate = deferred<void>();
+      let there = false;
+      const asked: (string | null | undefined)[] = [];
+      const made = manager({
+        mcpStartWait: (userId) => {
+          asked.push(userId);
+          return there ? null : gate.promise;
+        },
+        resolveMcpServers: () => (there ? SERVERS : []),
+        ...over,
+      });
+      return {
+        ...made,
+        asked,
+        open: () => {
+          there = true;
+          gate.resolve();
+        },
+      };
+    }
+    const officeJob = () => input({ userId: undefined, username: "Nil" });
+
+    // MUTANT: no wait in the path of this row (dies on the held count).
+    for (const [who, make] of [
+      ["an office run", officeJob],
+      ["an isolated member's run", () => input()],
+    ] as const)
+      it(`${who} is recorded, holds its slot and waits; then it starts with the server`, async () => {
+        const { mgr, fake, asked, open } = waiting();
+        const job = mgr.addCronjob(make());
+        const run = mgr.runCronjobNow(job.id, "Nil")!;
+        expect(run.status).toBe("running");
+        await waitFor(() => asked.length > 0, "the wait");
+        await settle();
+        expect(fake.createSessionCount).toBe(0);
+        expect(
+          await mgr.sendRunMessage(job.id, run.id, "hello", "Nil"),
+        ).toMatchObject({ ok: false, code: "run_busy" });
+        open();
+        await waitFor(() => fake.createSessionCount === 1, "session start");
+        expect(fake.lastSession?.opts.mcpServers).toEqual(SERVERS);
+        expect(asked.every((id) => id === job.userId)).toBe(true);
+        await waitFor(
+          () => mgr.findRun(job.id, run.id)?.status === "completed",
+          "run end",
+        );
+        expect(mgr.getRunsForCronjob(job.id)).toHaveLength(1);
+        closeAll(fake);
+      });
+
+    it("an office run with nothing to wait for starts at once", () => {
+      const { mgr, fake } = manager({ mcpStartWait: () => null });
+      const job = mgr.addCronjob(officeJob());
+      mgr.runCronjobNow(job.id, "Nil");
+      expect(fake.createSessionCount).toBe(1);
+      closeAll(fake);
+    });
+
+    it("a tick in an office run's wait records a skip", async () => {
+      const { mgr, fake, sched, setNow, open } = waiting();
+      const job = mgr.addCronjob(officeJob());
+      mgr.startCronjobScheduler();
+      for (let i = 0; i < 2; i++) {
+        setNow(mgr.listCronjobs()[0].nextFireAt! + 1);
+        sched.intervals[0].fn();
+      }
+      expect(
+        mgr
+          .getRunsForCronjob(job.id)
+          .map((r) => r.status)
+          .sort(),
+      ).toEqual(["running", "skipped"]);
+      open();
+      await waitFor(() => fake.createSessionCount === 1, "session start");
+      closeAll(fake);
+    });
+
+    // Each change comes in the wait. MUTANTS: the start after the wait without
+    // the check of this row (dies on the session count).
+    const changes: {
+      name: string;
+      make: () => AddCronjobInput;
+      status: "failed" | "running";
+    }[] = [
+      { name: "a delete", make: officeJob, status: "failed" },
+      { name: "a turn-off", make: officeJob, status: "failed" },
+      { name: "a server stop", make: officeJob, status: "running" },
+      { name: "a demotion", make: officeJob, status: "failed" },
+      { name: "a demotion", make: () => input(), status: "failed" },
+    ];
+    for (const { name, make, status } of changes) {
+      const who = make === officeJob ? "an office" : "an isolated member's";
+      it(`${name} in ${who} run's wait starts nothing, and the run is ${status}`, async () => {
+        let stopping = false;
+        let refusal: LogText | null = null;
+        const { mgr, fake, asked, open } = waiting({
+          isStopping: () => stopping,
+          limitRefusal: () => refusal,
+          memberLimitCheck: async () => ({
+            refusal: null,
+            recheck: () => refusal,
+          }),
+        });
+        const job = mgr.addCronjob(make());
+        const run = mgr.runCronjobNow(job.id, "Nil")!;
+        await waitFor(() => asked.length > 0, "the wait");
+        if (name === "a delete") mgr.deleteCronjob(job.id);
+        else if (name === "a turn-off") mgr.turnOffCronjob(job.id, "off now");
+        else if (name === "a server stop") stopping = true;
+        else refusal = "the maker reaches less now";
+        open();
+        await settle();
+        expect(fake.createSessionCount).toBe(0);
+        expect(mgr.findRun(job.id, run.id)?.status).toBe(status);
+      });
+    }
+
+    // MUTANT: the wait outside hostHold.call (dies: the hold ends while the
+    // start still waits).
+    it("a hold of the schedule ends an office run in its wait, and lasts until the wait is over", async () => {
+      const { mgr, fake, asked, open } = waiting();
+      const job = mgr.addCronjob(officeJob());
+      const run = mgr.runCronjobNow(job.id, "Nil")!;
+      await waitFor(() => asked.length > 0, "the wait");
+      const hold = mgr.holdJobs((held) => held.id === job.id);
+      let ended = false;
+      void hold.ended.then(() => (ended = true));
+      await settle();
+      expect(mgr.findRun(job.id, run.id)?.status).toBe("failed");
+      expect(ended).toBe(false);
+      open();
+      await waitFor(() => ended, "the hold's end");
+      hold.release();
+      await settle();
+      expect(fake.createSessionCount).toBe(0);
+    });
+  });
+
   // MUTANT: no memberHostConnected check (dies on the reason: the folder
   // check answers first with the host's error).
   it("ends the run failed with the not-ready reason while her runner is not connected", async () => {
@@ -421,7 +567,7 @@ describe("the start of a member's session run", () => {
     closeAll(fake);
   });
 
-  // MUTANT: startMemberRun without its catch (the row stays running and
+  // MUTANT: startAfterChecks without its catch (the row stays running and
   // the tick records a skip).
   it("ends the run failed when a check throws, and frees its slot", async () => {
     const { mgr, fake, sched, setNow } = manager({
@@ -588,7 +734,7 @@ describe("a demotion inside the last await of a member's start", () => {
     });
 
   // The session's last await is the office sign-in (prepareOfficeLoginFor).
-  // MUTANTS: no recheck in startMemberRun (dies on the demoted start); the
+  // MUTANTS: no recheck in startAfterChecks (dies on the demoted start); the
   // recheck before the sign-in await (dies the same way: the demotion comes
   // inside that await).
   for (const demote of [false, true])

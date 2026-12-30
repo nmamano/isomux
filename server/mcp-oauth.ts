@@ -50,6 +50,10 @@ export interface McpOAuthDeps {
   now?: () => number;
   timeoutMs?: number;
   refreshTimeoutMs?: number;
+  // Resolves when each change of the cached tokens so far has reached the
+  // secret proxy (secret-proxy/runtime.ts whenApplied).
+  tokensApplied?: () => Promise<void>;
+  startWaitMs?: number;
 }
 
 export type McpOAuthReason =
@@ -79,6 +83,12 @@ export const MCP_OAUTH_TIMEOUT_MS = 10_000;
 // server that rotates refresh tokens has spent the old one when it answers,
 // so a request given up early loses the sign-in.
 export const MCP_OAUTH_REFRESH_TIMEOUT_MS = 2 * 60_000;
+// How long the session starts wait in all for one registration's first
+// refresh (firstToken). From the first start that waits, not from the send:
+// the restore of a boot keeps the event loop busy, and answers wait for it.
+// Under CONSUMER_DRAIN_TIMEOUT_MS (session-manager.ts), the longest other wait
+// of a queue flush.
+export const MCP_OAUTH_START_WAIT_MS = 10_000;
 export const MCP_OAUTH_PENDING_MS = 10 * 60_000;
 // A token with less than this left is refreshed.
 export const MCP_OAUTH_REFRESH_MARGIN_MS = 5 * 60_000;
@@ -884,6 +894,15 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
   }
 
   const inFlight = new Map<string, Promise<void>>();
+  // The first refresh of each registration with no token yet, until the
+  // secret proxy has its result: what firstToken waits for, once a start
+  // asked. After its end, or a wait that ran out, the registration is in
+  // firstEnded and holds up no start again.
+  const firstRefreshes = new Map<
+    string,
+    { ended: Promise<void>; wait: Promise<void> | null }
+  >();
+  const firstEnded = new Set<string>();
   let refreshesStopped = false;
 
   // One refresh per registration at a time. A refusal (400 or 401) means
@@ -976,7 +995,55 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
       }
     })().finally(() => inFlight.delete(key));
     inFlight.set(key, run);
+    if (
+      oauthTokenExpiry(scope, server.name, server.url) === undefined &&
+      !firstEnded.has(key) &&
+      !firstRefreshes.has(key)
+    )
+      noteFirstRefresh(key, run);
     return run;
+  }
+
+  // Whether firstToken can have something to wait for. Reads no file.
+  function firstTokensPending(): boolean {
+    return firstRefreshes.size > 0;
+  }
+
+  function endFirstRefresh(key: string): void {
+    firstRefreshes.delete(key);
+    firstEnded.add(key);
+  }
+
+  function noteFirstRefresh(key: string, run: Promise<void>): void {
+    const ended = run
+      .then(() => deps.tokensApplied?.())
+      .catch(() => {})
+      .then(() => endFirstRefresh(key));
+    firstRefreshes.set(key, { ended, wait: null });
+  }
+
+  // The wait of a session start for the first refresh of a registration
+  // with no access token yet, as after a restart. It joins the refresh that
+  // runs and sends none, and never rejects. All starts share one limit.
+  // Null: nothing to wait for.
+  function firstToken(
+    scope: SecretScope,
+    server: McpServerWire,
+  ): Promise<void> | null {
+    const key = oauthTokenKey(scope, server.name, server.url);
+    const first = firstRefreshes.get(key);
+    if (!first) return null;
+    first.wait ??= new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        endFirstRefresh(key);
+        resolve();
+      }, deps.startWaitMs ?? MCP_OAUTH_START_WAIT_MS);
+      void first.ended.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    return first.wait;
   }
 
   // Every signed-in registration whose token is missing or near its expiry.
@@ -1021,6 +1088,8 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
     refresh,
     refreshDue,
     stopRefreshes,
+    firstTokensPending,
+    firstToken,
   };
 }
 

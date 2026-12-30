@@ -11,6 +11,8 @@ import {
   credentialHeader,
   mcpServerRows,
   mcpServersForUserId,
+  mcpStartWait,
+  setMcpFirstTokens,
   setMcpPlaceholderProvider,
 } from "./mcp-servers.ts";
 import type { SecretScope } from "./secret-store.ts";
@@ -169,6 +171,62 @@ describe("mcpServersForUserId", () => {
     );
     const sources = createMcpServerSources(root);
     expect(mcpServersForUserId(sources, "u1")).toEqual([]);
+  });
+});
+
+// Task 409ef2d6. The refreshes stand in for mcp-oauth.ts, whose own tests
+// cover when one is to wait for.
+describe("mcpStartWait", () => {
+  let restore: ReturnType<typeof setMcpFirstTokens>;
+  let pending: Map<string, PromiseWithResolvers<void>>;
+  const hold = (key: string) =>
+    pending.set(key, Promise.withResolvers<void>()).get(key)!;
+  beforeEach(() => {
+    pending = new Map();
+    restore = setMcpFirstTokens({
+      firstTokensPending: () => pending.size > 0,
+      firstToken: (scope, server) =>
+        pending.get(
+          `${scope.kind === "office" ? "office" : scope.userId}/${server.name}`,
+        )?.promise ?? null,
+    });
+  });
+  afterEach(() => void setMcpFirstTokens(restore));
+
+  // MUTANT: the office's registrations read beside the member's, with no
+  // replacement (dies on u1).
+  it("covers only the servers a session of the member gets", () => {
+    const sources = seed();
+    hold("office/shared");
+    // u1's own server replaces the office's one of that name.
+    expect(mcpStartWait(sources, "u1")).toBeNull();
+    expect(mcpStartWait(sources, "u2")).not.toBeNull();
+    expect(mcpStartWait(sources, null)).not.toBeNull();
+  });
+
+  it("lasts until every one of them is there", async () => {
+    const sources = seed();
+    const [shared, open] = [hold("u1/shared"), hold("office/open")];
+    let done = false;
+    const wait = mcpStartWait(sources, "u1");
+    expect(wait).not.toBeNull();
+    void wait!.then(() => (done = true));
+    shared.resolve();
+    await Bun.sleep(1);
+    expect(done).toBe(false);
+    open.resolve();
+    await wait;
+  });
+
+  it("reads no file while no refresh is to wait for", () => {
+    const sources = seed();
+    const list = spyOn(sources.servers, "list");
+    expect(mcpStartWait(sources, "u1")).toBeNull();
+    expect(list).toHaveBeenCalledTimes(0);
+    // The instrument: a pending refresh reads them.
+    hold("u1/shared");
+    expect(mcpStartWait(sources, "u1")).not.toBeNull();
+    expect(list.mock.calls.length).toBeGreaterThan(0);
   });
 });
 

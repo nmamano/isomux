@@ -166,6 +166,38 @@ export function mcpServerSignIn(
   };
 }
 
+// The first refreshes of OAuth registrations (mcp-oauth.ts), from the
+// office at boot.
+export interface McpFirstTokens {
+  firstTokensPending(): boolean;
+  firstToken(scope: SecretScope, server: McpServerWire): Promise<void> | null;
+}
+
+let firstTokens: McpFirstTokens | null = null;
+
+export function setMcpFirstTokens(
+  next: McpFirstTokens | null,
+): McpFirstTokens | null {
+  const previous = firstTokens;
+  firstTokens = next;
+  return previous;
+}
+
+// What a session start of `userId` waits for, so that mcpServersForUserId
+// has the servers whose first access token is on its way. Null, decided at
+// once: nothing.
+export function mcpStartWait(
+  sources: McpServerSources,
+  userId: string | null | undefined,
+): Promise<void> | null {
+  const first = firstTokens;
+  if (!first?.firstTokensPending()) return null;
+  const waits = registrationsFor(sources, userId).flatMap(
+    ({ scope, server }) => first.firstToken(scope, server) ?? [],
+  );
+  return waits.length > 0 ? Promise.all(waits).then(() => {}) : null;
+}
+
 type CredentialProblem = McpServerProblem | "unreadable";
 
 // A signed-in server with no token yet, before the refresh after a restart:

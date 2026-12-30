@@ -56,7 +56,11 @@ import {
   noticeDue,
   unattended,
 } from "./cronjob-failure-notice.ts";
-import { createMcpServerSources, mcpServersForUserId } from "./mcp-servers.ts";
+import {
+  createMcpServerSources,
+  mcpServersForUserId,
+  mcpStartWait,
+} from "./mcp-servers.ts";
 import {
   billingAccountFor,
   managerCapped,
@@ -1314,6 +1318,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       afterRunEnd(run, true);
       return run;
     }
+    // After a restart, the first refresh of an MCP server's sign-in runs:
+    // the session starts when it is done, as a member's after its checks.
+    if (deps.mcpStartWait?.(job.userId)) {
+      startAfterChecks(job, run, prompt, async () => ({
+        recheck: () => deps.limitRefusal?.(job) ?? null,
+      }));
+      return run;
+    }
     return startRunSession(job, run, trigger, prompt);
   }
 
@@ -1365,7 +1377,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // An isolated member's session job (member-os-user-design.md, slice 3):
   // the run is recorded running and holds a "preparing" slot, so a tick
   // meanwhile records a skip and a send or an edit into it is busy; the
-  // checks then run through the member's host (startMemberRun). A
+  // checks then run through the member's host (memberRunChecks). A
   // scheduled fire set lastFireAt and nextFireAt right after the row, so a
   // check that fails sets nothing more.
   function fireMemberSessionJob(
@@ -1396,31 +1408,32 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     appendRun(job.id, run);
     extra.slot?.commit();
     eventHandler({ type: "cronjob_run_updated", run });
-    const owner: PreparingRun = {
-      kind: "preparing",
-      jobId: job.id,
-      runId,
-      trigger,
-    };
-    slots.hold(owner);
-    void hostHold.call(job, "a schedule's start", () =>
-      startMemberRun(job, run, owner, prompt),
+    startAfterChecks(job, run, prompt, (goOn) =>
+      memberRunChecks(job, run, goOn),
     );
     return run;
   }
 
-  // The checks of an isolated member's run through their host, then the
-  // start, all for the job as it was at the fire (the row's snapshot). After
-  // each await it stops, starting nothing, when the run lost its slot (a
+  // Starts the session of `run`, whose row says running, after `checks` and
+  // the wait for its MCP servers (mcpStartWait), all for the job as it was at
+  // the fire (the row's snapshot). The run holds a "preparing" slot meanwhile.
+  // After each await it stops, starting nothing, when the run lost its slot (a
   // delete ended it) or the server is stopping (the next boot ends the row,
   // start()); after the last, the host and limit checks run again. Any throw
   // ends the run failed: nothing here rejects.
-  async function startMemberRun(
+  function startAfterChecks(
     job: Cronjob,
     run: CronjobRun,
-    owner: PreparingRun,
     prompt: string,
-  ): Promise<void> {
+    checks: (goOn: () => boolean) => Promise<RunChecks>,
+  ): void {
+    const owner: PreparingRun = {
+      kind: "preparing",
+      jobId: job.id,
+      runId: run.id,
+      trigger: run.trigger,
+    };
+    slots.hold(owner);
     const fail = (reason: LogText) =>
       endRun(
         owner,
@@ -1431,61 +1444,77 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       owns(owner) &&
       !(deps.isStopping ?? serverStopping)() &&
       cronjobs.some((value) => value.id === job.id);
-    try {
-      const refused = startRefusal(job);
-      if (refused !== null) {
-        fail(refused);
-        return;
+    void hostHold.call(job, "a schedule's start", async () => {
+      try {
+        const checked = await checks(goOn);
+        if (!goOn()) return;
+        if ("refusal" in checked) {
+          fail(checked.refusal);
+          return;
+        }
+        await deps.mcpStartWait?.(job.userId);
+        if (!goOn()) return;
+        // The checks again after the last await, in the start's own step: an
+        // owner may have demoted the maker or saved a pack meanwhile.
+        const late = startRefusal(job) ?? checked.recheck();
+        if (late !== null) {
+          fail(late);
+          return;
+        }
+        startRunSession(job, run, owner.trigger, prompt);
+      } catch (err) {
+        fail(errMessage(err) || "Cannot start");
+      } finally {
+        // A start that failed before its session ended the row itself; the
+        // slot goes too. A session that started holds its own slot.
+        slots.drop(owner);
       }
-      const answers = await memberRunnerAnswers(job.userId!);
-      if (!goOn()) return;
-      if (!answers) {
-        const member = job.username ?? job.userId ?? "";
-        fail(msg("systemEntries.scheduleRun.startNotReady", { member }));
-        return;
-      }
-      const problem = await agentCwdProblem(job.cwd, job.userId);
-      if (!goOn()) return;
-      if (problem) {
-        fail(runCwdText(problem, "start"));
-        return;
-      }
-      const check = await deps.memberLimitCheck?.(job);
-      if (!goOn()) return;
-      if (check && check.refusal !== null) {
-        fail(check.refusal);
-        return;
-      }
-      const skills =
-        (await deps.prepareSkillFolder?.(job.agentType, job.userId)) ?? true;
-      if (!goOn()) return;
-      if (!skills)
-        console.error(
-          `[cron] run ${run.id} of ${job.id} starts without the member's skills: their runner gave no skill folder`,
-        );
-      await prepareOfficeLoginFor(runSync(), job.userId, job.agentType, () =>
-        runEnv(run, job.userId),
-      );
-      if (!goOn()) return;
-      // The checks again after the last await, in the start's own step: an
-      // owner may have demoted the maker or saved a pack meanwhile.
-      const late = startRefusal(job) ?? check?.recheck() ?? null;
-      if (late !== null) {
-        fail(late);
-        return;
-      }
-      startRunSession(job, run, owner.trigger, prompt);
-    } catch (err) {
-      fail(errMessage(err) || "Cannot start");
-    } finally {
-      // A start that failed before its session ended the row itself; the
-      // slot goes too. A session that started holds its own slot.
-      slots.drop(owner);
+    });
+  }
+
+  // What the checks before a start give: why it may not start, or the limit
+  // check to run again in the start's own step.
+  type RunChecks = { refusal: LogText } | { recheck: () => LogText | null };
+
+  // The checks of an isolated member's run through their host. When `goOn`
+  // is false after an await, the caller starts nothing whatever this gives.
+  async function memberRunChecks(
+    job: Cronjob,
+    run: CronjobRun,
+    goOn: () => boolean,
+  ): Promise<RunChecks> {
+    const stopped: RunChecks = { recheck: () => null };
+    const refused = startRefusal(job);
+    if (refused !== null) return { refusal: refused };
+    const answers = await memberRunnerAnswers(job.userId!);
+    if (!goOn()) return stopped;
+    if (!answers) {
+      const member = job.username ?? job.userId ?? "";
+      return {
+        refusal: msg("systemEntries.scheduleRun.startNotReady", { member }),
+      };
     }
+    const problem = await agentCwdProblem(job.cwd, job.userId);
+    if (!goOn()) return stopped;
+    if (problem) return { refusal: runCwdText(problem, "start") };
+    const check = await deps.memberLimitCheck?.(job);
+    if (!goOn()) return stopped;
+    if (check && check.refusal !== null) return { refusal: check.refusal };
+    const skills =
+      (await deps.prepareSkillFolder?.(job.agentType, job.userId)) ?? true;
+    if (!goOn()) return stopped;
+    if (!skills)
+      console.error(
+        `[cron] run ${run.id} of ${job.id} starts without the member's skills: their runner gave no skill folder`,
+      );
+    await prepareOfficeLoginFor(runSync(), job.userId, job.agentType, () =>
+      runEnv(run, job.userId),
+    );
+    return { recheck: () => check?.recheck() ?? null };
   }
 
   // The session of a run whose checks passed: the office's run in fire(),
-  // an isolated member's after startMemberRun's checks.
+  // or the start in startAfterChecks.
   function startRunSession(
     job: Cronjob,
     run: CronjobRun,
@@ -2157,6 +2186,7 @@ export function createProductionCronjobManager(overrides?: {
     resolveEnvironmentRevision: defaultResolveEnvironmentRevision,
     resolveMcpServers: (userId) =>
       mcpServersForUserId(createMcpServerSources(), userId),
+    mcpStartWait: (userId) => mcpStartWait(createMcpServerSources(), userId),
     ...(overrides?.resolveOpenCodeSkillPaths
       ? { resolveOpenCodeSkillPaths: overrides.resolveOpenCodeSkillPaths }
       : {}),

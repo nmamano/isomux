@@ -1255,6 +1255,46 @@ describe("an OAuth MCP access token", () => {
     expect(environmentSourceRevisionForUserId(BOB)).toBe(revision);
   });
 
+  // Task 409ef2d6: a session start waits for whenApplied, then builds its
+  // environment. MUTANT: the last change only (dies on Bob's variables: his
+  // token finds a proxy that starts, and only pushes).
+  test("whenApplied after two tokens in a row: the proxy listens, and both scopes are marked", async () => {
+    await wire();
+    await runtime.enable();
+    signIn(AT_ALICE, "mail", MCP_URL, TOKEN_1);
+    signIn(AT_BOB, "mail", MCP_URL, TOKEN_2);
+    // The enabling condition: no child listens yet.
+    expect(runtime.proxyPort).toBeNull();
+    await runtime.whenApplied();
+    for (const user of [ALICE, BOB])
+      expect(proxyAddress(buildEnvForUserId(user)?.HTTPS_PROXY)).toBe(
+        `http://127.0.0.1:${runtime.proxyPort}`,
+      );
+    expect(
+      changes.flatMap((change) => (change === "all" ? [] : change)),
+    ).toEqual(expect.arrayContaining([AT_ALICE, AT_BOB]));
+    await settle();
+  });
+
+  test("whenApplied resolves after a change that failed", async () => {
+    let calls = 0;
+    await wire({
+      onSetChanged: () => {
+        calls += 1;
+        throw new Error("mark failed");
+      },
+    });
+    await runtime.enable();
+    signIn(AT_ALICE, "mail", MCP_URL, TOKEN_1);
+    const change = pending.splice(0)[0].then(
+      () => "applied",
+      () => "failed",
+    );
+    await runtime.whenApplied();
+    expect(calls).toBe(1);
+    expect(await change).toBe("failed");
+  });
+
   test("a token on a host the proxy does not end TLS for gets no placeholder, starts no proxy and gives no proxy variables", async () => {
     await wire();
     await runtime.enable();

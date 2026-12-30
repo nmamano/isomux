@@ -1117,6 +1117,7 @@ export function createAgentManager(deps: ManagerDeps) {
     folderFilesServerFor,
     officeToolsFor,
     agentMcpServers,
+    mcpWaitOf,
     tokenUserIdFor,
     emitAgentEditRequest,
     emitAgentTerminalCommand,
@@ -1370,6 +1371,7 @@ export function createAgentManager(deps: ManagerDeps) {
     restartWakeWaits,
     signedOut: (managed) => signedOutProvider(managed) !== null,
     modelUnset,
+    mcpWaitOf,
     alignAccount,
     resumableId: pickAutoResumeSessionId,
   });
@@ -7490,6 +7492,7 @@ export function createAgentManager(deps: ManagerDeps) {
       requeueDirectSend,
       closeSend,
       alignAccount,
+      mcpWaitOf,
       modelUnset,
       fillUnsetModel,
       senderMeta,
@@ -7659,6 +7662,11 @@ export function createAgentManager(deps: ManagerDeps) {
       // An OpenCode agent with no model gets the default before the wake.
       if (!managed.sessionManager.session && modelUnset(managed)) {
         if (!(await fillUnsetModel(agentId, managed))) return;
+        if (!flushStillWanted(agentId, managed)) return;
+      }
+      const mcpWait = mcpWaitOf(managed);
+      if (mcpWait) {
+        await mcpWait;
         if (!flushStillWanted(agentId, managed)) return;
       }
       const accountCheck = alignAccount(agentId, managed);
@@ -8567,8 +8575,12 @@ export function createAgentManager(deps: ManagerDeps) {
     // queue for the fresh session. So does a swap that switches the
     // conversation (a /resume pick, an edit): the message is delivered on the
     // conversation it installs, after its chat replay.
-    // So does a message while older ones are on their way (queueGoesFirst).
-    const busy = queueGoesFirst(managed) || managed.sessionManager.swapSwitches;
+    // So does a message while older ones are on their way (queueGoesFirst),
+    // or whose session waits for an MCP server (mcpWaitOf): the flush waits.
+    const busy =
+      queueGoesFirst(managed) ||
+      managed.sessionManager.swapSwitches ||
+      mcpWaitOf(managed) !== null;
     // An ask reply also waits behind a pending prompt: the flush that
     // follows the prompt delivers it, so it is never read as the answer.
     const queueIt = onlyText
@@ -9316,9 +9328,10 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     // Slash commands skip the busy gate above. A native one that ran now
     // would supersede the running turn, so it waits in the queue, and the
-    // flush sends it alone and unprefixed.
+    // flush sends it alone and unprefixed. So does one whose session waits
+    // for an MCP server (mcpWaitOf).
     if (nativeCommand) {
-      if (queueGoesFirst(managed)) {
+      if (queueGoesFirst(managed) || mcpWaitOf(managed)) {
         const result = enqueueMessage(agentId, {
           sender: userSender,
           text,

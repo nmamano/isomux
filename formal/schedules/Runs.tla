@@ -25,10 +25,12 @@ BOOT_SLOT_CHECK == "skipSlotWithRow"
 \* The run starts that come after an await that follows the limit check,
 \* and check the limits again after their last await, in the same step as
 \* the start, so a demotion or a pack save inside the await refuses the
-\* run: an isolated member's session (startMemberRun), an isolated
-\* member's command (fireCommandJob), and the send of a job with a target
-\* agent (deliverCronjobToAgent).
-RECHECK_AFTER_AWAIT == {"memberSession", "memberCommand", "target"}
+\* run: an isolated member's session, and an office session that waits for
+\* the first token of an MCP server after a restart (startAfterChecks); an
+\* isolated member's command (fireCommandJob), and the send of a job with a
+\* target agent (deliverCronjobToAgent).
+RECHECK_AFTER_AWAIT ==
+  {"memberSession", "memberCommand", "officeSession", "target"}
 \* The failure notice: due at the first unattended failure in a row, then
 \* after every NOTICE_EVERY more (cronjob-failure-notice.ts noticeDue).
 NOTICE_EVERY == 5
@@ -78,6 +80,11 @@ SplitSite ==
   IF Kind = "target" THEN "target"
   ELSE IF Kind = "session" THEN "memberSession" ELSE "memberCommand"
 ASSUME Split => SplitSite \in RECHECK_AFTER_AWAIT
+\* An office session run may wait between its checks and its start
+\* (mcpStartWait); one with nothing to wait for checks and starts in one step.
+MayWait == Fam("mcpWait")
+ASSUME MayWait => /\ Host = "office" /\ Kind = "session"
+                  /\ "officeSession" \in RECHECK_AFTER_AWAIT
 
 \* A pack of the owner stops a job that runs in a folder (packRefusal); a
 \* job with a target agent runs in none.
@@ -379,10 +386,11 @@ FireAs(tg, sl, w, crash) ==
           /\ UNCHANGED <<badStart, refusedSeen>>
      ELSE IF ChecksPass \/ Bug("noCheck")
      THEN /\ \E b \in Base : Fin(Put(b, "running"))
-          /\ IF Split
-             THEN phase' = [phase EXCEPT ![New] = "await"]
-                  /\ UNCHANGED badStart
-             ELSE phase' = [phase EXCEPT ![New] = "running"] /\ Start(New)
+          /\ \/ /\ Split \/ MayWait
+                /\ phase' = [phase EXCEPT ![New] = "await"]
+                /\ UNCHANGED badStart
+             \/ /\ ~Split
+                /\ phase' = [phase EXCEPT ![New] = "running"] /\ Start(New)
           /\ UNCHANGED refusedSeen
      ELSE \* Refused: the row is written ended failed, and afterRunEnd runs.
           /\ IF w
@@ -424,7 +432,7 @@ Fired(sl) ==
   /\ tooSoon' = (tooSoon \/ (lastFire # 0 /\ now - lastFire < Period))
   /\ lastFire' = now
 
-\* The member's check, after the first await (startMemberRun; for a
+\* The member's check, after the first await (memberRunChecks; for a
 \* command, inside fireCommandJob's async part).
 MemberCheck(r) ==
   /\ UNCHANGED cover

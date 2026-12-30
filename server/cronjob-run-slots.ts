@@ -89,10 +89,11 @@ export interface CommandRun {
   stopped?: LogText;
 }
 
-// A session job's run of an isolated member from its record to its session
-// start: the checks through the member's host run meanwhile
-// (cronjob-manager.ts, startMemberRun). Like a session turn, a scheduled one
-// makes the job's next slot a skip, and a send or an edit into it is busy.
+// A session job's run that waits between its record and its session start
+// (cronjob-manager.ts, startAfterChecks): an isolated member's for the checks
+// through their host, an office run for the first token of its MCP servers.
+// Like a session turn, a scheduled one makes the job's next slot a skip, and a
+// send or an edit into it is busy.
 export interface PreparingRun {
   kind: "preparing";
   jobId: string;

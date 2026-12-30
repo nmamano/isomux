@@ -68,6 +68,9 @@ export interface CronjobManagerDeps {
   // The remote MCP servers a run of this member gets (production:
   // server/mcp-servers.ts). None when omitted.
   resolveMcpServers?: (userId: string | null | undefined) => AgentMcpServer[];
+  // What the start of a run waits for before it (production: mcpStartWait
+  // of server/mcp-servers.ts). Null: nothing.
+  mcpStartWait?: (userId: string | null | undefined) => Promise<void> | null;
   // The skill folders of a member's OpenCode server (the agent manager's,
   // so a run passes the same list as the member's agent sessions).
   // Undefined keeps the list the server has.

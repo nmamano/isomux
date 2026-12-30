@@ -132,7 +132,7 @@ expect() {
 
 models=(MsgCrash MsgSave MsgFit MsgQuota MsgResume MsgResumeSave
         RunTriggers RunCrash RunSave RunSaveNotice RunWait RunCover RunNotice RunOffice
-        RunMemberSession RunMemberCommand RunTarget RunNone)
+        RunOfficeWait RunMemberSession RunMemberCommand RunTarget RunNone)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -150,7 +150,7 @@ witnesses=(
   RunTarget:W_LateStart RunMemberSession:W_LateRefused
   RunMemberCommand:W_LateRefused RunTarget:W_LateRefused
   RunMemberSession:W_PackEnds RunMemberCommand:W_PackEnds
-  RunOffice:W_Refused
+  RunOffice:W_Refused RunOfficeWait:W_LateRefused
   RunNone:W_Webhook RunWait:W_OnThenRan
   RunCover:W_Lifted RunCover:W_DueHeld
   RunSaveNotice:W_LateEnd RunSaveNotice:W_LateNotice
@@ -194,6 +194,7 @@ mutants=(
   'noRetryAfterRestart:"noRetryAfterRestart":RunSaveNotice:NoticeRule'
   'noCheck:"noCheck":RunOffice:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunMemberSession:MakerLimitsAtStart'
+  'noRecheck:"noRecheck":RunOfficeWait:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunMemberCommand:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunTarget:MakerLimitsAtStart'
 )
