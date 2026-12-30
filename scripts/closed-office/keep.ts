@@ -31,7 +31,11 @@ export interface Keep {
   acts: Act[];
   /** The logins of the roles, as the audit log names them. */
   actors: RoleActor[];
-  /** The user ids of the owner and the keeper, who do nothing after the seed. */
+  /**
+   * Who does nothing after the seed: the owner, the keeper, the member of the
+   * company sign-in, and the company sign-in itself, which makes a member of
+   * whoever comes in through it.
+   */
   quiet: string[];
   /** The last entry of the seed in the audit log. */
   auditFrom: number;

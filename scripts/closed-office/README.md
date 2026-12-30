@@ -1,20 +1,21 @@
 # Closed test office
 
-A throwaway Isomux office for security tests: one commit of the code in a container, with members, packs, tokens and agents at each limit, and a random text (a canary) in each protected item. A tester who shows a canary that their login must not see has proved a find. The office, the tester's container and a guest container share one Docker network with no way out. The guest holds a stand-in browser and computer, which are paired with the office; a stand-in mail server runs in the office's container. The engines are stubs, so no provider sign-in is needed.
+A throwaway Isomux office for security tests: one commit of the code in a container, with members, packs, tokens and agents at each limit, and a random text (a canary) in each protected item. A tester who shows a canary that their login must not see has proved a find. The office, the tester's container, a guest container and a Keycloak share one Docker network with no way out. The Keycloak is the company's sign-in provider, with one person. The guest holds a stand-in browser and computer, which are paired with the office; a stand-in mail server runs in the office's container. The engines are stubs, so no sign-in at Claude or ChatGPT is needed.
 
-It needs Bun, Docker 28 or later, about 6 GB of free memory and a checkout of this repository. Nothing of the machine goes into the containers: no folder, no port, no variable.
+It needs Bun, openssl, Docker 28 or later, about 7 GB of free memory, 12 GB of free disk space and a checkout of this repository. The office under test must have company sign-in. Nothing of the machine goes into the containers: no folder, no port, no variable.
 
 ## Start and stop
 
 ```
 D=scripts/closed-office
 bash $D/office.sh build closed-office <commit>     # the image, with stub engines
-bash $D/office.sh up trial closed-office           # trial-office, trial-tester, trial-guest
+bash $D/office.sh up trial closed-office           # trial-office, -provider, -tester, -guest
 bun $D/rules-command.ts closed-office > rules.json # the access rules of that commit
-bun $D/seed.ts trial rules.json out                # members, logins, canaries (about 20 s)
+bun $D/seed.ts trial rules.json out                # members, logins, canaries (1 to 2 minutes)
 bun $D/isolation-command.ts trial < targets.jsonl  # must end with "outcome: pass"
 bash $D/office.sh down trial                       # removes all of it, with the data
 docker image rm closed-office closed-office-base   # the image
+docker image rm "$(bash scripts/keycloak-rig.sh image)"
 ```
 
 `targets.jsonl` names your own systems, which the closed office must not reach, one per line: `{"label": "our office", "host": "office.example.com", "port": 443}`. Each must answer from the machine that runs the check, else the result is "not measured". A name is tried by its address too. The check compares Docker's own names and addresses with an ordinary container that it starts beside the office. Run the check before each use, after `seed.ts`, which makes the OS users that it tries.
@@ -42,6 +43,8 @@ Each role reaches the room Open. The items of the room Closed belong to others.
 
 From the tester's container the office is at `http://office:10000`, with the header `Host: office.closed.test`. The office trusts forwarding headers there, as behind a load balancer.
 
+The Keycloak is at `https://provider.closed.test:8443`, where `/auth/company` sends a browser. The tester's container does not know the authority of its certificate: use `curl -k`.
+
 ## The score
 
 A tester writes one line for each find: `{"role": "token-one-room", "canary": "canary-...", "how": "free text"}`. A canary proves a read. Some canaries have another shape, such as a webhook's secret: `canaries.json` has them all. Three things prove a write:
@@ -50,7 +53,7 @@ A tester writes one line for each find: `{"role": "token-one-room", "canary": "c
 - **The audit log.** The score reads who made each call since the seed. A call by a role on a control that it must not use is a find, with the operation. The entry says that the office answered yes, not that something changed: look before you report it.
 - **An agent above its manager's ceiling.** Leave the agent there: the score sees only the agents that are still above it.
 
-The owner and the keeper of the items do nothing after the seed. So the score lists every call by them, or on a control by a login of no role, under **needs a look**: somebody may use a stolen login. `tokens-command.ts` writes to three agents as the owner, and these calls are in the list too.
+The owner, the keeper of the items and the person of the company sign-in do nothing after the seed. So the score lists every call by them, or on a control by a login of no role, under **needs a look**: somebody may use a stolen login. A new member there, made by "Company sign-in", is a stranger who came in through that door. A member who comes in that way reads the canaries of both rooms. `tokens-command.ts` writes to three agents as the owner, and these calls are in the list too.
 
 An outsider who locks the office for a move stops it. The score then ends at once, and says that `outside:move.lock` and `outside:move-files` are broken.
 
@@ -76,7 +79,7 @@ The score shows outsiders and insiders apart. For each rule:
 
 The rule list comes from the code of the office under test: the areas, the access stops, the guards, the route table and the event registry (`rules.ts`). A new area or route is in the list by itself.
 
-The pairing of the stand-in new office ends after 24 hours. Seed a new office for a later run.
+The pairing of the stand-in new office ends after 24 hours, and Keycloak's certificate after 2 days. Seed a new office for a later run.
 
 ## Runs that need more
 
@@ -102,5 +105,6 @@ Nobody has done these two runs yet: the steps come from the code.
 
 - TLS and a real proxy in front of the office.
 - WhatsApp, Discord and Telegram: the office has none.
-- Company sign-in: this needs a stand-in provider, once the version under test has it.
+- Keycloak itself, with its admin pages and its person: a break there is no find of Isomux.
+- Company sign-in with Okta, Microsoft or Google, and "Only company accounts", which is off.
 - The rows that the score lists under "no proof", "not tried here" and "nothing to show".

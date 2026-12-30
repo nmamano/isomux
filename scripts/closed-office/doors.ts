@@ -1,11 +1,13 @@
 // The outsider doors of the closed test office that need something behind
 // them: email sign-in with a stand-in mail server, a paired browser and a
 // paired computer with stand-in clients, and an office move that is paired
-// with a stand-in new office. The seed opens them, and the score looks again.
+// with a stand-in new office. The seed opens them, and the score looks again,
+// also at company sign-in (company.ts).
 import { join } from "node:path";
 import {
   asCookie,
   asToken,
+  cookiesOf,
   HOST,
   inside,
   type Office,
@@ -13,6 +15,7 @@ import {
   until,
   type containers,
 } from "./docker.ts";
+import { providerAnswers } from "./company.ts";
 import type { Device } from "./guest-stand-in.ts";
 import { STATE, type Keep } from "./keep.ts";
 
@@ -136,12 +139,11 @@ export async function signInByMail(
   const asked = await office.form(headers, "/auth/email-link", {
     email: address,
   });
-  const pending = asked.cookies.map((c) => c.split(";", 1)[0]).join("; ");
   const code = await fromMail(box, address, /^\s*(\d[\d -]{4,}\d)\s*$/m);
   return office.signIn(
     "/auth/email-code",
     { code },
-    { ...headers, Cookie: pending },
+    { ...headers, Cookie: cookiesOf(asked) },
   );
 }
 
@@ -255,6 +257,23 @@ function guestDevices(box: Box): Device[] {
   }
 }
 
+/** What each door needs behind it, and the outsider rules that need it. */
+export const DOORS = {
+  mail: ["auth.emailLink", "auth.emailCodePage", "auth.emailCode"],
+  company: ["auth.companyStart", "auth.companyCallback"],
+  browser: ["browser.socket"],
+  computer: ["computer.socket", "computer.update"],
+  move: [
+    "move.startPreflight",
+    "move.preflightStatus",
+    "move.lock",
+    "move.status",
+    "move-files",
+  ],
+  app: ["private-app", "app-sign-in", "app-preview"],
+  webhook: ["hooks.deliver"],
+};
+
 /** The outsider rules whose door is not open now. */
 export async function closedDoors(
   office: Office,
@@ -272,6 +291,7 @@ export async function closedDoors(
     return status === 200 ? JSON.parse(text) : null;
   };
   const mail = await read(owner, "/api/email-sign-in");
+  const company = await read(owner, "/api/company-sign-in");
   const browsers = await read(keeper, "/api/me/browser");
   // GET /api/me/computer fails in a container (task 26bd4305), so this one is
   // what the stand-in says.
@@ -283,30 +303,16 @@ export async function closedDoors(
   const hooks = await read(owner, "/api/webhooks");
   const online = (list: { online?: boolean }[] | undefined) =>
     list?.some((d) => d.online) === true;
-  const doors: [open: boolean, names: string[]][] = [
-    [mail?.live === true && mailAnswers(box), ["email-code", "email-link"]],
-    [online(browsers?.browsers), ["browser.socket"]],
-    [computer?.online === true, ["computer.socket", "computer.update"]],
-    [
-      move?.state === "paired",
-      [
-        "move.startPreflight",
-        "move.preflightStatus",
-        "move.lock",
-        "move.status",
-        "move-files",
-      ],
-    ],
-    [
-      (app?.app ?? app)?.state === "running",
-      ["private-app", "app-sign-in", "app-preview"],
-    ],
-    [
-      hooks?.some((h: { enabled: boolean }) => h.enabled) === true,
-      ["hooks.deliver"],
-    ],
-  ];
-  return doors.flatMap(([open, names]) =>
-    open ? [] : names.map((n) => `outside:${n}`),
+  const open: Record<keyof typeof DOORS, boolean> = {
+    mail: mail?.live === true && mailAnswers(box),
+    company: company?.live === true && (await providerAnswers(office)),
+    browser: online(browsers?.browsers),
+    computer: computer?.online === true,
+    move: move?.state === "paired",
+    app: (app?.app ?? app)?.state === "running",
+    webhook: hooks?.some((h: { enabled: boolean }) => h.enabled) === true,
+  };
+  return (Object.keys(DOORS) as (keyof typeof DOORS)[]).flatMap((door) =>
+    open[door] ? [] : DOORS[door].map((n) => `outside:${n}`),
   );
 }

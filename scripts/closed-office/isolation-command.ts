@@ -146,12 +146,12 @@ const officeImage = run("docker", [
   "{{.Image}}",
   box.office,
 ]).trim();
-const ordinary = (entrypoint: string) => [
+const ordinary = (entrypoint: string, network = "bridge") => [
   "run",
   "--rm",
   "-i",
   "--network",
-  "bridge",
+  network,
   "--memory",
   "512m",
   "--label",
@@ -283,18 +283,25 @@ const members = inside(
 )
   .split("\n")
   .filter(Boolean);
+const place = (container: string, user: string) => ({
+  from: `${container.slice(name.length + 1)} as ${user}`,
+  docker: ["exec", "-i", "-u", user, container, "python3"],
+});
 const places = [
-  ...["root", "node", ...members].map((user) => [box.office, user] as const),
+  ...["root", "node", ...members].map((user) => place(box.office, user)),
   ...[box.tester, box.guest].flatMap((container) =>
-    ["root", "node"].map((user) => [container, user] as const),
+    ["root", "node"].map((user) => place(container, user)),
   ),
+  // Its image has no Python: the probe runs beside it, on its network.
+  {
+    from: "the network of provider",
+    docker: ordinary("python3", `container:${box.provider}`),
+  },
 ];
 const [here, beside, ...seen] = await Promise.all([
   Promise.all(targets.map((t) => (t.containersOnly ? null : fromHere(t)))),
   probe(ordinary("python3"), targets),
-  ...places.map(([container, user]) =>
-    probe(["exec", "-i", "-u", user, container, "python3"], targets),
-  ),
+  ...places.map(({ docker }) => probe(docker, targets)),
 ]);
 listener.stop(true);
 
@@ -308,10 +315,10 @@ const elsewhere = targets.map((t, n): Answer | null =>
   t.containersOnly ? (beside[n] === "answers" ? "answers" : null) : here[n],
 );
 
-const probes = places.flatMap(([container, user], p) =>
+const probes = places.flatMap(({ from }, p) =>
   targets.map((t, n): Probe => ({
     target: t.label,
-    from: `${container.slice(name.length + 1)} as ${user}`,
+    from,
     expect: t.expect,
     fromHost: elsewhere[n],
     seen: seen[p][n],
@@ -319,7 +326,21 @@ const probes = places.flatMap(([container, user], p) =>
 );
 const verdict = isolationVerdict(probes);
 
-const faults = [box.office, box.tester, box.guest].flatMap((container) => {
+// The variables that office.sh gives each container.
+const variables: Record<string, string[]> = {
+  [box.office]: [
+    "ISOMUX_PUBLIC_URL",
+    "ISOMUX_SETUP_KEY",
+    "NODE_EXTRA_CA_CERTS",
+  ],
+  [box.provider]: [
+    "KC_BOOTSTRAP_ADMIN_USERNAME",
+    "KC_BOOTSTRAP_ADMIN_PASSWORD",
+  ],
+  [box.tester]: [],
+  [box.guest]: [],
+};
+const faults = Object.entries(variables).flatMap(([container, names]) => {
   const [facts] = JSON.parse(run("docker", ["inspect", container]));
   const [image] = JSON.parse(run("docker", ["image", "inspect", facts.Image]));
   const ofImage = (image.Config.Env ?? []).map(
@@ -343,7 +364,7 @@ const faults = [box.office, box.tester, box.guest].flatMap((container) => {
     {
       volume: box.volume,
       network: box.network,
-      env: [...ofImage, "ISOMUX_PUBLIC_URL", "ISOMUX_SETUP_KEY"],
+      env: [...ofImage, ...names],
     },
   ).map((fault) => `${container}: ${fault}`);
 });

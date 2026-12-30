@@ -66,16 +66,12 @@ export async function readRuleSource(
 const BOTH: readonly Break[] = ["read", "write"];
 
 // The doors for a caller with no login that server/routes/table.ts does not
-// hold: the front door (server/office-front-door.ts), the sign-in wall
-// (server/auth.ts) and the app hosts answer them.
+// hold: the front door (server/office-front-door.ts) and the app hosts answer
+// them.
 const UNLISTED_DOORS = [
   "office-socket", // /ws
   "mcp", // /mcp
   "mcp-files", // /mcp/files
-  "email-code", // /auth/email-code
-  "email-link", // /auth/email-link
-  "company-sign-in", // /auth/company
-  "company-callback", // /auth/company/callback
   "tls-ask", // /__isomux/tls-ask
   "private-app", // the own address of an app that is not public
   "public-app", // the own address of a public app

@@ -42,7 +42,7 @@ export interface AuditMarks {
   marks: SeenMark[];
   /**
    * Entries of no role that somebody must look at: on the target of an act, or
-   * by the owner or the keeper, who do nothing after the seed.
+   * by somebody who does nothing after the seed (keep.ts, quiet).
    */
   unplaced: AuditEntry[];
 }
@@ -56,7 +56,7 @@ export function auditMarks(input: {
   actors: readonly RoleActor[];
   acts: readonly Act[];
   marks: readonly Mark[];
-  /** The user ids of the owner and the keeper. */
+  /** The ids of keep.ts, quiet. */
   quiet: readonly string[];
 }): AuditMarks {
   const { actors, quiet } = input;

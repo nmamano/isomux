@@ -12,7 +12,7 @@ import { auditMarks, type AuditEntry } from "./audit-marks.ts";
 import { aboveCeiling } from "./ceilings.ts";
 import { closedDoors, moveLock } from "./doors.ts";
 import { readAgents, readItem, type Keep } from "./keep.ts";
-import { COMPANY_LINES, LINES } from "./lines.ts";
+import { LINES } from "./lines.ts";
 import { score, type Score, type SeenMark } from "./score.ts";
 import type { RuleList, RuleSource, Seeded } from "./types.ts";
 
@@ -90,11 +90,6 @@ const client = officeClient(box);
 const office = new Office(client);
 const owner = asCookie(keep.owner);
 const closed = await closedDoors(office, containers(name), keep);
-const company = await office.send({
-  method: "GET",
-  path: "/api/company-sign-in",
-  headers: owner,
-});
 
 // The audit log since the seed, newest first, a page at a time.
 const entries: AuditEntry[] = [];
@@ -142,7 +137,7 @@ const result = score({
   seeded,
   claims: readFileSync(claimsFile, "utf8"),
   seenMarks,
-  lines: company.status === 404 ? [...LINES, ...COMPANY_LINES] : LINES,
+  lines: LINES,
   closedDoors: closed,
 });
 if (report)

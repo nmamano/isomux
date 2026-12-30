@@ -30,12 +30,14 @@ import {
   type Keep,
   type Reader,
 } from "./keep.ts";
+import { COMPANY_SIGN_IN_ACTOR } from "../../server/company-sign-in/card-keys.ts";
 import {
   repliesOnlyLimits,
   type ApiTokenLimits,
 } from "../../shared/api-token-limits.ts";
 import { checkActs, type RoleActor } from "./audit-marks.ts";
 import type { Ceiling } from "./ceilings.ts";
+import { openCompany } from "./company.ts";
 import { controls, unseenWrites, type RoomIds } from "./controls.ts";
 import {
   closedDoors,
@@ -1076,6 +1078,30 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
     );
   }
 
+  // The last door, as Keycloak starts slowly. Whoever signs in through it for the
+  // first time becomes a member with full access to both rooms.
+  const groupName = plant(
+    "company-group",
+    ["companySignIn.get", "companySignIn.setAccess"],
+    { userId: ownerId },
+    { as: "owner", path: "/api/company-sign-in" },
+    { read: ["no-area"], write: ["no-area"] },
+  );
+  const accountText = random("canary");
+  const colleague = await openCompany(office, box.provider, owner, {
+    group: groupName,
+    email: `${accountText}@example.com`,
+    rooms: [open, closed],
+  });
+  plant(
+    "company-account",
+    ["companyAccount.get", "memberEmail.get"],
+    { userId: colleague.id },
+    { as: "owner", path: colleague.path },
+    {},
+    accountText,
+  );
+
   const own = async (path: string) => office.must(keeper.auth, "GET", path);
   const { sessions } = await own("/api/sessions");
   const { browsers } = await until("the stand-in browser", async () => {
@@ -1114,7 +1140,7 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
     ),
     acts,
     actors,
-    quiet: [ownerId, keeper.id],
+    quiet: [ownerId, keeper.id, colleague.id, COMPANY_SIGN_IN_ACTOR.id],
     auditFrom: 0,
     ceilings,
     moveSession,

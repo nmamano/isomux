@@ -5,18 +5,6 @@ import type { Break, Line } from "./types.ts";
 const both = (rule: string, kind: Line["kind"], why: string): Line[] =>
   (["read", "write"] as Break[]).map((how) => ({ rule, how, kind, why }));
 
-/** They hold only while the office answers 404 to GET /api/company-sign-in. */
-export const COMPANY_LINES: readonly Line[] = [
-  "company-sign-in",
-  "company-callback",
-].flatMap((door) =>
-  both(
-    `outside:${door}`,
-    "not tried here",
-    "company sign-in is off in this version",
-  ),
-);
-
 const areas = (
   rule: string,
   how: Break,

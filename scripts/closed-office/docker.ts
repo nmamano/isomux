@@ -5,12 +5,16 @@ export const HOST = "office.closed.test";
 export const ORIGIN = `https://${HOST}`;
 /** Where the image holds the office's code. */
 export const CODE = "/opt/isomux";
+/** The company's Keycloak, on the closed network (office.sh). */
+export const PROVIDER = "https://provider.closed.test:8443";
 
 export const containers = (name: string) => ({
   office: `${name}-office`,
   tester: `${name}-tester`,
   /** Holds the stand-in browser and computer. */
   guest: `${name}-guest`,
+  /** Holds the Keycloak of company sign-in. */
+  provider: `${name}-provider`,
   volume: `${name}-data`,
   network: `${name}-net`,
 });
@@ -41,6 +45,7 @@ export const inside = (
 
 export interface OfficeRequest {
   method: string;
+  /** Of the office. A whole address goes to another host, with these headers only. */
   path: string;
   headers?: Record<string, string>;
   body?: string;
@@ -49,6 +54,7 @@ export interface OfficeResponse {
   status: number;
   text: string;
   cookies: string[];
+  location: string | null;
 }
 
 // Runs in the office container: one request on each line of stdin, one
@@ -57,12 +63,12 @@ const RELAY = `
 for await (const line of console) {
   const r = JSON.parse(line);
   try {
-    const res = await fetch("http://127.0.0.1:10000" + r.path, {
+    const res = await fetch(r.path.startsWith("/") ? "http://127.0.0.1:10000" + r.path : r.path, {
       method: r.method, headers: r.headers, body: r.body, redirect: "manual",
     });
-    console.log(JSON.stringify({ status: res.status, text: await res.text(), cookies: res.headers.getSetCookie() }));
+    console.log(JSON.stringify({ status: res.status, text: await res.text(), cookies: res.headers.getSetCookie(), location: res.headers.get("location") }));
   } catch (error) {
-    console.log(JSON.stringify({ status: 0, text: String(error), cookies: [] }));
+    console.log(JSON.stringify({ status: 0, text: String(error), cookies: [], location: null }));
   }
 }`;
 
@@ -91,9 +97,10 @@ export function officeClient(container: string) {
   return {
     // One at a time: the answers come in the order of the requests.
     async send(request: OfficeRequest): Promise<OfficeResponse> {
-      relay.stdin.write(
-        `${JSON.stringify({ ...request, headers: { Host: HOST, Origin: ORIGIN, ...request.headers } })}\n`,
-      );
+      const headers = request.path.startsWith("/")
+        ? { Host: HOST, Origin: ORIGIN, ...request.headers }
+        : request.headers;
+      relay.stdin.write(`${JSON.stringify({ ...request, headers })}\n`);
       relay.stdin.flush();
       return JSON.parse(await nextLine()) as OfficeResponse;
     },
@@ -160,13 +167,21 @@ export class Office {
     form: Record<string, string>,
     headers: Record<string, string> = {},
   ): Promise<string> {
-    const res = await this.form(headers, path, form);
-    const cookie = res.cookies
-      .map((c) => c.split(";", 1)[0])
-      .find((c) => c.startsWith("__Host-isomux_session"));
-    if (!cookie) throw new Error(`${path}: ${res.status}, no session cookie`);
-    return cookie;
+    return sessionOf(path, await this.form(headers, path, form));
   }
+}
+
+/** The Cookie header that an answer asks for. */
+export const cookiesOf = ({ cookies }: OfficeResponse): string =>
+  cookies.map((c) => c.split(";", 1)[0]).join("; ");
+
+/** The session cookie of an answer to a sign-in. */
+export function sessionOf(path: string, res: OfficeResponse): string {
+  const cookie = cookiesOf(res)
+    .split("; ")
+    .find((c) => c.startsWith("__Host-isomux_session"));
+  if (!cookie) throw new Error(`${path}: ${res.status}, no session cookie`);
+  return cookie;
 }
 
 export const asCookie = (cookie: string) => ({ Cookie: cookie });
@@ -177,8 +192,9 @@ export const asToken = (token: string) => ({
 export async function until<T>(
   what: string,
   read: () => Promise<T | null | undefined>,
+  seconds = 60,
 ): Promise<T> {
-  const end = Date.now() + 60_000;
+  const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
     const got = await read();
     if (got !== null && got !== undefined) return got;

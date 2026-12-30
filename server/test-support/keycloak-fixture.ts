@@ -21,17 +21,27 @@ const plain = (html: string) =>
 // Opens an address of the office at Keycloak as a browser with no session there,
 // types the name and the password, and returns the path of the office that
 // Keycloak sends the browser back to. Throws with Keycloak's words when it does
-// not (a disabled person gets no way back).
+// not (a disabled person gets no way back). The closed test office
+// (scripts/closed-office) has another issuer, and sends from a container.
 export async function signInAtKeycloak(
   address: string | null,
   user: string,
+  {
+    issuer = KEYCLOAK_ISSUER,
+    password = `${user}-password`,
+    send = fetch,
+  }: {
+    issuer?: string;
+    password?: string;
+    send?: (url: string, init: RequestInit) => Promise<Response>;
+  } = {},
 ): Promise<string> {
-  if (!address?.startsWith(`${KEYCLOAK_ISSUER}/`))
+  if (!address?.startsWith(`${issuer}/`))
     throw new Error(`no address at Keycloak: ${address}`);
   const cookies = new Map<string, string>();
   const go = async (url: string, init: RequestInit = {}) => {
     const cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
-    const res = await fetch(url, {
+    const res = await send(url, {
       ...init,
       redirect: "manual",
       headers: { ...(init.headers as Record<string, string>), cookie },
@@ -51,7 +61,7 @@ export async function signInAtKeycloak(
     headers: FORM,
     body: new URLSearchParams({
       username: user,
-      password: `${user}-password`,
+      password,
     }).toString(),
   });
   const back = res.headers.get("location");
