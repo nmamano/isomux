@@ -23,8 +23,7 @@ import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getUserByName } from "../users.ts";
-import { listApiTokens } from "../api-tokens.ts";
-import { listActiveSessionsForUserId } from "../auth.ts";
+import * as authMiddleware from "../auth-middleware.ts";
 import { mintAgentToken, revokeAgentToken } from "../identity/tokens.ts";
 import { STATE_ROOT } from "../config.ts";
 import { beginMemberRemoval, MEMBER_BEING_REMOVED } from "../member-removal.ts";
@@ -43,8 +42,10 @@ import type { Identity } from "../identity/index.ts";
 let server: TestServer | null = null;
 // Held requests a failed case left open: sent before the server stops.
 const open: (() => void)[] = [];
+let stopWatch = () => {};
 afterEach(async () => {
   setSystemTime();
+  stopWatch();
   for (const release of open.splice(0)) release();
   await server?.stop();
   server = null;
@@ -78,8 +79,41 @@ const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 1,
 ]);
 
+const HELD_HEADER = "X-Test-Held";
+
+// Tells whether the front door's first read of the request with this
+// HELD_HEADER value gave an identity: authenticate() on /api,
+// resolveIdentityForRequest() on /mcp. The read after the body is
+// authenticateAgain(), which does not count. A last-used time is no signal
+// here: the wall clock can step back and give the same millisecond twice.
+function watchFrontDoor(): (id: string) => boolean {
+  const api = spyOn(authMiddleware, "authenticate");
+  const mcp = spyOn(authMiddleware, "resolveIdentityForRequest");
+  stopWatch = () => {
+    api.mockRestore();
+    mcp.mockRestore();
+    stopWatch = () => {};
+  };
+  const isHeld = (req: Request, id: string) =>
+    req.headers.get(HELD_HEADER) === id;
+  return (id) =>
+    api.mock.results.some(
+      (r, i) =>
+        r.type === "return" &&
+        r.value.kind === "ok" &&
+        isHeld(api.mock.calls[i][0], id),
+    ) ||
+    mcp.mock.results.some(
+      (r, i) =>
+        r.type === "return" &&
+        r.value !== null &&
+        isHeld(mcp.mock.calls[i][0], id),
+    );
+}
+
 // Morgan owns the office; Casey is a member with the first room.
 async function office() {
+  const admitted = watchFrontDoor();
   const srv = await startTestServer({
     fakeBackend: new FakeBackend({
       storedSessionState: "durable",
@@ -92,6 +126,7 @@ async function office() {
   const room = srv.agentManager.getRooms()[0].id;
   const o = {
     srv,
+    admitted,
     owner: owner.rawSessionId,
     ownerId: getUserByName(owner.username)!.id,
     casey: member.rawSessionId,
@@ -165,31 +200,11 @@ async function spawn(o: Office, name: string): Promise<AgentInfo> {
   return agent;
 }
 
-// What changes when the front door has admitted a request: the token's last
-// use, the session's last sight, or (for an agent token) the front door's
-// read of the agent's session. A request is held until this moves.
-type Stamp = () => unknown;
-const apiTokenStamp =
-  (userId: string, tokenId: string): Stamp =>
-  () =>
-    listApiTokens(userId).find((t) => t.id === tokenId)?.lastUsedAt;
-const sessionStamp =
-  (userId: string): Stamp =>
-  () =>
-    listActiveSessionsForUserId(userId)
-      .map((s) => s.lastSeenAt)
-      .join(",");
-function agentStamp(o: Office): Stamp {
-  const spy = spyOn(o.srv.agentManager, "getCurrentSessionId");
-  return () => spy.mock.calls.length;
-}
-
 // Sends `bytes` to `path` with the last byte held back. Resolves once the
-// front door admitted the request (stamp moved); `finish` sends the last byte
-// and gives the answer.
+// front door admitted this request; `finish` sends the last byte and gives
+// the answer.
 async function held(
   o: Office,
-  stamp: Stamp,
   init: {
     method: string;
     path: string;
@@ -200,9 +215,7 @@ async function held(
     accept?: string;
   },
 ): Promise<{ finish: () => Promise<Res> }> {
-  const before = stamp();
-  // Two stamps in one millisecond would read as no change.
-  await sleep(2);
+  const id = crypto.randomUUID();
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   open.push(release);
@@ -217,6 +230,7 @@ async function held(
   });
   const headers: Record<string, string> = {
     "Content-Type": init.contentType,
+    [HELD_HEADER]: id,
   };
   if (init.bearer) headers["Authorization"] = `Bearer ${init.bearer}`;
   if (init.accept) headers["Accept"] = init.accept;
@@ -237,7 +251,7 @@ async function held(
       // A reset is an answer too; an unhandled one would fail the next case.
       (err: unknown) => ({ status: -1, body: String(err) }),
     );
-  await until(() => stamp() !== before, "the front door admits the request");
+  await until(() => o.admitted(id), "the front door admits the request");
   return {
     finish: async () => {
       release();
@@ -261,11 +275,10 @@ async function taskExists(o: Office, title: string): Promise<boolean> {
 async function createTaskAcross(
   o: Office,
   auth: { bearer?: string; session?: string },
-  stamp: Stamp,
   title: string,
   change: () => Promise<void> | void,
 ): Promise<Res> {
-  const req = await held(o, stamp, {
+  const req = await held(o, {
     method: "POST",
     path: "/api/tasks",
     bytes: jsonBytes({ title }),
@@ -280,14 +293,13 @@ describe("a JSON body: the write runs on the credential as it is after the body"
   it("an owner's full token revoked while the body is held sets no instructions", async () => {
     const o = await office();
     const token = await mintApiToken(o, o.owner);
-    const stamp = apiTokenStamp(o.ownerId, token.id);
     const read = async () =>
       (await call(o, "GET", "/api/office/instructions", { session: o.owner }))
         .body as { instructions: string; version: string };
 
     // Control: the same held write with nothing changed lands.
     const first = await read();
-    const control = await held(o, stamp, {
+    const control = await held(o, {
       method: "PUT",
       path: "/api/office/instructions",
       bytes: jsonBytes({ instructions: "control", version: first.version }),
@@ -298,7 +310,7 @@ describe("a JSON body: the write runs on the credential as it is after the body"
     expect((await read()).instructions).toBe("control");
 
     const second = await read();
-    const req = await held(o, stamp, {
+    const req = await held(o, {
       method: "PUT",
       path: "/api/office/instructions",
       bytes: jsonBytes({
@@ -322,11 +334,9 @@ describe("a JSON body: the write runs on the credential as it is after the body"
   it("a token that expires while the body is held creates no task", async () => {
     const o = await office();
     const token = await mintApiToken(o, o.casey);
-    const stamp = apiTokenStamp(o.caseyId, token.id);
     const control = await createTaskAcross(
       o,
       { bearer: token.raw },
-      stamp,
       "expiry control",
       () => {},
     );
@@ -335,7 +345,6 @@ describe("a JSON body: the write runs on the credential as it is after the body"
     const res = await createTaskAcross(
       o,
       { bearer: token.raw },
-      stamp,
       "after expiry",
       () => {
         // The token was minted for 30 days.
@@ -350,16 +359,13 @@ describe("a JSON body: the write runs on the credential as it is after the body"
   it("a pack given to the member while the body is held refuses the write", async () => {
     const o = await office();
     const token = await mintApiToken(o, o.casey);
-    const stamp = apiTokenStamp(o.caseyId, token.id);
     expect(
-      (await createTaskAcross(o, { bearer: token.raw }, stamp, "c", () => {}))
-        .status,
+      (await createTaskAcross(o, { bearer: token.raw }, "c", () => {})).status,
     ).toBe(201);
 
     const res = await createTaskAcross(
       o,
       { bearer: token.raw },
-      stamp,
       "after the pack",
       async () => {
         expect((await setPack(o, MEMBER_PACK_PRESETS.readOnly)).status).toBe(
@@ -377,16 +383,13 @@ describe("a JSON body: the write runs on the credential as it is after the body"
 
   it("a pack given to a member signed in by session while the body is held refuses the write", async () => {
     const o = await office();
-    const stamp = sessionStamp(o.caseyId);
     expect(
-      (await createTaskAcross(o, { session: o.casey }, stamp, "c", () => {}))
-        .status,
+      (await createTaskAcross(o, { session: o.casey }, "c", () => {})).status,
     ).toBe(201);
 
     const res = await createTaskAcross(
       o,
       { session: o.casey },
-      stamp,
       "session after the pack",
       async () => {
         expect((await setPack(o, MEMBER_PACK_PRESETS.readOnly)).status).toBe(
@@ -408,14 +411,12 @@ describe("a JSON body: the write runs on the credential as it is after the body"
     const o = await office();
     expect((await setPack(o, MEMBER_PACK_PRESETS.readOnly)).status).toBe(200);
     const token = await mintApiToken(o, o.casey);
-    const stamp = apiTokenStamp(o.caseyId, token.id);
     // Control: under the pack the held write is refused.
     expect(
       limited(
         await createTaskAcross(
           o,
           { bearer: token.raw },
-          stamp,
           "under the pack",
           () => {},
         ),
@@ -425,7 +426,6 @@ describe("a JSON body: the write runs on the credential as it is after the body"
     const res = await createTaskAcross(
       o,
       { bearer: token.raw },
-      stamp,
       "pack lifted",
       async () => {
         expect((await setPack(o, null)).status).toBe(200);
@@ -437,16 +437,13 @@ describe("a JSON body: the write runs on the credential as it is after the body"
 
   it("a session signed out while the body is held creates no task", async () => {
     const o = await office();
-    const stamp = sessionStamp(o.caseyId);
     expect(
-      (await createTaskAcross(o, { session: o.casey }, stamp, "c", () => {}))
-        .status,
+      (await createTaskAcross(o, { session: o.casey }, "c", () => {})).status,
     ).toBe(201);
 
     const res = await createTaskAcross(
       o,
       { session: o.casey },
-      stamp,
       "after sign-out",
       async () => {
         expect(
@@ -466,16 +463,13 @@ describe("a JSON body: the write runs on the credential as it is after the body"
     const o = await office();
     const agent = await spawn(o, "Worker");
     const token = mintAgentToken(agent.id, o.ownerId, true);
-    const stamp = agentStamp(o);
     expect(
-      (await createTaskAcross(o, { bearer: token }, stamp, "c", () => {}))
-        .status,
+      (await createTaskAcross(o, { bearer: token }, "c", () => {})).status,
     ).toBe(201);
 
     const res = await createTaskAcross(
       o,
       { bearer: token },
-      stamp,
       "after the kill",
       async () => {
         expect(
@@ -494,11 +488,9 @@ describe("a JSON body: the write runs on the credential as it is after the body"
   it("a bearer revoked while the body is held does not fall back to the cookie sent with it", async () => {
     const o = await office();
     const token = await mintApiToken(o, o.casey);
-    const stamp = apiTokenStamp(o.caseyId, token.id);
     const res = await createTaskAcross(
       o,
       { bearer: token.raw, session: o.casey },
-      stamp,
       "no fallback",
       async () => {
         expect(
@@ -588,12 +580,9 @@ describe("a body the handler reads: the credential is read again at its end", ()
       const token = await mintApiToken(o, o.owner);
       const bySession = route.by === "session";
       if (bySession) expect((await setPack(o, null)).status).toBe(200);
-      const stamp = bySession
-        ? sessionStamp(o.caseyId)
-        : apiTokenStamp(o.ownerId, token.id);
       const send = async (name: string, change: () => Promise<void>) => {
         const form = await multipart(route.field, name, route.type);
-        const req = await held(o, stamp, {
+        const req = await held(o, {
           method: "POST",
           path: route.path(agent.id),
           bytes: form.bytes,
@@ -631,10 +620,9 @@ describe("a body the handler reads: the credential is read again at its end", ()
   it("membersChat.upload: a pack given during the upload refuses it on the fresh identity", async () => {
     const o = await office();
     const token = await mintApiToken(o, o.casey);
-    const stamp = apiTokenStamp(o.caseyId, token.id);
     const send = async (name: string, change: () => Promise<void>) => {
       const form = await multipart("files", name, "text/plain");
-      const req = await held(o, stamp, {
+      const req = await held(o, {
         method: "POST",
         path: "/api/members-chat/uploads",
         bytes: form.bytes,
@@ -660,10 +648,9 @@ describe("a body the handler reads: the credential is read again at its end", ()
 
   it("membersChat.upload: a removal of the member that starts during the upload refuses it", async () => {
     const o = await office();
-    const stamp = sessionStamp(o.caseyId);
     const send = async (name: string, change: () => void) => {
       const form = await multipart("files", name, "text/plain");
-      const req = await held(o, stamp, {
+      const req = await held(o, {
         method: "POST",
         path: "/api/members-chat/uploads",
         bytes: form.bytes,
@@ -711,7 +698,7 @@ describe("a body the handler reads: the credential is read again at its end", ()
       );
       expect(reg.status).toBe(201);
       writeFileSync(join(o.srv.workDir, "shot.png"), PNG);
-      return { o, bot, token, stamp: agentStamp(o) };
+      return { o, bot, token };
     }
     const thumbs = () => {
       const dir = join(STATE_ROOT, "apps", "thumbnails", "hello");
@@ -734,8 +721,8 @@ describe("a body the handler reads: the credential is read again at its end", ()
 
     for (const f of forms) {
       it(`${f.form}: the agent's token dead during the upload stores no picture`, async () => {
-        const { o, bot, token, stamp } = await app();
-        const control = await held(o, stamp, {
+        const { o, bot, token } = await app();
+        const control = await held(o, {
           method: "PUT",
           path: "/api/apps/hello/thumbnail",
           bytes: f.bytes,
@@ -746,7 +733,7 @@ describe("a body the handler reads: the credential is read again at its end", ()
         const stored = thumbs();
         expect(stored).toBeGreaterThan(0);
 
-        const req = await held(o, stamp, {
+        const req = await held(o, {
           method: "PUT",
           path: "/api/apps/hello/thumbnail",
           bytes: f.bytes,
@@ -773,9 +760,8 @@ describe("/mcp: a tool call runs on the token as it is at the call", () => {
   it("a token revoked while the call's body is held posts nothing", async () => {
     const o = await office();
     const token = await mintApiToken(o, o.owner);
-    const stamp = apiTokenStamp(o.ownerId, token.id);
     const post = async (text: string, change: () => Promise<void>) => {
-      const req = await held(o, stamp, {
+      const req = await held(o, {
         method: "POST",
         path: "/mcp",
         bytes: jsonBytes({
