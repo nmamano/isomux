@@ -8,7 +8,12 @@ import {
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
 } from "./transport-failures.ts";
-import { fixtureTurn, modelRow, type FakeTurn } from "./fake-opencode-v2.ts";
+import {
+  fixtureTurn,
+  modelRow,
+  type FakeOptions,
+  type FakeTurn,
+} from "./fake-opencode-v2.ts";
 import { providerRefusal } from "../provider-text.ts";
 import {
   editedTurn,
@@ -250,6 +255,100 @@ describe("OpenCode 2 failures (T10)", () => {
       goneModel: "provider/model",
     });
     expect(reads).toBe(2);
+  });
+
+  // Task 462b9891 (GitHub #130), measured on 2.6.6: without OPENCODE_API_KEY
+  // the "opencode" provider is still "enabled" and lists only its free
+  // models, so an unlisted model is a paid one that needs the key, or a free
+  // one that OpenCode removed. Nothing in OpenCode's answers tells which.
+  describe("a model that OpenCode's own provider does not list", () => {
+    const free = (provider: string, id: string) =>
+      modelRow(provider, id, {
+        cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+      });
+    const freeOnly = () => [free("opencode", "free-model")];
+
+    async function noRoute(options: {
+      model?: string;
+      models?: () => unknown[];
+      launchVariables?: readonly string[];
+      status?: FakeOptions["status"];
+    }) {
+      const model = options.model ?? "opencode/unlisted-model";
+      const h = setup({
+        fake: {
+          models: options.models ?? freeOnly,
+          providers: () => [{ id: model.split("/")[0], activation: "enabled" }],
+          status: options.status,
+          turns: [
+            failingTurn({
+              type: "provider.no-route",
+              message: `Model unavailable: ${model}`,
+            }),
+          ],
+        },
+        lease: { launchVariables: [...(options.launchVariables ?? [])] },
+        transport: { model },
+      });
+      const { events, end } = await h.turn();
+      return {
+        end: end!,
+        error: english(end!.error!),
+        signIns: events.filter((e) => e.kind === "auth_needed").length,
+      };
+    }
+
+    for (const [label, options] of [
+      ["the list has only free models", {}],
+      // The list says nothing, so it cannot say that the model is gone.
+      ["the list does not load", { status: { catalog: 500 } }],
+    ] as const) {
+      it(`names the missing key and offers the picker, with no gone model, when ${label}`, async () => {
+        const { end, error, signIns } = await noRoute(options);
+        expect(end).toMatchObject({
+          status: "failed",
+          pickModel: true,
+          modelUnavailable: true,
+          unlistedModel: "opencode/unlisted-model",
+        });
+        expect(end.goneModel).toBeUndefined();
+        expect(error).toContain("opencode/unlisted-model");
+        expect(error).toContain("OPENCODE_API_KEY");
+        // A sign-in end would stop a seeded agent's move to a free model.
+        expect(signIns).toBe(0);
+      });
+    }
+
+    for (const [label, options] of [
+      ["the server has the key", { launchVariables: ["OPENCODE_API_KEY"] }],
+      [
+        // A key in opencode.json or a sign-in, which the env does not show.
+        "the list has a paid model of the provider",
+        { models: () => [...freeOnly(), modelRow("opencode", "paid-model")] },
+      ],
+      [
+        "the list that the server loaded at its start still has the model",
+        { models: () => [...freeOnly(), free("opencode", "unlisted-model")] },
+      ],
+      [
+        "the key does not serve the provider",
+        { model: "gate/unlisted-model", models: () => [free("gate", "free")] },
+      ],
+    ] as const) {
+      it(`still calls the model gone when ${label}`, async () => {
+        const { end, error } = await noRoute(options);
+        const model =
+          "model" in options ? options.model : "opencode/unlisted-model";
+        expect(end).toMatchObject({
+          status: "failed",
+          pickModel: true,
+          modelUnavailable: true,
+          goneModel: model,
+        });
+        expect(end.unlistedModel).toBeUndefined();
+        expect(error).not.toContain("OPENCODE_API_KEY");
+      });
+    }
   });
 
   // Task 10a09ec8: the sign-in line and its OPENCODE_API_KEY guidance only

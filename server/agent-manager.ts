@@ -4871,6 +4871,13 @@ export function createAgentManager(deps: ManagerDeps) {
                 );
               }
               if (ev.goneModel) setGoneModel(agentId, ev.goneModel);
+              // Not listed without the key: gone when the model was free.
+              else if (
+                ev.unlistedModel &&
+                managed?.info.officeFreeModel === ev.unlistedModel &&
+                managed.info.modelFamily === ev.unlistedModel
+              )
+                setGoneModel(agentId, ev.unlistedModel);
               // Arm the caller-catch echo suppressor (see ManagedAgent.
               // lastBackendFailure): the turn rejection below wakes the owning
               // caller, whose catch would otherwise repeat this same sentence.

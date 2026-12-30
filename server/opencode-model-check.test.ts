@@ -95,4 +95,38 @@ describe("checkOpenCodeModels", () => {
       n1: "listed",
     });
   });
+
+  // Task 462b9891 (GitHub #130): without OPENCODE_API_KEY OpenCode lists only
+  // the free models of its own providers, so that list says nothing about a
+  // paid model. The list, not the env, shows the key: it comes from the server
+  // that runs, which can be older than a saved key.
+  it("does not call a model gone from a list that OpenCode gave without its key", async () => {
+    const free = (id: string) => ({ id, isFree: true });
+    const result = await checkOpenCodeModels(
+      [
+        agent("no-key", "opencode/unlisted", "keyless"),
+        // The office seeded this agent on a free model, so it is gone.
+        {
+          ...agent("known-free", "opencode/unlisted", "keyless"),
+          knownFree: true,
+        },
+        // The key does not serve this provider: its free models are a list.
+        agent("other-provider", "gate/unlisted", "keyless"),
+        agent("key", "opencode/unlisted", "keyed"),
+      ],
+      async (userId) => [
+        free("opencode/free"),
+        free("gate/free"),
+        // A paid model of another provider is no sign of the key.
+        { id: "other/paid" },
+        ...(userId === "keyed" ? [{ id: "opencode/paid" }] : []),
+      ],
+    );
+    expect(Object.fromEntries(result)).toEqual({
+      "no-key": "unknown",
+      "known-free": "gone",
+      "other-provider": "gone",
+      key: "gone",
+    });
+  });
 });

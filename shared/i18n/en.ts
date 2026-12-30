@@ -5394,6 +5394,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "OpenCode's free usage limit is used up on this server's network.",
   "systemEntries.openCodeFreeTierHint":
     "OpenCode may also send this when a server uses too much of its free tier. A paid model or OpenCode Go avoids it.",
+  "systemEntries.openCodeModelUnlisted":
+    "OpenCode does not list model `{model}`. Without `OPENCODE_API_KEY` it lists only free models. For a paid model, add the key on the Integrations page (Variables tab). If the model was free, OpenCode removed it: pick another.",
   "systemEntries.openCodeProviderRetry":
     'The provider `{provider}` reported: "{message}"; retrying {attempt} of {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":

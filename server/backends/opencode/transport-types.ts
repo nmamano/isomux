@@ -300,5 +300,7 @@ export type OpenCodeProviderFailure =
   | "authentication"
   | "model_refused"
   | "model_gone"
+  // Not listed, and the key that lists the provider's paid models is missing.
+  | "model_unlisted_without_key"
   | "provider_not_connected"
   | null;

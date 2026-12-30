@@ -4952,6 +4952,8 @@ export const zh: Catalog = {
     "此服务器所在网络的 OpenCode 免费用量已用完。",
   "systemEntries.openCodeFreeTierHint":
     "当某台服务器过多使用 OpenCode 的免费额度时，OpenCode 也可能发送此消息。使用付费模型或 OpenCode Go 可以避免。",
+  "systemEntries.openCodeModelUnlisted":
+    "OpenCode 的列表中没有模型 `{model}`。没有 `OPENCODE_API_KEY` 时，它只列出免费模型。要使用付费模型，请在「集成」页面（「变量」标签页）添加该密钥。如果该模型原本免费，则 OpenCode 已将其移除，请选择其他模型。",
   "systemEntries.openCodeProviderRetry":
     "提供方 `{provider}` 报告：“{message}”；正在进行第 {attempt} 次重试，共 {maxAttempts} 次。",
   "systemEntries.openCodePreviousSettings": "本轮使用你之前的 API 密钥。",

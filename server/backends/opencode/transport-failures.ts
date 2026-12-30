@@ -1,5 +1,6 @@
 // How a turn fails: the lines a member reads, the error classes, and what of
 // OpenCode's own error leaves this process.
+import { msg, type LogText } from "../../../shared/i18n/log-message.ts";
 import { asRecord, stringField } from "./records.ts";
 import type {
   OpenCodeSafetyPluginDetail,
@@ -77,6 +78,11 @@ export function openCodeModelUnavailableFailure(
 
 export function openCodeModelGoneFailure(model: string): string {
   return `OpenCode no longer lists model \`${model}\`.`;
+}
+
+// For a model that openCodeKeyMissingFor holds for.
+export function openCodeModelUnlistedFailure(model: string): LogText {
+  return msg("systemEntries.openCodeModelUnlisted", { model });
 }
 
 export const OPENCODE_EFFORT_CATALOG_UNAVAILABLE =
@@ -251,6 +257,20 @@ function planLimitReset(
 
 // The providers OPENCODE_API_KEY signs in to: OpenCode Zen and OpenCode Go.
 export const OPENCODE_KEY_PROVIDERS = new Set(["opencode", "opencode-go"]);
+
+// Whether `listed`, a list without `model`, comes from a server without the
+// key: it has no paid model of a provider that the key serves. 2.6.6 then
+// lists only the free models, so the list cannot say that `model` is gone.
+// The list also shows a key that is not in the env (opencode.json).
+export function openCodeKeyMissingFor(
+  model: string,
+  listed: readonly { id: string; isFree?: boolean }[],
+): boolean {
+  const slash = model.indexOf("/");
+  if (!OPENCODE_KEY_PROVIDERS.has(model.slice(0, slash))) return false;
+  const prefix = model.slice(0, slash + 1);
+  return !listed.some((row) => row.id.startsWith(prefix) && !row.isFree);
+}
 
 // A refusal of the OpenCode Zen or Go plan behind OPENCODE_API_KEY: a usage
 // limit stop, which the office fallback acts on (server/provider-fallback.ts),

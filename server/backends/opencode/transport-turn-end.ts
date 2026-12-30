@@ -12,6 +12,7 @@ import {
   detectOpenCodeAuthError,
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
+  openCodeModelUnlistedFailure,
   openCodePlanLimit,
   splitModel,
 } from "./transport-failures.ts";
@@ -132,6 +133,19 @@ export async function endTurn(
       },
       { authNeeded: signIn.authNeeded },
     );
+    return true;
+  }
+  // The key or another model fixes this turn. No auth_needed: the agent stays
+  // in error, and a seeded agent can move to another free model.
+  if (failure === "model_unlisted_without_key") {
+    settle({
+      kind: "turn_completed",
+      status: "failed",
+      error: openCodeModelUnlistedFailure(model),
+      pickModel: true,
+      unlistedModel: model,
+      modelUnavailable: true,
+    });
     return true;
   }
   // Another model fixes this turn: the line offers the picker.

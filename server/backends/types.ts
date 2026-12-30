@@ -343,8 +343,11 @@ export type NormalizedEvent =
       pickModel?: true;
       // The model the backend's model list no longer has.
       goneModel?: string;
+      // The model the backend does not list while its key is missing: it is
+      // paid, or free and gone. Never set with goneModel.
+      unlistedModel?: string;
       // The provider will not serve this model now, but another model of
-      // the same provider can serve this turn: the model is gone from the
+      // the same provider can serve this turn: the model is not in the
       // list, refused, or "Model is unavailable". Not set for a provider
       // that is not connected or a free usage limit.
       modelUnavailable?: true;

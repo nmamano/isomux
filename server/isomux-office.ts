@@ -2393,11 +2393,12 @@ async function checkOpenCodeAgentModels(): Promise<void> {
   const checked = agentManager
     .getAllAgents()
     .filter((agent) => agent.agentType === "opencode")
-    .map(({ id, userId, cwd, modelFamily }) => ({
+    .map(({ id, userId, cwd, modelFamily, officeFreeModel }) => ({
       id,
       userId,
       cwd,
       modelFamily,
+      knownFree: officeFreeModel === modelFamily,
     }));
   const statuses = await checkOpenCodeModels(checked, async (userId, cwd) => {
     const listed = await listBackendModels({

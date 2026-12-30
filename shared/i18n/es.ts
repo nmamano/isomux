@@ -5548,6 +5548,8 @@ Cosas que puedes hacer por él:
     "El límite de uso gratuito de OpenCode se ha agotado en la red de este servidor.",
   "systemEntries.openCodeFreeTierHint":
     "OpenCode también puede enviar esto cuando un servidor usa demasiado su nivel gratuito. Un modelo de pago u OpenCode Go lo evita.",
+  "systemEntries.openCodeModelUnlisted":
+    "OpenCode no muestra el modelo `{model}` en su lista. Sin `OPENCODE_API_KEY` solo muestra modelos gratuitos. Para un modelo de pago, añade la clave en la página Integraciones (pestaña Variables). Si el modelo era gratuito, OpenCode lo ha retirado: elige otro.",
   "systemEntries.openCodeProviderRetry":
     'El proveedor `{provider}` informó: "{message}"; reintento {attempt} de {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":

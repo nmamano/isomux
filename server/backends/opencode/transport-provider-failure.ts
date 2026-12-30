@@ -13,6 +13,7 @@ import { asRecord, listData } from "./records.ts";
 import {
   OPENCODE_AUTH_FAILURE,
   OPENCODE_KEY_PROVIDERS,
+  openCodeKeyMissingFor,
   openCodeModelUnavailableFailure,
   splitModel,
 } from "./transport-failures.ts";
@@ -65,18 +66,21 @@ export async function classifyProviderFailure(
       ).map(asRecord);
       if (providers.length > 0) {
         const provider = splitModel(at.model)[0];
-        // A connected provider without the model: OpenCode no longer has it.
+        // A connected provider without the model: OpenCode no longer has
+        // it, or lists only free models (unlistedModelFailure).
         // 2.2.5 says "enabled" for a provider set up in config and "auto"
         // for one found from an env key or a sign-in; a provider with no
         // key has no row (probed 2026-11-24). "disabled" and unknown
         // values stay not connected on purpose.
-        return providers.some(
+        const connected = providers.some(
           (row) =>
             row.id === provider &&
             CONNECTED_ACTIVATIONS.has(String(row.activation)),
-        )
-          ? "model_gone"
-          : "provider_not_connected";
+        );
+        if (!connected) return "provider_not_connected";
+        const failure = await unlistedModelFailure(at, provider);
+        // The catalog wait can be long.
+        return signal.aborted || at.stopped() ? null : failure;
       }
       if (waited >= at.eventStreamDeadlineMs) return null;
       await at.pause(OPENCODE_LIST_POLL_MS, signal);
@@ -84,6 +88,27 @@ export async function classifyProviderFailure(
   } catch {
     return null;
   }
+}
+
+// A model that a connected provider cannot route. Without OPENCODE_API_KEY,
+// OpenCode's own providers list only their free models, and nothing in its
+// answers tells a paid model from a free one that is gone.
+async function unlistedModelFailure(
+  at: ProviderAccess,
+  provider: string,
+): Promise<"model_gone" | "model_unlisted_without_key"> {
+  if (
+    !OPENCODE_KEY_PROVIDERS.has(provider) ||
+    at.lease?.hasLaunchVariable("OPENCODE_API_KEY") === true
+  )
+    return "model_gone";
+  // A catalog that does not load says nothing about the model.
+  const models = await at.catalog().catch(() => []);
+  // The catalog of the server's start still has a model that went since.
+  return !models.some((model) => model.id === at.model) &&
+    openCodeKeyMissingFor(at.model, models)
+    ? "model_unlisted_without_key"
+    : "model_gone";
 }
 
 // The sign-in line and its OPENCODE_API_KEY guidance only when that key

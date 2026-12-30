@@ -664,18 +664,28 @@ produce the reviewed authentication recovery. A connected provider with a
 retired model id is a gone model, not an authentication failure: the chat line
 says OpenCode no longer lists it and offers the model picker, and settings
 shows the stored id as unavailable until the user picks a connected model.
+Without `OPENCODE_API_KEY`, `opencode` lists only its free models (2.6.6), so
+an unlisted model of it is paid or gone, and OpenCode does not say which. It
+is a gone model only when the server process has the key, the kept catalog
+lists the model or a paid model of the provider, or the office seeded the
+agent on it as a free model. Otherwise the chat line names the key and the
+model picker, with no gone-model mark. It sends no `auth_needed`: the agent
+stays in error, so the Inbox shows it, and a seeded agent can move to another
+free model (task 462b9891).
 A listed model the provider refuses with "Model is unavailable" quotes the
 provider and offers the picker too; the agent is not flagged as gone.
 
 At boot (after two minutes) and once a day, the server lists each OpenCode
-agent's models as the picker does, one manager and folder at a time, and
-flags an agent whose provider is listed without its model (`AgentInfo.goneModel`,
-in memory only; a model change clears it). A failed turn on a gone model flags
-it too. The header shows a mark that opens the agent settings. A new gone
-model on the lobby agent, which faces visitors, pages its manager. Nothing
-switches the model (task 73951c9f). A server the check starts stops when its
-listing ends, so the check does not hold one for 10 minutes after each boot
-(task 256e3cee).
+agent's models as the picker does, one manager and folder at a time, and flags
+an agent whose provider is listed without its model (`AgentInfo.goneModel`, in
+memory only; a model change clears it). For `opencode` models, a list from a
+server without the key flags only an agent the office seeded on a free model.
+The check reads that from the list, since the env can be newer than the server.
+A failed turn on a gone model flags it too. The header shows a mark that opens
+the agent settings. A new gone model on the lobby agent, which faces visitors,
+pages its manager. Nothing switches the model (task 73951c9f). A server the
+check starts stops when its listing ends, so the check does not hold one for 10
+minutes after each boot (task 256e3cee).
 
 `opencode/fake` remains only in the deterministic tracer. New production
 agents require an explicit discovered model. A legacy tracer record remains
@@ -932,7 +942,8 @@ JSONL.
 S2 pulls one narrow provider-discovery check forward from S5. When OC1 reports
 the observed no-credential `UnknownError` / selected-model-not-found shape, the
 transport queries the server's sanitized `connected` provider IDs on that error
-path only. A connected provider with a missing model is a gone model.
+path only. A connected provider with a missing model is a gone model, or, on
+a server without the OpenCode key, one that may need it.
 This prevents the current `opencode/fake` tracer model, deprecated models, and
 mistyped models from producing false login cards.
 

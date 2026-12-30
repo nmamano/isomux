@@ -5553,6 +5553,8 @@ Coses que pots fer per ell:
     "El límit d'ús gratuït d'OpenCode s'ha esgotat a la xarxa d'aquest servidor.",
   "systemEntries.openCodeFreeTierHint":
     "OpenCode també pot enviar això quan un servidor fa servir massa el seu nivell gratuït. Un model de pagament o OpenCode Go ho evita.",
+  "systemEntries.openCodeModelUnlisted":
+    "OpenCode no mostra el model `{model}` a la seva llista. Sense `OPENCODE_API_KEY` només mostra models gratuïts. Per a un model de pagament, afegeix la clau a la pàgina Integracions (pestanya Variables). Si el model era gratuït, OpenCode l'ha retirat: tria'n un altre.",
   "systemEntries.openCodeProviderRetry":
     'El proveïdor `{provider}` ha informat: "{message}"; reintent {attempt} de {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":
