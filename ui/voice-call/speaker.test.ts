@@ -423,7 +423,7 @@ describe("a reading in the member's voice", () => {
     expect(slow.position()).toBeLessThanOrEqual(18);
   });
 
-  it("is silent at once when it pauses, and goes on from just before that place with nothing lost", async () => {
+  it("is silent at once when it pauses, and goes on from that place, with nothing lost or said twice", async () => {
     const d = desk();
     const { reading, ends } = d.read(`${SHORT} ${SHORT}`);
     await d.run(200);
@@ -452,8 +452,8 @@ describe("a reading in the member's voice", () => {
     await d.run(4_000);
     expect(ends).toEqual([true]);
     const after = stretch(d.heard(resumed))!;
-    expect(after.from).toBeLessThan(before.to);
-    expect(after.from).toBeGreaterThan(before.to - 0.5 / 4);
+    // To 10 ms of the 4 s.
+    expect(Math.abs(after.from - before.to)).toBeLessThan(0.01 / 4);
     expect(after.to).toBeGreaterThan(0.99);
     expect(after.step).toBeLessThan(0.001);
   });

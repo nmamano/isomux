@@ -25,8 +25,6 @@ export const STANDSTILL_MS = 4_000;
 // The most that the browser's voice gets as one sentence: some voices of Chrome
 // stop in a long one.
 export const MAX_SENTENCE_WEIGHT = 200;
-// A paused reading goes on from a little before its pause.
-export const GO_BACK_SECONDS = 0.3;
 // speechWeight a second, on the low side: English was read at 14 to 15, Chinese
 // (a character weighs 2) at about 9. It places the reading in its text until
 // the length of the sound is known.
@@ -288,7 +286,8 @@ function providerEngine(
       if (ended || !paused) return;
       paused = false;
       if (seconds === 0) return;
-      const from = Math.max(0, pausedAt - GO_BACK_SECONDS);
+      // Not from a little before: the member would hear a word again.
+      const from = pausedAt;
       zero = audio.currentTime + LEAD_SECONDS - from;
       for (const piece of pieces)
         if (piece.at + piece.buffer.duration > from) start(piece, from);
