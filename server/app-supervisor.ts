@@ -127,6 +127,9 @@ const APP_STOP_TIMEOUT_SEC = 10;
 // still looping past 15 restarts instead of giving up. Five attempts in a
 // minute is unambiguous, while a healthy app that crashes once in a while never
 // approaches it.
+//
+// After a boot of the machine the office starts a failed app again a few times
+// (app-boot-retry.ts): the network may not have worked yet.
 const APP_START_LIMIT_INTERVAL_SEC = 60;
 const APP_START_LIMIT_BURST = 5;
 

@@ -308,6 +308,11 @@ first app step of a boot stops the ones that run. One start is outside the rule:
 systemd starts an enabled unit at a reboot of the server, before the office can
 check it.
 
+After a reboot of the server, an app that needs the network at its start can
+reach the start limit before the network works. So an office that starts within
+10 minutes of the machine's boot tries each failed app again after 1, 3 and 10
+minutes, unless a member stopped or archived it (`server/app-boot-retry.ts`).
+
 At its limit an app mostly swaps and gets slow, and the kernel kills nothing. So
 `memoryLimitHit` has two sources: the unit's stop hook, which notes a kill at the
 limit, and the app's cgroup counters, which show the time it waited for memory.

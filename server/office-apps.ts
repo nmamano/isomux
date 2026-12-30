@@ -2,6 +2,7 @@
 // run, the boot passes, the passes at a member's runner connect, app tokens,
 // and the apps of a locked office. New code that starts, stops or repairs
 // apps outside a request goes here, not in server/isomux-office.ts.
+import { uptime } from "node:os";
 import {
   createWidgetMetadataCache,
   type WidgetMetadata,
@@ -49,6 +50,11 @@ import {
   reconcileAppLaunchers,
   restartFailedApps,
 } from "./app-launcher-reconcile.ts";
+import {
+  failedAppsToRetry,
+  startAppBootRetry,
+  type AppBootRetrySeams,
+} from "./app-boot-retry.ts";
 import {
   appsWithoutUnit,
   putBackMovedApps,
@@ -477,6 +483,10 @@ function reconcileAppLaunchersAtBoot(
 // passes: the apps that failed with no launcher start again, unless the
 // office is locked or the app may not run.
 function restartAppsWithLostLaunchers(names: readonly string[]): void {
+  startFailedApps(names, "[app-launchers] boot");
+}
+
+function startFailedApps(names: readonly string[], when: string): void {
   if (names.length === 0) return;
   const report = restartFailedApps(names, {
     locked: () => officeLockedNow(),
@@ -490,7 +500,7 @@ function restartAppsWithLostLaunchers(names: readonly string[]): void {
     },
   });
   console.log(
-    `[app-launchers] boot: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
+    `${when}: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
   );
 }
 
@@ -760,6 +770,42 @@ export async function bootApps({
     };
   });
 }
+
+// Task f9b2ea68, server/app-boot-retry.ts. At the start of the office, when
+// app hosting is on.
+let cancelAppBootRetry: (() => void) | null = null;
+export function retryAppsAfterMachineBoot(
+  seams: AppBootRetrySeams = machineClock,
+): void {
+  stopAppBootRetry();
+  cancelAppBootRetry = startAppBootRetry({
+    ...seams,
+    retry: () =>
+      startFailedApps(
+        failedAppsToRetry({
+          list: () => appRegistry.list(),
+          skip: (app) =>
+            !appSettled(app) || appMoving(app) || isolationChanging(app.name),
+          states: (names) => appSupervisor.states(names),
+        }),
+        "[apps] after a boot of the machine",
+      ),
+  });
+}
+
+export function stopAppBootRetry(): void {
+  cancelAppBootRetry?.();
+  cancelAppBootRetry = null;
+}
+
+const machineClock: AppBootRetrySeams = {
+  uptimeMs: () => uptime() * 1000,
+  after: (ms, run) => {
+    const timer = setTimeout(run, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  },
+};
 
 // The token and its environment file, written together. A failure to write
 // the file takes the hash back, so an app either has a usable token or has

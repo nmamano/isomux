@@ -107,6 +107,7 @@ export interface AppLauncherRestartReport {
   failed: string[];
 }
 
+// Also for the retries after a boot of the machine (app-boot-retry.ts).
 export function restartFailedApps(
   names: readonly string[],
   deps: AppLauncherRestartDeps,
@@ -126,7 +127,7 @@ export function restartFailedApps(
       mayRun = deps.mayRun(name);
     } catch (err) {
       console.error(
-        `[app-launchers] could not check whether the app "${name}" may run:`,
+        `[apps] could not check whether the app "${name}" may run:`,
         err,
       );
     }
@@ -139,10 +140,7 @@ export function restartFailedApps(
       report.restarted.push(name);
     } catch (err) {
       report.failed.push(name);
-      console.error(
-        `[app-launchers] the app "${name}" could not be started:`,
-        err,
-      );
+      console.error(`[apps] the app "${name}" could not be started:`, err);
     }
   }
   return report;

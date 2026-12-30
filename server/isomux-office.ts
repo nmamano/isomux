@@ -787,6 +787,8 @@ import {
   startAppsAfterLock,
   seedAppRunIntent,
   bootApps,
+  retryAppsAfterMachineBoot,
+  stopAppBootRetry,
   isolatedAppRefusal,
   publicAppsRoutes,
   publicAppsOf,
@@ -799,6 +801,7 @@ import {
   keepStoppingLockedMemberApps,
   lockdownApps,
 } from "./office-apps.ts";
+import type { AppBootRetrySeams } from "./app-boot-retry.ts";
 import {
   currentWebhookIngress,
   startWebhookIngress,
@@ -7206,6 +7209,9 @@ export interface StartServerOpts {
   // The webhook ingress clock (dedup window, limits, row times). Tests pass a
   // fake clock; production uses Date.now.
   webhookNow?: () => number;
+  // The clock of the retries of failed apps after a boot of the machine
+  // (server/app-boot-retry.ts). With it they run also under skipSchedulers.
+  appBootRetry?: AppBootRetrySeams;
   // The Enterprise Contract seat service (server/enterprise-seats.ts). Tests
   // point it at a fake service and shorten the timeout; production uses
   // cloud.isomux.com and 10 s.
@@ -7250,6 +7256,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   // Before any await too: a pending email sign-in job must not mint or send
   // against the next boot's state.
   stopEmailSignInQueue();
+  stopAppBootRetry();
   // Force-close active sockets and stop accepting, freeing the (ephemeral) port
   // before the next harness boot.
   extensionService?.stop();
@@ -7493,6 +7500,10 @@ export async function startServer(
     console.log(`[apps] app hosting is off: ${appsOff}`);
   } else {
     await bootApps({ step, appSecrets });
+    if (opts.appBootRetry || !opts.skipSchedulers)
+      step("retryAppsAfterMachineBoot", () =>
+        retryAppsAfterMachineBoot(opts.appBootRetry),
+      );
   }
   // Slice 5c-1: a member's units that a move stopped (one listener per
   // server, also when a test boots several).
