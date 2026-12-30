@@ -67,6 +67,7 @@ import {
   useInboxCounts,
 } from "./inbox.ts";
 import { useAsksSync, useOthersAsksSync } from "./asks-sync.ts";
+import { useRingNotificationsSync } from "./ask-notifications.ts";
 import { useRouteAskPrefetch } from "./route-ask-data.ts";
 import { CompanyNotice } from "./components/CompanyNotice.tsx";
 import { ConnectionBanner } from "./components/ConnectionBanner.tsx";
@@ -410,6 +411,7 @@ export function App({ routing = true }: { routing?: boolean }) {
   useAsksSync();
   useRouteAskPrefetch();
   useOthersAsksSync();
+  useRingNotificationsSync();
 
   // Refresh persistence: reopen the same spot (room / agent chat / tasks /
   // cronjobs) after a page reload, and restore unsent chat drafts. The

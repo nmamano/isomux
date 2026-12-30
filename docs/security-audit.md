@@ -477,7 +477,7 @@ Isomux itself has no telemetry, except the member count of an Enterprise office 
 
 ### 8.5 Pager
 
-An agent can page its manager, and an app its owner. The members of the source's room can read, acknowledge and resolve a page. A page's title and body, which can hold text an agent read, go to the member's Discord webhook and their devices (encrypted for each device). The Discord URL is kept out of agents' environment and shown masked (not against a shell, section 3.2). A page mentions nobody but the member. Isomux sends pages only to an `https` Discord webhook URL on `discord.com` or `discordapp.com`, and to the push service of Chrome, Firefox, Safari or Edge, and does not follow redirects.
+An agent can page its manager, and an app its owner. The members of the source's room can read, acknowledge and resolve a page. A page's title and body, which can hold text an agent read, go to the member's Discord webhook and their devices (encrypted for each device). The subject of any other ask goes to the devices only. The Discord URL is kept out of agents' environment and shown masked (not against a shell, section 3.2). A page mentions nobody but the member. Isomux sends pages only to an `https` Discord webhook URL on `discord.com` or `discordapp.com`, and to the push service of Chrome, Firefox, Safari or Edge, and does not follow redirects.
 
 ### 8.6 Connection tests
 

@@ -34,9 +34,21 @@ export interface PushDeviceRecord {
   lastFailure?: PushDeviceFailure;
 }
 
+// A member's rings (server/ask-rings.ts).
+export interface RingState {
+  // Asks opened before this time never ring and hold no other ask back: when
+  // the member turned on their first device, or the update that brought rings.
+  since: number;
+  lastRingAt?: number;
+  // The keys of the items a ring named and that were open at the last ring.
+  rang?: string[];
+}
+
 interface WebPushFile {
   vapid?: VapidKeys & { createdAt: number };
   devices: PushDeviceRecord[];
+  // By member id. An older release keeps it unread.
+  rings?: Record<string, RingState>;
 }
 
 const LABEL_MAX = 80;
@@ -152,6 +164,28 @@ function isFile(v: unknown): v is WebPushFile {
   );
 }
 
+function isRingState(v: unknown): v is RingState {
+  if (typeof v !== "object" || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return (
+    typeof r.since === "number" &&
+    (r.lastRingAt === undefined || typeof r.lastRingAt === "number") &&
+    (r.rang === undefined ||
+      (Array.isArray(r.rang) && r.rang.every((k) => typeof k === "string")))
+  );
+}
+
+// The good entries of a loaded `rings`. A bad one reads as none: it must not
+// cost the file its devices and keys.
+function ringsOf(v: unknown): Record<string, RingState> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+  return Object.fromEntries(
+    Object.entries(v).filter((e): e is [string, RingState] =>
+      isRingState(e[1]),
+    ),
+  );
+}
+
 export type WebPushLoadResult =
   | { kind: "missing" }
   | { kind: "data"; value: unknown }
@@ -234,6 +268,14 @@ export interface WebPushStore {
   // False when the member has no device with this id.
   remove(userId: string, id: string): boolean;
   removeMember(userId: string): void;
+  // The members with a device.
+  memberIds(): string[];
+  // Null for a member with no entry.
+  ring(userId: string): RingState | null;
+  // The ring that went out. Nothing for a member with no entry.
+  saveRing(userId: string, lastRingAt: number, rang: readonly string[]): void;
+  // At boot: an entry from now on for each member with a device and none.
+  startRings(): void;
   // Delivery: the push service said the subscription is gone.
   drop(id: string): void;
   setFailure(id: string, failure: PushDeviceFailure | null): void;
@@ -253,7 +295,8 @@ export function createWebPushStore(
   } else if (loaded.kind === "corrupt") {
     available = persistence.quarantine();
   } else if (loaded.kind === "data") {
-    if (isFile(loaded.value)) file = loaded.value;
+    if (isFile(loaded.value))
+      file = { ...loaded.value, rings: ringsOf(loaded.value.rings) };
     else available = persistence.quarantine();
   }
 
@@ -265,6 +308,9 @@ export function createWebPushStore(
     persistence.save(next);
     file = next;
   };
+
+  const ringOf = (userId: string): RingState | null =>
+    file.rings && Object.hasOwn(file.rings, userId) ? file.rings[userId] : null;
 
   const withDevices = (devices: PushDeviceRecord[]) => {
     if (devices.length !== file.devices.length) write({ ...file, devices });
@@ -316,9 +362,14 @@ export function createWebPushStore(
         label: input.label,
         createdAt: now(),
       };
+      // The member's first device: their rings start now.
+      const first = !file.devices.some((d) => d.userId === userId);
       write({
         ...file,
         devices: [...file.devices.filter((d) => d.id !== id), record],
+        ...(first
+          ? { rings: { ...file.rings, [userId]: { since: record.createdAt } } }
+          : {}),
       });
       return record;
     },
@@ -334,7 +385,45 @@ export function createWebPushStore(
 
     removeMember(userId) {
       ensureAvailable();
-      withDevices(file.devices.filter((d) => d.userId !== userId));
+      const devices = file.devices.filter((d) => d.userId !== userId);
+      const { [userId]: ring, ...rings } = file.rings ?? {};
+      if (ring || devices.length !== file.devices.length)
+        write({ ...file, devices, rings });
+    },
+
+    memberIds() {
+      ensureAvailable();
+      return [...new Set(file.devices.map((d) => d.userId))];
+    },
+
+    ring(userId) {
+      ensureAvailable();
+      return ringOf(userId);
+    },
+
+    saveRing(userId, lastRingAt, rang) {
+      ensureAvailable();
+      const entry = ringOf(userId);
+      if (!entry) return;
+      write({
+        ...file,
+        rings: {
+          ...file.rings,
+          [userId]: { since: entry.since, lastRingAt, rang: [...rang] },
+        },
+      });
+    },
+
+    startRings() {
+      ensureAvailable();
+      const since = now();
+      const added = Object.fromEntries(
+        file.devices
+          .filter((d) => !ringOf(d.userId))
+          .map((d) => [d.userId, { since }]),
+      );
+      if (Object.keys(added).length > 0)
+        write({ ...file, rings: { ...file.rings, ...added } });
     },
 
     drop(id) {

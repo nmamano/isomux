@@ -45,10 +45,16 @@ import {
   createScheduledMessageManager,
   type ScheduledMessageManager,
 } from "./scheduled-messages.ts";
-import { createAskStore, type AskChange, type AskStore } from "./asks.ts";
+import {
+  createAskStore,
+  ringsNobody,
+  type AskChange,
+  type AskStore,
+} from "./asks.ts";
+import { createAskRings, type AskRingsService } from "./ask-rings.ts";
 import { createAskFilePersistence } from "./ask-persistence.ts";
-import { type AskAudienceDeps } from "./ask-audience.ts";
-import { createPageItemSource } from "./page-items.ts";
+import { askVisibleTo, type AskAudienceDeps } from "./ask-audience.ts";
+import { createPageItemSource, pageText, sourceFooter } from "./page-items.ts";
 import {
   createOfficeLoginSync,
   setOfficeLoginSync,
@@ -302,6 +308,7 @@ export let pagerSettings: PagerSettingsStore;
 export let pagerDelivery: PagerDeliveryService;
 export let webPushStore: WebPushStore;
 export let webPushDelivery: WebPushDeliveryService;
+export let askRings: AskRingsService;
 // One WhatsApp bridge per linked member (server/whatsapp/, task d03a61d8),
 // the members' contact rows, and the path from a routed chat to its agent.
 export let whatsappSupervisor: WhatsAppSupervisor;
@@ -938,6 +945,13 @@ export function createManagers(
     persistence: createAskFilePersistence(join(STATE_ROOT, "asks.json")),
     onChange: (change) => {
       pushAskChange(change);
+      // A closed ask rings nobody, so only a new or changed one plans a ring.
+      if (change.kind === "upserted")
+        askRings?.refresh(
+          ringMembers().filter((userId) =>
+            askVisibleTo(change.entry, userId, askAudience),
+          ),
+        );
       // A closed unknown-email card may leave its side entry with no card
       // (task 3be8a01f part 4).
       if (change.kind === "removed" && unknownEmailCardKeyOf(change.entry))
@@ -961,6 +975,17 @@ export function createManagers(
     },
   });
   askStore = asks;
+  // The members with a device that may get pushes now. None while the push
+  // store is unavailable.
+  function ringMembers(): string[] {
+    try {
+      return webPushStore
+        .memberIds()
+        .filter((id) => !!getUserById(id) && companyAllows(id, "push"));
+    } catch {
+      return [];
+    }
+  }
   computerPrompts = createComputerPrompts({
     asks,
     agent: (agentId) => {
@@ -1082,6 +1107,64 @@ export function createManagers(
     officeOrigin: () => buildPublicOrigin().origin,
     roomName: (roomId) => agentManager.roomById(roomId)?.name ?? null,
     isLobby: (roomId) => isLobbyRoom(roomId),
+  });
+  askRings = createAskRings({
+    members: ringMembers,
+    store: webPushStore,
+    asks: (userId) =>
+      asks
+        .listAll()
+        .filter(
+          (e) =>
+            // A paged ask has its own alarm.
+            (e.page === undefined || ringsNobody(e)) &&
+            // The member answered it: it waits for its agent.
+            e.simplifyRequestedAt === undefined &&
+            e.automateRequest === undefined &&
+            askVisibleTo(e, userId, askAudience),
+        )
+        .map((e) => ({
+          id: e.id,
+          openedAt: e.createdAt,
+          urgent: e.priority === "P0",
+        })),
+    askText: (_userId, askId) => {
+      const entry = asks.get(askId);
+      if (!entry) return null;
+      const source =
+        entry.app?.name ??
+        entry.office?.name ??
+        agentManager.getAgent(entry.agentId)?.name ??
+        entry.agentId;
+      const roomId = askAudience.agentRoomId(entry.agentId);
+      return {
+        title: pageText(entry.prompt, `Ask from ${source}`).title,
+        footer: sourceFooter(
+          roomId === null
+            ? null
+            : (agentManager.roomById(roomId)?.name ?? null),
+          source,
+        ),
+      };
+    },
+    seen: (userId) => getUserById(userId)?.inboxSeen ?? [],
+    mode: (userId) => pagerSettings.get(userId).askRings,
+    waitReaches: (userId, roomId) => {
+      const user = getUserById(userId);
+      return (
+        !!user &&
+        !isLobbyRoom(roomId) &&
+        canAccess(user, roomId) &&
+        // The Inbox does not show the card of a room the member hides.
+        !askAudience.roomHidden(userId, roomId)
+      );
+    },
+    roomName: (roomId) => agentManager.roomById(roomId)?.name ?? null,
+    translator: (userId) => translatorForUserId(userId).t,
+    send: (userId, payload) => webPushDelivery.sendRing(userId, payload),
+    now: () => Date.now(),
+    scheduler: { setTimeout, clearTimeout },
+    delayMs: startOpts.askRingDelayMs,
   });
   const bridgePaused = (userId: string) =>
     !companyAllows(userId, "chat-bridge");
@@ -1476,9 +1559,12 @@ export function createManagers(
             name: a.name,
             roomId: a.roomId ?? null,
             turnMemberIds: a.turnMemberIds,
+            pendingPrompt: a.pendingPrompt,
           }
         : null;
     },
     onTurnEnd: (agent) => webPushDelivery.onTurnEnd(agent),
+    onPermissionWait: (agentId, wait) =>
+      askRings.setPermissionWait(agentId, wait),
   });
 }

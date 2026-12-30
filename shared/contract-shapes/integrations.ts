@@ -416,6 +416,10 @@ export interface McpServerSignInRes {
   authorizationUrl: string;
 }
 
+// How a new ask rings the member's devices (server/ask-rings.ts): "once" is
+// silent after a ring until the member opens the Inbox, "every" is not.
+export type AskRingMode = "once" | "every";
+
 // A member's pager settings (server/pager-settings.ts). The webhook URL is a
 // credential: responses carry only its masked form.
 export interface PagerSettingsRes {
@@ -423,13 +427,16 @@ export interface PagerSettingsRes {
   discordUserId: string | null;
   // Minutes between repeats of an open page; null = never.
   repeatMinutes: number | null;
+  askRings: AskRingMode;
 }
 
-// PATCH body: an absent key keeps the saved value, null clears it.
+// PATCH body: an absent key keeps the saved value, null clears it. askRings
+// takes no null.
 export interface PagerSettingsReq {
   webhookUrl?: string | null;
   discordUserId?: string | null;
   repeatMinutes?: number | null;
+  askRings?: AskRingMode;
 }
 
 export type PagerTestRes =

@@ -6,6 +6,7 @@ import { recheckOpenAppConnections } from "../app-lifecycle.ts";
 import { closeUnusableSockets } from "../auth.ts";
 import {
   agentManager,
+  askRings,
   askStore,
   computerService,
   cronjobManager,
@@ -82,7 +83,9 @@ const STANDING_JOBS: Readonly<Record<string, StandingJob>> = {
   Discord: (userId, now) => followPause(discordSupervisor, userId, now),
   Telegram: (userId, now) => followPause(telegramSupervisor, userId, now),
   pages: (userId, now) => {
-    if (now === "open") pagerDelivery.rescheduleMember(userId);
+    if (now !== "open") return;
+    pagerDelivery.rescheduleMember(userId);
+    askRings.refresh([userId]);
   },
 };
 

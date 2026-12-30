@@ -1,7 +1,7 @@
 // Integrations → Pager: where the member's pages go, in three sections:
 // this device (Web Push, PushDevicesBlock), Discord (the webhook, the user to
-// mention and a test send), and how often an open page repeats, which saves
-// on its own. Server side: server/pager-settings.ts and the pagerSettings.*
+// mention and a test send), and two choices that each save on their own: how
+// new asks ring the devices, and how often an open page repeats. Server side: server/pager-settings.ts and the pagerSettings.*
 // routes.
 //
 // The webhook URL is a credential: the server only ever returns its masked
@@ -14,6 +14,7 @@ import { Data } from "./Data.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
+  AskRingMode,
   PagerSettingsReq,
   PagerSettingsRes,
   PagerTestRes,
@@ -70,14 +71,16 @@ export function PagerSettingsPane({
   const [url, setUrl] = useState("");
   const [userId, setUserId] = useState("");
   const [repeat, setRepeat] = useState<string>(NEVER);
+  const [askRings, setAskRings] = useState<AskRingMode>("once");
   const [busy, setBusy] = useState(false);
-  // The Discord fields' result line. The repeat saves at once and shows its
-  // result in its own mark.
+  // The Discord fields' result line. The two choices save at once and show
+  // their result in their own marks.
   const [status, setStatus] = useState<{
     ok: boolean;
     text: string;
   } | null>(null);
   const repeatMark = useSavedMark();
+  const askRingsMark = useSavedMark();
   const mounted = useRef(true);
   // The server returns only the masked URL, so a removed webhook comes back
   // only from Discord: Remove asks first.
@@ -87,13 +90,14 @@ export function PagerSettingsPane({
   const [held] = useState(getPagerLayout);
   const loading = !saved && !loadFailed;
 
-  function adoptRepeat(next: PagerSettingsRes) {
+  function adoptChoices(next: PagerSettingsRes) {
     setSaved(next);
+    setAskRings(next.askRings);
     setRepeat(next.repeatMinutes === null ? NEVER : String(next.repeatMinutes));
   }
 
   function adopt(next: PagerSettingsRes) {
-    adoptRepeat(next);
+    adoptChoices(next);
     setPagerLayout({ webhook: !!next.webhookUrlMasked });
     setUrl("");
     setUserId(next.discordUserId ?? "");
@@ -114,7 +118,7 @@ export function PagerSettingsPane({
     };
   }, [username, path]);
 
-  // The Discord fields save together; the repeat saves on its own.
+  // The Discord fields save together; each choice saves on its own.
   const change: PagerSettingsReq = {};
   if (saved) {
     if (url.trim() !== "") change.webhookUrl = url.trim();
@@ -150,29 +154,39 @@ export function PagerSettingsPane({
     });
 
   // A typed but unsaved webhook URL or user ID stays in its field.
-  const saveRepeat = async (value: string) => {
-    setRepeat(value);
+  const saveChoice = async (
+    body: PagerSettingsReq,
+    mark: ReturnType<typeof useSavedMark>,
+  ) => {
     setBusy(true);
-    repeatMark.clear();
+    mark.clear();
     try {
-      const next = await apiFetch<PagerSettingsRes>("PATCH", path, {
-        repeatMinutes: value === NEVER ? null : Number(value),
-      });
+      const next = await apiFetch<PagerSettingsRes>("PATCH", path, body);
       if (mounted.current) {
-        adoptRepeat(next);
-        repeatMark.saved();
+        adoptChoices(next);
+        mark.saved();
       }
     } catch (e) {
       if (mounted.current) {
         // The select goes back to the stored value.
-        if (saved) adoptRepeat(saved);
-        repeatMark.failed(
-          e instanceof ApiError ? e.message : t("common.saveFailed"),
-        );
+        if (saved) adoptChoices(saved);
+        mark.failed(e instanceof ApiError ? e.message : t("common.saveFailed"));
       }
     } finally {
       if (mounted.current) setBusy(false);
     }
+  };
+
+  const saveRepeat = (value: string) => {
+    setRepeat(value);
+    void saveChoice(
+      { repeatMinutes: value === NEVER ? null : Number(value) },
+      repeatMark,
+    );
+  };
+  const saveAskRings = (value: AskRingMode) => {
+    setAskRings(value);
+    void saveChoice({ askRings: value }, askRingsMark);
   };
 
   const test = () =>
@@ -399,6 +413,32 @@ export function PagerSettingsPane({
           </div>
 
           <div style={{ ...actionRow, marginTop: 20 }}>
+            <label
+              style={{ ...dialogLabel, margin: 0 }}
+              htmlFor="pager-ask-rings"
+            >
+              {t("pager.settings.askRings")}
+              <HelpTip text={t("pager.settings.askRingsHint")} />
+            </label>
+            <select
+              id="pager-ask-rings"
+              data-testid="pager-ask-rings"
+              value={loading ? "" : askRings}
+              disabled={busy || !pagerWrite}
+              onChange={(e) => saveAskRings(e.target.value as AskRingMode)}
+              style={{
+                ...selectStyle,
+                ...(pagerWrite ? null : disabledFieldLook),
+              }}
+            >
+              {loading && <option value="" />}
+              <option value="once">{t("pager.settings.askRingsOnce")}</option>
+              <option value="every">{t("pager.settings.askRingsEvery")}</option>
+            </select>
+            <SavedMark state={askRingsMark.state} />
+          </div>
+
+          <div style={actionRow}>
             <label style={{ ...dialogLabel, margin: 0 }} htmlFor="pager-repeat">
               {t("pager.settings.repeat")}
             </label>
@@ -407,7 +447,7 @@ export function PagerSettingsPane({
               data-testid="pager-repeat"
               value={loading ? "" : repeat}
               disabled={busy || !pagerWrite}
-              onChange={(e) => void saveRepeat(e.target.value)}
+              onChange={(e) => saveRepeat(e.target.value)}
               style={{
                 ...selectStyle,
                 ...(pagerWrite ? null : disabledFieldLook),

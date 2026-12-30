@@ -9,7 +9,14 @@
 // clears before the record comes back; a failed send drops it, so the badge
 // lights again and the next showing sends it again.
 
-import { useMemo, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useAppState } from "./store.tsx";
 import { isFullUserView } from "./user-merge.ts";
 import { apiFetch } from "./api.ts";
@@ -18,6 +25,11 @@ import {
   INBOX_SEEN_MAX,
   type InboxSeenReq,
 } from "../shared/contract-shapes.ts";
+
+// The Asks tab marks what it shows only this long after the last input, after
+// the page became visible, or after the tab opened. An Inbox left open on an
+// empty desk marks nothing, so the member's phone still rings.
+export const SEEN_ACTIVE_MS = 5 * 60_000;
 
 const NO_KEYS: readonly string[] = [];
 const NONE: ReadonlySet<string> = new Set();
@@ -119,6 +131,53 @@ export function markInboxSeen(
       new Set([...now].filter((k) => !missing.includes(k))),
     );
   });
+}
+
+// Any of these says that the member is at the page.
+const INPUT_EVENTS = [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchstart",
+] as const;
+
+/**
+ * Whether the member is at the page now (SEEN_ACTIVE_MS). `active` false
+ * holds the marks: `woke` then changes at the next input or return, so an
+ * effect that depends on it runs again.
+ */
+export function useAtPage(): { active: () => boolean; woke: number } {
+  const lastInput = useRef(0);
+  const held = useRef(false);
+  const [woke, setWoke] = useState(0);
+  useEffect(() => {
+    const onInput = () => {
+      lastInput.current = Date.now();
+      if (!held.current) return;
+      held.current = false;
+      setWoke((n) => n + 1);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") onInput();
+    };
+    onInput();
+    // Captured, so a handler that stops the event hides nothing.
+    const how = { capture: true, passive: true };
+    for (const type of INPUT_EVENTS)
+      window.addEventListener(type, onInput, how);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      for (const type of INPUT_EVENTS)
+        window.removeEventListener(type, onInput, how);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  const active = useCallback(() => {
+    held.current = Date.now() - lastInput.current > SEEN_ACTIVE_MS;
+    return !held.current;
+  }, []);
+  return { active, woke };
 }
 
 export function resetInboxSeenForTests(): void {

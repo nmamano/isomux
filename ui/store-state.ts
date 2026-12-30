@@ -353,6 +353,8 @@ export interface AppState {
   // never false again, also on a reconnect. Until then the Inbox badge and
   // the phone menu's dot hold placeholders (task 73b5c130).
   asksLoaded: boolean;
+  // The hydrationEpoch whose asks are in; before that, `asks` may be old.
+  asksLoadedEpoch: number;
   // Other members' open asks, for an office owner to read and answer on the
   // Asks tab. useOthersAsksSync reads GET /api/asks/others on every
   // hydrationEpoch; others_ask_upserted and others_ask_removed keep it live.
@@ -864,6 +866,7 @@ export const initialState: AppState = {
   asksFetchSeq: 0,
   asksLoadFailed: false,
   asksLoaded: false,
+  asksLoadedEpoch: 0,
   othersAsks: [],
   othersAsksRevision: 0,
   othersAsksFetchSeq: 0,

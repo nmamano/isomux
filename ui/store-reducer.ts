@@ -1162,6 +1162,7 @@ function reduceAction(state: AppState, action: Action): AppState {
         asks: action.entries,
         asksLoadFailed: false,
         asksLoaded: true,
+        asksLoadedEpoch: state.hydrationEpoch,
         askDrafts: keepOpenAsks(
           state.askDrafts,
           action.entries,

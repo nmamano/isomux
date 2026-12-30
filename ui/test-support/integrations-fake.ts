@@ -294,7 +294,12 @@ export class IntegrationsFake {
               voiceName: DEFAULT_VOICE_NAMES.google,
               keys: { openai: null, google: null },
             }
-          : { webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 }),
+          : {
+              webhookUrlMasked: null,
+              discordUserId: null,
+              repeatMinutes: 5,
+              askRings: "once",
+            }),
         ...store.get(who),
       };
       if (method === "GET") return current;

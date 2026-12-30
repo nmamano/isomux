@@ -145,8 +145,18 @@ function world() {
       [...access].filter(([, rooms]) => rooms.has(roomId)).map(([u]) => u),
   };
   const settings: Record<string, PagerMemberSettings> = {
-    u1: { webhookUrl: HOOK.u1, discordUserId: "111", repeatMinutes: 5 },
-    u2: { webhookUrl: HOOK.u2, discordUserId: "222", repeatMinutes: 30 },
+    u1: {
+      webhookUrl: HOOK.u1,
+      discordUserId: "111",
+      repeatMinutes: 5,
+      askRings: "once",
+    },
+    u2: {
+      webhookUrl: HOOK.u2,
+      discordUserId: "222",
+      repeatMinutes: 30,
+      askRings: "once",
+    },
   };
   const discordCalls: DiscordCall[] = [];
   const pushCalls: { url: string; body: Uint8Array<ArrayBuffer> }[] = [];
@@ -190,7 +200,8 @@ function world() {
   const roomName = (id: string) => (id === "room-a" ? "Ops" : null);
   discord = createPagerDelivery({
     store: source,
-    settings: (userId) => settings[userId] ?? { repeatMinutes: null },
+    settings: (userId) =>
+      settings[userId] ?? { repeatMinutes: null, askRings: "once" },
     setHoldUntil: () => {},
     translator: () => en,
     fetch: async (url, init) => {

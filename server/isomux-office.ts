@@ -732,6 +732,7 @@ import {
   pagerDelivery,
   webPushStore,
   webPushDelivery,
+  askRings,
   whatsappSupervisor,
   whatsappRoutes,
   discordSupervisor,
@@ -3984,6 +3985,7 @@ function buildExecutorDeps(
       rescheduleMember: (userId) => {
         pagerDelivery.rescheduleMember(userId);
         webPushDelivery.rescheduleMember(userId);
+        askRings.refresh([userId]);
       },
       sendTest: (userId) => pagerDelivery.sendTest(userId),
     }),
@@ -6980,6 +6982,7 @@ function runBackgroundBoot(
     }, 60_000).unref();
     pagerDelivery.start();
     webPushDelivery.start();
+    askRings.start();
     githubSync.start();
     claudeSignInEnds.start();
     startOfficeCompanyChecks();
@@ -7126,6 +7129,8 @@ export interface StartServerOpts {
   githubSyncFetch?: (url: string, init: RequestInit) => Promise<Response>;
   // The same for Web Push: no test sends to a push service.
   webPushFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  // From an ask's opening to its ring (server/ask-rings.ts). Tests shorten it.
+  askRingDelayMs?: number;
   // Inject the Test button's HTTP calls (integrations A3). Tests pass a stub.
   connectionTestFetch?: ConnectionTestFetch;
   // The floors.add probe's fetch and timeout (server/office-card.ts). Tests
@@ -7217,6 +7222,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   computerService?.stop();
   pagerDelivery?.stop();
   webPushDelivery?.stop();
+  askRings?.stop();
   // Ends the bridges and keeps the links: the next start connects again.
   await whatsappSupervisor?.shutdown();
   // Delivers the waiting Discord messages, then ends the gateway children.

@@ -92,7 +92,7 @@ function clip(text: string, max: number): string {
 // the ask's subject (askSubjectLine), or the fallback for a prompt with no
 // text; the body is the lines after the subject's line, colour markup
 // stripped.
-function pageText(
+export function pageText(
   prompt: string,
   fallback: string,
 ): { title: string; body?: string } {
@@ -106,6 +106,11 @@ function pageText(
       .join("\n"),
   ).trim();
   return body === "" ? { title } : { title, body: clip(body, PAGER_BODY_MAX) };
+}
+
+// A page's or a ring's last line: the room, when there is one, and who asks.
+export function sourceFooter(room: string | null, sourceName: string): string {
+  return room === null ? sourceName : `${room} · ${sourceName}`;
 }
 
 interface SourceLabel {

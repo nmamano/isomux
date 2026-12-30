@@ -6043,6 +6043,11 @@ Coses que pots fer per ell:
     "Els avisos et mencionen perquè Discord et notifiqui. A Discord: Configuració d'usuari → Avançat → Mode de desenvolupador, i després fes clic dret al teu nom (mantén premut al mòbil) → Copia l'ID d'usuari.",
   "pager.settings.userIdHintTheirs":
     "Els avisos mencionen {member} perquè Discord li ho notifiqui. A Discord: Configuració d'usuari → Avançat → Mode de desenvolupador, i després fes clic dret al nom de {member} (mantén premut al mòbil) → Copia l'ID d'usuari.",
+  "pager.settings.askRings": "Peticions noves",
+  "pager.settings.askRingsOnce": "Sona una vegada",
+  "pager.settings.askRingsEvery": "Sona cada petició",
+  "pager.settings.askRingsHint":
+    "Sona una vegada: després de sonar, les peticions noves arriben en silenci fins que s'obre la safata d'entrada, 4 hores com a màxim. Les peticions P0 sempre sonen.",
   "pager.settings.repeat": "Repeteix un avís obert",
   "pager.settings.repeatNever": "Mai",
   "pager.settings.repeatEvery": "Cada {count} min",
@@ -6099,6 +6104,8 @@ Coses que pots fer per ell:
   "apiCall.officeVoice.save": "Desar la veu predeterminada de l'oficina",
   "push.test": "Notificació de prova d'Isomux.",
   "push.turnEnd.title": "{agent} ha acabat",
+  "push.permission.title": "{agent} espera el teu permís",
+  "push.ask.more": "+{count} més",
   "push.settings.switch": "Notificacions",
   "push.settings.test": "Envia una notificació de prova",
   "push.settings.testSent": "Notificació de prova enviada.",

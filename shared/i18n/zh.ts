@@ -5375,6 +5375,11 @@ export const zh: Catalog = {
     "呼叫会提及你，让 Discord 通知你。在 Discord 中：用户设置 → 高级 → 开发者模式，然后右键点击你的名字（手机上长按）→ 复制用户 ID。",
   "pager.settings.userIdHintTheirs":
     "呼叫会提及 {member}，让 Discord 通知 {member}。在 Discord 中：用户设置 → 高级 → 开发者模式，然后右键点击 {member} 的名字（手机上长按）→ 复制用户 ID。",
+  "pager.settings.askRings": "新请示",
+  "pager.settings.askRingsOnce": "只响一次",
+  "pager.settings.askRingsEvery": "每个请示都响",
+  "pager.settings.askRingsHint":
+    "只响一次：响过一次后，在打开收件箱之前新请示保持静音，最长 4 小时。P0 请示始终会响。",
   "pager.settings.repeat": "重复发送未处理的呼叫",
   "pager.settings.repeatNever": "从不",
   "pager.settings.repeatEvery": "每 {count} 分钟",
@@ -5430,6 +5435,8 @@ export const zh: Catalog = {
   "apiCall.officeVoice.save": "保存办公室的默认语音设置",
   "push.test": "来自 Isomux 的测试通知。",
   "push.turnEnd.title": "{agent} 已完成",
+  "push.permission.title": "{agent} 正在等待你的许可",
+  "push.ask.more": "还有 {count} 个",
   "push.settings.switch": "通知",
   "push.settings.test": "发送测试通知",
   "push.settings.testSent": "测试通知已发送。",

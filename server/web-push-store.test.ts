@@ -4,10 +4,18 @@
 // belongs to one member and moves to whoever saves its endpoint last;
 // removal is per member; a bad file is moved aside and an unreadable one
 // makes the store refuse; only https endpoints of browser push services
-// and well-formed keys are accepted.
+// and well-formed keys are accepted; a member's rings (task e1479b89) start at
+// their first device and never cost the file its devices or keys.
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync, readdirSync } from "fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -78,6 +86,122 @@ describe("web push store: devices", () => {
     await store.upsert("u-b", device(1));
     expect(store.list("u-a")).toHaveLength(0);
     expect(store.list("u-b")).toHaveLength(1);
+  });
+});
+
+describe("web push store: rings", () => {
+  const open = (path: string, now: { t: number }) =>
+    createWebPushStore(createWebPushFilePersistence(path), () => now.t);
+
+  it("start at the member's first device, stay with the next ones, and start again after the last one went", async () => {
+    const path = tmp();
+    const now = { t: 100 };
+    const store = open(path, now);
+    expect(store.ring("u-a")).toBeNull();
+    const one = await store.upsert("u-a", device(1));
+    expect(store.ring("u-a")).toEqual({ since: 100 });
+    now.t = 200;
+    store.saveRing("u-a", 150, ["q1", "q2"]);
+    const two = await store.upsert("u-a", device(2));
+    const rang = { since: 100, lastRingAt: 150, rang: ["q1", "q2"] };
+    expect(store.ring("u-a")).toEqual(rang);
+    // Saved.
+    expect(open(path, now).ring("u-a")).toEqual(rang);
+
+    store.remove("u-a", one.id);
+    expect(store.ring("u-a")).toEqual(rang);
+    store.drop(two.id);
+    now.t = 300;
+    await store.upsert("u-a", device(3));
+    expect(store.ring("u-a")).toEqual({ since: 300 });
+
+    // The device goes to another member, who saves it last.
+    now.t = 400;
+    await store.upsert("u-b", device(3));
+    expect(store.ring("u-b")).toEqual({ since: 400 });
+    now.t = 500;
+    await store.upsert("u-a", device(4));
+    expect(store.ring("u-a")).toEqual({ since: 500 });
+  });
+
+  it("at the boot, a member with a device and no entry starts then, and no other entry changes", async () => {
+    const path = tmp();
+    const now = { t: 100 };
+    const store = open(path, now);
+    await store.upsert("u-a", device(1));
+    await store.upsert("u-a", device(2));
+    store.saveRing("u-a", 150, ["q1"]);
+    await store.upsert("u-b", device(3));
+    expect(store.memberIds().sort()).toEqual(["u-a", "u-b"]);
+    expect(store.ring("u-b")).toEqual({ since: 100 });
+    // A file of a release from before rings had no entry for u-b.
+    const file = JSON.parse(readFileSync(path, "utf-8"));
+    delete file.rings["u-b"];
+    writeFileSync(path, JSON.stringify(file));
+
+    now.t = 900;
+    const next = open(path, now);
+    expect(next.ring("u-b")).toBeNull();
+    next.startRings();
+    expect(next.ring("u-b")).toEqual({ since: 900 });
+    expect(next.ring("u-a")).toEqual({
+      since: 100,
+      lastRingAt: 150,
+      rang: ["q1"],
+    });
+    expect(next.ring("u-none")).toBeNull();
+    next.saveRing("u-none", 900, ["q1"]);
+    expect(next.ring("u-none")).toBeNull();
+  });
+
+  it("a bad entry reads as none, and costs neither the devices nor the keys nor the good entries", async () => {
+    const path = tmp();
+    const now = { t: 100 };
+    const store = open(path, now);
+    const keys = await store.vapid();
+    for (const [i, id] of ["u-a", "u-b", "u-c", "u-d", "u-e"].entries())
+      await store.upsert(id, device(i));
+    const file = JSON.parse(readFileSync(path, "utf-8"));
+    const bad = {
+      "u-a": { since: "100" },
+      "u-b": { since: 100, lastRingAt: "150" },
+      "u-c": { since: 100, rang: [1] },
+      "u-d": null,
+    };
+    for (const rings of [
+      { ...bad, "u-e": { since: 100 } },
+      "nonsense",
+      ["u-a"],
+      null,
+    ]) {
+      writeFileSync(path, JSON.stringify({ ...file, rings }));
+      const next = open(path, now);
+      expect(await next.vapid()).toEqual(keys);
+      expect(next.memberIds()).toHaveLength(5);
+      for (const id of Object.keys(bad)) expect(next.ring(id)).toBeNull();
+      expect(next.ring("u-e")).toEqual(
+        rings !== null && typeof rings === "object" && "u-e" in rings
+          ? { since: 100 }
+          : null,
+      );
+      // The next save works, and the member starts again.
+      now.t = 700;
+      next.startRings();
+      expect(open(path, now).ring("u-a")).toEqual({ since: 700 });
+    }
+  });
+
+  it("a removed member leaves no entry, with a device or without one", async () => {
+    const path = tmp();
+    const store = open(path, { t: 100 });
+    const one = await store.upsert("u-a", device(1));
+    await store.upsert("u-b", device(2));
+    store.saveRing("u-a", 150, ["q1"]);
+    expect(readFileSync(path, "utf-8")).toContain("q1");
+    store.remove("u-a", one.id);
+    store.removeMember("u-a");
+    store.removeMember("u-b");
+    expect(readFileSync(path, "utf-8")).not.toMatch(/u-a|u-b|q1/);
   });
 });
 

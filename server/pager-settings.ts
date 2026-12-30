@@ -1,5 +1,6 @@
 // Per-member pager settings: where a member's pages go (a Discord incoming
-// webhook), who to mention, and how often an open page repeats.
+// webhook), who to mention, how often an open page repeats, and how new asks
+// ring their devices (server/ask-rings.ts).
 //
 // The webhook URL is a credential (internal-docs/pager-loop.md, ruling 3). It
 // lives in its own file, STATE_ROOT/pager-settings.json (mode 0600), and NOT
@@ -20,6 +21,7 @@ import { readFileSync, renameSync } from "fs";
 import { atomicWriteFileSync } from "./persistence.ts";
 import { errMessage } from "../shared/errors.ts";
 import type {
+  AskRingMode,
   PagerSettingsReq,
   PagerSettingsRes,
 } from "../shared/contract-shapes.ts";
@@ -41,6 +43,7 @@ export interface PagerMemberSettings {
   discordUserId?: string;
   // Minutes between repeats of an open page; null = never repeat.
   repeatMinutes: number | null;
+  askRings: AskRingMode;
   // Set by delivery, never by the member: no send to this webhook before
   // this time (Discord's 429 retry_after). Saved so a restart waits too.
   holdUntil?: number;
@@ -48,6 +51,7 @@ export interface PagerMemberSettings {
 
 const DEFAULTS: PagerMemberSettings = {
   repeatMinutes: PAGER_DEFAULT_REPEAT_MINUTES,
+  askRings: "once",
 };
 
 // Accept only a Discord incoming-webhook URL: the server POSTs to whatever is
@@ -87,13 +91,18 @@ export function toPagerSettingsRes(
       : null,
     discordUserId: settings.discordUserId ?? null,
     repeatMinutes: settings.repeatMinutes,
+    askRings: settings.askRings,
   };
 }
+
+const isAskRingMode = (v: unknown): v is AskRingMode =>
+  v === "once" || v === "every";
 
 const PATCH_KEYS: ReadonlySet<string> = new Set([
   "webhookUrl",
   "discordUserId",
   "repeatMinutes",
+  "askRings",
 ]);
 
 // Validate a PATCH body. An absent key keeps the saved value; null clears it
@@ -158,6 +167,12 @@ export function parsePagerSettingsPatch(
       };
     }
     patch.repeatMinutes = v;
+  }
+  if ("askRings" in body) {
+    if (!isAskRingMode(body.askRings)) {
+      return { ok: false, message: 'askRings must be "once" or "every"' };
+    }
+    patch.askRings = body.askRings;
   }
   return { ok: true, patch };
 }
@@ -269,10 +284,15 @@ export function createPagerSettingsStore(
     if (!available) throw new PagerSettingsUnavailableError();
   };
 
-  const read = (userId: string): PagerMemberSettings => ({
-    ...DEFAULTS,
-    ...(Object.hasOwn(all, userId) ? all[userId] : {}),
-  });
+  const read = (userId: string): PagerMemberSettings => {
+    const saved = {
+      ...DEFAULTS,
+      ...(Object.hasOwn(all, userId) ? all[userId] : {}),
+    };
+    // A file from before the setting, or a value of a later release.
+    if (!isAskRingMode(saved.askRings)) saved.askRings = DEFAULTS.askRings;
+    return saved;
+  };
 
   return {
     get(userId) {
@@ -294,6 +314,7 @@ export function createPagerSettingsStore(
       if (patch.repeatMinutes !== undefined) {
         next.repeatMinutes = patch.repeatMinutes;
       }
+      if (patch.askRings !== undefined) next.askRings = patch.askRings;
       const nextAll = { ...all, [userId]: next };
       persistence.save(nextAll);
       all = nextAll;

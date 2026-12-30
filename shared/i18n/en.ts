@@ -5876,6 +5876,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Pages mention you, so Discord notifies you. In Discord: User Settings → Advanced → Developer Mode, then right-click your name (long-press on a phone) → Copy User ID.",
   "pager.settings.userIdHintTheirs":
     "Pages mention {member}, so Discord notifies them. In Discord: User Settings → Advanced → Developer Mode, then right-click {member}'s name (long-press on a phone) → Copy User ID.",
+  "pager.settings.askRings": "New asks",
+  "pager.settings.askRingsOnce": "Ring once",
+  "pager.settings.askRingsEvery": "Every ask rings",
+  "pager.settings.askRingsHint":
+    "Ring once: after a ring, new asks stay silent until the Inbox is opened, for 4 hours at most. P0 asks always ring.",
   "pager.settings.repeat": "Repeat an open page",
   "pager.settings.repeatNever": "Never",
   "pager.settings.repeatEvery": "Every {count} min",
@@ -5935,6 +5940,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.officeVoice.save": "Save the office's voice default",
   "push.test": "Test notification from Isomux.",
   "push.turnEnd.title": "{agent} finished",
+  "push.permission.title": "{agent} waits for your permission",
+  "push.ask.more": "+{count} more",
   "push.settings.switch": "Notifications",
   "push.settings.test": "Send test notification",
   "push.settings.testSent": "Test notification sent.",

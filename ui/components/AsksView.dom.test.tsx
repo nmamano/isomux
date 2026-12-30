@@ -31,7 +31,8 @@ const { StateCtx, DispatchCtx, initialState } = await import("../store.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { setAsksFilter } = await import("../device-settings.ts");
 const { useInboxCounts } = await import("../inbox.ts");
-const { resetInboxSeenForTests } = await import("../inbox-seen.ts");
+const { resetInboxSeenForTests, SEEN_ACTIVE_MS } =
+  await import("../inbox-seen.ts");
 const { selfUserRecord } = await import("../test-support/language-fixture.tsx");
 const {
   ask,
@@ -449,5 +450,64 @@ describe("asks seen", () => {
     } finally {
       delete (document as unknown as Record<string, unknown>).visibilityState;
     }
+  });
+
+  // Task e1479b89: an Inbox left open on an empty desk reads nothing, so it
+  // must not clear the badge or silence the member's phone.
+  it("marks nothing new once the page had no input for a while, and all of it at the next input or return", async () => {
+    jest.useFakeTimers();
+    const { view, latest } = mount(SORT_ASKS, {
+      rooms: SORT_ROOMS,
+      agents: SORT_AGENTS,
+      ...me(),
+    });
+    await advance(0);
+    expect(sent()).toEqual([ALL_SORT_IDS]);
+    const arrive = (id: string) =>
+      act(async () =>
+        latest.dispatch({
+          type: "ask_upserted",
+          entry: ranked(id, "a1", 0),
+        }),
+      );
+    const nth = (n: number) => sent()[n];
+
+    await advance(SEEN_ACTIVE_MS - 1000);
+    await arrive("soon");
+    expect(sent()).toHaveLength(2);
+    expect(nth(1)).toContain("soon");
+
+    const setVisibility = (state: string) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => state,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    // Each kind of input ends an absence, and none is lost to a handler that
+    // stops the event.
+    const inputs: [string, () => void][] = [
+      ["pointer", () => fireEvent.pointerDown(view.container)],
+      ["key", () => fireEvent.keyDown(view.container, { key: "j" })],
+      ["wheel", () => fireEvent.wheel(view.container)],
+      ["touch", () => fireEvent.touchStart(view.container)],
+      ["return", () => ["hidden", "visible"].forEach(setVisibility)],
+    ];
+    view.container.addEventListener("keydown", (e) => e.stopPropagation());
+    for (const [i, [name, input]] of inputs.entries()) {
+      await advance(SEEN_ACTIVE_MS + 1000);
+      await arrive(`away-${name}`);
+      await advance(60_000);
+      expect([name, sent().length]).toEqual([name, 2 + i]);
+      await act(async () => input());
+      await advance(0);
+      expect([name, sent().length]).toEqual([name, 3 + i]);
+      expect(nth(2 + i)).toContain(`away-${name}`);
+    }
+    // Active again: the next one is marked as it comes.
+    await arrive("last");
+    expect(nth(inputs.length + 2)).toContain("last");
+    view.unmount();
+    delete (document as unknown as Record<string, unknown>).visibilityState;
   });
 });

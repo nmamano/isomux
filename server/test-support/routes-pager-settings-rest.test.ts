@@ -127,6 +127,7 @@ describe("pager settings REST: access", () => {
       webhookUrlMasked: null,
       discordUserId: null,
       repeatMinutes: 5,
+      askRings: "once",
     });
     const saved = await api(srv, settingsPath, {
       method: "PATCH",
@@ -263,6 +264,7 @@ describe("pager settings REST: an owner sets a member's", () => {
       webhookUrlMasked: null,
       discordUserId: null,
       repeatMinutes: 5,
+      askRings: "once",
     });
 
     // Test sends to the member's webhook with the member's mention.

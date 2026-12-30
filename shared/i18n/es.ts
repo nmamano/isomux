@@ -6037,6 +6037,11 @@ Cosas que puedes hacer por él:
     "Los avisos te mencionan para que Discord te notifique. En Discord: Ajustes de usuario → Avanzado → Modo desarrollador, y luego haz clic derecho en tu nombre (mantén pulsado en el móvil) → Copiar ID de usuario.",
   "pager.settings.userIdHintTheirs":
     "Los avisos mencionan a {member} para que Discord le notifique. En Discord: Ajustes de usuario → Avanzado → Modo desarrollador, y luego haz clic derecho en el nombre de {member} (mantén pulsado en el móvil) → Copiar ID de usuario.",
+  "pager.settings.askRings": "Peticiones nuevas",
+  "pager.settings.askRingsOnce": "Sonar una vez",
+  "pager.settings.askRingsEvery": "Suena cada petición",
+  "pager.settings.askRingsHint":
+    "Sonar una vez: después de sonar, las peticiones nuevas llegan en silencio hasta que se abre la bandeja de entrada, 4 horas como máximo. Las peticiones P0 siempre suenan.",
   "pager.settings.repeat": "Repetir un aviso abierto",
   "pager.settings.repeatNever": "Nunca",
   "pager.settings.repeatEvery": "Cada {count} min",
@@ -6093,6 +6098,8 @@ Cosas que puedes hacer por él:
   "apiCall.officeVoice.save": "Guardar la voz predeterminada de la oficina",
   "push.test": "Notificación de prueba de Isomux.",
   "push.turnEnd.title": "{agent} ha terminado",
+  "push.permission.title": "{agent} espera tu permiso",
+  "push.ask.more": "+{count} más",
   "push.settings.switch": "Notificaciones",
   "push.settings.test": "Enviar notificación de prueba",
   "push.settings.testSent": "Notificación de prueba enviada.",

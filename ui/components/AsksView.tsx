@@ -41,7 +41,7 @@ import { AgentInboxItemCard } from "./AgentInboxItemCard.tsx";
 import { AgentAvatar } from "../log-view/chat-avatars.tsx";
 import { useAgentInboxItems, useInboxDismissed } from "../inbox.ts";
 import { failureKey, type AgentInboxItem } from "../inbox-agent-items.ts";
-import { markInboxSeen, useInboxSeenRecord } from "../inbox-seen.ts";
+import { markInboxSeen, useAtPage, useInboxSeenRecord } from "../inbox-seen.ts";
 import { apiFetch } from "../api.ts";
 import {
   ASKS_SORTS,
@@ -380,7 +380,7 @@ export function AsksView({
     [uncheckedRooms, uncheckedAgents, priorities],
   );
   // Every ask the member can see is seen once the tab shows on a visible
-  // page, also the ones the filters hide. An ask whose agent the client does
+  // page while the member is at it (useAtPage), also the ones the filters hide. An ask whose agent the client does
   // not have stays new until it can show.
   const [pageVisible, setPageVisible] = useState(
     () => document.visibilityState !== "hidden",
@@ -394,8 +394,9 @@ export function AsksView({
   // The agent items are seen as the asks are, by their key. The marks go on
   // the member's record (task 64d3950a), so nothing is sent before it is in.
   const seenRecord = useInboxSeenRecord();
+  const { active, woke } = useAtPage();
   useEffect(() => {
-    if (!pageVisible || !seenRecord) return;
+    if (!pageVisible || !seenRecord || !active()) return;
     markInboxSeen(
       seenRecord.memberId,
       [
@@ -404,7 +405,7 @@ export function AsksView({
       ],
       seenRecord.recorded,
     );
-  }, [asks, agents, allItems, pageVisible, seenRecord]);
+  }, [asks, agents, allItems, pageVisible, seenRecord, active, woke]);
   const [openFilter, setOpenFilter] = useState<
     "room" | "priority" | "agent" | null
   >(null);

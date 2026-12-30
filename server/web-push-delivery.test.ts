@@ -17,6 +17,7 @@ import { join } from "path";
 import {
   createWebPushDelivery,
   encodePayload,
+  type PushPayload,
   type WebPushDeliveryService,
 } from "./web-push-delivery.ts";
 import {
@@ -566,6 +567,63 @@ describe("web push delivery: failures", () => {
       delivered: true,
     });
     expect(store.get(recs[2].id)?.lastFailure).toBeUndefined();
+  });
+});
+
+// A ring of an ask (task e1479b89). Which asks ring is server/ask-rings.ts.
+describe("web push delivery: a ring", () => {
+  const ring: PushPayload = {
+    title: "Merge it?",
+    body: "Ops · Bot",
+    tag: "ring:q1",
+    url: "/inbox/asks/q1",
+    renotify: true,
+    open: ["ring:q1", "ring:q2"],
+  };
+
+  it("goes to each of the member's devices, and says whether one took it", async () => {
+    const down = new Set<string>();
+    const paused = new Set<string>();
+    const { store, calls, service } = await setup({
+      status: (url) => (down.has(url) ? 503 : 201),
+      paused,
+    });
+    // No device.
+    expect(await service.sendRing("u-morgan", ring)).toBe(false);
+    const d1 = await browserDevice(1);
+    const d2 = await browserDevice(2);
+    await store.upsert("u-morgan", d1.input);
+    await store.upsert("u-morgan", d2.input);
+    await store.upsert("u-other", (await browserDevice(3)).input);
+
+    down.add(d1.input.endpoint);
+    expect(await service.sendRing("u-morgan", ring)).toBe(true);
+    expect(calls.map((c) => c.url).sort()).toEqual(
+      [d1.input.endpoint, d2.input.endpoint].sort(),
+    );
+    const taken = calls.find((c) => c.url === d2.input.endpoint)!;
+    expect(await decrypt(taken.body, d2)).toEqual(ring);
+
+    down.add(d2.input.endpoint);
+    expect(await service.sendRing("u-morgan", ring)).toBe(false);
+
+    down.clear();
+    calls.length = 0;
+    paused.add("u-morgan");
+    expect(await service.sendRing("u-morgan", ring)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("leaves out the whole list of open rings before it cuts the text: a cut list would close open ones", () => {
+    const sent = (open: string[]) =>
+      JSON.parse(
+        new TextDecoder().decode(encodePayload({ ...ring, open })),
+      ) as PushPayload;
+    const few = Array.from({ length: 20 }, (_, i) => `ring:${i}`);
+    expect(sent(few)).toEqual({ ...ring, open: few });
+    const many = Array.from({ length: 500 }, (_, i) => `ring:${i}`);
+    const { open: _open, ...rest } = ring;
+    expect(sent(many)).toEqual(rest);
   });
 });
 

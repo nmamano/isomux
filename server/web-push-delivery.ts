@@ -28,6 +28,11 @@
 // phone. One tag per agent, so the next turn end of that agent replaces the
 // last one.
 //
+// A permission wait is no turn end (server/turn-end-watch.ts).
+//
+// Rings (sendRing): an ask or a permission wait. server/ask-rings.ts decides
+// which rings and when.
+//
 // 1:1 chat messages (onDirectMessage): every device of the recipient, with no
 // room gate and no repeat, one tag per sender. The caller skips a recipient
 // whose pack has no 1:1 chats.
@@ -45,7 +50,11 @@ import type {
   PushTestRes,
 } from "../shared/contract-shapes.ts";
 import type { Translator } from "../shared/i18n/translate.ts";
-import type { PageItem, PageItemSource } from "./page-items.ts";
+import {
+  sourceFooter,
+  type PageItem,
+  type PageItemSource,
+} from "./page-items.ts";
 import type { PushDeviceRecord, WebPushStore } from "./web-push-store.ts";
 import { encryptPushPayload, vapidAuthorization } from "./web-push-crypto.ts";
 
@@ -110,6 +119,8 @@ export interface WebPushDeliveryService {
     title: string;
     preview: string;
   }): void;
+  // A ring (server/ask-rings.ts). True when a device accepted it.
+  sendRing(userId: string, payload: PushPayload): Promise<boolean>;
   start(): void;
   // The member changed their repeat interval: re-arm their open pages.
   rescheduleMember(userId: string): void;
@@ -131,6 +142,10 @@ export interface PushPayload {
   url: string;
   // Alert again when replacing a notification with the same tag.
   renotify: boolean;
+  // A ring only (server/ask-rings.ts): the tags of the rings that are still
+  // open. The service worker closes the other rings. Left out when the
+  // payload would be too large.
+  open?: string[];
 }
 
 type MessageKind = "page" | "repeat" | "resolved";
@@ -145,7 +160,8 @@ function halve(text: string): string {
 
 const encoder = new TextEncoder();
 
-// Shorten the body, then the title, until the JSON fits. Every step makes a
+// Leave out the list of open rings (a cut list would close open ones), then
+// shorten the body, then the title, until the JSON fits. Every step makes a
 // field shorter, so the loop ends; with both empty and still too large, only
 // the office root remains.
 export function encodePayload(p: PushPayload): Uint8Array<ArrayBuffer> {
@@ -153,7 +169,10 @@ export function encodePayload(p: PushPayload): Uint8Array<ArrayBuffer> {
   for (;;) {
     const bytes = encoder.encode(JSON.stringify(next));
     if (bytes.length <= PAYLOAD_MAX_BYTES) return bytes;
-    if (next.body !== "") next = { ...next, body: halve(next.body) };
+    if (next.open) {
+      const { open: _open, ...rest } = next;
+      next = rest;
+    } else if (next.body !== "") next = { ...next, body: halve(next.body) };
     else if (next.title !== "") next = { ...next, title: halve(next.title) };
     else {
       return encoder.encode(
@@ -180,9 +199,7 @@ function buildPagePayload(
         ? ctx.t("pager.discord.stillOpen", { title: entry.title })
         : ctx.t("pager.discord.resolved", { title: entry.title });
   // An app page with no room shows only the source.
-  const room = ctx.roomName ?? entry.roomId;
-  const footer =
-    room === null ? entry.sourceName : `${room} · ${entry.sourceName}`;
+  const footer = sourceFooter(ctx.roomName ?? entry.roomId, entry.sourceName);
   const body =
     kind !== "resolved" && entry.body ? `${entry.body}\n${footer}` : footer;
   return {
@@ -412,6 +429,15 @@ export function createWebPushDelivery(
           Promise.all(devices.map((d) => deliver(d, payload))).then(() => {}),
         );
       });
+    },
+
+    async sendRing(userId, payload) {
+      if (stopped) return false;
+      const devices = devicesOf(userId);
+      if (devices.length === 0) return false;
+      const bytes = encodePayload(payload);
+      const results = await Promise.all(devices.map((d) => deliver(d, bytes)));
+      return results.includes(null);
     },
 
     onTurnEnd(agent) {

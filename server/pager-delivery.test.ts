@@ -165,10 +165,14 @@ function captureConsole(): string[] {
 
 const WITH_WEBHOOK: PagerMemberSettings = {
   repeatMinutes: PAGER_DEFAULT_REPEAT_MINUTES,
+  askRings: "once",
   webhookUrl: URL_,
   discordUserId: DISCORD_ID,
 };
-const NO_WEBHOOK: PagerMemberSettings = { repeatMinutes: 5 };
+const NO_WEBHOOK: PagerMemberSettings = {
+  repeatMinutes: 5,
+  askRings: "once",
+};
 
 function setup(
   opts: {

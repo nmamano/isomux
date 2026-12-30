@@ -44,7 +44,12 @@ export function demoPagerSettingsOf(username: string): PagerSettingsRes {
   const key = username.toLowerCase();
   let found = demoPagerSettingsByName.get(key);
   if (!found) {
-    found = { webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 };
+    found = {
+      webhookUrlMasked: null,
+      discordUserId: null,
+      repeatMinutes: 5,
+      askRings: "once",
+    };
     demoPagerSettingsByName.set(key, found);
   }
   return found;
@@ -222,6 +227,7 @@ export function meRoutes(call: DemoCall): unknown {
       if (b.repeatMinutes !== undefined) {
         demoPagerSettings.repeatMinutes = b.repeatMinutes;
       }
+      if (b.askRings !== undefined) demoPagerSettings.askRings = b.askRings;
     }
     return { ...demoPagerSettings };
   }

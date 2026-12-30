@@ -109,6 +109,8 @@ describe("parsePagerSettingsPatch", () => {
       { repeatMinutes: PAGER_REPEAT_MINUTES_MAX + 1 },
     ],
     ["a string interval", { repeatMinutes: "5" }],
+    ["an unknown way to ring", { askRings: "loud" }],
+    ["no way to ring", { askRings: null }],
   ] as const) {
     it(`refuses ${label}`, () => {
       expect(parsePagerSettingsPatch(body).ok).toBe(false);
@@ -144,6 +146,7 @@ describe("pager settings store", () => {
       webhookUrl: GOOD,
       discordUserId: "112233445566778899",
       repeatMinutes: null,
+      askRings: "once",
     });
     again.update("u1", { webhookUrl: null });
     expect(again.get("u1").webhookUrl).toBeUndefined();
@@ -163,11 +166,43 @@ describe("pager settings store", () => {
     );
     expect(again.get("u1").holdUntil).toBe(12345);
     expect(Object.keys(toPagerSettingsRes(again.get("u1"))).sort()).toEqual([
+      "askRings",
       "discordUserId",
       "repeatMinutes",
       "webhookUrlMasked",
     ]);
     expect(parsePagerSettingsPatch({ holdUntil: 0 }).ok).toBe(false);
+  });
+
+  // Task e1479b89.
+  it("asks ring once until the member chooses; a saved choice it does not know reads as once and costs no other setting", () => {
+    const d = tmp();
+    const path = join(d, "pager-settings.json");
+    const load = () =>
+      createPagerSettingsStore(createPagerSettingsFilePersistence(path));
+    expect(load().get("u1").askRings).toBe("once");
+    const patch = parsePagerSettingsPatch({ askRings: "every" });
+    expect(patch).toEqual({ ok: true, patch: { askRings: "every" } });
+    load().update("u1", { askRings: "every" });
+    expect(toPagerSettingsRes(load().get("u1")).askRings).toBe("every");
+    load().update("u1", { repeatMinutes: 15 });
+    expect(load().get("u1").askRings).toBe("every");
+
+    // A file from before the setting, and one from a later release.
+    for (const askRings of [undefined, "daily", 7, null]) {
+      writeFileSync(
+        path,
+        JSON.stringify({
+          u1: { webhookUrl: GOOD, repeatMinutes: 15, askRings },
+        }),
+      );
+      expect(load().get("u1")).toEqual({
+        webhookUrl: GOOD,
+        repeatMinutes: 15,
+        askRings: "once",
+      });
+    }
+    expect(readdirSync(d)).toEqual(["pager-settings.json"]);
   });
 
   it("moves a corrupt file aside and starts empty", () => {

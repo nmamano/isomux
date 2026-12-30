@@ -65,6 +65,25 @@ self.addEventListener("message", (event) => {
   );
 });
 
+// A ring (server/ask-rings.ts) lists the tags of the rings that are still
+// open: the others go. No other notification is touched.
+async function closeOtherRings(open) {
+  let shown = [];
+  try {
+    shown = await self.registration.getNotifications();
+  } catch {
+    // They stay until the member clears them.
+  }
+  for (const note of shown) {
+    if (!note.tag.startsWith("ring:") || open.includes(note.tag)) continue;
+    try {
+      note.close();
+    } catch {
+      // The next one may close.
+    }
+  }
+}
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -80,7 +99,11 @@ self.addEventListener("push", (event) => {
       const options = {
         body: !hidden && typeof data.body === "string" ? data.body : "",
         icon: "/icons/icon-192.png",
-        data: { url: typeof data.url === "string" ? data.url : "/" },
+        data: {
+          url: typeof data.url === "string" ? data.url : "/",
+          // When it was shown, for closeStaleRings (ui/ask-notifications.ts).
+          at: Date.now(),
+        },
       };
       if (typeof data.tag === "string") {
         options.tag = data.tag;
@@ -92,6 +115,7 @@ self.addEventListener("push", (event) => {
           : "Isomux",
         options,
       );
+      if (Array.isArray(data.open)) await closeOtherRings(data.open);
     })(),
   );
 });
