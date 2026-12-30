@@ -243,6 +243,7 @@ describe("OpenCode shared server supervisor", () => {
       expect(error!.message.includes(tmp), `${label}: names the folder`).toBe(
         true,
       );
+      expect(error!.message.includes("\n"), `${label}: one line`).toBe(false);
     };
     await refused("a link");
     // MUTANT: chmod before the check, which follows the link.

@@ -25,7 +25,12 @@ import {
   childEnvironment,
   writeStopPreload,
 } from "../../test-support/opencode-server-process.ts";
-import { makeSupervisor, root, stopSupervisors } from "./supervisor-fixture.ts";
+import {
+  failedStart,
+  makeSupervisor,
+  root,
+  stopSupervisors,
+} from "./supervisor-fixture.ts";
 
 afterEach(stopSupervisors);
 
@@ -130,7 +135,11 @@ describe("OpenCode 2 migration and the server record", () => {
     const { binary, launchMarker } = await makeHealthOnlyBinary(path);
     const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
     await writeRecord(supervisor, { pid: old });
-    await expectRejection(supervisor.acquire(), new RegExp(`\\b${old}\\b`));
+    // One line: what to do, and no stack around it.
+    await expectRejection(
+      supervisor.acquire(),
+      new RegExp(`^.*\\bStop process ${old}\\b.*$`),
+    );
     expect(await launches(launchMarker), "no server started").toEqual([]);
     expect(alive(old), "and the process was not signalled").toBe(true);
   }, 20_000);
@@ -471,7 +480,12 @@ spawn(process.execPath, ["-e", ${JSON.stringify(tool)}], { stdio: "ignore", deta
           20,
         ),
       );
-      await expectRejection(supervisor.acquire(), /./);
+      // SQLite's own words go to the log: some of them name a path.
+      const { message, logged } = await failedStart(() => supervisor.acquire());
+      expect(message).toMatch(/^.*\bSQLITE_NOTADB\b.*$/);
+      expect(message).not.toMatch(/not a database/);
+      expect(logged).toHaveLength(1);
+      expect(logged[0].stderr).toMatch(/not a database/);
       expect(await launches(launchMarker), "no server started").toEqual([]);
       expect(await v2Files(supervisor)).toEqual([]);
     });
@@ -598,7 +612,13 @@ globalThis.migrationStatus = () => {
         );
         const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
         const started = Date.now();
-        await expectRejection(supervisor.acquire(), /./);
+        const { message, logged } = await failedStart(() =>
+          supervisor.acquire(),
+        );
+        expect(message).toMatch(/^.+$/);
+        // The server's own words can hold a secret.
+        expect(logged).toHaveLength(1);
+        expect(message + JSON.stringify(logged)).not.toContain("import broke");
         expect(Date.now() - started, "no wait for the bound").toBeLessThan(
           10_000,
         );

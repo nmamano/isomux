@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import {
@@ -43,6 +43,12 @@ import {
 } from "./config-layers.ts";
 import { buildOpenCodeSafetyPlugin } from "./safety-plugin-build.ts";
 import { openCodeSafetyPluginDir } from "./safety-plugin-tool.ts";
+import {
+  OpenCodeStartFailure,
+  startErrorCode,
+  startErrorText,
+  startFailureReport,
+} from "./start-failure.ts";
 import {
   OPENCODE_ISOLATE_ENV,
   OPENCODE_TASK_CAP_ENV,
@@ -77,6 +83,15 @@ interface ServerRecord {
   // never adopted (a helper that died during the import left it).
   v1Import?: "running";
 }
+
+// Every throw of this file ends here: the member's line goes to stdout, where
+// no notice can hide it, and the whole error to stderr, which the supervisor
+// logs. Bun's own print would add source lines.
+process.on("uncaughtException", (error: unknown) => {
+  writeSync(1, JSON.stringify(startFailureReport(error)));
+  writeSync(2, `${startErrorText(error)}\n`);
+  process.exit(1);
+});
 
 const profileDir = required("OPENCODE_PROFILE_DIR");
 const recordPath = required("OPENCODE_SERVER_RECORD");
@@ -357,8 +372,8 @@ async function copyVersionOneDatabase(): Promise<void> {
     await rename(next, v2Database);
   } catch (error) {
     await rm(next, { force: true });
-    throw new Error(
-      `OpenCode did not start: Isomux could not copy its OpenCode 1 database for OpenCode 2 (${error instanceof Error ? error.message : String(error)}).`,
+    throw new OpenCodeStartFailure(
+      `OpenCode did not start: Isomux could not copy its OpenCode 1 database for OpenCode 2${startErrorCode(error)}. Tell the office owner and check the Isomux service logs.`,
       { cause: error },
     );
   }
@@ -395,13 +410,13 @@ async function waitForV1Import(record: ServerRecord): Promise<string | null> {
     }
     const body = (await response.json().catch(() => null)) as {
       status?: unknown;
-      error?: unknown;
     } | null;
     if (!response.ok || !body)
       return `OpenCode did not start: it did not report its import of OpenCode 1 conversations (HTTP ${response.status}). Send your message again to retry.`;
     if (body.status === "completed") return null;
+    // Not body.error: the server's own words can hold a secret.
     if (body.status === "error")
-      return `OpenCode did not start: it could not import its OpenCode 1 conversations (${typeof body.error === "string" ? body.error : "no details"}). Send your message again to retry.`;
+      return "OpenCode did not start: it could not import its OpenCode 1 conversations. Send your message again to retry.";
     // "required" after health: the import ended without completing, and no
     // later answer of this server changes that.
     if (body.status !== "running")
@@ -488,13 +503,13 @@ if (prior && (await adoptable(prior))) {
 if (prior) {
   // A second server beside a live one splits the profile's history.
   if (unverifiedLiveProcess(prior))
-    throw new Error(
+    throw new OpenCodeStartFailure(
       `Process ${prior.pid} may be an OpenCode server that is still running. Stop process ${prior.pid}, then try again.`,
     );
   await stop(prior);
   // The record stays, so the next start or stop finds it.
   if (!(await exited(prior, 1_000)))
-    throw new Error(
+    throw new OpenCodeStartFailure(
       `Process ${prior.pid} is an OpenCode server that is still running. Stop process ${prior.pid}, then try again.`,
     );
 }
@@ -528,7 +543,7 @@ await mkdir(tmpDir, { mode: 0o700 }).catch((error: unknown) => {
 });
 const tmpInfo = await lstat(tmpDir);
 if (!tmpInfo.isDirectory() || tmpInfo.uid !== process.getuid?.())
-  throw new Error(
+  throw new OpenCodeStartFailure(
     `OpenCode did not start: ${tmpDir} is a link, a file or another user's folder. Remove it, then try again.`,
   );
 await chmod(tmpDir, 0o700);
@@ -653,12 +668,13 @@ for (let attempt = 0; attempt < 40; attempt++) {
   const healthy = child.pid ? await waitHealthy(child, port, password) : false;
   // Read before the stop below ends the child. Never the child's output: it
   // can hold secrets, and this goes into the chat and the logs.
-  const childEnd =
-    spawnError ??
-    child.signalCode ??
-    (child.exitCode === null
-      ? "no valid answer"
-      : `exit code ${child.exitCode}`);
+  const childEnd = spawnError
+    ? `could not run (${spawnError})`
+    : child.signalCode
+      ? `was ended by ${child.signalCode}`
+      : child.exitCode === null
+        ? "gave no valid answer"
+        : `ended with exit code ${child.exitCode}`;
   if (child.pid && healthy) {
     const startTicks = readProcessStartTicks(child.pid);
     if (startTicks) {
@@ -705,8 +721,9 @@ for (let attempt = 0; attempt < 40; attempt++) {
     openCodePortTaken(await readFile(stderrPath, "utf8").catch(() => ""), port);
   if (!keepDebugOutput) await rm(debugDir, { recursive: true, force: true });
   if (setupFailed)
-    throw new Error(
-      `${ISOLATION_SETUP_FAILED}: bwrap could not set up the server's PID namespace.`,
+    throw new OpenCodeStartFailure(
+      "OpenCode did not start: Isomux could not isolate its processes. Tell the office owner and check the Isomux service logs.",
+      { code: ISOLATION_SETUP_FAILED },
     );
   if (identityLostAfterHealth) continue;
   if (portTaken && lostPorts < OPENCODE_PORT_RETRIES) {
@@ -714,15 +731,15 @@ for (let attempt = 0; attempt < 40; attempt++) {
     continue;
   }
   const debugAdvice = keepDebugOutput
-    ? ` Startup output is in ${debugDir}.`
-    : " Set ISOMUX_OPENCODE_DEBUG=1 to keep the startup output.";
-  throw new Error(
-    `Pinned OpenCode server failed during startup (${childEnd}).${debugAdvice}`,
+    ? ` Its startup output is in ${debugDir}.`
+    : " To keep its startup output, restart Isomux with ISOMUX_OPENCODE_DEBUG=1 set.";
+  throw new OpenCodeStartFailure(
+    `OpenCode did not start: it ${childEnd}.${debugAdvice}`,
   );
 }
 if (!started)
-  throw new Error(
-    "Pinned OpenCode server exited before its identity could be captured.",
+  throw new OpenCodeStartFailure(
+    "OpenCode did not start: it ended right after each start. Try again.",
   );
 // The record holds the server from here on, so a helper that dies during
 // the import leaves no server unrecorded beside the next one (gate M1).
@@ -731,7 +748,7 @@ const importProblem = await waitForV1Import(started);
 if (importProblem) {
   await stop(started);
   await writeRecord(null);
-  throw new Error(importProblem);
+  throw new OpenCodeStartFailure(importProblem);
 }
 const importedMarker = `${v2Database}.ready`;
 if (!existsSync(importedMarker)) {

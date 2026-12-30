@@ -39,6 +39,7 @@ import {
 } from "./safety-plugin-tool.ts";
 import { OpenCodeSupervisor } from "./supervisor.ts";
 import {
+  failedStart,
   NO_GEMINI,
   root,
   stopSupervisors,
@@ -107,7 +108,11 @@ describe("the folder an OpenCode server starts in", () => {
             helper: o.cwd,
             server: o.env?.OPENCODE_SERVER_CWD,
           });
-        return { exitCode: 1, stdout: "", stderr: "recorded" };
+        return {
+          exitCode: 1,
+          stdout: JSON.stringify({ failure: "recorded" }),
+          stderr: "",
+        };
       };
     memberHost({ run: record("member") });
     Object.assign(iso.office.host, { run: record("office") });
@@ -208,6 +213,28 @@ describe.skipIf(process.platform !== "linux")(
       } finally {
         lease.release();
       }
+    }, 30_000);
+
+    // The runner file loads the helper with a dynamic import, so an error of
+    // the helper reaches the process another way than in the office's own.
+    it("reports why a member's server did not start", async () => {
+      const path = await root();
+      const binary = join(path, "broken-opencode");
+      writeFileSync(binary, "#!/bin/sh\nexit 37\n", { mode: 0o700 });
+      const runtime = join(path, "runtime");
+      mkdirSync(runtime);
+      const bundle = join(runtime, "runner.js");
+      writeFileSync(bundle, await buildRunnerBundle());
+      memberHost({
+        run: runHere,
+        openCodeHelperArgv: () => [process.execPath, bundle, "opencode-helper"],
+      });
+      const { message, logged } = await failedStart(() =>
+        memberSupervisor(binary).acquire(),
+      );
+      expect(message).toMatch(/^.*\b37\b.*$/);
+      expect(message).not.toContain(bundle);
+      expect(logged).toHaveLength(1);
     }, 30_000);
   },
 );

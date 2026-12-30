@@ -975,7 +975,9 @@ way. Every start and adoption also makes the profile
 folder 0700 and both databases (`opencode.db` and `opencode-v2.db`) with their
 `-wal` and `-shm` files 0600: they hold OpenCode's account and credential
 tables. A
-startup stops after one non-bind error. For one diagnostic run, an operator can set
+startup stops after one non-bind error. The member reads one plain line with
+the reason, and a `server_start_failed` line in the service log has the full
+error (`start-failure.ts`); neither holds any output of the server. For one diagnostic run, an operator can set
 `ISOMUX_OPENCODE_DEBUG=1`; this keeps each start's stdout and stderr in an
 owner-only folder under `startup-output` in the profile, and each later start
 keeps only the four newest. The operator must treat that output as

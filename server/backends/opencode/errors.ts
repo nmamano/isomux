@@ -182,6 +182,24 @@ export function logOpenCodeError(
   );
 }
 
+const START_STDERR_MAX = 8 * 1024;
+
+// One line per start of the shared server that failed. `stderr` is the start
+// helper's: its notices and its error with the stack, never the server's
+// output.
+export function logOpenCodeStartFailure(
+  start: Readonly<{ failure: string; exitCode?: number; stderr: string }>,
+): void {
+  const line = redactLogEntry({
+    event: "server_start_failed",
+    ...start,
+    stderr: scrubCredentials(start.stderr),
+  });
+  // Cut after the redaction, which does not know a part of a secret.
+  line.stderr = line.stderr.slice(0, START_STDERR_MAX);
+  console.error("[opencode]", JSON.stringify(line));
+}
+
 // One line per silent event stream. The transport builds every field from
 // Isomux state and OpenCode names in a fixed shape, never from a frame body.
 export function logOpenCodeStreamSilence(

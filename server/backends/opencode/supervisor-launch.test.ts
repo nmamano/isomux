@@ -32,13 +32,12 @@ import {
 } from "./supervisor-fixture.ts";
 
 afterEach(stopSupervisors);
-// The start's own error line. The message also holds the source lines that
-// Bun prints around it, with their line numbers.
+// The start's error is one line: no source lines and no stack around it.
 function startupError(failure: unknown): string {
   const message = failure instanceof Error ? failure.message : "";
-  const line = /^error: .*$/m.exec(message)?.[0];
-  expect(line, `an error line in: ${message}`).toBeDefined();
-  return line!;
+  expect(message).toMatch(/^.+$/);
+  expect(message).not.toMatch(/start-server/);
+  return message;
 }
 
 describe("OpenCode shared server supervisor", () => {

@@ -2,6 +2,7 @@
 // supervisor tests (supervisor*.test.ts). Each test file passes
 // stopSupervisors to its own afterEach.
 
+import { spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -39,6 +40,24 @@ export async function root(): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "isomux-opencode-supervisor-"));
   scratch.push(path);
   return path;
+}
+
+// A start that must fail: its error, and the service log's lines about it.
+export async function failedStart(start: () => Promise<unknown>) {
+  const logged: Record<string, unknown>[] = [];
+  const spy = spyOn(console, "error").mockImplementation((...args) => {
+    if (args[0] !== "[opencode]") return;
+    const line = JSON.parse(String(args[1])) as Record<string, unknown>;
+    if (line.event === "server_start_failed") logged.push(line);
+  });
+  try {
+    await start();
+  } catch (error) {
+    return { error, message: (error as Error).message, logged };
+  } finally {
+    spy.mockRestore();
+  }
+  throw new Error("the start did not fail");
 }
 
 export function mockProvider(delayMs = 0) {
@@ -197,7 +216,11 @@ export function gateServerRuns() {
       const kind: Kind =
         options?.env?.OPENCODE_SERVER_ACTION === "stop" ? "stop" : "start";
       if (kind === "start" && failStarts)
-        return { exitCode: 1, stdout: "", stderr: "test start failure" };
+        return {
+          exitCode: 1,
+          stdout: JSON.stringify({ failure: "test start failure" }),
+          stderr: "",
+        };
       if (kind === "stop" && failStops) throw new Error("test stop failure");
       if (held[kind])
         await new Promise<void>((resolve) => waiting[kind].push(resolve));

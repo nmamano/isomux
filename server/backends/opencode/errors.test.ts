@@ -3,6 +3,7 @@ import { Lexer, defaults } from "marked";
 import { translatorFor } from "../../../shared/i18n/translate.ts";
 import {
   logOpenCodeError,
+  logOpenCodeStartFailure,
   logOpenCodeStreamDrop,
   logOpenCodeStreamSilence,
   openCodeErrorMessage,
@@ -369,5 +370,39 @@ it("keeps the generic retry line when OpenCode sends no message", () => {
     expect(copy).toMatch(/provider/i);
     expect(copy).not.toContain("`opencode`");
     expect(copy).toMatch(/\b3\b.*\b10\b/);
+  }
+});
+
+// The stderr of a start holds Isomux's own error, whose cause can quote a
+// value. The size varies, so the cut falls inside a key at least once.
+it("logs a failed start with its secrets redacted before the text is cut", () => {
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const pad of [0, 8, 16, 24]) {
+      logged.mockClear();
+      const key = "sk-abcdefghijklmnopqrstuvwxyz123456";
+      logOpenCodeStartFailure({
+        failure: "It failed.",
+        exitCode: 1,
+        stderr: `Bearer bearer-canary ${"x".repeat(pad)} ${`${key} `.repeat(3000)}`,
+      });
+      expect(logged.mock.calls).toHaveLength(1);
+      const [tag, text] = logged.mock.calls[0] as [string, string];
+      expect(tag).toBe("[opencode]");
+      const line = JSON.parse(text);
+      expect(line).toMatchObject({
+        event: "server_start_failed",
+        failure: "It failed.",
+        exitCode: 1,
+      });
+      expect(line.stderr).toStartWith("Bearer ");
+      expect(line.stderr).toContain("REDACTED");
+      expect(line.stderr.length).toBeLessThan(10_000);
+      expect(line.stderr).not.toContain("bearer-canary");
+      // The redaction keeps eight characters of a key.
+      expect(line.stderr).not.toContain(key.slice(0, 9));
+    }
+  } finally {
+    logged.mockRestore();
   }
 });

@@ -140,6 +140,8 @@ async function startOffice(path: string, options: Record<string, unknown>) {
       await child.stdin.end();
       await child.exited;
     },
+    // The service log of an office that quit.
+    log: () => stderr,
   };
   offices.push(office);
   await answer();
@@ -217,18 +219,19 @@ describe("a source file of the OpenCode start helper that changes on disk", () =
     const broken = [file, "export const", "export const = ;"] as const;
     const first = await office();
     await change(...broken);
-    // MUTANT: Bun.build's own error, which is "Bundle failed" alone.
-    expect(await first.refusedAcquire()).toContain("repeat-refusal.ts");
+    expect(await first.refusedAcquire()).toMatch(/^Error: .+$/);
     // MUTANT: a server without the safety plugin.
     expect(launches()).toEqual([]);
     await repair(file);
     // MUTANT: the failed build, kept.
     const server = await first.acquire();
     await first.quit();
+    // MUTANT: Bun.build's own error, which is "Bundle failed" alone.
+    expect(await first.log()).toContain("repeat-refusal.ts");
 
     const second = await office();
     await change(...broken);
-    expect(await second.refusedAcquire()).toContain("repeat-refusal.ts");
+    expect(await second.refusedAcquire()).toMatch(/^Error: .+$/);
     expect(await answers(server), "the server that ran").toBe(true);
     await repair(file);
     expect((await second.acquire()).pid).toBe(server.pid);

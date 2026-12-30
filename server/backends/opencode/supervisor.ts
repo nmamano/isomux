@@ -8,16 +8,33 @@ import {
   type AgentHost,
   markedEnv,
 } from "../../agent-host.ts";
-import { hostFor, hostForEnv, NOT_READY_PATH } from "../../member-hosts.ts";
+import {
+  hostFor,
+  hostForEnv,
+  MEMBER_HOST_NOT_READY,
+  NOT_READY_PATH,
+} from "../../member-hosts.ts";
 import { OPENCODE_HELPER_PATH } from "../../engine-binaries.ts";
 import { AgentMovingError, switchingMembers } from "../../agent-host-work.ts";
 import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
-import { errMessage } from "../../../shared/errors.ts";
+import { errCode, errMessage } from "../../../shared/errors.ts";
 import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import { runAtServerStop, serverStopping } from "../../server-stop.ts";
-import { openCodeUnsupportedReason } from "./runtime.ts";
+import { logOpenCodeStartFailure } from "./errors.ts";
+import {
+  OpenCodeUnsupportedHostError,
+  openCodeUnsupportedReason,
+} from "./runtime.ts";
+import {
+  OpenCodeStartFailure,
+  readStartFailure,
+  startErrorText,
+  startFailureReport,
+  unexpectedStartFailure,
+} from "./start-failure.ts";
 import { openCodeStartHelper } from "./start-helper-build.ts";
+import { OpenCodeTurnFailure } from "./transport-failures.ts";
 import {
   openCodeConfigFilePath,
   openCodeProfileOwner,
@@ -78,6 +95,18 @@ interface ServerRecord {
   startTicks?: string;
   // pid is the outer bwrap of a PID namespace (server/process-isolation.ts).
   isolated?: boolean;
+}
+
+// A failure of a start that already has its line, or that other code tells
+// apart by its class or code.
+function startErrorPasses(error: unknown): boolean {
+  return (
+    error instanceof OpenCodeTurnFailure ||
+    error instanceof OpenCodeUnsupportedHostError ||
+    error instanceof OpenCodeSupervisorClosedError ||
+    error instanceof AgentMovingError ||
+    errCode(error) === MEMBER_HOST_NOT_READY
+  );
 }
 
 // One server process: a start or a replacement gets a new identity, an
@@ -1068,7 +1097,20 @@ export class OpenCodeSupervisor {
     );
   }
 
-  private async startServer(
+  // Every failure has a line that a member can read, and the service log has
+  // the whole error.
+  private async startServer(replaceMarked: boolean): Promise<ServerRecord> {
+    try {
+      return await this.launchServer(replaceMarked);
+    } catch (error) {
+      if (startErrorPasses(error)) throw error;
+      const { failure } = startFailureReport(error);
+      logOpenCodeStartFailure({ failure, stderr: startErrorText(error) });
+      throw new OpenCodeStartFailure(failure, { cause: error });
+    }
+  }
+
+  private async launchServer(
     replaceMarked: boolean,
     retried = false,
   ): Promise<ServerRecord> {
@@ -1137,13 +1179,21 @@ export class OpenCodeSupervisor {
       },
     });
     if (exitCode !== 0) {
+      // "(code 143)" is the form deathCouldBeServerStop reads.
+      const { failure, code } = readStartFailure(stdout) ?? {
+        failure: unexpectedStartFailure(` (code ${exitCode})`),
+      };
+      logOpenCodeStartFailure({ failure, exitCode, stderr });
       // A wrap that the probe passed but bwrap could not set up: probe again,
       // and start once more in the form the new result gives.
-      if (isolate && !retried && stderr.includes(ISOLATION_SETUP_FAILED)) {
+      if (isolate && !retried && code === ISOLATION_SETUP_FAILED) {
         await reportIsolationSetupFailure();
-        return this.startServer(replaceMarked, true);
+        return this.launchServer(replaceMarked, true);
       }
-      throw new Error(`OpenCode startup failed: ${stderr.trim()}`);
+      throw new OpenCodeStartFailure(failure, {
+        code,
+        cause: new Error(`The OpenCode start helper ended with ${exitCode}.`),
+      });
     }
     JSON.parse(stdout);
     const record = await this.readRecord();
