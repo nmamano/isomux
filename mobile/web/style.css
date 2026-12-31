@@ -166,14 +166,15 @@ button:active {
   overflow-wrap: anywhere;
 }
 
-[data-action="pick"],
-[data-action="remove"] {
+[data-action="pick"] {
   background: none;
 }
 
 button[data-action="remove"] {
   width: auto;
-  color: #a3afc7;
+  min-height: 44px;
+  margin-inline-end: 12px;
+  padding-block: 8px;
 }
 
 button[data-action="remove-yes"] {

@@ -6466,7 +6466,7 @@ Coses que pots fer per ell:
   "mobile.consent.decline": "Ara no",
   "mobile.consent.office.title": "Qui rep el que envies",
   "mobile.consent.office.server":
-    "El que escrius, dius o envies en una oficina va al servidor de l'oficina. Les persones que el gestionen ho poden llegir.",
+    "El que escrius, dius o envies en una oficina va al servidor de l'oficina, no a Isomux LLC. Les persones que gestionen el servidor ho poden llegir.",
   "mobile.consent.office.companies":
     "El servidor ho envia a les empreses d'IA que fa servir l'oficina, per exemple Anthropic, OpenAI o Google.",
   "mobile.consent.voice.title": "Qui rep la teva veu",

@@ -5756,7 +5756,7 @@ export const zh: Catalog = {
   "mobile.consent.decline": "暂不",
   "mobile.consent.office.title": "谁会收到你发送的内容",
   "mobile.consent.office.server":
-    "你在办公室里写的、说的和发送的内容会传到该办公室的服务器。运营服务器的人可以看到这些内容。",
+    "你在办公室里写的、说的和发送的内容会传到该办公室的服务器，不会传给 Isomux LLC。运营服务器的人可以看到这些内容。",
   "mobile.consent.office.companies":
     "服务器会把内容转发给办公室使用的 AI 公司，例如 Anthropic、OpenAI 或 Google。",
   "mobile.consent.voice.title": "谁会收到你的语音",

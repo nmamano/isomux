@@ -6463,7 +6463,7 @@ Cosas que puedes hacer por él:
   "mobile.consent.decline": "Ahora no",
   "mobile.consent.office.title": "Quién recibe lo que envías",
   "mobile.consent.office.server":
-    "Lo que escribes, dices o envías en una oficina va al servidor de la oficina. Las personas que lo gestionan pueden leerlo.",
+    "Lo que escribes, dices o envías en una oficina va al servidor de la oficina, no a Isomux LLC. Las personas que gestionan el servidor pueden leerlo.",
   "mobile.consent.office.companies":
     "El servidor lo envía a las empresas de IA que usa la oficina, por ejemplo Anthropic, OpenAI o Google.",
   "mobile.consent.voice.title": "Quién recibe tu voz",

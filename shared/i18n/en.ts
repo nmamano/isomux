@@ -6291,7 +6291,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.consent.decline": "Not now",
   "mobile.consent.office.title": "Who gets what you send",
   "mobile.consent.office.server":
-    "What you write, say or send in an office goes to the office's server. The people who run it can read it.",
+    "What you write, say or send in an office goes to the office's server, not to Isomux LLC. The people who run the server can read it.",
   "mobile.consent.office.companies":
     "The server sends it on to the AI companies that the office uses, for example Anthropic, OpenAI or Google.",
   "mobile.consent.voice.title": "Who gets your voice",
