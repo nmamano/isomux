@@ -17,6 +17,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { createOpenCodeBackend } from "./adapter.ts";
+import { drivenTurn } from "./driven-turn.ts";
 import {
   fakeOpenCode,
   fakeSupervisor,
@@ -412,15 +413,29 @@ describe("OpenCode turns of its own", () => {
   // reconnect after a stream breaks, the handover at a turn's end) is lost:
   // each new stream reads the running jobs first.
   it("reads the running jobs again when the stream between turns is opened again", async () => {
-    const h = harness([startingTurn()]);
-    await h.session.send("start a helper");
-    h.jobs.running = [subagentJob(CHILD, "running")];
-    await afterOwnedTurn(h);
+    let running = [subagentJob(CHILD, "running")];
+    // The pause before the next stream runs on the driven clock: on real
+    // time, a slow machine can end the test's wait before it.
+    const h = drivenTurn(cleanups, {
+      fake: {
+        sessionId: SESSION,
+        turns: [startingTurn()],
+        jobs: () => running,
+      },
+      transport: { sessionId: SESSION },
+    });
+    await h.send();
+    await until(() => h.completions.length === 1 && h.fake.openStreams() > 0);
+    await settleUntil(() => false);
+    expect(background(h.events), "the condition").toEqual([`helper ${CHILD}`]);
+    const arms = h.clock.arms();
     h.fake.failStreams();
     // The child ends while no stream is open.
-    h.jobs.running = [];
+    running = [];
     h.fake.emit(jobUpdated(subagentJob(CHILD, "completed")));
-    await until(() => background(h.events).at(-1) === "none", 3_000);
+    await until(() => h.clock.arms() > arms);
+    h.clock.advance(1_000);
+    await until(() => background(h.events).at(-1) === "none");
     // The condition: the stream between turns was opened again.
     expect(h.fake.openStreams()).toBeGreaterThan(0);
     // MUTANT: no read of the running jobs when a stream opens.

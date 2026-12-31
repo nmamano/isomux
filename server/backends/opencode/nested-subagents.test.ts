@@ -545,6 +545,64 @@ it("does not cut another wake when the stop's own read is behind", async () => {
   expect(cuts(true)).toBe(false);
 });
 
+// The child is idle and the grandchild works, after the agent's turn, on a
+// clock that the test drives.
+async function clocked() {
+  const clock = drivenClock();
+  const tree = subagentTree({
+    session: AGENT,
+    answer: async () => {
+      tree.spawn(AGENT, CHILD);
+      return "end";
+    },
+  });
+  const fake = fakeOpenCode(tree.fake);
+  tree.attach(fake.emit);
+  cleanups.push(fake.restore);
+  const lease = fakeSupervisor();
+  const transport = new OpenCodeTransport({
+    supervisor: lease.supervisor,
+    cwd: FAKE_CWD,
+    model: "provider/model",
+    effort: "high",
+    systemPrompt: "system",
+    deadlineScheduler: clock.scheduler,
+  });
+  closing(tree, () => transport.close());
+  const events: NormalizedEvent[] = [];
+  await transport.send([{ type: "text", text: "go" }], (event) =>
+    events.push(event),
+  );
+  await until(() => desk(events).at(-1) === CHILD);
+  tree.spawn(CHILD, GRANDCHILD);
+  await until(() => desk(events).at(-1) === `${CHILD},${GRANDCHILD}`);
+  await until(
+    () =>
+      ends(events) > 0 &&
+      fake.openStreams() > 0 &&
+      tree.works(CHILD) &&
+      tree.works(GRANDCHILD),
+  );
+  tree.finish(CHILD);
+  await until(() => ends(events) > 1 && fake.openStreams() > 0);
+  return { clock, tree, fake, lease, transport, events };
+}
+
+// The stream between turns breaks, and the pause before the next one passes.
+// The pause runs on the driven clock: on real time, a slow machine can end
+// the test's wait before it.
+async function reopen({
+  clock,
+  fake,
+}: Pick<Awaited<ReturnType<typeof clocked>>, "clock" | "fake">) {
+  const arms = clock.arms();
+  fake.failStreams();
+  await until(() => clock.arms() > arms);
+  clock.advance(1_000);
+  await until(() => fake.openStreams() > 0);
+  await settleUntil(() => false);
+}
+
 describe("a subagent that its own subagent wakes", () => {
   const IDLE = "the child is idle and the grandchild works";
 
@@ -610,25 +668,6 @@ describe("a subagent that its own subagent wakes", () => {
     expect(h.lease.turnsEnded()).toBeGreaterThan(ended);
   });
 
-  // It runs with no job, so the list of running jobs does not name it.
-  // Quarantined (task 8ebb22a5): the jobs are sometimes not read again.
-  it.skip("stays on the desk when the stream between turns is opened again", async () => {
-    const h = await nested("the grandchild's report woke the child", "end");
-    expect(desk(h.events).at(-1)).toBe(CHILD);
-    const lists = h.fake.count("job.list");
-    h.fake.failStreams();
-    await until(() => h.fake.count("job.list") > lists, 3_000);
-    expect(h.fake.count("job.list"), "the jobs were read again").toBe(
-      lists + 1,
-    );
-    await Bun.sleep(50);
-    // MUTANT: the read drops each subagent without a running job.
-    expect(desk(h.events).at(-1)).toBe(CHILD);
-    h.tree.finish(CHILD);
-    await until(() => desk(h.events).at(-1) === "none");
-    expect(desk(h.events).at(-1)).toBe("none");
-  });
-
   // Its own shell can wake it too, while its subagent still works.
   it("reaches the member during a later turn: on the desk, with its question", async () => {
     const turn = Promise.withResolvers<void>();
@@ -669,49 +708,6 @@ describe("a subagent that its own subagent wakes", () => {
     ]);
   });
 
-  // The child is idle and the grandchild works, after the agent's turn, on a
-  // clock that the test drives.
-  const clocked = async () => {
-    const clock = drivenClock();
-    const tree = subagentTree({
-      session: AGENT,
-      answer: async () => {
-        tree.spawn(AGENT, CHILD);
-        return "end";
-      },
-    });
-    const fake = fakeOpenCode(tree.fake);
-    tree.attach(fake.emit);
-    cleanups.push(fake.restore);
-    const lease = fakeSupervisor();
-    const transport = new OpenCodeTransport({
-      supervisor: lease.supervisor,
-      cwd: FAKE_CWD,
-      model: "provider/model",
-      effort: "high",
-      systemPrompt: "system",
-      deadlineScheduler: clock.scheduler,
-    });
-    closing(tree, () => transport.close());
-    const events: NormalizedEvent[] = [];
-    await transport.send([{ type: "text", text: "go" }], (event) =>
-      events.push(event),
-    );
-    await until(() => desk(events).at(-1) === CHILD);
-    tree.spawn(CHILD, GRANDCHILD);
-    await until(() => desk(events).at(-1) === `${CHILD},${GRANDCHILD}`);
-    await until(
-      () =>
-        ends(events) > 0 &&
-        fake.openStreams() > 0 &&
-        tree.works(CHILD) &&
-        tree.works(GRANDCHILD),
-    );
-    tree.finish(CHILD);
-    await until(() => ends(events) > 1 && fake.openStreams() > 0);
-    return { clock, tree, fake, lease, events };
-  };
-
   // A child whose wake never comes must not hold the server for good.
   it("leaves the desk when the wake does not come in time", async () => {
     const { clock, tree, lease, events } = await clocked();
@@ -729,6 +725,28 @@ describe("a subagent that its own subagent wakes", () => {
     // MUTANT: no limit on the wait.
     expect(desk(events).at(-1)).toBe("none");
     expect(lease.turnsEnded()).toBeGreaterThan(ended);
+  });
+
+  // It runs with no job, so the list of running jobs does not name it.
+  it("stays on the desk when the stream between turns is opened again", async () => {
+    const h = await clocked();
+    const { tree, fake, events } = h;
+    tree.holdWoken(true);
+    tree.finish(GRANDCHILD);
+    await until(() => tree.works(CHILD) && desk(events).at(-1) === CHILD);
+    await settleUntil(() => false);
+    expect(tree.running(), "the condition").toEqual([CHILD]);
+    expect(desk(events).at(-1)).toBe(CHILD);
+    const lists = fake.count("job.list");
+    const before = events.length;
+    await reopen(h);
+    expect(fake.count("job.list"), "the jobs were read again").toBe(lists + 1);
+    // MUTANT: the read drops each subagent without a running job, or each one
+    // that the desk already has.
+    expect(desk(events.slice(before))).toEqual([]);
+    tree.finish(CHILD);
+    await until(() => desk(events).at(-1) === "none");
+    expect(desk(events).at(-1)).toBe("none");
   });
 
   // The grandchild ended and the child started while no stream was open.
@@ -758,12 +776,10 @@ describe("a subagent that its own subagent wakes", () => {
 // Bun's fetch does. A server killed in the middle of a gzip stream ends it in
 // another way than the drop handling was tested with.
 it("asks for each event stream uncompressed", async () => {
-  const h = await nested("the child is idle and the grandchild works", "end");
-  h.fake.failStreams();
-  const before = h.fake.count("event");
-  await until(() => h.fake.count("event") > before, 3_000);
-  h.session.close();
-  await h.quiet();
+  const h = await clocked();
+  await reopen(h);
+  h.transport.close();
+  await quiet(h.tree);
   const asked = h.fake
     .calls("GET", /^\/api\/event$/)
     .map((request) => request.headers.get("accept-encoding"));
