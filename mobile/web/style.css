@@ -125,6 +125,67 @@ button:active {
   color: #ffa198;
 }
 
+/* An office of the list. */
+.row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  border: 1px solid #3b4761;
+  border-radius: 12px;
+}
+
+/* All but the button that opens it and "Remove" beside it. */
+.row > :not([data-action="pick"], [data-action="remove"]) {
+  grid-column: 1 / -1;
+  margin: 0 16px 12px;
+}
+
+.row > .office {
+  margin-top: 12px;
+}
+
+.row > button:not([data-action="pick"], [data-action="remove"]) {
+  width: auto;
+}
+
+.row .office {
+  text-align: start;
+}
+
+.row button .office {
+  margin: 0;
+}
+
+.row .office p {
+  font-size: 0.85rem;
+  text-align: start;
+}
+
+.row strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+[data-action="pick"],
+[data-action="remove"] {
+  background: none;
+}
+
+button[data-action="remove"] {
+  width: auto;
+  color: #a3afc7;
+}
+
+button[data-action="remove-yes"] {
+  background: #ffa198;
+  color: #0a0e16;
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
 .help {
   margin-top: 28px;
   color: #a3afc7;

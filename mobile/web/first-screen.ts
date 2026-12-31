@@ -1,5 +1,5 @@
 // The app's first screen: the person names an office, sees which one it is,
-// and opens it.
+// and opens it. The next start of the app opens that office by itself.
 
 import type { MessageKey, ParamsFor } from "../../shared/i18n/translate.ts";
 import { readOfficeAnswer } from "../../shared/office-answer.ts";
@@ -12,18 +12,33 @@ import type { Native } from "./native.ts";
 
 export type Refusal = AddressRefusal | "notOffice" | "unreachable";
 
+// unreachable: the office did not open. notRemoved: its sign-in is still here.
+export type OfficeProblem = "unreachable" | "notRemoved";
+
 type Address = Extract<OfficeAddress, { ok: true }>;
+
+interface StoredOffice {
+  origin: string;
+  name: string | null;
+}
 
 export type Step =
   | { at: "type"; text: string; refusal: Refusal | null }
   | { at: "looking"; address: Address }
+  // The offices of this phone. asking: the origin of the one whose row asks if
+  // it goes. problem: a line at the row of one of them.
+  | {
+      at: "offices";
+      asking: string | null;
+      problem: { origin: string; why: OfficeProblem } | null;
+    }
   // name: null when the office gives none.
   | { at: "found"; address: Address; name: string | null }
   | { at: "open"; address: Address; name: string | null };
 
-// The office that was opened last, as {origin, name}, in storage. Written at
-// Open, never with a path: a sign-in link is a credential.
-export const OFFICE_KEY = "isomux-office";
+// The offices of this phone, as [{origin, name}], the last opened one first.
+// Written at Open, never with a path: a sign-in link is a credential.
+export const OFFICES_KEY = "isomux-offices";
 
 // How to run an office on a computer of your own.
 const GUIDE = "https://isomux.com/docs/hosting-private";
@@ -34,6 +49,8 @@ export interface FirstScreenOptions {
   allowHttp: boolean;
   t: <K extends MobileKey>(key: K, ...params: ParamsFor<K>) => string;
 }
+
+type OfficesStep = Extract<Step, { at: "offices" }>;
 
 // The build ships no other key (mobile/build.ts).
 type MobileKey = Extract<MessageKey, `mobile.${string}`>;
@@ -46,14 +63,20 @@ const REFUSAL_DATA: Partial<Record<Refusal, string>> = {
 };
 
 // Draws the screen in `root`, which carries data-step (the step's name). The
-// controls carry data-action: "look", "open", "change" (also while it looks),
-// "guide". The field is the only input. The refusal carries data-refusal, and
-// the found office data-name and data-origin.
+// controls carry data-action: "look", "open", "change" (another address),
+// "guide", "offices" (to the list), "add", and in the row of an office "pick",
+// "remove", "remove-yes" and "remove-no". The field is the only input. The
+// refusal carries data-refusal, a row data-office and its line data-problem, and
+// each office that shows data-name and data-origin. With an office from last
+// time, the screen stays empty until the phone says why it starts.
 export function mountFirstScreen(
   root: HTMLElement,
   { native, storage, allowHttp, t }: FirstScreenOptions,
 ): void {
-  let step: Step;
+  let step: Step | null = null;
+  // The end of the office that the person left: the phone opens no other one
+  // before it.
+  let closing: Promise<void> | null = null;
 
   function show(next: Step): void {
     step = next;
@@ -67,28 +90,40 @@ export function mountFirstScreen(
     refusal,
   });
 
-  // The office's first page. A link's path is spent, or was never known.
-  function atOrigin(address: Address): Address {
-    return { ok: true, origin: address.origin, url: `${address.origin}/` };
-  }
-
-  function stored(): Step {
+  // What this app did not write hides only itself.
+  function stored(): StoredOffice[] {
+    let kept: unknown;
     try {
-      const { origin, name } = JSON.parse(
-        storage.getItem(OFFICE_KEY) ?? "",
-      ) as { origin?: unknown; name?: unknown };
+      kept = JSON.parse(storage.getItem(OFFICES_KEY) ?? "");
+    } catch {
+      return [];
+    }
+    const offices: StoredOffice[] = [];
+    for (const entry of Array.isArray(kept) ? kept : []) {
+      const { origin, name } = (entry ?? {}) as Record<string, unknown>;
       const address =
         typeof origin === "string" && readOfficeAddress(origin, { allowHttp });
-      if (address && address.ok)
-        return {
-          at: "found",
-          address: atOrigin(address),
-          name: typeof name === "string" ? name : null,
-        };
-    } catch {
-      // Nothing stored, or nothing that this app wrote.
+      if (!address || !address.ok) continue;
+      offices.push({
+        origin: address.origin,
+        name: typeof name === "string" ? name : null,
+      });
     }
-    return type();
+    return offices;
+  }
+
+  function store(offices: StoredOffice[]): void {
+    storage.setItem(OFFICES_KEY, JSON.stringify(offices));
+  }
+
+  const others = (origin: string) =>
+    stored().filter((office) => office.origin !== origin);
+
+  // The list, or the address field when there is none.
+  function list(problem: OfficesStep["problem"] = null): Step {
+    return stored().length === 0
+      ? type()
+      : { at: "offices", asking: null, problem };
   }
 
   async function look(text: string): Promise<void> {
@@ -106,18 +141,49 @@ export function mountFirstScreen(
     show({ at: "found", address, name });
   }
 
-  async function open(address: Address, name: string | null): Promise<void> {
-    storage.setItem(
-      OFFICE_KEY,
-      JSON.stringify({ origin: address.origin, name }),
-    );
-    show({ at: "open", address, name });
+  // typed: the person gave this address or link just now.
+  async function open(
+    address: Address,
+    name: string | null,
+    typed: boolean,
+  ): Promise<void> {
+    const { origin } = address;
+    store([{ origin, name }, ...others(origin)]);
+    const opening: Step = { at: "open", address, name };
+    show(opening);
+    if (closing) {
+      await closing;
+      if (step !== opening) return;
+    }
     const end = await native.openOffice(address).catch(() => "failed" as const);
-    show(
-      end === "failed"
-        ? type(address.url, "unreachable")
-        : { at: "found", address: atOrigin(address), name },
+    // The person left it.
+    if (step !== opening) return;
+    if (end === "closed") show(list());
+    else if (typed) show(type(address.url, "unreachable"));
+    else show(list({ origin, why: "unreachable" }));
+  }
+
+  function openStored({ origin, name }: StoredOffice): void {
+    void open({ ok: true, origin, url: `${origin}/` }, name, false);
+  }
+
+  // Cookies know no port, so another office on the same host keeps them.
+  const signsOut = (origin: string) =>
+    others(origin).every(
+      (office) => new URL(office.origin).hostname !== new URL(origin).hostname,
     );
+
+  async function remove(origin: string): Promise<void> {
+    const removing = step;
+    const forgotten = await native
+      .forget({ origin, signOut: signsOut(origin) })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (forgotten) store(others(origin));
+    if (step !== removing) return;
+    show(list(forgotten ? null : { origin, why: "notRemoved" }));
   }
 
   function draw(now: Step): Node[] {
@@ -132,13 +198,15 @@ export function mountFirstScreen(
             show(type(now.address.url)),
           ),
         ];
+      case "offices":
+        return drawOffices(now);
       case "found":
         return [
           drawOffice(now.name, now.address.origin),
           button(
             "open",
             t("mobile.open"),
-            () => void open(now.address, now.name),
+            () => void open(now.address, now.name, true),
           ),
           button("change", t("mobile.otherOffice"), () => show(type())),
         ];
@@ -146,6 +214,10 @@ export function mountFirstScreen(
         return [
           drawOffice(now.name, now.address.origin),
           line(t("mobile.opening"), "status"),
+          button("offices", t("mobile.offices"), () => {
+            show(list());
+            closing = native.closeOffice().catch(() => {});
+          }),
         ];
     }
   }
@@ -190,15 +262,66 @@ export function mountFirstScreen(
       native.openOutside(GUIDE);
     });
     help.append(line(t("mobile.noOffice")), guide);
-    return [form, help];
+    if (stored().length === 0) return [form, help];
+    return [
+      form,
+      button("offices", t("mobile.offices"), () => show(list())),
+      help,
+    ];
+  }
+
+  function drawOffices({ asking, problem }: OfficesStep): Node[] {
+    const rows = stored().map((office) => {
+      const { origin } = office;
+      const row = element("div", { className: "row" });
+      row.dataset.office = origin;
+      if (origin === asking) row.append(...drawRemoval(office));
+      else {
+        const pick = button("pick", "", () => openStored(office));
+        pick.append(drawOffice(office.name, origin, "strong"));
+        const remove = button("remove", t("mobile.remove"), () =>
+          show({ at: "offices", asking: origin, problem: null }),
+        );
+        row.append(pick, remove);
+      }
+      if (origin === problem?.origin) {
+        const why = line(t(`mobile.error.${problem.why}`), "alert");
+        why.dataset.problem = problem.why;
+        row.append(why);
+      }
+      return row;
+    });
+    return [...rows, button("add", t("mobile.addOffice"), () => show(type()))];
+  }
+
+  function drawRemoval({ origin, name }: StoredOffice): Node[] {
+    const parts = [
+      drawOffice(name, origin, "strong"),
+      line(t("mobile.removeAsk")),
+    ];
+    if (signsOut(origin)) {
+      const consequence = line(t("mobile.removeSignsOut"));
+      consequence.dataset.signsOut = "";
+      parts.push(consequence);
+    }
+    const yes = button("remove-yes", t("mobile.remove"), () => {
+      yes.disabled = no.disabled = true;
+      void remove(origin);
+    });
+    const no = button("remove-no", t("mobile.cancel"), () => show(list()));
+    return [...parts, yes, no];
   }
 
   // The name comes from a server that anyone can run, so the whole address
   // always stands beside it.
-  function drawOffice(name: string | null, origin: string): Node {
+  function drawOffice(
+    name: string | null,
+    origin: string,
+    tag: "h1" | "strong" = "h1",
+  ): HTMLElement {
     const office = element("div", { className: "office" });
     if (name !== null) {
-      const title = element("h1", { textContent: name });
+      const title = element(tag, { textContent: name });
       title.dataset.name = "";
       office.append(title);
     }
@@ -208,7 +331,20 @@ export function mountFirstScreen(
     return office;
   }
 
-  show(stored());
+  async function begin(): Promise<void> {
+    // Before start(): a long press between the two would be lost.
+    native.onLeave(() => show(list()));
+    const started = native.start().catch(() => "stay" as const);
+    const [last] = stored();
+    if (!last) return show(type());
+    const start = await started;
+    // The person left the office first.
+    if (step) return;
+    if (start === "open") openStored(last);
+    else show(list());
+  }
+
+  void begin();
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(

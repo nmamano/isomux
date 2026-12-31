@@ -5,7 +5,8 @@ import XCTest
 // scenarios as test/android.ts, which says why. A test here sees only what a
 // person sees, so it asks the office's door for the words of each control.
 
-/// Wrong addresses, a sign-in by email code, and a new start of the app.
+/// Wrong addresses, a sign-in by email code, new starts of the app, the ways to
+/// the list of offices, and an office that goes from it.
 final class SignInByCode: PhoneTest {
   func testSignInByCode() {
     startApp()
@@ -25,7 +26,26 @@ final class SignInByCode: PhoneTest {
       screenshot("1-\(refusal)")
     }
 
+    // An office that does not come: the person does not have to wait for it,
+    // and the next one opens at once.
+    look(slow)
+    see("Slow office")
+    press("mobile.open")
+    see(words("mobile.opening"))
+    screenshot("1-opening")
+    press("mobile.offices")
+    see(slow)
+    press("mobile.addOffice")
+
     openOffice(office)
+    see(words("preAuth.login.emailLabel"))
+    // The button in the strip under the page works in each office, also where
+    // nobody is signed in.
+    waitUntilStill(field)
+    isUnderThePage(officesButton)
+    leaveByButton()
+    screenshot("2-offices")
+    pick(office)
     let email = field
     see(words("preAuth.login.emailLabel"))
     write("ana@example.com", in: email)
@@ -34,16 +54,212 @@ final class SignInByCode: PhoneTest {
     see(words("preAuth.emailLink.heading"))
     screenshot("2-code")
     write(ask("/code"), in: field)
-    entersOffice("2-office") { press("preAuth.emailCode.submit") }
+    entersOffice("2-office", by: "preAuth.emailCode.submit")
 
-    // The app ends as when a person swipes it away: still signed in.
-    XCUIDevice.shared.press(.home)
-    Thread.sleep(forTimeInterval: 2)
+    // Behind the home screen the app goes to sleep, also with its background
+    // audio mode: awake, it costs battery. The rest runs before this fails the
+    // test.
+    var sleeps = sleepsBehindHome("after the sign-in")
+    // Then it ends as when a person swipes it away: still signed in. Not
+    // sooner: iOS writes new cookies to disk some time after they come, and no
+    // public call asks for it.
     app.terminate()
-    startApp()
-    see("Test office")
-    see(office)
-    entersOffice("2-after-start") { press("mobile.open") }
+    entersOffice("2-after-start")
+    if sleeps == nil {
+      // The phone ended the app, so this start has to show it.
+      sleeps = sleepsBehindHome("after a new start")
+      app.activate()
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "the app does not come")
+    }
+
+    // The space beside the page has the page's colour, also when that changes.
+    stripsAre(ask("/theme-color/light"))
+    phoneIs("dark")
+    var follows = stripsBecome(ask("/theme-color/dark"))
+    screenshot("2-dark")
+    if !follows { whoIsNotDark() }
+    phoneIs("light")
+    if !stripsBecome(ask("/theme-color/light")) { follows = false }
+
+    // The button leaves the open office. Its page really ends: a call would go
+    // on with no screen.
+    isOnline(true)
+    leaveByButton()
+    seesTheList()
+    isOnline(false)
+
+    // So does a long press on the icon.
+    pick(office)
+    XCTAssertTrue(officeTab.waitForExistence(timeout: 80), "the office does not show")
+    isOnline(true)
+    pressIcon()
+    seesTheList()
+    isOnline(false)
+    screenshot("4-long-press")
+
+    // The same from a closed app. The start after it is a usual one.
+    app.terminate()
+    pressIcon()
+    seesTheList()
+    app.terminate()
+    entersOffice("4-last-office")
+
+    // Removed, it asks for a sign-in again. The slow one has the same host on
+    // another port, and cookies know no port: it goes first, and the sign-in
+    // stays.
+    leaveByButton()
+    remove(slow)
+    pick(office)
+    XCTAssertTrue(officeTab.waitForExistence(timeout: 80), "signed out of an office that stays")
+    leaveByButton()
+    remove(office)
+    openOffice(office)
+    see(words("preAuth.login.emailLabel"))
+    screenshot("4-signed-out")
+
+    XCTAssertTrue(follows, "the open office does not follow the phone's look")
+    XCTAssertEqual(sleeps, true, "no sleep behind the home screen")
+  }
+
+  /// iOS says it itself: the simulator goes on to run an app with a background
+  /// audio mode, so `app.state` does not know. nil: the phone ended the app. A
+  /// slow simulator does that when the app gets no time to say that it is ready
+  /// to sleep.
+  private func sleepsBehindHome(_ when: String) -> Bool? {
+    XCUIDevice.shared.press(.home)
+    let home = Date()
+    var sleeps: Bool? = false
+    while sleeps == false && Date().timeIntervalSince(home) < 240 {
+      Thread.sleep(forTimeInterval: 5)
+      let state = ask("/iphone/app")
+      if state == "running-suspended" { sleeps = true }
+      if state == "none" { sleeps = nil }
+    }
+    let result = sleeps.map { "\($0)" } ?? "the phone ended the app"
+    print(
+      "HOME sleeps: \(result), \(when),",
+      String(format: "%.1f s", Date().timeIntervalSince(home)))
+    return sleeps
+  }
+
+  /// For the log: the phone itself, or only the page that was open?
+  private func whoIsNotDark() {
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    settings.launch()
+    Thread.sleep(forTimeInterval: 5)
+    print(
+      "DARK the phone: look \(ask("/iphone/look")), its settings",
+      colour(x: 0.02, y: 0.5))
+    screenshot("2-dark-settings")
+    settings.terminate()
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(officeTab.waitForExistence(timeout: 80), "the office does not show")
+    print("DARK a new page: \(stripsBecome(ask("/theme-color/dark")))")
+    screenshot("2-dark-new-page")
+  }
+
+  private func seesTheList() {
+    see(words("mobile.addOffice"))
+    // An office would open by itself in this time.
+    Thread.sleep(forTimeInterval: 5)
+    see(words("mobile.addOffice"))
+    XCTAssertFalse(officeTab.exists)
+  }
+
+  /// The app's own button under the page of an office.
+  private var officesButton: XCUIElement { app.buttons[words("mobile.offices")].firstMatch }
+
+  private func leaveByButton() {
+    XCTAssertTrue(officesButton.waitForExistence(timeout: 30), "no button to the offices")
+    officesButton.tap()
+    // The phone can keep a tap at its lower edge for a gesture of its own.
+    if !app.webViews.buttons[words("mobile.addOffice")].firstMatch.waitForExistence(timeout: 20) {
+      print("TAP AGAIN the offices button")
+      officesButton.tap()
+    }
+    see(words("mobile.addOffice"))
+  }
+
+  /// It covers nothing of the page, all of it is on the screen, and a finger
+  /// hits it.
+  private func isUnderThePage(_ button: XCUIElement) {
+    let (place, page, screen) = (button.frame, app.webViews.firstMatch.frame, app.frame)
+    print("OFFICES BUTTON \(place), page \(page), screen \(screen)")
+    XCTAssertGreaterThanOrEqual(place.minY, page.maxY - 1)
+    XCTAssertTrue(screen.contains(place))
+    XCTAssertGreaterThanOrEqual(place.width, 60)
+    XCTAssertGreaterThanOrEqual(place.height, 28)
+  }
+
+  /// The buttons of one office in the list. The page's order is that of the
+  /// screen: the first one under the address is the office's own.
+  private func inRow(_ address: String, _ label: String) -> XCUIElement {
+    see(address)
+    let top = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch.frame.minY
+    let all = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", label))
+      .allElementsBoundByIndex
+    return all.first { $0.frame.maxY > top } ?? all[0]
+  }
+
+  /// The button that opens an office reads its whole address aloud.
+  private func pick(_ address: String) {
+    see(address)
+    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", address))
+      .firstMatch.tap()
+  }
+
+  private func remove(_ address: String) {
+    inRow(address, words("mobile.remove")).tap()
+    see(words("mobile.removeAsk"))
+    screenshot("4-remove")
+    inRow(address, words("mobile.remove")).tap()
+    let gone = NSPredicate(format: "exists == 0")
+    let row = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch
+    let ends = expectation(for: gone, evaluatedWith: row)
+    wait(for: [ends], timeout: 30)
+  }
+
+  private func isOnline(_ expected: Bool) {
+    let ana = ask("/ana")
+    for _ in 1...30 {
+      if ask("/online").contains(ana) == expected { return }
+      Thread.sleep(forTimeInterval: 1)
+    }
+    XCTFail("the office's page is \(expected ? "not open" : "still open")")
+  }
+
+  /// Taps "Offices" in the menu of the app's icon.
+  private func pressIcon() {
+    let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    XCUIDevice.shared.press(.home)
+    let icon = phone.icons["Isomux"].firstMatch
+    let label = NSPredicate(format: "label CONTAINS %@", words("mobile.offices"))
+    let entry = phone.buttons.matching(label).firstMatch
+    for attempt in 1...3 where !entry.exists {
+      if attempt > 1 {
+        // Held too long, the icons move and have no menu until Home ends that.
+        // A slow simulator holds longer than it is told.
+        print("PRESS AGAIN")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 3)
+      }
+      XCTAssertTrue(icon.waitForExistence(timeout: 30), "no icon of the app")
+      for _ in 1...4 where !icon.isHittable {
+        phone.swipeLeft()
+        Thread.sleep(forTimeInterval: 2)
+      }
+      icon.press(forDuration: 1)
+      _ = entry.waitForExistence(timeout: 20)
+    }
+    if !entry.exists {
+      print(phone.debugDescription)
+      XCTFail("the icon does not offer the offices")
+    }
+    entry.tap()
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "the app does not come")
   }
 }
 
@@ -56,10 +272,12 @@ final class SignInByLink: PhoneTest {
     XCTAssertTrue(accept.waitForExistence(timeout: 60))
     waitUntilStill(accept)
     screenshot("3-link")
+    // This page names no colour, so the space beside it stays dark.
+    stripsAre("#0a0e16")
     // The advice for another app's view.
     XCTAssertFalse(control("preAuth.inApp.copy").exists)
     XCTAssertFalse(control("preAuth.inApp.anyway").exists)
-    entersOffice("3-office") { accept.tap() }
+    entersOffice("3-office", by: "preAuth.invite.accept")
   }
 }
 
@@ -69,9 +287,17 @@ class PhoneTest: XCTestCase {
   let door = "http://localhost:4171"
   /// Nothing listens there.
   let nobody = "http://localhost:4172"
+  /// It says that it is an office, and its page never comes.
+  let slow = "http://localhost:4173"
+
+  /// Only a signed-in office has it.
+  var officeTab: XCUIElement {
+    app.webViews.descendants(matching: .any)[words("office.overview.label")].firstMatch
+  }
 
   override func setUp() {
     continueAfterFailure = false
+    phoneIs("light")
   }
 
   /// Nobody can look at the simulator, so a failure leaves a picture and the
@@ -119,14 +345,20 @@ class PhoneTest: XCTestCase {
     press("mobile.open")
   }
 
-  /// `enter` brings the signed-in office. The phone draws it some time after
-  /// the page has it: until then it shows the page before, or 2 or 3 colours.
-  /// A drawn office has over 300.
-  func entersOffice(_ name: String, by enter: () -> Void) {
+  /// The button of `key` brings the signed-in office, or with no key a start of
+  /// the app, with no tap. The phone draws it some time after the page has it:
+  /// until then it shows what was there before, or 2 or 3 colours. A drawn
+  /// office has over 300.
+  func entersOffice(_ name: String, by key: String? = nil) {
     let before = colours()
-    enter()
-    // Only a signed-in office has it.
-    let tab = app.webViews.descendants(matching: .any)[words("office.overview.label")].firstMatch
+    if let key { press(key) } else { app.launch() }
+    let tab = officeTab
+    // A slow simulator can lose a tap: the page got none, and nothing loaded.
+    // Once more, and the log says so: twice in a row is no accident.
+    if !tab.waitForExistence(timeout: 20), let key, control(key).exists {
+      print("TAP AGAIN \(key)")
+      control(key).tap()
+    }
     if !tab.waitForExistence(timeout: 60) { XCTFail("the office does not show") }
     for _ in 1...30 {
       let now = colours()
@@ -135,6 +367,45 @@ class PhoneTest: XCTestCase {
       Thread.sleep(forTimeInterval: 2)
     }
     XCTFail("the phone does not draw the office")
+  }
+
+  /// The phone's picture beside the clock and beside the home bar, where the page
+  /// does not reach. "#rrggbb".
+  func stripsAre(_ hex: String) {
+    if !stripsBecome(hex) { XCTFail("beside the page is not \(hex)") }
+  }
+
+  func stripsBecome(_ hex: String) -> Bool {
+    let number = Int(hex.dropFirst(), radix: 16)!
+    let wanted = [number >> 16, number >> 8 & 255, number & 255]
+    var seen: [[Int]] = []
+    for _ in 1...30 {
+      seen = [colour(x: 0.02, y: 0.01), colour(x: 0.05, y: 0.995)]
+      if seen.allSatisfy({ zip($0, wanted).allSatisfy { abs($0 - $1) <= 6 } && $0.count == 3 }) {
+        return true
+      }
+      Thread.sleep(forTimeInterval: 1)
+    }
+    print("STRIPS \(seen), not \(wanted)")
+    return false
+  }
+
+  /// Red, green and blue of one point of the phone's picture. x and y go from 0 to 1.
+  func colour(x: Double, y: Double) -> [Int] {
+    guard let image = XCUIScreen.main.screenshot().image.cgImage,
+      let point = image.cropping(
+        to: CGRect(
+          x: Int(Double(image.width) * x), y: Int(Double(image.height) * y), width: 1, height: 1))
+    else { return [] }
+    var pixel = [UInt8](repeating: 0, count: 4)
+    pixel.withUnsafeMutableBytes { bytes in
+      let canvas = CGContext(
+        data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+      canvas?.draw(point, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+    return pixel.prefix(3).map(Int.init)
   }
 
   /// The colours of 40 x 40 points of the phone's picture.
@@ -203,6 +474,11 @@ class PhoneTest: XCTestCase {
 
   func words(_ key: String) -> String { ask("/text/\(key)") }
 
+  /// "light" or "dark". XCUIDevice's own `appearance` left the simulator light.
+  func phoneIs(_ look: String) {
+    XCTAssertEqual(ask("/iphone/look/\(look)"), look, "the phone does not take the look")
+  }
+
   /// The door has no code before the mail with it arrives.
   func ask(_ path: String) -> String {
     for _ in 1...30 {
@@ -216,13 +492,15 @@ class PhoneTest: XCTestCase {
   private func askOnce(_ path: String) -> String? {
     let answered = expectation(description: path)
     var answer: String?
-    URLSession.shared.dataTask(with: URL(string: door + path)!) { data, response, _ in
+    var request = URLRequest(url: URL(string: door + path)!)
+    request.timeoutInterval = 100
+    URLSession.shared.dataTask(with: request) { data, response, _ in
       if (response as? HTTPURLResponse)?.statusCode == 200 {
         answer = data.map { String(decoding: $0, as: UTF8.self) }
       }
       answered.fulfill()
     }.resume()
-    wait(for: [answered], timeout: 20)
+    wait(for: [answered], timeout: 110)
     return answer
   }
 

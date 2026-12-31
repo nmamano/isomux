@@ -8,6 +8,7 @@
 import { strict as assert } from "node:assert";
 import type { Page } from "playwright-core";
 import {
+  browserInFront,
   clearApp,
   disconnect,
   goBack,
@@ -96,6 +97,21 @@ async function entersOffice(
   await shot(name);
 }
 
+// While the browser starts, it opens itself again and comes over whatever is in
+// front by then. So this waits until one screen of it stays.
+async function browserStays(from: string) {
+  let screen: string | null = null;
+  let since = 0;
+  await until(`the browser, from ${from}`, async () => {
+    const now = await browserInFront();
+    if (now !== screen) {
+      screen = now;
+      since = Date.now();
+    }
+    return screen !== null && Date.now() - since >= 2_000;
+  });
+}
+
 async function backToOffice() {
   await tapIcon();
   await until("the office in front", async () => {
@@ -170,23 +186,88 @@ async function signInByCode() {
   // Nothing came over it.
   assert.equal(await inFront(), ".OfficeActivity");
 
-  // The app ends as when a person swipes it away: still signed in.
+  // The app ends as when a person swipes it away. Its next start opens the
+  // office with no tap: still signed in.
   await goHome();
   await until("the home screen", async () => !(await inFront()));
   const app = await startApp();
-  const first = await app.firstScreen();
-  await atStep(first, "found");
-  assert.deepEqual(await bridge(first), ["Capacitor", "androidBridge"]);
-  await press(first, "open");
   const again = await app.office(OFFICE);
   await isSignedIn(again);
+  const first = await app.firstScreen();
+  assert.deepEqual(await bridge(first), ["Capacitor", "androidBridge"]);
 
   await staysInTheOffice(again);
 
-  // Back from the office's first page.
+  // Back from the office's first page. It does not open again.
   await goBack();
-  await atStep(first, "found");
+  await atStep(first, "offices");
   await shot("2-back");
+  assert.equal(await inFront(), ".MainActivity");
+  await atStep(first, "offices");
+
+  await press(first, "pick");
+  await comesBackFromACrash(app, first, await app.office(OFFICE));
+  await removesTheOffice(app);
+}
+
+// It asks for a sign-in again: the next person who holds the phone does not
+// get into it.
+async function removesTheOffice(app: Awaited<ReturnType<typeof startApp>>) {
+  const first = await app.firstScreen();
+  await atStep(first, "offices");
+  await press(first, "remove");
+  await shot("2-remove");
+  await press(first, "remove-yes");
+  await atStep(first, "type");
+  const office = await openOffice(app, OFFICE);
+  await office.locator('input[name="email"]').waitFor();
+  assert.equal(await office.locator("[data-overview-tab]").count(), 0);
+}
+
+// The app's web views share one page process. When it ends, Android makes the
+// first screen again under the open office: no second office opens over it.
+// Each web view must answer for it, or Android ends the app: also the window
+// that staysInTheOffice opened, and one that still waits for its address.
+async function comesBackFromACrash(
+  app: Awaited<ReturnType<typeof startApp>>,
+  first: Page,
+  office: Page,
+) {
+  await isSignedIn(office);
+  await office.evaluate(() => {
+    const button = document.createElement("button");
+    button.id = "wait";
+    button.style.cssText = "position:fixed;inset:30% 10%;z-index:2147483647";
+    button.onclick = () => {
+      button.remove();
+      if (window.open("about:blank", "_blank"))
+        document.documentElement.dataset.windowWaits = "";
+    };
+    document.body.append(button);
+  });
+  await office.locator("#wait").click({ noWaitAfter: true });
+  await office.locator("html[data-window-waits]").waitFor();
+  const session = await office.context().newCDPSession(office);
+  // A page that crashes does not answer.
+  void session.send("Page.crash").catch(() => {});
+  await until(
+    "the end of both pages",
+    async () => first.isClosed() && office.isClosed(),
+  );
+  await isSignedIn(await app.office(OFFICE));
+  // Android draws the new first screen only when the person goes back to it, so
+  // until then nothing of it is visible.
+  await (
+    await app.firstScreen()
+  )
+    .locator('#screen[data-step="offices"]')
+    .waitFor({ state: "attached" });
+  assert.equal(await inFront(), ".OfficeActivity");
+  await shot("2-after-crash");
+  await goBack();
+  await until("the first screen", async () => {
+    return (await inFront()) === ".MainActivity";
+  });
 }
 
 // Another address opens in the phone's browser, also from a window that gets
@@ -219,7 +300,7 @@ async function staysInTheOffice(office: Page) {
       { from, address: `${DOOR}/` },
     );
     await office.locator("#leave").click({ noWaitAfter: true });
-    await until(`the browser, from ${from}`, async () => !(await inFront()));
+    await browserStays(from);
     await backToOffice();
     assert.equal(office.url(), before, from);
   }

@@ -10,6 +10,7 @@ import {
   toOfficeAnswer,
   type HttpResult,
   type OfficeViewEnd,
+  type PageStart,
 } from "./native.ts";
 
 interface Capacitor {
@@ -18,6 +19,7 @@ interface Capacitor {
     method: string,
     options: object,
   ): Promise<unknown>;
+  addListener(plugin: string, event: string, listener: () => void): unknown;
 }
 
 // mobile/build.ts sets it; true only in the test build.
@@ -31,9 +33,17 @@ const code = navigator.language.split("-")[0];
 const language: SupportedLanguageCode =
   code in CATALOGS ? (code as SupportedLanguageCode) : "en";
 document.documentElement.lang = language;
+const { t } = translatorFor(language);
 
 mountFirstScreen(document.getElementById("screen")!, {
   native: {
+    async start() {
+      const start = await Capacitor.nativePromise("OfficeView", "start", {});
+      return (start as { as: PageStart }).as;
+    },
+    onLeave(listener) {
+      Capacitor.addListener("OfficeView", "leave", listener);
+    },
     readCard(origin) {
       const read = Capacitor.nativePromise("CapacitorHttp", "request", {
         method: "GET",
@@ -53,8 +63,16 @@ mountFirstScreen(document.getElementById("screen")!, {
       const { ended } = (await Capacitor.nativePromise("OfficeView", "open", {
         url,
         origin,
+        // The words of the ways back to the list, on the iPhone.
+        offices: t("mobile.offices"),
       })) as { ended: OfficeViewEnd };
       return ended;
+    },
+    async closeOffice() {
+      await Capacitor.nativePromise("OfficeView", "closeOffice", {});
+    },
+    async forget(office) {
+      await Capacitor.nativePromise("OfficeView", "forget", office);
     },
     openOutside(url) {
       Capacitor.nativePromise("OfficeView", "openOutside", { url }).catch(
@@ -64,5 +82,5 @@ mountFirstScreen(document.getElementById("screen")!, {
   },
   storage: localStorage,
   allowHttp: ALLOW_HTTP,
-  t: translatorFor(language).t,
+  t,
 });

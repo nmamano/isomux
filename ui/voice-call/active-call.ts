@@ -19,6 +19,8 @@ import { apiFetch } from "../api.ts";
 import { getDevice } from "../device-settings.ts";
 import { stopReadAloud } from "../hooks/useStreamedSpeech.ts";
 import { claimMic, releaseMic } from "../mic-claim.ts";
+import { isIsomuxApp } from "../../shared/in-app-view.ts";
+import { holdCallAudioSession } from "../audio-session.ts";
 import { isIos } from "../push-subscription.ts";
 import { micProblemOf } from "../mic-permission.ts";
 import { onAttempts, outboxFor } from "../log-view/outbox.ts";
@@ -190,6 +192,10 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   if (running) return;
   const agentId = agent.id;
   stopReadAloud();
+  // Our phone app keeps the microphone of a hidden page: it declares background
+  // audio, which a browser does not.
+  const inApp = isIsomuxApp(navigator.userAgent);
+  const session = inApp ? holdCallAudioSession() : null;
   const leave = () => call.hangUp();
   claimMic(leave, { hold: true });
   const devices = createCallDevices({
@@ -317,9 +323,9 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     const shown = document.visibilityState === "visible";
     report.note({ name: "page", reason: shown ? "shown" : "hidden" });
     if (shown) call.pageShown();
-    // An iPhone stops a page soon after its screen locks, or behind another
-    // app. On other devices a call goes on there.
-    else call.pageHidden(isIos(navigator));
+    // An iPhone's browser stops a page soon after the screen locks, or behind
+    // another app. Elsewhere a call goes on there.
+    else call.pageHidden(isIos(navigator) && !inApp);
   };
   document.addEventListener("visibilitychange", noteView);
   const screen = keepScreenOn();
@@ -347,6 +353,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
       document.removeEventListener("visibilitychange", noteView);
       report.close();
       screen.release();
+      session?.release();
       releaseMic(leave);
       speaker.close();
       devices.release();

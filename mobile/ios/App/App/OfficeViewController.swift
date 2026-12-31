@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 import WebKit
 
@@ -33,16 +34,24 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   var onFirstPage: () -> Void = {}
   /// The office does not load, and the view has nothing to show.
   var onFailure: () -> Void = {}
+  /// The person wants the list of offices.
+  var onOffices: () -> Void = {}
 
-  private enum Stage { case opening, open, failed }
+  private enum Stage { case opening, open, ended }
   private var stage = Stage.opening
   /// The page's process ended, and no page came after it yet.
   private var isBlank = false
   private var deaths: [Date] = []
   private let origin: Origin
   private let webView: WKWebView
+  /// The way out that a person sees, also in an office that is not signed in. The
+  /// page does not reach it.
+  private let offices = UIButton(type: .system)
+  private var pageColour: AnyCancellable?
+  private var isLight = false
 
-  init(origin: Origin) {
+  /// offices: the word on the button.
+  init(origin: Origin, offices word: String) {
     self.origin = origin
     let settings = WKWebViewConfiguration()
     settings.allowsInlineMediaPlayback = true
@@ -58,6 +67,16 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     webView.allowsBackForwardNavigationGestures = true
     webView.isOpaque = false
     webView.backgroundColor = Self.background
+    var look = UIButton.Configuration.plain()
+    look.image = UIImage(named: "Offices")
+    look.imagePadding = 6
+    look.attributedTitle = AttributedString(
+      word, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 12)]))
+    look.titleLineBreakMode = .byTruncatingTail
+    // Clear of the screen's round corner. All of it takes the tap: it is low.
+    look.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 8)
+    offices.configuration = look
+    offices.addAction(UIAction { [weak self] _ in self?.onOffices() }, for: .touchUpInside)
     #if DEBUG
       webView.isInspectable = true
     #endif
@@ -80,22 +99,66 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     view = UIView()
     view.backgroundColor = Self.background
     view.addSubview(webView)
+    view.addSubview(offices)
     // The page gets the space that the clock, the camera and the home bar
     // leave. Under them, a page with viewport-fit=cover ends too early.
     webView.translatesAutoresizingMaskIntoConstraints = false
+    offices.translatesAutoresizingMaskIntoConstraints = false
     let space = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
       webView.topAnchor.constraint(equalTo: space.topAnchor),
       webView.bottomAnchor.constraint(equalTo: space.bottomAnchor),
       webView.leadingAnchor.constraint(equalTo: space.leadingAnchor),
       webView.trailingAnchor.constraint(equalTo: space.trailingAnchor),
+      offices.leadingAnchor.constraint(equalTo: space.leadingAnchor, constant: 8),
+      // The home bar is in the middle, 134 points wide or a little more.
+      offices.trailingAnchor.constraint(lessThanOrEqualTo: view.centerXAnchor, constant: -70),
+      offices.topAnchor.constraint(equalTo: webView.bottomAnchor),
+      offices.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
+    pageColour = webView.publisher(for: \.themeColor).sink { [weak self] in self?.fill(with: $0) }
   }
 
-  /// The clock stands on our dark background.
-  override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+  override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    leaveSpaceForOffices()
+  }
+
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    leaveSpaceForOffices()
+  }
+
+  /// An iPhone with a home button leaves no space under the page, and a phone on
+  /// its side only a little. The window's own number: the view's has this in it.
+  private func leaveSpaceForOffices() {
+    guard let window = view.window else { return }
+    let missing = max(0, 28 - window.safeAreaInsets.bottom)
+    if additionalSafeAreaInsets.bottom != missing { additionalSafeAreaInsets.bottom = missing }
+  }
+
+  /// The space beside the page takes the page's theme colour, on our dark
+  /// background. A sign-in page names none.
+  private func fill(with colour: UIColor?) {
+    func parts(_ colour: UIColor) -> [CGFloat] {
+      var (red, green, blue, alpha) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+      colour.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+      return [red, green, blue, alpha]
+    }
+    let (below, above) = (parts(Self.background), parts(colour ?? .clear))
+    let mixed = (0..<3).map { below[$0] * (1 - above[3]) + above[$0] * above[3] }
+    view.backgroundColor = UIColor(red: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
+    isLight = 0.299 * mixed[0] + 0.587 * mixed[1] + 0.114 * mixed[2] > 0.5
+    setNeedsStatusBarAppearanceUpdate()
+    offices.tintColor = (isLight ? UIColor.black : .white).withAlphaComponent(0.85)
+  }
+
+  /// The clock stands on that colour.
+  override var preferredStatusBarStyle: UIStatusBarStyle { isLight ? .darkContent : .lightContent }
 
   func open(_ url: URL) {
+    // The person left it before the old sign-in was gone.
+    guard stage == .opening else { return }
     webView.load(URLRequest(url: url))
     failUnlessPageComes()
   }
@@ -114,14 +177,20 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   }
 
   private func fail() {
-    if stage == .failed { return }
-    stage = .failed
-    webView.stopLoading()
-    // Both closures hold this controller: without them it ends, with its page.
     let report = onFailure
+    close()
+    report()
+  }
+
+  /// Nothing comes from this controller after it.
+  func close() {
+    stage = .ended
+    webView.stopLoading()
+    // The first closure holds this controller: without it the controller ends,
+    // with its page.
     onFirstPage = {}
     onFailure = {}
-    report()
+    onOffices = {}
   }
 
   // MARK: Where the main frame may go
@@ -200,6 +269,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
   /// iOS can end the page's process, for example for its memory.
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    if stage == .ended { return }
     isBlank = true
     deaths = deaths.filter { $0.timeIntervalSinceNow > -60 } + [Date()]
     if stage == .opening || deaths.count > 3 { return fail() }

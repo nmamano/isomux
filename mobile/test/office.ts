@@ -10,10 +10,18 @@
 //
 //   GET /code   the newest sign-in code mailed to Ana; 404 before the first
 //   GET /link   a new sign-in link for Ana
+//   GET /online the ids of the members with an open office page
+//   GET /ana    Ana's id
+//   GET /theme-color/<light|dark>   what the office's page tells the phone
+//   GET /iphone/app   what iOS made of the app: "running-active",
+//                     "running-suspended" (asleep) or "none" (ended)
+//   GET /iphone/look[/<light|dark>]   sets it; the look that the iPhone has
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
 //
-// Any other path of the door answers as a website that is no office.
+// Any other path of the door answers as a website that is no office. Three ports
+// after the office is one that never gives its page: it stands for a slow
+// network.
 
 import {
   mkdirSync,
@@ -26,7 +34,9 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServerEnv } from "../../scripts/conformance/env.ts";
+import { OFFICE_CARD_PATH } from "../../shared/floors.ts";
 import { CATALOGS } from "../../shared/i18n/translate.ts";
+import { getThemeById } from "../../ui/themes.ts";
 import { claimOwner } from "../../scripts/install-smoke/claim.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -152,6 +162,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 
 let cookie = "";
 let anaId = "";
+// Null while nobody can say.
+let online: string[] | null = null;
 
 // A request of the owner.
 async function ask(
@@ -221,8 +233,52 @@ async function setUp(): Promise<void> {
   await ask("PUT", "/api/users/Ana/email", { email: ANA });
 }
 
+// A command for the started simulator of this Mac.
+async function simctl(...args: string[]): Promise<string> {
+  const command = Bun.spawn(["xcrun", "simctl", ...args], {
+    stderr: "inherit",
+    timeout: 90_000,
+  });
+  const text = await new Response(command.stdout).text();
+  if ((await command.exited) !== 0) throw new Error(`simctl ${args.join(" ")}`);
+  return text.trim();
+}
+
+async function iphone(question: string): Promise<string | undefined> {
+  if (question === "app") {
+    const log = await simctl(
+      ...["spawn", "booted", "log", "show", "--last", "5m"],
+      ...["--style", "compact", "--predicate"],
+      'process == "runningboardd" AND eventMessage BEGINSWITH "Calculated state for app<com.isomux.app("',
+    );
+    const states = log.matchAll(
+      /Calculated state for app<com\.isomux\.app\(.*?>: ([a-z-]+) \(/g,
+    );
+    return [...states].at(-1)?.[1];
+  }
+  const [, look] = question.split("/");
+  if (look) await simctl("ui", "booted", "appearance", look);
+  return simctl("ui", "booted", "appearance");
+}
+
+// The owner's own connection hears who is there.
+function watchOnline(): void {
+  const socket = new WebSocket(`${OFFICE.replace("http", "ws")}/ws`, {
+    headers: { Cookie: cookie, Origin: OFFICE },
+  } as unknown as string[]);
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(String(data)) as {
+      type: string;
+      onlineUserIds?: string[];
+    };
+    if (message.type === "presence_list") online = message.onlineUserIds!;
+  };
+  socket.onclose = () => (online = null);
+}
+
 try {
   await setUp();
+  watchOnline();
 } catch (error) {
   console.error(error);
   await stop(1);
@@ -231,6 +287,8 @@ try {
 Bun.serve({
   hostname: "127.0.0.1",
   port: PORT + 1,
+  // A slow simulator takes long for its answers.
+  idleTimeout: 120,
   async fetch(req) {
     const { pathname } = new URL(req.url);
     if (pathname === "/code") {
@@ -241,6 +299,19 @@ Bun.serve({
       const made = await ask("POST", "/api/invites", { userId: anaId });
       return new Response((made as { url: string }).url);
     }
+    if (pathname === "/ana") return new Response(anaId);
+    if (pathname === "/online")
+      return new Response(online && `ids: ${online.join(" ")}`, {
+        status: online ? 200 : 404,
+      });
+    if (pathname.startsWith("/iphone/")) {
+      const answer = await iphone(pathname.slice("/iphone/".length));
+      return new Response(answer, { status: answer ? 200 : 404 });
+    }
+    if (pathname.startsWith("/theme-color/"))
+      return new Response(
+        getThemeById(pathname.slice("/theme-color/".length)).vars["--bg-base"],
+      );
     if (pathname.startsWith("/text/")) {
       const texts: Record<string, string> = CATALOGS.en;
       const text = texts[pathname.slice("/text/".length)];
@@ -249,6 +320,16 @@ Bun.serve({
     return new Response("<!doctype html><title>A website</title>", {
       headers: { "Content-Type": "text/html" },
     });
+  },
+});
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 3,
+  idleTimeout: 0,
+  fetch(req) {
+    if (new URL(req.url).pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Slow office" });
+    return new Promise<Response>(() => {});
   },
 });
 console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

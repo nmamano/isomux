@@ -6439,6 +6439,13 @@ Cosas que puedes hacer por él:
   "mobile.open": "Abrir",
   "mobile.opening": "Abriendo…",
   "mobile.otherOffice": "Usar otra dirección",
+  "mobile.offices": "Oficinas",
+  "mobile.addOffice": "Añadir una oficina",
+  "mobile.remove": "Quitar",
+  "mobile.removeAsk": "¿Quitar esta oficina?",
+  "mobile.removeSignsOut": "Se cerrará tu sesión en este teléfono.",
+  "mobile.error.notRemoved":
+    "No se ha quitado esta oficina. Inténtalo de nuevo.",
   "mobile.error.invalid":
     "Escribe la dirección de una oficina, como office.example.com.",
   "mobile.error.needsHttps": "Usa una dirección que empiece por https://.",

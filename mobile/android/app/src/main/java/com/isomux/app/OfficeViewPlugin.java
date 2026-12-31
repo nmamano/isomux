@@ -2,6 +2,7 @@ package com.isomux.app;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.webkit.CookieManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -9,6 +10,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * OfficeView for the first screen (mobile/web/main.ts): opens an office over
@@ -16,6 +19,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  */
 @CapacitorPlugin(name = "OfficeView")
 public class OfficeViewPlugin extends Plugin {
+
+    /** start() resolves with {as: "open" | "stay"} (PageStart in mobile/web/native.ts). */
+    @PluginMethod
+    public void start(PluginCall call) {
+        JSObject answer = new JSObject();
+        answer.put("as", ((MainActivity) getActivity()).takeNewStart() ? "open" : "stay");
+        call.resolve(answer);
+    }
 
     /**
      * open({url, origin}) resolves with {ended: "closed"} when the person went
@@ -35,6 +46,15 @@ public class OfficeViewPlugin extends Plugin {
         startActivityForResult(call, intent, "officeEnded");
     }
 
+    /**
+     * For the iPhone. Here the office covers the first screen, and Back leads
+     * out of it. A call to a method that a plugin does not have never ends.
+     */
+    @PluginMethod
+    public void closeOffice(PluginCall call) {
+        call.resolve();
+    }
+
     @ActivityCallback
     private void officeEnded(PluginCall call, ActivityResult result) {
         // Null when Android ended the app's process while the office was open.
@@ -43,6 +63,44 @@ public class OfficeViewPlugin extends Plugin {
         JSObject answer = new JSObject();
         answer.put("ended", failed ? "failed" : "closed");
         call.resolve(answer);
+    }
+
+    /** forget({origin, signOut}) with signOut deletes the office's cookies. */
+    @PluginMethod
+    public void forget(PluginCall call) {
+        String address = call.getString("origin");
+        Origin origin = Origin.of(address);
+        if (origin == null) {
+            call.reject("bad address");
+            return;
+        }
+        if (!call.getBoolean("signOut", false)) {
+            call.resolve();
+            return;
+        }
+        // CookieManager answers on this thread.
+        getActivity().runOnUiThread(() -> {
+            CookieManager store = CookieManager.getInstance();
+            String kept = store.getCookie(address);
+            List<String> names = new ArrayList<>();
+            if (kept != null) for (String cookie : kept.split(";")) names.add(cookie.split("=", 2)[0].trim());
+            if (names.isEmpty()) {
+                call.resolve();
+                return;
+            }
+            // A cookie goes only with the attributes that it came with.
+            String end = "=; Max-Age=0; Path=/" + (origin.scheme().equals("https") ? "; Secure" : "");
+            List<Boolean> answers = new ArrayList<>();
+            for (String name : names) {
+                store.setCookie(address, name + end, (deleted) -> {
+                    answers.add(deleted);
+                    if (answers.size() < names.size()) return;
+                    store.flush();
+                    if (answers.contains(false)) call.reject("a cookie stays");
+                    else call.resolve();
+                });
+            }
+        });
     }
 
     @PluginMethod

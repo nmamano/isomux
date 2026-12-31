@@ -13,6 +13,7 @@ import {
   type VoiceSpeakReq,
 } from "../../shared/voice.ts";
 import { splitSpeechChunks } from "../voice-output.ts";
+import { setAudioSession } from "../audio-session.ts";
 import { voiceFailureOf, type VoiceFailureKind } from "../voice-errors.ts";
 
 // keyMissing and keyRejected link to the Variables tab; every error offers
@@ -46,14 +47,6 @@ let current: Playback | null = null;
 export function stopReadAloud(): void {
   current?.stop();
   if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
-}
-
-// An iPhone on silent mutes a page's sound, except in a "playback" session.
-function setAudioSession(type: "playback" | "auto") {
-  const { audioSession } = navigator as {
-    audioSession?: { type: string };
-  };
-  if (audioSession) audioSession.type = type;
 }
 
 // Plays PCM pieces one after the other as they are added.
@@ -138,6 +131,7 @@ export function useStreamedSpeech(): StreamedSpeech {
         return;
       }
       void context.resume().catch(() => {});
+      // An iPhone on silent mutes a page's sound, except in this session.
       setAudioSession("playback");
 
       const controller = new AbortController();

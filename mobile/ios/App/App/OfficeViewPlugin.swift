@@ -1,40 +1,136 @@
 import Capacitor
 import UIKit
+import WebKit
 
 /// `OfficeView` for the first screen (mobile/web/main.ts): opens an office over
-/// it, and opens other pages in the phone's browser.
+/// it, ends that office, and opens other pages in the phone's browser. All of its
+/// state belongs to the main thread.
 @objc(OfficeViewPlugin)
 public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   public let identifier = "OfficeViewPlugin"
   public let jsName = "OfficeView"
   public let pluginMethods: [CAPPluginMethod] = [
+    CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "closeOffice", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "openOutside", returnType: CAPPluginReturnPromise),
   ]
   private var office: OfficeViewController?
+  /// The call that opened the office.
+  private var opening: CAPPluginCall?
+  /// The person started the app, and no page knows it yet.
+  private var isNewStart = true
 
-  /// open({url, origin}) resolves with {ended: "failed"} when a page of the
-  /// office does not load.
+  private static weak var current: OfficeViewPlugin?
+  /// The person asked for the list of offices, and no page knows it yet.
+  private static var wantsToLeave = false
+
+  public override func load() { Self.current = self }
+
+  /// The person took "Offices", in the menu of the app's icon or beside the
+  /// home bar. The page gets the event "leave", or the answer of its next start().
+  @MainActor static func leave() {
+    // Capacitor drops the listeners when the page's process ends.
+    if let current, current.hasListeners("leave") {
+      current.notifyListeners("leave", data: [:])
+    } else {
+      wantsToLeave = true
+    }
+    current?.end("closed")
+  }
+
+  /// start() resolves with {as: "open" | "stay" | "leave"} (PageStart in
+  /// mobile/web/native.ts).
+  @objc func start(_ call: CAPPluginCall) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      call.resolve(["as": Self.wantsToLeave ? "leave" : self.isNewStart ? "open" : "stay"])
+      Self.wantsToLeave = false
+      self.isNewStart = false
+    }
+  }
+
+  /// open({url, origin, offices}) resolves with {ended: "closed"} when the
+  /// person left the office, or "failed" when a page of it does not load.
+  /// offices is the text of both ways to the list of offices.
   @objc func open(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)),
       let origin = call.getString("origin").flatMap(URL.init(string:)).flatMap(Origin.init),
-      Origin(url) == origin
+      Origin(url) == origin, let name = url.host?.lowercased()
     else { return call.reject("bad address") }
+    let word = call.getString("offices", "")
     DispatchQueue.main.async { [weak self] in
       guard let self, let host = self.bridge?.viewController, self.office == nil
       else { return call.reject("an office is open") }
-      let office = OfficeViewController(origin: origin)
+      let office = OfficeViewController(origin: origin, offices: word)
       self.office = office
+      self.opening = call
+      self.isNewStart = false
+      UIApplication.shared.shortcutItems = [
+        UIApplicationShortcutItem(type: "leave", localizedTitle: word)
+      ]
+      office.onOffices = { Self.leave() }
       office.onFirstPage = { host.present(office, animated: false) }
-      office.onFailure = { [weak self] in
-        let end = {
-          self?.office = nil
-          call.resolve(["ended": "failed"])
+      office.onFailure = { [weak self] in self?.end("failed") }
+      if Self.forgottenHosts.contains(name) {
+        Self.deleteCookies(of: name) {
+          Self.forgottenHosts.removeAll { $0 == name }
+          office.open(url)
         }
-        if office.presentingViewController == nil { return end() }
-        office.dismiss(animated: false, completion: end)
+      } else {
+        office.open(url)
       }
-      office.open(url)
+    }
+  }
+
+  /// closeOffice() resolves when another office can open.
+  @objc func closeOffice(_ call: CAPPluginCall) {
+    DispatchQueue.main.async { [weak self] in self?.end("closed") { call.resolve() } }
+  }
+
+  @MainActor private func end(_ how: String, then done: @escaping () -> Void = {}) {
+    guard let office else { return done() }
+    office.close()
+    opening?.resolve(["ended": how])
+    self.office = nil
+    opening = nil
+    // From below the office: a file picker over it goes too.
+    guard let host = office.presentingViewController else { return done() }
+    host.dismiss(animated: false, completion: done)
+  }
+
+  /// forget({origin, signOut}) with signOut deletes the cookies of the office's
+  /// host. An iPhone's other website data goes only for a whole site, and that can
+  /// hold a second office.
+  @objc func forget(_ call: CAPPluginCall) {
+    guard let host = call.getString("origin").flatMap(URL.init(string:))?.host?.lowercased()
+    else { return call.reject("bad address") }
+    guard call.getBool("signOut", false) else { return call.resolve() }
+    DispatchQueue.main.async {
+      if !Self.forgottenHosts.contains(host) { Self.forgottenHosts.append(host) }
+      Self.deleteCookies(of: host) { call.resolve() }
+    }
+  }
+
+  /// iOS writes a deleted cookie to disk some time later, and a person can end the
+  /// app before that. So open() deletes the cookies of these hosts once more.
+  private static var forgottenHosts: [String] {
+    get { UserDefaults.standard.stringArray(forKey: "forgottenHosts") ?? [] }
+    set { UserDefaults.standard.set(newValue, forKey: "forgottenHosts") }
+  }
+
+  @MainActor private static func deleteCookies(
+    of host: String, then done: @escaping () -> Void
+  ) {
+    let store = WKWebsiteDataStore.default().httpCookieStore
+    store.getAllCookies { cookies in
+      let deleted = DispatchGroup()
+      for cookie in cookies where cookie.domain.lowercased() == host {
+        deleted.enter()
+        store.delete(cookie) { deleted.leave() }
+      }
+      deleted.notify(queue: .main) { done() }
     }
   }
 

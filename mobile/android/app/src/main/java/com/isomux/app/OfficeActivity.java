@@ -156,8 +156,7 @@ public class OfficeActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
-        // The web view writes its cookies late: a person who signs in and
-        // swipes the app away would be signed out.
+        // An office can set a cookie with no new page.
         CookieManager.getInstance().flush();
     }
 
@@ -218,6 +217,9 @@ public class OfficeActivity extends AppCompatActivity {
         @Override
         public void onPageCommitVisible(WebView view, String url) {
             opened = true;
+            // The web view writes its cookies late, and Android can end the app
+            // before onStop(): a person who just signed in would be signed out.
+            CookieManager.getInstance().flush();
         }
 
         // Android puts its own error page over the office's, so each failure of
@@ -309,14 +311,26 @@ public class OfficeActivity extends AppCompatActivity {
                         return true;
                     }
 
+                    // Android ends the app when one of its web views does not answer.
+                    @Override
+                    public boolean onRenderProcessGone(WebView gone, RenderProcessGoneDetail detail) {
+                        if (windows.remove(window)) window.destroy();
+                        return true;
+                    }
+
                     private boolean taken;
 
                     private void take(Uri address) {
                         if (taken || "about".equals(address.getScheme())) return;
                         taken = true;
                         window.stopLoading();
-                        windows.remove(window);
-                        window.post(window::destroy);
+                        // Not window.post(): it waits until the view is on the screen.
+                        // Not the clock: show() empties it.
+                        new Handler(Looper.getMainLooper()).post(
+                            () -> {
+                                if (windows.remove(window)) window.destroy();
+                            }
+                        );
                         // The phone's browser does not hold the office's sign-in.
                         if (origin.equals(Origin.of(address))) {
                             if (webView != null) load(address.toString());

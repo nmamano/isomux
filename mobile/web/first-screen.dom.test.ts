@@ -9,16 +9,20 @@ import {
   type SupportedLanguageCode,
 } from "../../shared/languages.ts";
 import type { OfficeAnswer } from "../../shared/office-answer.ts";
-import type { OfficeViewEnd } from "./native.ts";
+import type { OfficeViewEnd, PageStart } from "./native.ts";
 
 setUpDomTestFile();
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { mountFirstScreen, OFFICE_KEY } = await import("./first-screen.ts");
+const { mountFirstScreen, OFFICES_KEY } = await import("./first-screen.ts");
 
 const OFFICE = "https://office.example.com";
 const OTHER = "https://other.example.com";
 const TOKEN = "AbC-1";
 const LINK = `${OFFICE}/i/${TOKEN}`;
+const THIRD = "https://third.example.com";
+const ANAS = { origin: OFFICE, name: "Ana's office" };
+const SECOND = { origin: OTHER, name: "The second" };
+const NAMELESS = { origin: THIRD, name: null };
 
 const card = (name: string | null): OfficeAnswer => ({
   status: 200,
@@ -53,20 +57,32 @@ function start({
   const kept = new Map<string, string>();
   if (stored !== undefined)
     kept.set(
-      OFFICE_KEY,
+      OFFICES_KEY,
       typeof stored === "string" ? stored : JSON.stringify(stored),
     );
   // Everything the app ever wrote, also what it took back.
   const written: string[] = [];
   const looks: Held<string, OfficeAnswer | null>[] = [];
   const opens: Held<{ url: string; origin: string }, OfficeViewEnd>[] = [];
+  const starts: Held<null, PageStart>[] = [];
+  const closes: Held<null, void>[] = [];
+  const forgets: Held<{ origin: string; signOut: boolean }, void>[] = [];
+  let leave: (() => void) | null = null;
   const outside: string[] = [];
   const root = document.createElement("div");
   document.body.append(root);
   mountFirstScreen(root, {
     native: {
+      start() {
+        // A long press between the two calls would be lost.
+        expect(leave).not.toBeNull();
+        return held(starts, null);
+      },
+      onLeave: (listener) => void (leave = listener),
+      closeOffice: () => held(closes, null),
       readCard: (origin) => held(looks, origin),
       openOffice: (office) => held(opens, { ...office }),
+      forget: (office) => held(forgets, { ...office }),
       openOutside: (url) => void outside.push(url),
     },
     storage: {
@@ -85,31 +101,58 @@ function start({
     expect(inputs).toHaveLength(1);
     return inputs[0]!;
   };
-  const press = (action: string) => {
-    const control = root.querySelector<HTMLElement>(
-      `[data-action="${action}"]`,
+  const control = (action: string, inside: Element = root) =>
+    inside.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+  const press = (action: string, inside?: Element) => {
+    const found = control(action, inside);
+    if (!found) throw new Error(`no "${action}" at step ${root.dataset.step}`);
+    found.click();
+  };
+  const row = (origin: string) => {
+    const found = [...root.querySelectorAll<HTMLElement>("[data-office]")].find(
+      (row) => row.dataset.office === origin,
     );
-    if (!control)
-      throw new Error(`no "${action}" at step ${root.dataset.step}`);
-    control.click();
+    if (!found) throw new Error(`no row of ${origin}`);
+    return found;
   };
   const screen = {
     root,
     looks,
     opens,
+    starts,
+    closes,
+    forgets,
     outside,
     written,
     field,
     press,
+    control,
+    row,
+    // What a person reads in each row, from the top.
+    rows: () =>
+      [...root.querySelectorAll<HTMLElement>("[data-office]")].map((row) => ({
+        origin: row.querySelector("[data-origin]")?.textContent,
+        name: row.querySelector("[data-name]")?.textContent ?? null,
+      })),
+    pick: (origin: string) => press("pick", row(origin)),
+    // "Remove", and yes to its question.
+    remove(origin: string) {
+      press("remove", row(origin));
+      press("remove-yes", row(origin));
+    },
+    problem: (origin: string) =>
+      row(origin).querySelector<HTMLElement>("[data-problem]")?.dataset
+        .problem ?? null,
     step: () => root.dataset.step,
     refusal: () =>
       root.querySelector<HTMLElement>("[data-refusal]")?.dataset.refusal ??
       null,
     name: () => root.querySelector("[data-name]")?.textContent ?? null,
     origin: () => root.querySelector("[data-origin]")?.textContent ?? null,
-    office: () => {
-      const text = kept.get(OFFICE_KEY);
-      return text === undefined ? null : (JSON.parse(text) as unknown);
+    // What the app keeps.
+    offices: () => {
+      const text = kept.get(OFFICES_KEY);
+      return text === undefined ? [] : (JSON.parse(text) as unknown);
     },
     type(text: string) {
       field().value = text;
@@ -122,6 +165,24 @@ function start({
     async answer(answer: OfficeAnswer | null, look = looks.at(-1)!) {
       look.resolve(answer);
       await settled();
+    },
+    async begin(answer: PageStart) {
+      expect(starts).toHaveLength(1);
+      starts[0]!.resolve(answer);
+      await settled();
+    },
+    // The long press on the app's icon, while this page is there.
+    async leave() {
+      leave!();
+      await settled();
+    },
+    expectList(...offices: { origin: string; name: string | null }[]) {
+      expect([screen.step(), screen.rows()]).toEqual(["offices", offices]);
+    },
+    // The address field as on a fresh install.
+    expectEmptyField() {
+      expect([screen.step(), screen.refusal()]).toEqual(["type", null]);
+      expect(field().value).toBe("");
     },
     async end(end: OfficeViewEnd) {
       opens.at(-1)!.resolve(end);
@@ -288,19 +349,15 @@ for (const late of ["before", "after"] as const) {
 it("keeps the office from the moment it opens, and never the sign-in link", async () => {
   const app = start();
   await app.find(LINK);
-  expect(app.office()).toBeNull();
+  expect(app.offices()).toEqual([]);
   app.press("open");
   expect(new URL(app.opens[0]!.asked.url).href).toBe(LINK);
   // The person can end the app now: the view's end never comes.
-  expect(app.office()).toEqual({ origin: OFFICE, name: "Ana's office" });
-  // Back at the office's first page: the link is spent.
+  expect(app.offices()).toEqual([ANAS]);
   await app.end("closed");
-  expect([app.step(), app.name(), app.origin()]).toEqual([
-    "found",
-    "Ana's office",
-    OFFICE,
-  ]);
-  app.press("open");
+  app.expectList(ANAS);
+  // The office's first page: the link is spent.
+  app.pick(OFFICE);
   expect(app.opens).toHaveLength(2);
   expect(new URL(app.opens[1]!.asked.url).href).toBe(`${OFFICE}/`);
   expect(app.written.length).toBeGreaterThan(0);
@@ -321,8 +378,8 @@ for (const [label, finish] of [
     finish(app.opens[0]!);
     await settled();
     expect([app.step(), app.refusal()]).toEqual(["type", "unreachable"]);
-    // The office answered a moment ago: the next start offers it.
-    expect(app.office()).toEqual({ origin: OFFICE, name: "Ana's office" });
+    // The office answered a moment ago: the next start opens it.
+    expect(app.offices()).toEqual([ANAS]);
     app.press("look");
     await app.answer(card("Ana's office"));
     app.press("open");
@@ -332,28 +389,372 @@ for (const [label, finish] of [
   });
 }
 
-it("starts with the office that opened last, and changes it only at Open", async () => {
-  const stored = { origin: OFFICE, name: "Ana's office" };
-  const app = start({ stored });
-  expect([app.step(), app.name(), app.origin()]).toEqual([
-    "found",
-    "Ana's office",
-    OFFICE,
-  ]);
-  app.press("change");
-  expect(app.step()).toBe("type");
-  await app.find("other.example.com", null);
-  expect(app.office()).toEqual(stored);
+// ----- the list of offices -----
+
+it("lists the offices, the last opened first, and changes that only at Open", async () => {
+  const app = start({ stored: [ANAS, SECOND, NAMELESS] });
+  await app.begin("stay");
+  app.expectList(ANAS, SECOND, NAMELESS);
+  app.press("add");
+  app.expectEmptyField();
+  // One that is in the list, with a new name.
+  await app.find("third.example.com", "The third");
+  expect(app.offices()).toEqual([ANAS, SECOND, NAMELESS]);
   app.press("open");
-  expect(app.office()).toEqual({ origin: OTHER, name: null });
+  const third = { origin: THIRD, name: "The third" };
+  expect(app.offices()).toEqual([third, ANAS, SECOND]);
+  await app.end("closed");
+  app.expectList(third, ANAS, SECOND);
+  app.pick(SECOND.origin);
+  expect(app.opens.at(-1)!.asked.origin).toBe(OTHER);
+  expect(new URL(app.opens.at(-1)!.asked.url).href).toBe(`${OTHER}/`);
+  await app.end("closed");
+  app.expectList(SECOND, third, ANAS);
 });
 
-it("opens the stored office at its first page", () => {
-  const app = start({ stored: { origin: OFFICE, name: null } });
-  expect([app.step(), app.name()]).toEqual(["found", null]);
-  app.press("open");
-  expect(app.opens[0]!.asked.origin).toBe(OFFICE);
-  expect(new URL(app.opens[0]!.asked.url).href).toBe(`${OFFICE}/`);
+it("leads from the address field back to the list, when there is one", async () => {
+  const app = start({ stored: [ANAS] });
+  await app.begin("stay");
+  app.press("add");
+  app.look("my office");
+  app.press("offices");
+  app.expectList(ANAS);
+  expect(start().control("offices")).toBeNull();
+});
+
+for (const stored of [[ANAS], [SECOND, ANAS, NAMELESS]]) {
+  it(`opens the last office by itself when the person starts the app, with ${stored.length} in the list`, async () => {
+    const app = start({ stored });
+    // Nothing to tap before it is known why the page starts.
+    expect([app.step(), app.root.childElementCount]).toEqual([undefined, 0]);
+    await app.begin("open");
+    const last = stored[0]!;
+    expect([app.step(), app.name(), app.origin()]).toEqual([
+      "open",
+      last.name,
+      last.origin,
+    ]);
+    expect(app.opens).toHaveLength(1);
+    expect(app.opens[0]!.asked.origin).toBe(last.origin);
+    expect(new URL(app.opens[0]!.asked.url).href).toBe(`${last.origin}/`);
+    // Back from it, it does not open again.
+    await app.end("closed");
+    app.expectList(...stored);
+    expect([app.opens.length, app.starts.length]).toEqual([1, 1]);
+  });
+}
+
+// Most often the phone's VPN is off: one tap tries again.
+for (const [label, reach, order] of [
+  ["at the start", (app) => app.begin("open"), [ANAS, SECOND]],
+  [
+    "from the list",
+    async (app) => {
+      await app.begin("stay");
+      app.pick(OTHER);
+    },
+    [SECOND, ANAS],
+  ],
+] satisfies [
+  string,
+  (app: ReturnType<typeof start>) => Promise<void>,
+  { origin: string; name: string }[],
+][]) {
+  it(`says at its row that an office opened ${label} does not answer`, async () => {
+    const app = start({ stored: [ANAS, SECOND] });
+    await reach(app);
+    const [opened, other] = order;
+    await app.end("failed");
+    app.expectList(...order);
+    expect([app.problem(opened!.origin), app.problem(other!.origin)]).toEqual([
+      "unreachable",
+      null,
+    ]);
+    app.pick(opened!.origin);
+    expect(app.opens.map((open) => open.asked.origin)).toEqual([
+      opened!.origin,
+      opened!.origin,
+    ]);
+    await app.end("closed");
+    expect(app.problem(opened!.origin)).toBeNull();
+  });
+}
+
+// Android makes the first screen again under an open office, or after the
+// person left it. A phone that does not say why the page starts is no reason
+// to open one either.
+for (const [label, finish] of [
+  ["came again", (begin) => begin.resolve("stay")],
+  ["does not say why it starts", (begin) => begin.reject(new Error("none"))],
+  // A long press on the icon of the closed app.
+  ["starts for another office", (begin) => begin.resolve("leave")],
+] satisfies [string, (begin: Held<null, PageStart>) => void][]) {
+  it(`opens no office by itself when the page ${label}`, async () => {
+    const app = start({ stored: [ANAS, SECOND] });
+    finish(app.starts[0]!);
+    await settled();
+    app.expectList(ANAS, SECOND);
+    expect(app.opens).toHaveLength(0);
+  });
+}
+
+it("asks before it removes an office, and a no changes nothing", async () => {
+  const app = start({ stored: [ANAS, SECOND] });
+  await app.begin("stay");
+  app.press("remove", app.row(OFFICE));
+  // The question names the office, and a tap in its row opens nothing.
+  app.expectList(ANAS, SECOND);
+  const asking = (origin: string) =>
+    ["pick", "remove", "remove-yes", "remove-no"].filter((action) =>
+      app.control(action, app.row(origin)),
+    );
+  expect(asking(OFFICE)).toEqual(["remove-yes", "remove-no"]);
+  expect(asking(OTHER)).toEqual(["pick", "remove"]);
+  app.press("remove-no", app.row(OFFICE));
+  expect(asking(OFFICE)).toEqual(["pick", "remove"]);
+  expect(app.forgets).toHaveLength(0);
+  expect(app.offices()).toEqual([ANAS, SECOND]);
+});
+
+it("removes an office once the phone has forgotten it", async () => {
+  const app = start({ stored: [ANAS, SECOND] });
+  await app.begin("stay");
+  app.remove(OTHER);
+  expect(app.forgets.map((forget) => forget.asked)).toEqual([
+    { origin: OTHER, signOut: true },
+  ]);
+  // Not yet: the sign-in may still be here.
+  expect(app.offices()).toEqual([ANAS, SECOND]);
+  for (const action of ["remove-yes", "remove-no"])
+    expect([action, app.control(action, app.row(OTHER))!.disabled]).toEqual([
+      action,
+      true,
+    ]);
+  app.forgets[0]!.resolve();
+  await settled();
+  app.expectList(ANAS);
+  expect(app.offices()).toEqual([ANAS]);
+  // The last one: as on a fresh install.
+  app.remove(OFFICE);
+  app.forgets[1]!.resolve();
+  await settled();
+  app.expectEmptyField();
+  expect(app.control("offices")).toBeNull();
+  expect(app.offices()).toEqual([]);
+});
+
+it("keeps an office that the phone cannot forget, and says so at its row", async () => {
+  const app = start({ stored: [ANAS, SECOND] });
+  await app.begin("stay");
+  app.remove(OFFICE);
+  app.forgets[0]!.reject(new Error("a cookie stays"));
+  await settled();
+  app.expectList(ANAS, SECOND);
+  expect([app.problem(OFFICE), app.problem(OTHER)]).toEqual([
+    "notRemoved",
+    null,
+  ]);
+  expect(app.offices()).toEqual([ANAS, SECOND]);
+  app.remove(OFFICE);
+  app.forgets[1]!.resolve();
+  await settled();
+  app.expectList(SECOND);
+});
+
+// Cookies know no port: the sign-in at the other one would go too.
+it("keeps the sign-in while another office of the list has the same host, and says which it is", async () => {
+  const port = { origin: `${OFFICE}:8443`, name: "Another port" };
+  const app = start({ stored: [ANAS, port, SECOND] });
+  await app.begin("stay");
+  const signsOut = (origin: string) => {
+    app.press("remove", app.row(origin));
+    return app.row(origin).querySelector("[data-signs-out]") !== null;
+  };
+  expect(signsOut(OTHER)).toBe(true);
+  expect(signsOut(OFFICE)).toBe(false);
+  app.press("remove-yes", app.row(OFFICE));
+  app.forgets[0]!.resolve();
+  await settled();
+  // Now it is the only one with this host.
+  expect(signsOut(port.origin)).toBe(true);
+  app.press("remove-yes", app.row(port.origin));
+  expect(app.forgets.map((forget) => forget.asked)).toEqual([
+    { origin: OFFICE, signOut: false },
+    { origin: port.origin, signOut: true },
+  ]);
+});
+
+for (const [label, finish, left] of [
+  ["is gone", (forget) => forget.resolve(), [NAMELESS, SECOND]],
+  [
+    "stays",
+    (forget) => forget.reject(new Error("no")),
+    [NAMELESS, ANAS, SECOND],
+  ],
+] satisfies [
+  string,
+  (forget: Held<{ origin: string; signOut: boolean }, void>) => void,
+  { origin: string; name: string | null }[],
+][]) {
+  it(`stays in the office that the person opened before the removed one ${label}`, async () => {
+    const app = start({ stored: [ANAS, SECOND, NAMELESS] });
+    await app.begin("stay");
+    app.remove(OFFICE);
+    app.pick(THIRD);
+    finish(app.forgets[0]!);
+    await settled();
+    expect([app.step(), app.origin()]).toEqual(["open", THIRD]);
+    expect(app.offices()).toEqual(left);
+    await app.end("closed");
+    app.expectList(...left);
+  });
+}
+
+// The phone counts the starts, so it hears of this one too.
+for (const [label, finish] of [
+  ["open", (begin) => begin.resolve("open")],
+  ["leave", (begin) => begin.resolve("leave")],
+  ["nothing", (begin) => begin.reject(new Error("none"))],
+] satisfies [string, (begin: Held<null, PageStart>) => void][]) {
+  it(`shows the address field at once with no office, and keeps the text when the start then says ${label}`, async () => {
+    const app = start();
+    expect(app.step()).toBe("type");
+    app.type("office.exa");
+    expect(app.starts).toHaveLength(1);
+    finish(app.starts[0]!);
+    await settled();
+    expect([app.step(), app.field().value]).toEqual(["type", "office.exa"]);
+    expect(app.opens).toHaveLength(0);
+  });
+}
+
+// ----- another address, while an office opens or is open -----
+
+const ends = [
+  ["closes", (open) => open.resolve("closed")],
+  ["does not load", (open) => open.resolve("failed")],
+  ["cannot open", (open) => open.reject(new Error("no"))],
+] satisfies [
+  string,
+  (open: Held<{ url: string; origin: string }, OfficeViewEnd>) => void,
+][];
+
+for (const [label, finish] of ends) {
+  it(`leads to the list while an office opens, also when that office ${label} later`, async () => {
+    const app = start({ stored: [ANAS, SECOND] });
+    await app.begin("open");
+    app.press("offices");
+    app.expectList(ANAS, SECOND);
+    expect(app.closes).toHaveLength(1);
+    app.press("add");
+    app.type("other.exa");
+    finish(app.opens[0]!);
+    app.closes[0]!.resolve();
+    await settled();
+    expect([app.step(), app.refusal(), app.field().value]).toEqual([
+      "type",
+      null,
+      "other.exa",
+    ]);
+    // It is still the last one: a tap by mistake costs one tap.
+    expect(app.offices()).toEqual([ANAS, SECOND]);
+  });
+}
+
+// The phone refuses a second office while the first one still ends.
+for (const [label, finish] of [
+  ["closes", (close) => close.resolve()],
+  ["cannot be closed", (close) => close.reject(new Error("no"))],
+] satisfies [string, (close: Held<null, void>) => void][]) {
+  it(`opens the next office after the first one, which ${label}`, async () => {
+    const app = start({ stored: [ANAS, SECOND] });
+    await app.begin("open");
+    app.press("offices");
+    app.pick(OTHER);
+    expect(app.step()).toBe("open");
+    await settled();
+    expect(app.opens).toHaveLength(1);
+    app.opens[0]!.resolve("closed");
+    finish(app.closes[0]!);
+    await settled();
+    expect(app.opens.map((open) => open.asked.origin)).toEqual([OFFICE, OTHER]);
+    // The end of the first one is not the end of this one.
+    expect([app.step(), app.name()]).toEqual(["open", "The second"]);
+    await app.end("closed");
+    app.expectList(SECOND, ANAS);
+  });
+}
+
+for (const [label, leave] of [
+  ["the button", (app) => app.press("offices")],
+  ["the long press", (app) => app.leave()],
+] satisfies [string, (app: ReturnType<typeof start>) => unknown][]) {
+  it(`opens no office that the person left with ${label} while it waited for the first one`, async () => {
+    const app = start({ stored: [ANAS, SECOND] });
+    await app.begin("open");
+    app.press("offices");
+    app.pick(OTHER);
+    await leave(app);
+    app.opens[0]!.resolve("closed");
+    for (const close of app.closes) close.resolve();
+    await settled();
+    app.expectList(SECOND, ANAS);
+    expect(app.opens).toHaveLength(1);
+  });
+}
+
+// ----- the long press on the app's icon -----
+
+for (const [step, reach, finish] of [
+  ["type", (app) => app.look("my office"), () => {}],
+  [
+    "looking",
+    (app) => app.look("other.example.com"),
+    (app) => app.answer(card("The second")),
+  ],
+  ["found", (app) => app.find("other.example.com"), () => {}],
+  [
+    "open",
+    async (app) => {
+      await app.find("other.example.com");
+      app.press("open");
+    },
+    (app) => app.end("closed"),
+  ],
+] satisfies [
+  string,
+  (app: ReturnType<typeof start>) => unknown,
+  (app: ReturnType<typeof start>) => unknown,
+][]) {
+  it(`gives the list after the long press at the step "${step}", or the address field with no office`, async () => {
+    for (const stored of [undefined, [ANAS]]) {
+      const app = start({ stored });
+      if (stored) {
+        await app.begin("stay");
+        app.press("add");
+      }
+      await reach(app);
+      expect(app.step()).toBe(step);
+      const kept = app.offices() as { origin: string; name: string | null }[];
+      const expectStart = () =>
+        kept.length > 0 ? app.expectList(...kept) : app.expectEmptyField();
+      await app.leave();
+      expectStart();
+      // What the step waited for comes late.
+      await finish(app);
+      expectStart();
+      expect(app.offices()).toEqual(kept);
+    }
+  });
+}
+
+it("opens no office when the long press comes before the start is known", async () => {
+  const app = start({ stored: [ANAS] });
+  await app.leave();
+  app.expectList(ANAS);
+  await app.begin("open");
+  app.expectList(ANAS);
+  expect(app.opens).toHaveLength(0);
 });
 
 const HTTP = { origin: "http://localhost:4000", name: null };
@@ -361,20 +762,36 @@ for (const [label, stored] of [
   ["broken JSON", "{"],
   ["null", "null"],
   ["another shape", { url: OFFICE }],
-  ["an address that is none", { origin: "my office", name: null }],
-  ["a script", { origin: "javascript:alert(1)", name: null }],
-  ["an http office", HTTP],
+  ["no office", []],
+  ["an address that is none", [{ origin: "my office", name: null }]],
+  ["a script", [{ origin: "javascript:alert(1)", name: null }]],
+  ["an http office", [HTTP]],
 ] as const) {
   it(`starts with the address field when it kept ${label}`, async () => {
     const app = start({ stored });
-    expect([app.step(), app.refusal()]).toEqual(["type", null]);
+    app.expectEmptyField();
+    await app.begin("open");
+    expect(app.opens).toHaveLength(0);
     await app.find("office.example.com");
+    app.press("open");
+    expect(app.offices()).toEqual([ANAS]);
   });
 }
 
-it("starts with an http office in the test build", () => {
-  const app = start({ stored: HTTP, allowHttp: true });
-  expect([app.step(), app.origin()]).toEqual(["found", HTTP.origin]);
+it("hides only the broken ones of the offices that it kept", async () => {
+  const app = start({
+    stored: [null, HTTP, { name: "No address" }, ANAS, 7, { origin: OTHER }],
+  });
+  await app.begin("open");
+  expect(app.opens.map((open) => open.asked.origin)).toEqual([OFFICE]);
+  await app.end("closed");
+  app.expectList(ANAS, { origin: OTHER, name: null });
+});
+
+it("lists an http office in the test build", async () => {
+  const app = start({ stored: [HTTP], allowHttp: true });
+  await app.begin("stay");
+  app.expectList(HTTP);
 });
 
 // The name comes from a server that anyone can run.
@@ -386,6 +803,10 @@ it("shows an office's name as text, with the whole address beside it", async () 
   expect(app.name()).toBe(name);
   expect(app.root.querySelector("[data-evil]") === null).toBe(true);
   expect(app.origin()).toBe(long);
+  app.press("open");
+  await app.end("closed");
+  app.expectList({ origin: long, name });
+  expect(app.root.querySelector("[data-evil]") === null).toBe(true);
 });
 
 it("opens the guide for a person without an office in the phone's browser", () => {

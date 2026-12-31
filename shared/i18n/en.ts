@@ -6269,6 +6269,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.open": "Open",
   "mobile.opening": "Opening…",
   "mobile.otherOffice": "Use another address",
+  "mobile.offices": "Offices",
+  "mobile.addOffice": "Add an office",
+  "mobile.remove": "Remove",
+  "mobile.removeAsk": "Remove this office?",
+  "mobile.removeSignsOut": "You will be signed out of it on this phone.",
+  "mobile.error.notRemoved": "This office was not removed. Try again.",
   "mobile.error.invalid":
     "Enter an office address, such as office.example.com.",
   "mobile.error.needsHttps": "Use an address that starts with https://.",

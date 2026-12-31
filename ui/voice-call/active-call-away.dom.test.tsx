@@ -4,6 +4,7 @@
 
 import { afterAll, afterEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { ANDROID_ISOMUX_APP, IOS_UA } from "../test-support/ios-browsers.ts";
 
 setUpDomTestFile();
 
@@ -12,6 +13,7 @@ const {
   bar,
   barButton,
   call,
+  callButton,
   click,
   openChat,
   pass,
@@ -22,7 +24,8 @@ const {
   world,
 } = await import("../test-support/call-fixture.tsx");
 const { AUTO_BACK_MS } = await import("./call.ts");
-const { fireEvent } = await import("@testing-library/react");
+const { act, fireEvent, renderHook } = await import("@testing-library/react");
+const { useStreamedSpeech } = await import("../hooks/useStreamedSpeech.ts");
 
 setUpCalls();
 
@@ -48,15 +51,50 @@ function look(at: "away" | "here"): void {
   fireEvent(doc, new Event("visibilitychange"));
 }
 
-function onAnIPhone(): void {
-  Object.defineProperty(navigator, "userAgent", {
+function onDevice(device: {
+  userAgent: string;
+  platform: string;
+  maxTouchPoints: number;
+}): void {
+  for (const [name, value] of Object.entries(device))
+    Object.defineProperty(navigator, name, { configurable: true, value });
+}
+const iphone = (userAgent: string) => ({
+  userAgent,
+  platform: "iPhone",
+  maxTouchPoints: 5,
+});
+
+// navigator.audioSession, which only WebKit has. changes: each new type, with
+// how often the page had asked for sound and for the microphone before it.
+function audioSession() {
+  let type = "auto";
+  const changes: { type: string; sounds: number; micAsked: number }[] = [];
+  const session = {
+    get type() {
+      return type;
+    },
+    set type(next: string) {
+      type = next;
+      const { audio, micAsked } = world;
+      changes.push({ type, sounds: audio.length, micAsked });
+    },
+  };
+  Object.defineProperty(navigator, "audioSession", {
     configurable: true,
-    value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)",
+    value: session,
   });
+  return { session, changes };
 }
 afterEach(() => {
   hidden = false;
-  delete (navigator as { userAgent?: string }).userAgent;
+  for (const name of [
+    "userAgent",
+    "platform",
+    "maxTouchPoints",
+    "audioSession",
+  ])
+    delete (navigator as unknown as Record<string, unknown>)[name];
 });
 
 // Not on other devices: a call goes on there in a tab that is out of sight.
@@ -69,7 +107,8 @@ it("an iPhone's call sends no sound while the page is out of sight, and goes on 
   look("here");
   await click(barButton(container, "hang-up"));
 
-  onAnIPhone();
+  onDevice(iphone(IOS_UA.safari));
+  const { changes } = audioSession();
   await call(container);
   const old = peer();
   look("away");
@@ -84,10 +123,111 @@ it("an iPhone's call sends no sound while the page is out of sight, and goes on 
   expect(old.outgoing!.stopped).toBe(true);
   await say("Buy milk");
   expect(world.sent).toMatchObject([{ text: "Buy milk", call: true }]);
+  expect(changes).toEqual([]);
+});
+
+// The app declares background audio, which a browser does not.
+it.each([
+  ["iPhone", iphone(IOS_UA.isomuxApp)],
+  [
+    "iPad",
+    {
+      userAgent: IOS_UA.ipadIsomuxApp,
+      platform: "MacIntel",
+      maxTouchPoints: 5,
+    },
+  ],
+  // No audio session there.
+  [
+    "Android",
+    {
+      userAgent: ANDROID_ISOMUX_APP,
+      platform: "Linux armv8l",
+      maxTouchPoints: 5,
+    },
+  ],
+])(
+  "in our phone app a call goes on while the page is out of sight: %s",
+  async (_, device) => {
+    onDevice(device);
+    const { container } = await openChat();
+    await call(container);
+    const connection = peer();
+    look("away");
+    await pass(20_000);
+    expect(connection.outgoing!.enabled).toBe(true);
+    await say("What is left?");
+    expect(world.sent).toMatchObject([{ text: "What is left?", call: true }]);
+    await answer(world.sent[0].clientMessageId, "Two eggs.");
+    expect(told()).toEqual(["Two eggs."]);
+    look("here");
+    await pass(3_000);
+    expect(bar(container)?.getAttribute("data-call-bar")).toBe("live");
+    expect(peer()).toBe(connection);
+  },
+);
+
+// WebKit stops the sound of a page that goes out of sight, except in a session
+// of this type.
+it("in our iPhone app the call has the audio session from before its first sound to its end, however it ends", async () => {
+  onDevice(iphone(IOS_UA.isomuxApp));
+  const { session, changes } = audioSession();
+  const { container } = await openChat();
+  const starts = async () => {
+    changes.length = 0;
+    const [sounds, micAsked] = [world.audio.length, world.micAsked];
+    await click(callButton(container));
+    expect(world.micAsked).toBe(micAsked + 1);
+    expect(changes[0]).toEqual({ type: "play-and-record", sounds, micAsked });
+  };
+
+  await starts();
+  look("away");
+  await pass(1_000);
+  look("here");
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("live");
+  expect(session.type).toBe("play-and-record");
+  await click(barButton(container, "hang-up"));
+  expect(session.type).toBe("auto");
+
+  world.micError = "NotAllowedError";
+  await starts();
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("ended");
+  expect(session.type).toBe("auto");
+
+  world.micError = null;
+  world.answer = () => new Response(null, { status: 500 });
+  await starts();
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("ended");
+  expect(session.type).toBe("auto");
+});
+
+// Read aloud has a session type of its own (useStreamedSpeech), in which the
+// page gets no microphone.
+it("a message that is read aloud before or in the call does not take the audio session from it", async () => {
+  onDevice(iphone(IOS_UA.isomuxApp));
+  const { session, changes } = audioSession();
+  const { container } = await openChat();
+  const { result } = renderHook(() => useStreamedSpeech());
+  const read = () =>
+    act(async () => result.current.speak("Hello.", "google", "Puck"));
+  await read();
+  expect(session.type).toBe("playback");
+  await call(container);
+  expect(session.type).toBe("play-and-record");
+  changes.length = 0;
+  await read();
+  expect(result.current.speaking).toBe(true);
+  await pass(5_000);
+  expect(result.current.speaking).toBe(false);
+  expect(changes.filter(({ type }) => type !== "play-and-record")).toEqual([]);
+  expect(session.type).toBe("play-and-record");
+  await click(barButton(container, "hang-up"));
+  expect(session.type).toBe("auto");
 });
 
 it("a call that was away for long waits with its microphone off, and Continue takes sound and microphone inside the press", async () => {
-  onAnIPhone();
+  onDevice(iphone(IOS_UA.safari));
   const { container } = await openChat();
   const stops = async () => {
     await call(container);

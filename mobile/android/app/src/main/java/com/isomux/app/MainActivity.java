@@ -2,6 +2,7 @@ package com.isomux.app;
 
 import android.graphics.Color;
 import android.os.Bundle;
+import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
@@ -12,12 +13,25 @@ import com.getcapacitor.WebViewListener;
 /** The first screen. */
 public class MainActivity extends BridgeActivity {
 
+    private boolean newStart;
+
+    /**
+     * True once, and only when the person started the app. Android also makes
+     * this screen again, under an open office or after the person left it.
+     */
+    boolean takeNewStart() {
+        boolean taken = newStart;
+        newStart = false;
+        return taken;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // The icon brings the open app to the front only when the icon also
         // started it. After another start, such as "Open" in the store,
         // Android puts a second first screen over the open office.
         if (!isTaskRoot()) finish();
+        newStart = savedInstanceState == null;
         registerPlugin(OfficeViewPlugin.class);
         bridgeBuilder.addWebViewListener(
             new WebViewListener() {
@@ -42,6 +56,15 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void load() {
-        if (!isFinishing()) super.load();
+        if (!isFinishing()) {
+            super.load();
+            return;
+        }
+        // Capacitor made the web view before this. Left alone, it has no answer
+        // when the shared page process ends, and Android then ends the app.
+        WebView unused = findViewById(com.getcapacitor.android.R.id.webview);
+        if (unused == null) return;
+        ((ViewGroup) unused.getParent()).removeView(unused);
+        unused.destroy();
     }
 }

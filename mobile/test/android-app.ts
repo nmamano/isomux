@@ -51,12 +51,26 @@ export const goHome = () => device.shell("input keyevent KEYCODE_HOME");
 export const tapIcon = () =>
   device.shell(`monkey -p ${APP_ID} -c android.intent.category.LAUNCHER 1`);
 
+const screens = async () =>
+  String(await device.shell("dumpsys activity activities"));
+
 // Which screen of the app is in front: ".MainActivity" is the first screen.
 // null: another app, such as a browser.
 export async function inFront(): Promise<string | null> {
-  const phone = String(await device.shell("dumpsys activity activities"));
   return (
-    /topResumedActivity=.*com\.isomux\.app\/(\.\w+)/.exec(phone)?.[1] ?? null
+    /topResumedActivity=.*com\.isomux\.app\/(\.\w+)/.exec(
+      await screens(),
+    )?.[1] ?? null
+  );
+}
+
+// The browser's screen in front, with the phone's number for this one opening
+// of it. IntentDispatcher is none: it only hands an address on.
+export async function browserInFront(): Promise<string | null> {
+  return (
+    /topResumedActivity=(.* com\.android\.chrome\/(?!\S*IntentDispatcher).*)/.exec(
+      await screens(),
+    )?.[1] ?? null
   );
 }
 

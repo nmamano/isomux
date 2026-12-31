@@ -16,7 +16,7 @@ Wall Game carries its pages because it has one server and one version. We have n
 
 **The shell:** one Capacitor project in `mobile/`, for iOS 17.4 and Android 8 or newer. Its own screens are in the app: the first screen, the list of offices, the QR scanner, the demo. An office opens in a second web view, a small plugin of ours. Capacitor's own bridge does not fit there: it trusts a list of hosts fixed at build time, and gives each of them every plugin.
 
-**The channel between page and shell** has a few messages: notifications on, call started, call ended, badge count, shared file. The shell takes them only from the main frame of the office's own origin (scheme, host and port), never from an agent-made app: a Tailscale office serves those on other ports of the same host. Each side ignores a message it does not know, so an old office works as a plain page, and a new office works in an old app.
+**The channel between page and shell** has a few messages (section 7). The shell takes them only from the main frame of the office's own origin (scheme, host and port), never from an agent-made app or file: a Tailscale office serves apps on other ports of the same host. Each side ignores a message it does not know, so an old office works as a plain page, and a new office works in an old app.
 
 ## 2. Finding the office and signing in
 
@@ -24,9 +24,12 @@ Wall Game carries its pages because it has one server and one version. We have n
 - **QR code:** the app scans the one in Settings > You > New device.
 - **Sign-in link:** paste it, or tap "Open in the Isomux app" on the page it opens. An app can claim only addresses fixed at build time, so an office on its own domain cannot open the app itself. The button goes to `https://isomux.com/open#<link>`, which can. The part after `#` does not reach our server, and that page loads no analytics and no outside script. Without the app it shows the two store buttons; after the install, the person goes back to the message and taps the link again. Opening a link does not spend it, only Accept does.
 - **An office that the app does not know:** the app shows its address and asks before it adds it. Anyone can send a link to an office of their own.
-- **Email code:** works as today, typed in the app. The app has one cookie store, so the Home Screen trouble (a link signs in Safari, not the app) is gone.
+- **Email code:** works as today, typed in the app. The app has one cookie store, so the Home Screen trouble (a link signs in Safari, not the app) is gone. On an iPhone, a person who signs in and swipes the app away within seconds may have to sign in again: iOS writes the sign-in to disk a little later, and an app cannot ask for it.
 - **Company sign-in:** Google refuses sign-in inside an app's web view. The app opens the system's sign-in sheet, and the office answers with a one-time code (60 s) that works only with a secret the app made for that sign-in. The code comes back to an https address of ours that only our signed app opens, after a `#`, never to a custom scheme: any app can claim one. That page, too, loads no analytics and no outside script. The answer names the office that made the code, and the app takes it only from the office where it started. Without that, a hostile office could collect a code for another one.
 - **Offices behind Tailscale:** work when Tailscale is on, because its VPN covers the whole phone. When the office does not answer, the app says to check it. The address must be https; without it a page gets no microphone. Agent-made apps of such an office are on ports without https, so they open in the browser.
+- **The next start** opens the last office by itself. When it does not answer, the list of offices says so at its row.
+- **The list of offices** has the last opened one first, each with its whole address. Back leads to it on Android. On the iPhone a small button beside the home bar does, in every office, also in an old one or one that is not signed in: the page does not reach that space and knows nothing of it. An entry in the menu of the app's icon (long press) leads there too.
+- **"Remove"** also signs the person out on this phone, for a phone that is given on: the app deletes the cookies of the office's host. Cookies know no port, so they stay while another office of the list has the same host. iOS writes the deletion to disk a little later, so the next opening of that host deletes them again.
 - **Outside links** open in the phone's default browser. Today's Safari or Chrome question is not needed in the app.
 
 ## 3. Notifications need a small server of ours
@@ -37,30 +40,28 @@ The office already encrypts each notification for one device. The app makes that
 
 | The relay | |
 | --- | --- |
-| Sees | the phone's push token and, when it registers, its IP address; the office's push key and the IP address of its server; the time and the size. One token joins the offices of one phone. |
+| Sees | the phone's push token and, when it registers, its IP address; the office's push key and the IP address of its server; the time and the size; one unreadable code for each agent and each chat partner (`Topic`, section 7), so it can count them and how often each one writes. One token joins the offices of one phone. |
 | Never sees | the text, the agent, the member or the room |
 | Stores | nothing, access logs included: the phone's token is sealed inside the address that the office sends to |
 
 - The sealed address holds the office's push key, and the relay checks the signature of each message against it. So a leaked address is of no use to others. Each address has a rate limit, counted in memory.
-- It answers 404 or 410 only when Apple or Google says that this phone's token is dead, and 5xx for a fault of its own. An office removes a phone on 401, 403, 404 and 410, so one bad key at the relay would otherwise remove every phone.
+- It answers 410 only when Apple or Google says that this phone's token is dead, and 5xx for a fault of its own (section 7). An office removes a phone only on that 410, so one bad key at the relay does not remove every phone.
 
-Apple and Google see the same closed message. In the office: allow the relay's host (today only the browsers' services are allowed), leave the office's address out of the message's signature, and shorten a message to 2,700 bytes (both services stop at 4,096 after encoding). An older office keeps web push for the Home Screen app; the phone app says that the office needs an update. Nothing goes to the relay until a member turns notifications on in the app on their phone.
+Apple and Google see the same closed message, and Apple also that code. In the office: allow the relay's host (today only the browsers' services are allowed), leave the office's address out of the message's signature, and shorten a message to 2,700 bytes (both services stop at 4,096 after encoding). An older office keeps web push for the Home Screen app; the phone app says that the office needs an update. Nothing goes to the relay until a member turns notifications on in the app on their phone.
 
 ## 4. A call on a locked phone
 
-**iPhone: very likely yes, with one setting.** WebKit mutes the microphone of a hidden page [unless the app declares background audio](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/mediastream/cocoa/RealtimeMediaSourceCenterCocoa.mm), and keeps a page awake while it records. In [a public test](https://github.com/emse-students/canari/pull/2164) without the setting, on iOS 27, a locked iPhone kept the app and the connection alive for over 3 minutes, and only the microphone was muted. [One article](https://sonofatech.com/wiki/webview-audio-suspends-in-background.html) says the sound stops after 27 seconds whatever you set, with no test details. So this is the first thing to try on a real iPhone; a simulator does not settle it.
+**iPhone: yes, with two settings.** The app declares background audio: without it, WebKit [mutes the microphone of a hidden page](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/mediastream/cocoa/RealtimeMediaSourceCenterCocoa.mm). The page sets its audio session to "play-and-record" for the call: without that, WebKit stops the agent's voice at the lock. The page then lets the call go on, as it does on other devices.
 
-**The test passes** when a call of 10 minutes with the screen locked works both ways: the agent hears the person, and the person hears the agent, with Google's voice and with the phone's own voice, which is the fallback.
+Measured on a real iPhone, 2026-12-29: 6 minutes 21 seconds behind the lock, to the end of the call, of which 93 seconds with the phone's own voice, the fallback for Google's. The person and the agent heard each other, the microphone was never muted, and three new voice sessions opened. Behind the lock, iOS lets the page's timers run once a second, so an answer starts up to 1 second later. A longer locked call is not measured.
 
 **Android: yes, with a microphone service.** The app starts it with the call, while it is open, and Android shows a notification as long as it runs.
 
 **CallKit is not needed** to keep a call going. It gives the system's call screen, and calls that an agent starts. Developers [report](https://developer.apple.com/forums/thread/685268) that it takes the microphone from the web page (unchecked), so it would come with a native call.
 
-If the iPhone test fails, the shell itself records, plays and holds the connection, and the page keeps the logic. That is a much larger task, and it needs a new decision.
-
 ## 5. What the first version in the stores has
 
-- calls that go on with a locked phone
+- calls, which go on with a locked phone
 - notifications
 - share a file, photo or link from any app to an agent; the app names the office that gets it
 - several offices in one app, with the QR scanner
@@ -72,11 +73,106 @@ If the iPhone test fails, the shell itself records, plays and holds the connecti
 
 Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's workflow as the start. We do not need its updater.
 
-1. (Built.) The first app: starts on both phones, takes an address, opens an office, signs in by email code or pasted link. Tested against a scratch office.
-2. A call with a locked phone, on a real iPhone and an Android phone. Its result decides if the rest goes on as planned.
-3. List of offices, with a way back to it on the iPhone; QR scanner, demo inside, files up and down on Android.
-4. The channel, in the shell and in the office.
+1. (Built.) The first app: starts on both phones, takes an address, opens an office, signs in by email code or pasted link. Tested against a scratch office. It needs no start picture: on a real iPhone the first screen was there 0.3 to 0.7 s after the start (four starts, 2026-12-29).
+2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; a call whose connection drops while the phone is locked (Wi-Fi to mobile data) comes back only at the unlock, so let it come back by itself; behind the lock, the call does not notice a voice session that hears nothing, because the page looks for sound only once a second; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
+3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) The first store version also waits for a question before the button ends a call (task 4). Still to do: QR scanner, demo inside, files up and down on Android.
+4. The channel, in the shell and in the office. With it the bars on Android take the page's color, as on the iPhone; until then they stay dark.
 5. Notifications: relay, office, both phones.
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
 7. Share to an agent.
 8. Report, consent, privacy page, store pages, test groups, review.
+
+## 7. The messages
+
+The contract between the shell, the office's page, the office's server and the relay (tasks 4, 5 and 7), and the only place for it. Each side skips a message type or a field that it does not know, so the contract grows without a version number.
+
+### Page and shell
+
+In the app, `window.isomuxApp` exists in the office's pages, from before their first script. It has Android's shape ([addWebMessageListener](https://developer.android.com/reference/androidx/webkit/WebViewCompat)); on the iPhone the shell adds a script with the same one. Each message is one JSON text with a `type`. The page sends with `isomuxApp.postMessage(text)` and listens with `isomuxApp.onmessage` (`event.data`). An old Android web view has no `isomuxApp`: the office is then a plain page.
+
+**Who may speak.** An agent's file has an address of the office and can fill the main frame, with an opaque origin. So the shell goes by what the phone says of the sender of each message (Android: `sourceOrigin` and `isMainFrame`; iPhone: `frameInfo`), never by the address of the web view. It takes a message only from the main frame with the office's own origin; an opaque origin is refused. It sends only to a document that has said `hello`, so after each new load it is silent until the next `hello`.
+
+| From the page | What the shell does |
+| --- | --- |
+| `{type:"hello", signedIn, takes:[...]}` | Answers `hello`. The page sends it at each load, once it can take messages, also at the sign-in, and again when `signedIn` changes with no load. `takes` holds the types that the page understands. |
+| `{type:"theme", color:"#rrggbb"}` | Colors the bars on Android. The iPhone reads the page's theme color itself. |
+| `{type:"call", on:true, text}`, `{type:"call", on:false}` | Sent once the page has the microphone. Android starts and ends the microphone service; `text` stands in its notification ("Call with Ana's agent"). A new load, the end of the page's process and leaving the office end it too. Both phones ask the person before they leave an office with a call. |
+| `{type:"badge", count}` | Remembers the count for this office. The icon shows the sum of all offices; the count of an office that is not open is the last one it sent. |
+| `{type:"recording", on}` | While it is on, a notification of this office shows only "Isomux", as in the browser (`ui/sw.js`). |
+| `{type:"notifications", want:"on"\|"off"\|"state"\|"saved", key}` | See "Notifications on and off". |
+| `{type:"share-read", id, file, offset}` | Answers one `share-part`. |
+| `{type:"share-end", id}` | Forgets the shared files. |
+| `{type:"offices"}` | Shows the list of offices. |
+
+| From the shell | What it says |
+| --- | --- |
+| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. |
+| `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, save?, replaces?}` | One answer for each question, in their order, but none for "saved"; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. "failed": the relay did not answer. |
+| `{type:"open", path}` | The person tapped a notification of this office. The page goes there. |
+| `{type:"call-end"}` | The person ended the call in Android's notification. |
+| `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true` until `share-end`. |
+| `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
+
+- The page sends `badge` and `recording` after each `hello`.
+- `open`: the page resolves `path` against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. Neither one joins texts. When another office is open, the app changes to the office of the notification.
+- A share belongs to one office. Its id is random, and for another office it is an unknown id.
+- An office that is signed in and whose `takes` has no "share" cannot take a file: the app says that the office needs an update. The same holds for a page that has loaded and sends no `hello` for 20 seconds.
+- The way back to the list of offices does not depend on `offices`: the shell has its own (task 3).
+- Company sign-in (task 6) adds its messages with its own review.
+
+### Notifications on and off
+
+`key` is the office's public push key. For each office the app keeps at most one registration: a key pair (P-256), a 16-byte secret, a random id (16 bytes, base64url), the relay's address and the `key` it is for.
+
+- **"on":** with a registration for this `key`, the answer has its `device`. With none, the app asks the person first, in its own words and with the office's whole address, and only then comes the phone's own question. The phone asks once for the whole app, so without the app's question a second office could turn itself on. Then the app registers at the relay.
+- **"state":** the same answer, but it never asks and never registers.
+- **"off":** deletes the registration with its keys, and sets the badge to 0. A `key` that is not the one of the registration does the same: the office has new keys. So does taking the office out of the app. At a sign-out in the app the page removes the device at the office and sends "off": the first alone may not reach the office, and the second alone leaves an iPhone with "New message in Isomux".
+- **`device`** is `{endpoint, keys:{p256dh, auth}, label}`, the body that the office's route for a push device takes today.
+- **`save:true`** stands in each answer until the page sends "saved". When the device is in this member's list, the page sends "saved". When it is not, the page saves it by itself only for an answer with `replaces` (below). Without `replaces`, the first try did not reach the office, and another member can be signed in now: it shows as Off, and the next press saves it. Without `save`, a device that is not in this member's list also shows as Off, and the page sends nothing: it was removed there, and the office sends it no more, or another member is signed in now. A list that did not load is not an empty list.
+- **A press on the button** always works. The page sends `asked:true` with the device, and the device belongs to who turned it on last, as today.
+
+**A new address.** The app registers again when Apple or Google gives the phone a new token, and when it is opened with a registration older than 30 days. Only the address is new: the key pair, the secret and the id stay, because the office sends to the old address until the swap. The old address would still work, so the office must swap the two: the answer has `save:true` and `replaces`, the id (`pushDeviceId`) of the last device that the page confirmed with "saved". With no such device there is no `replaces`. The page sends the new device with that id, and the member does nothing. The office's route checks in this order:
+
+1. The new device is already in this member's list: yes, and nothing changes. The answer to the first try was lost.
+2. With `asked:true`: it saves the new device, and takes the old one out of every member's list.
+3. The old one is in this member's list, also as ended: it changes both in one step.
+4. Else it answers 409 and changes nothing: the member removed the old one, or another member is signed in. The page shows Off and sends nothing.
+
+Without `replaces`, the route does what it does today.
+
+**An ended device** (below) counts as removed for everything else. What removes a member's devices removes the ended ones too: a sign-out in the app, the end of all their sessions, the removal of the member. Else a phone that was signed out would swap itself in again. When the answer has no `save` and its device is an ended one, the page shows Off, and a press sends "off" and then "on": "on" alone gives the same dead address.
+
+### Phone, relay and office
+
+The relay is `https://push.isomux.com`, for good.
+
+1. **Phone to relay:** `POST /register` with `{phone:"ios"|"android", token, key, id}`. `token` is Apple's or Google's address of the phone. The answer is 201 with `{endpoint}`, an https address on the relay's host, without a port, that holds these four values and the date, sealed with a new random nonce, and the id of the sealing key. For the app and the office it is an opaque text of at most 2,048 characters. No email, name or office address goes with it.
+2. **Phone to office:** the page saves `device` with the route for push devices, as a browser does.
+3. **Office to relay:** the same request as to a browser's service: `POST <endpoint>`, `Content-Encoding: aes128gcm` ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), `TTL`, `Urgency`, and the VAPID signature. Three differences: `sub` is a fixed address of ours, never the office's; the text before encryption has at most 2,700 bytes, which gives 2,803; and a message with a `tag` has the standard header `Topic`, the first 32 characters of base64url(SHA-256(`auth` + `tag`)): `auth` is the text in the device's keys, and both are UTF-8.
+4. **The relay checks:** `k` of the signature is the sealed `key`, `aud` is the relay's origin, `exp` is not past and at most 24 hours ahead. Only then it counts the message against the address's limit: a leaked address cannot use it up. That limit holds for each phone and office: 60 at once, then 20 a minute. `/register`: 100 at once for each IP address, then 60 a minute, and the app says "failed". Sends from one IP address: 600 at once, then 300 a minute, also counted after the checks, so that nobody floods Apple through our key with invented phones. All limits are in memory, and 429 has `Retry-After`. The app's native code calls `/register`, never a page.
+5. **Relay to Apple or Google:** `{o: id, m: <the encrypted body, base64url>}`, always with high priority, and `TTL` as the time that they keep it. Apple's message also has `mutable-content: 1`, `Topic` as its `apns-collapse-id`, `sound: "default"`, and as its text the `loc-key` `relay.message` ("New message in Isomux", in the app's languages), which shows only when the app cannot open the message. Google's is a data message, with no collapse key: Google keeps only a few for each phone.
+6. **On the phone:** the app finds the office by `o`, opens `m`, and gets what a browser gets today (`PushPayload` in `server/web-push-delivery.ts`): `{title, body, tag?, url, renotify}`. `url` is a path. It makes no sound when there is a `tag` and `renotify` is false: on the iPhone the app takes the sound off. It does the same for an `o` that it does not know, an office that the person took out of the app. A message of a known office that it cannot open keeps its sound. On Android the app replaces the old notification with the same `o` and `tag`; an office never reaches another office's. With several offices in the app, the app adds the office's name from its own list, never from the message.
+
+| The relay answers | When |
+| --- | --- |
+| 201 | Apple or Google took it. |
+| 400 | A bad request, an address that it cannot open, or a signature that fails a check. |
+| 410, with the header `X-Isomux-Relay: token-dead` | Apple answered 410, or Google answered `UNREGISTERED`. A later relay can have more values. Nothing else counts: not Google's plain 404, and not Apple's `BadDeviceToken`, which it also gives for a token of its test service (502). |
+| 413 | The body has more than 2,816 bytes. |
+| 429 | Too many for this address, or from this server. |
+| 502, 503 | A fault of its own, or any other answer of Apple or Google, also a refused key of ours. |
+
+Its log never has an endpoint, a token or an IP address. It uses Apple's production service: TestFlight and the App Store work, a build straight from Xcode does not.
+
+What the office does with an answer of the relay's host. Offices out there cannot be repaired later, so these rules hold from the first office that knows the relay:
+
+- **410 with the header `X-Isomux-Relay`, whatever its value:** it sends nothing more to this phone, and keeps the device in the member's list, marked as ended, for 90 days, so that a new address can replace it. Then it goes.
+- **401, 403, 404, or 410 without the header:** nothing is removed. A wrong route or a proxy can answer these too. Browsers' services keep today's rule.
+- **400, 413:** nothing is removed, and no second try.
+- **429, 502, 503, a timeout or no connection:** it tries again for 10 minutes, with growing pauses, and `Retry-After` counts. So a restart of the relay loses nothing. A newer message with the same `tag` ends the tries of the older one. The test notification has one try: the member waits for its answer.
+
+**Sealing keys.** Two are valid at a time. The relay seals with the newer one, and an old one stays valid for at least 180 days after the change. A phone whose app is not opened in that time gets no more notifications until it is.
+
+**Old addresses.** The relay stores nothing, so it cannot cancel one address: an office that the person took out of the app can still make an iPhone show "New message in Isomux", because an iPhone app must show something for each message. The sealed date keeps a way open: the relay can later refuse addresses over a certain age, with 410 and a new value of the header, and offices need no change for it. The first version does not.
+
+**Health.** `GET /health` answers 200 when the relay's keys work at Apple and at Google, else 503, with `{apple, google}` as true or false. It needs no phone, and it keeps its result for a minute, because anyone can call it.

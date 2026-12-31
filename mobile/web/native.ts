@@ -31,12 +31,29 @@ export function toOfficeAnswer(result: HttpResult): OfficeAnswer {
   };
 }
 
+// Why this page starts. "open": the person started the app. "leave": they
+// asked for the list of offices before a page was there to hear it (onLeave).
+// "stay": the page came again, while an office is open or was just left.
+export type PageStart = "open" | "stay" | "leave";
+
 export interface Native {
+  // Call it once in each page, after onLeave.
+  start(): Promise<PageStart>;
+  // The person asked for the list of offices, on the iPhone: with the button
+  // beside the home bar, or with a long press on the app's icon.
+  // An office that was open is closed already.
+  onLeave(listener: () => void): void;
   // The answer at the office card's address, read outside the page: an office
   // allows no other site to read it. Null when nothing answers in 8 s.
   readCard(origin: string): Promise<OfficeAnswer | null>;
   // Opens the office over this screen, and resolves when that view ends.
   openOffice(office: { url: string; origin: string }): Promise<OfficeViewEnd>;
+  // Ends the office that opens or is open. Resolves when another can open.
+  closeOffice(): Promise<void>;
+  // Forgets what the app keeps for an office that goes from the list. signOut:
+  // also deletes the cookies of its host. Cookies know no port, so false when
+  // another office of the list has the same host.
+  forget(office: { origin: string; signOut: boolean }): Promise<void>;
   // Opens a page in the phone's browser.
   openOutside(url: string): void;
 }

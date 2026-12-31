@@ -130,6 +130,11 @@ jobs:
             jq -r '[.devices[][] | select(.name | startswith("iPhone"))][-1].udid')
           echo "phone=$phone" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$phone" -b
+          # The first web page of a new simulator took 35 s once, longer than the
+          # test waits for a query. So one start comes before the tests.
+          xcrun simctl install "$phone" build-ios/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$phone" com.isomux.app
+          for _ in $(seq 1 90); do pgrep -f com.apple.WebKit.WebContent && break; sleep 2; done
       - name: Sign in to an office
         timeout-minutes: 30
         run: |
@@ -148,6 +153,16 @@ jobs:
               -resultBundlePath "results/$class.xcresult" CODE_SIGNING_ALLOWED=NO || red=1
           done
           exit $red
+      # Why the app stays awake behind the home screen: WebKit and iOS log each
+      # hold on it.
+      - name: Read the simulator's log
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          xcrun simctl spawn "$phone" log show --last 30m --info --style compact --predicate \
+            '(category == "ProcessSuspension") OR (category == "AVAudioSession") OR (process == "runningboardd" AND eventMessage CONTAINS "com.isomux.app")' \
+            > phone.log
       - name: Take the screenshots out of the test results
         if: always()
         run: |
@@ -167,4 +182,5 @@ jobs:
           name: ios
           path: |
             screenshots
+            phone.log
             office.log

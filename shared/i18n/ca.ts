@@ -6444,6 +6444,12 @@ Coses que pots fer per ell:
   "mobile.open": "Obre",
   "mobile.opening": "S'està obrint…",
   "mobile.otherOffice": "Fes servir una altra adreça",
+  "mobile.offices": "Oficines",
+  "mobile.addOffice": "Afegeix una oficina",
+  "mobile.remove": "Treu",
+  "mobile.removeAsk": "Vols treure aquesta oficina?",
+  "mobile.removeSignsOut": "Se't tancarà la sessió en aquest telèfon.",
+  "mobile.error.notRemoved": "No s'ha tret aquesta oficina. Torna-ho a provar.",
   "mobile.error.invalid":
     "Escriu l'adreça d'una oficina, com ara office.example.com.",
   "mobile.error.needsHttps": "Fes servir una adreça que comenci per https://.",
