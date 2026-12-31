@@ -4768,7 +4768,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.in.lockedNote":
     "The old office stays locked. To start it there again, enter the move code on its page.",
   "officeMove.in.maybeLockedNote":
-    "The old office may be locked. To start it there again, enter the move code on its page.",
+    "The old office may be locked. If it shows a moving page, enter the move code there to start it again.",
   "officeMove.report.heading": "This office moved here",
   "officeMove.report.from": "Moved from {origin} on {time} by {name}.",
   "officeMove.report.missing.one": "{count} file did not move:",

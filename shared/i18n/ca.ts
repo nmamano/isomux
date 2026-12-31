@@ -4938,7 +4938,7 @@ Coses que pots fer per ell:
   "officeMove.in.lockedNote":
     "L'oficina antiga continua bloquejada. Per tornar-la a iniciar allà, introdueix el codi de trasllat a la seva pàgina.",
   "officeMove.in.maybeLockedNote":
-    "Pot ser que l'oficina antiga estigui bloquejada. Per tornar-la a iniciar allà, introdueix el codi de trasllat a la seva pàgina.",
+    "Pot ser que l'oficina antiga estigui bloquejada. Si mostra una pàgina de trasllat, introdueix-hi el codi de trasllat per tornar-la a iniciar.",
   "officeMove.report.heading": "Aquesta oficina s'ha traslladat aquí",
   "officeMove.report.from": "Traslladada des de {origin} el {time} per {name}.",
   "officeMove.report.missing.one": "{count} fitxer no s'ha traslladat:",

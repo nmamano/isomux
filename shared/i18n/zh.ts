@@ -4415,7 +4415,7 @@ export const zh: Catalog = {
   "officeMove.in.lockedNote":
     "旧办公室仍然锁定。要在那里重新启动它，请在其页面上输入迁移代码。",
   "officeMove.in.maybeLockedNote":
-    "旧办公室可能已锁定。要在那里重新启动它，请在其页面上输入迁移代码。",
+    "旧办公室可能已锁定。如果它显示迁移页面，请在那里输入迁移代码以重新启动它。",
   "officeMove.report.heading": "此办公室已迁移到这里",
   "officeMove.report.from": "由 {name} 于 {time} 从 {origin} 迁移。",
   "officeMove.report.missing.one": "{count} 个文件没有迁移：",

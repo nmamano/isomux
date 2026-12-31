@@ -2270,13 +2270,12 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             return fromFail(f);
           }
           // It may be locked: the pull again asks it.
-          const code =
-            f.code === `old_office_${f.status}` ? "" : ` (${f.code})`;
+          const code = f.code === `old_office_${f.status}` ? "" : `, ${f.code}`;
           const unknown = new MoveInFail(
             "lock_unknown",
             f === r
               ? f.message
-              : `The old office answered the lock with ${f.status}${code}.`,
+              : `The old office gave no clear answer to the lock (${f.status}${code}).`,
             true,
           );
           fail(unknown);

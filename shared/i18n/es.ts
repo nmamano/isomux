@@ -4933,7 +4933,7 @@ Cosas que puedes hacer por él:
   "officeMove.in.lockedNote":
     "La oficina antigua sigue bloqueada. Para volver a iniciarla allí, introduce el código de traslado en su página.",
   "officeMove.in.maybeLockedNote":
-    "Puede que la oficina antigua esté bloqueada. Para volver a iniciarla allí, introduce el código de traslado en su página.",
+    "Puede que la oficina antigua esté bloqueada. Si muestra una página de traslado, introduce allí el código de traslado para volver a iniciarla.",
   "officeMove.report.heading": "Esta oficina se trasladó aquí",
   "officeMove.report.from": "Trasladada desde {origin} el {time} por {name}.",
   "officeMove.report.missing.one": "{count} archivo no se trasladó:",
