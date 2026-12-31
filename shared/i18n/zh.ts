@@ -5040,7 +5040,7 @@ export const zh: Catalog = {
   "systemEntries.openCodeModelUnlisted":
     "OpenCode 的列表中没有模型 `{model}`。没有 `OPENCODE_API_KEY` 时，它只列出免费模型。要使用付费模型，请在「集成」页面（「变量」标签页）添加该密钥。如果该模型原本免费，则 OpenCode 已将其移除，请选择其他模型。",
   "systemEntries.openCodeModelUnlistedWithKey":
-    "OpenCode 的列表中没有模型 `{model}`。使用当前的 `OPENCODE_API_KEY` 时，它没有列出 `{provider}` 的任何付费模型：该密钥可能已没有余额或套餐。请在「集成」页面（「模型提供商」标签页）检查该密钥，或选择其他模型。如果该模型原本免费，则 OpenCode 已将其移除。",
+    "OpenCode 的列表中没有模型 `{model}`。`OPENCODE_API_KEY` 可能已没有余额或套餐：请在 opencode.ai 检查，或选择其他模型。如果该模型原本免费，则 OpenCode 已将其移除。",
   "systemEntries.openCodeProviderRetry":
     "提供方 `{provider}` 报告：“{message}”；正在进行第 {attempt} 次重试，共 {maxAttempts} 次。",
   "systemEntries.openCodePreviousSettings": "本轮使用你之前的 API 密钥。",

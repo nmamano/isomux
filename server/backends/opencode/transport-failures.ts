@@ -87,10 +87,7 @@ export function openCodeModelUnlistedFailure(
   hasKey: boolean,
 ): LogText {
   return hasKey
-    ? msg("systemEntries.openCodeModelUnlistedWithKey", {
-        model,
-        provider: splitModel(model)[0],
-      })
+    ? msg("systemEntries.openCodeModelUnlistedWithKey", { model })
     : msg("systemEntries.openCodeModelUnlisted", { model });
 }
 

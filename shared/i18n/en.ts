@@ -5490,7 +5490,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.openCodeModelUnlisted":
     "OpenCode does not list model `{model}`. Without `OPENCODE_API_KEY` it lists only free models. For a paid model, add the key on the Integrations page (Variables tab). If the model was free, OpenCode removed it: pick another.",
   "systemEntries.openCodeModelUnlistedWithKey":
-    "OpenCode does not list model `{model}`. With this `OPENCODE_API_KEY` it lists no paid model of `{provider}`: the key may have no balance or plan left. Check it on the Integrations page (Model providers tab), or pick another model. If the model was free, OpenCode removed it.",
+    "OpenCode does not list model `{model}`. The `OPENCODE_API_KEY` may have no balance or plan left: check it at opencode.ai, or pick another model. If the model was free, OpenCode removed it.",
   "systemEntries.openCodeProviderRetry":
     'The provider `{provider}` reported: "{message}"; retrying {attempt} of {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":

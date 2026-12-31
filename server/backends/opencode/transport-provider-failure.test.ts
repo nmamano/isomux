@@ -316,8 +316,9 @@ describe("OpenCode 2 failures (T10)", () => {
         unlisted: end!.unlistedModel,
         saysGone: error === openCodeModelGoneFailure(model),
         namesKey: error.includes("OPENCODE_API_KEY"),
-        // Only the line about the key's own balance or plan names it.
-        namesProvider: error.includes(`\`${provider}\``),
+        // Only a member who has a key goes to OpenCode's site, where its
+        // balance and plan are.
+        namesSite: error.includes("opencode.ai"),
       };
     }
 
@@ -326,7 +327,7 @@ describe("OpenCode 2 failures (T10)", () => {
       unlisted: undefined,
       saysGone: true,
       namesKey: false,
-      namesProvider: false,
+      namesSite: false,
     });
     const unlistedEnd = (model: string) => ({
       gone: undefined,
@@ -383,7 +384,7 @@ describe("OpenCode 2 failures (T10)", () => {
         expect(await noRoute(row)).toEqual({
           ...unlistedEnd(WANTED),
           namesKey: true,
-          namesProvider: false,
+          namesSite: false,
         });
       });
 
@@ -407,11 +408,11 @@ describe("OpenCode 2 failures (T10)", () => {
       },
     ];
     for (const row of withKeyCases)
-      it(`says what the key does not list, with no gone model, when ${row.name}`, async () => {
+      it(`sends the member to check the key, with no gone model, when ${row.name}`, async () => {
         expect(await noRoute({ ...row, launchVariables: KEY })).toEqual({
           ...unlistedEnd(row.model ?? WANTED),
           namesKey: true,
-          namesProvider: true,
+          namesSite: true,
         });
       });
 
@@ -446,7 +447,7 @@ describe("OpenCode 2 failures (T10)", () => {
         expect(await noRoute(row)).toEqual({
           ...unlistedEnd(WANTED),
           namesKey: false,
-          namesProvider: false,
+          namesSite: false,
         });
       });
   });

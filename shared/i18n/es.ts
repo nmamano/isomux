@@ -5646,7 +5646,7 @@ Cosas que puedes hacer por él:
   "systemEntries.openCodeModelUnlisted":
     "OpenCode no muestra el modelo `{model}` en su lista. Sin `OPENCODE_API_KEY` solo muestra modelos gratuitos. Para un modelo de pago, añade la clave en la página Integraciones (pestaña Variables). Si el modelo era gratuito, OpenCode lo ha retirado: elige otro.",
   "systemEntries.openCodeModelUnlistedWithKey":
-    "OpenCode no muestra el modelo `{model}` en su lista. Con esta `OPENCODE_API_KEY` no muestra ningún modelo de pago de `{provider}`: puede que la clave ya no tenga saldo o plan. Revísala en la página Integraciones (pestaña Proveedores de modelos) o elige otro modelo. Si el modelo era gratuito, OpenCode lo ha retirado.",
+    "OpenCode no muestra el modelo `{model}` en su lista. Puede que la `OPENCODE_API_KEY` ya no tenga saldo o plan: revísala en opencode.ai o elige otro modelo. Si el modelo era gratuito, OpenCode lo ha retirado.",
   "systemEntries.openCodeProviderRetry":
     'El proveedor `{provider}` informó: "{message}"; reintento {attempt} de {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":
