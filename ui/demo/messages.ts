@@ -1,5 +1,6 @@
 // The demo's messaging apps on the Messages page: the visitor's WhatsApp, one
-// Discord bot, one Telegram bot, and the log of what happened to each message.
+// Discord bot, one Telegram bot, one app that reports its messages, and the log
+// of what happened to each message.
 // No app answers in the demo: nothing is sent, and no message comes.
 import {
   discordInviteUrl,
@@ -12,6 +13,7 @@ import {
   MESSAGE_LOG_LIMIT_DEFAULT,
   MESSAGES_LOST_MS,
   PROBLEM_RESULTS,
+  appSourceId,
   type MessageLogItem,
   type MessageLogPage,
   type MessageResult,
@@ -38,8 +40,8 @@ const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (ms: number) => start - ms;
 // The one-room embed has only that room's agents: no chat of the others.
-const here = <T extends { agentId: string }>(list: readonly T[]) =>
-  list.filter((r) => state.getAgent(r.agentId) !== undefined);
+const here = <T extends { agentId?: string }>(list: readonly T[]) =>
+  list.filter((r) => r.agentId && state.getAgent(r.agentId) !== undefined);
 
 let whatsapp: WhatsAppStatus = {
   state: "linked",
@@ -182,6 +184,15 @@ let telegramRoutes: TelegramRoute[] = [
   },
 ];
 
+// One of the demo's apps (ui/demo-app.ts). It promises no next report: nothing
+// reports in the demo, and it would turn late.
+const FORMS_APP = "campaign-tracker";
+const FORMS = appSourceId({ name: FORMS_APP, createdAt: ago(6 * DAY) });
+const formChats = [
+  { name: "Contact form", agentId: "demo-support" },
+  { name: "Press mailbox", agentId: "demo-assistant" },
+];
+
 // How many rows each app starts with: the page holds that many while it loads.
 export const demoMessagesLayout = () => ({
   whatsapp: here(whatsappRows).length,
@@ -190,6 +201,7 @@ export const demoMessagesLayout = () => ({
   attention: {
     attention: lostNow().unreadable > 0 ? 1 : 0,
     lost: lostNow().unreadable > 0,
+    apps: here(formChats).length > 0 ? [here(formChats).length] : [],
   },
 });
 
@@ -211,11 +223,13 @@ const CHATS = {
     "demo-dev-curator",
     "Dev Curator",
   ],
+  form: [FORMS, "Contact form", "demo-support", "Support"],
+  press: [FORMS, "Press mailbox", "demo-assistant", "Assistant"],
 } as const;
 const row = (
   minutes: number,
   routeId: keyof typeof CHATS,
-  rest: Pick<MessageLogItem, "result" | "reason" | "answer">,
+  rest: Pick<MessageLogItem, "result" | "reason" | "answer" | "said">,
 ): Omit<MessageLogItem, "id"> => {
   const [source, chat, agentId, agentName] = CHATS[routeId];
   return {
@@ -233,11 +247,13 @@ const row = (
 const log: MessageLogItem[] = [
   row(9, "d_demo0001", { result: "delivered", answer: "sent" }),
   row(26, "r_demo0001", { result: "delivered", answer: "approved" }),
+  row(34, "form", { result: "delivered" }),
   row(41, "d_demo0002", { result: "delivered" }),
   row(58, "r_demo0002", { result: "context" }),
   row(63, "r_demo0002", { result: "delivered" }),
   row(121, "t_demo0001", { result: "delivered", answer: "approved" }),
   row(186, "d_demo0002", { result: "skipped", reason: "no_mention" }),
+  row(205, "press", { result: "skipped", said: "newsletter" }),
   row(247, "d_demo0001", { result: "delivered", answer: "sent" }),
   row(312, "r_demo0001", { result: "unreadable", reason: "view_once" }),
   row(455, "d_demo0001", { result: "delivered", answer: "sent" }),
@@ -291,6 +307,19 @@ function sources(): MessageSourcesResult {
               id: `telegram:${telegramBot.id}`,
               lastAt: newest(`telegram:${telegramBot.id}`),
               others: free(telegramChats, telegramRoutes),
+            },
+          ]
+        : []),
+      ...(here(formChats).length > 0
+        ? [
+            {
+              id: FORMS,
+              lastAt: newest(FORMS),
+              app: {
+                name: FORMS_APP,
+                reportedAt: ago(4 * MIN),
+                chats: here(formChats),
+              },
             },
           ]
         : []),

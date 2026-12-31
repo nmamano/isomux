@@ -12,7 +12,7 @@ On Discord, the reply goes out as the member's bot, after the route's prefix if 
 
 On Telegram, the reply goes out as the member's bot in the route's chat, after the route's prefix on its own line if it has one. Each JSON line has `messageId`; give `replyTo` with a `messageId` to answer that message. `edited: true` marks a message its sender changed, and `attachments` names its files: the attachment notice of a saved one has its path. With files, the text is the caption of the last file.
 
-To edit or delete your message on Discord or Telegram: the `message-changes` page. What happened to each incoming message: the `messaging-log` page.
+To edit or delete your message on Discord or Telegram: the `message-changes` page. What happened to each incoming message: the `messaging-log` page. For an app of your manager that brings messages from somewhere else and reports them there: the `apps-server` page.
 
 To change a draft, delete it (`DELETE /api/agents/:id/asks/:askId`) and draft again. Only the member who owns the route can answer it, from the office.
 

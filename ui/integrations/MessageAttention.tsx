@@ -1,7 +1,8 @@
 // Needs attention, at the top of the Messages page (task eea114cc): a
-// connection that is down, a chat whose route reaches no agent, an agent that
-// cannot run, and the messages of the last day that got lost. Each row holds
-// what ends it. Nothing when all is well.
+// connection that is down, an app that reports a problem or no longer reports,
+// a chat whose route reaches no agent, an agent that cannot run, and the
+// messages of the last day that got lost. Each row holds what ends it. Nothing
+// when all is well.
 
 import { useContext, type ReactNode } from "react";
 import { useI18n } from "../i18n.tsx";
@@ -10,6 +11,7 @@ import { useAppState } from "../store.tsx";
 import { Data } from "../components/Data.tsx";
 import { Reserved } from "../components/Reserved.tsx";
 import { OfficeLinkOpener } from "../office-link.tsx";
+import { noTranslate } from "../no-translate.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import type { AgentStuck } from "../../shared/message-log.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
@@ -20,9 +22,11 @@ import { TelegramConnectForm, TELEGRAM_REASON } from "./TelegramSection.tsx";
 import { WhatsAppLinkForm, WHATSAPP_REASON } from "./WhatsAppSection.tsx";
 import { DEAD_TEXT, useWhen, type SectionProps } from "./message-parts.tsx";
 import {
+  appSourceState,
   botSource,
   sourceState,
   whatsappSource,
+  type AppSourceState,
   type MessagesData,
 } from "./messages-data.ts";
 import { Btn, card, hintText, Logo, Placeholder } from "./kit.tsx";
@@ -37,6 +41,12 @@ const AGENT_TITLE = {
   usage_limit: "integrations.messages.attention.agent.usageLimit",
   agent_error: "integrations.messages.attention.agent.error",
 } as const satisfies Record<AgentStuck["reason"], string>;
+
+const APP_TITLE = {
+  down: "integrations.messages.attention.appDown",
+  problem: "integrations.messages.attention.appProblem",
+  late: "integrations.messages.attention.appLate",
+} as const satisfies Partial<Record<AppSourceState, string>>;
 
 interface Row {
   kind: "source" | "route" | "agent" | "lost";
@@ -162,6 +172,38 @@ export function useAttention({
         "data-telegram-reconnect": "",
       }),
     );
+  }
+
+  // The member's own apps that report. One that a person stopped is as they
+  // want it.
+  for (const { id, app } of sources?.sources ?? []) {
+    const state = app && appSourceState(app, now);
+    if (!app || !state || !(state in APP_TITLE)) continue;
+    rows.push({
+      kind: "source",
+      id,
+      app: app.name,
+      title: rich(APP_TITLE[state as keyof typeof APP_TITLE], {
+        app: <Data>{app.name}</Data>,
+      }),
+      detail:
+        state === "problem" ? (
+          <span {...noTranslate()}>{app.problem}</span>
+        ) : (
+          t("integrations.messages.attention.lastReport", {
+            time: when(app.reportedAt),
+          })
+        ),
+      action: openLink && (
+        <Btn
+          small
+          onClick={() => openLink({ page: "apps" })}
+          data-message-open-apps=""
+        >
+          {t("integrations.messages.go.apps")}
+        </Btn>
+      ),
+    });
   }
 
   // The routes of an app that is not connected are not in use.

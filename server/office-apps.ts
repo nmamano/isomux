@@ -80,7 +80,13 @@ import { restartAppsAfterLock, type LockdownApps } from "./lockdown.ts";
 import { APP_MOVING, appMoving } from "./agent-host-work.ts";
 import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
 import { defaultAppSupervisor } from "./app-supervisor-default.ts";
-import { appSupervisor, appHostingUnsupported } from "./office-managers.ts";
+import {
+  appSupervisor,
+  appHostingUnsupported,
+  messageLog,
+} from "./office-managers.ts";
+import { appSourceId } from "../shared/message-log.ts";
+import type { MessageSourcesDeps } from "./messaging/sources.ts";
 
 // osUserReach for the app of this name, unless it was registered again.
 export function registeredAppReach(
@@ -415,7 +421,52 @@ export function updateAppOwner(
   if (publicApps.busy(name))
     throw new Error("the app moves into or out of its sandbox");
   appRegistry.update(name, { owner });
+  settleAppSources();
 }
+
+// Ends the sources of the message log whose app is gone or has another owner
+// now: at the boot, after a delete and after an owner change. ADVISORY.
+export function settleAppSources(): void {
+  try {
+    messageLog.settleAppSources(
+      appRegistry
+        .list()
+        .flatMap((app) =>
+          app.userId ? [{ userId: app.userId, source: appSourceId(app) }] : [],
+        ),
+    );
+  } catch (err) {
+    console.error("[apps] the message sources were not settled:", err);
+  }
+}
+
+// The apps as GET /api/messages/sources reads them (MessageSourcesDeps.apps).
+export const reportingApps: Pick<
+  MessageSourcesDeps["apps"],
+  "owned" | "services"
+> = {
+  owned: (userId) =>
+    appRegistry
+      .list()
+      .filter((app) => app.userId === userId && app.archived !== true),
+  services(names) {
+    const found = new Map<string, "stopped" | "down">();
+    let states: ReturnType<typeof appSupervisor.states> | null = null;
+    try {
+      states = appSupervisor.states(names);
+    } catch {
+      // A member's runner that does not answer: no app is called down.
+    }
+    for (const name of names) {
+      const { shouldRun } = appRegistry.get(name) ?? {};
+      const state = states?.get(name)?.state;
+      if (shouldRun === false) found.set(name, "stopped");
+      else if (shouldRun && (state === "stopped" || state === "failed"))
+        found.set(name, "down");
+    }
+    return found;
+  },
+};
 
 // Each app's unit is of the kind its record asks for, sandboxed or plain
 // (app-isolation.ts). ADVISORY: never throws.

@@ -1301,19 +1301,29 @@ export function setTelegramLayout(layout: TelegramLayout): void {
 }
 
 // Integrations → Messages: how many rows Needs attention showed (at most
-// DISCORD_HELD_MAX), and whether the Log's tab had a number.
+// DISCORD_HELD_MAX), whether the Log's tab had a number, and the chats of each
+// app that reports (as many apps and chats at most).
 const KEY_MESSAGES_LAYOUT = "isomux-messages-layout";
 
-export type MessagesLayout = { attention: number; lost: boolean };
+export type MessagesLayout = {
+  attention: number;
+  lost: boolean;
+  apps: number[];
+};
 
 export function getMessagesLayout(): MessagesLayout {
   return getHeldLayout(
     KEY_MESSAGES_LAYOUT,
-    ({ attention, lost }) =>
-      heldCount(attention) && typeof lost === "boolean"
-        ? { attention, lost }
+    // One stored before the apps came has no `apps`.
+    ({ attention, lost, apps = [] }) =>
+      heldCount(attention) &&
+      typeof lost === "boolean" &&
+      Array.isArray(apps) &&
+      heldCount(apps.length) &&
+      apps.every(heldCount)
+        ? { attention, lost, apps }
         : null,
-    { attention: 0, lost: false },
+    { attention: 0, lost: false, apps: [] },
   );
 }
 
@@ -1321,6 +1331,9 @@ export function setMessagesLayout(layout: MessagesLayout): void {
   setHeldLayout(KEY_MESSAGES_LAYOUT, {
     attention: Math.min(layout.attention, DISCORD_HELD_MAX),
     lost: layout.lost,
+    apps: layout.apps
+      .slice(0, DISCORD_HELD_MAX)
+      .map((chats) => Math.min(chats, DISCORD_HELD_MAX)),
   });
 }
 

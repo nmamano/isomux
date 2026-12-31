@@ -1061,6 +1061,10 @@ const SPEC_ROUTE_CONTRACT: Record<
   // The app-SELF route. app:message is held by APP scope alone, so this is the
   // one line in this table whose capability no human and no agent carries.
   "apps.sendMessage": { caps: ["app:message"], emits: ["log_entry"] },
+  "apps.reportMessages": {
+    caps: ["app:message"],
+    emits: ["messages_changed"],
+  },
   // The app pager routes: an app raises and resolves its own pages.
   "pager.appRaise": {
     caps: ["pager:raise"],

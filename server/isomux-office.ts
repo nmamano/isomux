@@ -372,6 +372,9 @@ import {
 import { messageLogReadAllowed } from "./policy/records.ts";
 import { messageLink, type LinkRoute } from "./messaging/links.ts";
 import { messageSources } from "./messaging/sources.ts";
+import { appReportLimiter } from "./messaging/app-report.ts";
+import { appSourceId } from "../shared/message-log.ts";
+import { appMessagesHandlers } from "./routes/handlers/app-messages.ts";
 import { companyAllows } from "./company-sign-in/accounts.ts";
 import { voiceKeyForUserId, voiceKeyStatus } from "./voice-key.ts";
 import { changedVoice } from "../shared/voice.ts";
@@ -799,6 +802,8 @@ import {
   publicAppsOf,
   registeredAppReach,
   provisionAppToken,
+  reportingApps,
+  settleAppSources,
   updateAppOwner,
   prepareAppStart,
   reinstallEditedApp,
@@ -2021,6 +2026,14 @@ function emitInvitesList(): void {
   reconcileSignInLinkPages(askStore);
 }
 
+// The secret values that an app can put into its log or a report. One that
+// logs its request headers logs its proxy secret too.
+const appScrubPatterns = () =>
+  scrubPatterns([
+    ...vaultValues(),
+    ...appProxySecretsOf(appRegistry.list(), productionAppProxySecret),
+  ]);
+
 // What the routes of the message log read.
 const messageLogReads: MessageLogDeps = {
   list: (query) => messageLog.list(query),
@@ -2070,10 +2083,13 @@ const messageLogReads: MessageLogDeps = {
           routes: (id) => telegramRoutes.rows(id),
           chatsSeen: (id) => telegramSupervisor.chatsSeen(id),
         },
+        apps: { ...reportingApps, officeStartedAt },
       },
       userId,
     ),
 };
+
+const officeStartedAt = Date.now();
 
 // The removed members (server/office-removed-members.ts).
 const {
@@ -4028,6 +4044,26 @@ function buildExecutorDeps(
 
   register(messagingHandlers({ replies: messagingReplies }));
   register(messageLogHandlers(messageLogReads));
+  register(
+    appMessagesHandlers({
+      app: (name) => {
+        const app = appRegistry.get(name);
+        return app
+          ? { createdAt: app.createdAt, ownerUserId: app.userId }
+          : null;
+      },
+      agent: (agentId) => {
+        const agent = agentManager.getAgent(agentId);
+        return agent
+          ? { name: agent.name, managerUserId: agent.userId ?? null }
+          : null;
+      },
+      secretScrubPatterns: appScrubPatterns,
+      limiter: appReportLimiter,
+      log: messageLog,
+      now: () => Date.now(),
+    }),
+  );
 
   register(
     discordHandlers({ supervisor: discordSupervisor, routes: discordRoutes }),
@@ -4152,7 +4188,14 @@ function buildExecutorDeps(
         appSupervisor.ownerAppsRefusal(ownerUserId),
       isolationRefusal: isolatedAppRefusal,
       publicApps: publicAppsRoutes(stepsChanged),
-      remove: (name) => appRegistry.remove(name),
+      remove: (name) => {
+        const removed = appRegistry.remove(name);
+        if (removed) {
+          settleAppSources();
+          appReportLimiter.forget(appSourceId(removed));
+        }
+        return removed;
+      },
       update: (name, patch) => appRegistry.update(name, patch),
       resolveMessageTarget: (ownerUserId, agentId, identity) => {
         if (!isSafeId(agentId)) return "invalid_id";
@@ -4261,12 +4304,7 @@ function buildExecutorDeps(
       portHolders: (apps) => describePortHolders(apps),
       provablyNotRunning: (name) => appSupervisor.provablyNotRunning(name),
       logs: (name, lines) => appSupervisor.logs(name, lines),
-      // An app that logs its request headers logs its proxy secret too.
-      secretScrubPatterns: () =>
-        scrubPatterns([
-          ...vaultValues(),
-          ...appProxySecretsOf(appRegistry.list(), productionAppProxySecret),
-        ]),
+      secretScrubPatterns: appScrubPatterns,
       forgetSecrets: (record) => {
         secretStore.dropApp({ name: record.name, createdAt: record.createdAt });
         appSecrets.syncNow();
@@ -7554,6 +7592,7 @@ export async function startServer(
   // After the managers (the supervisor is assigned in createManagers) and
   // before the listener: an app's token should be settled before anything can
   // present one.
+  step("settleAppSources", settleAppSources);
   const appsOff = step("appHostingUnsupported", appHostingUnsupported);
   if (appsOff !== null) {
     console.log(`[apps] app hosting is off: ${appsOff}`);

@@ -1,6 +1,7 @@
 // The Messages page (task eea114cc): what needs attention, the member's
-// messaging apps with the chats that go to an agent, and the log of what
-// happened to each message. Only the viewer's own.
+// messaging apps with the chats that go to an agent, their own apps that report
+// messages, and the log of what happened to each message. Only the viewer's
+// own.
 
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { useI18n } from "../i18n.tsx";
@@ -12,6 +13,7 @@ import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
 import { WhatsAppSection } from "./WhatsAppSection.tsx";
 import { DiscordSection } from "./DiscordSection.tsx";
 import { TelegramSection } from "./TelegramSection.tsx";
+import { AppSources } from "./AppSources.tsx";
 import {
   HeldAttention,
   MessageAttention,
@@ -84,10 +86,20 @@ export function MessagesPage() {
     (whatsappStatus !== null || data.stateFailed.whatsapp) &&
     (discordBots !== null || data.stateFailed.discord) &&
     (telegramBot !== undefined || data.stateFailed.telegram);
+  const apps = (sources?.sources ?? []).flatMap(({ id, app }) =>
+    app ? [{ id, label: app.name, chats: app.chats.length }] : [],
+  );
+  const chats = sources ? apps.map((a) => a.chats) : held.apps;
   useEffect(() => {
     if (answered)
-      setMessagesLayout({ attention: attention.length, lost: lost > 0 });
-  }, [answered, attention.length, lost]);
+      setMessagesLayout({
+        attention: attention.length,
+        lost: lost > 0,
+        apps: chats,
+      });
+    // The numbers of `chats`, not the list of this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answered, attention.length, lost, chats.join()]);
 
   const paused = sources?.paused === true;
   const section = {
@@ -108,6 +120,7 @@ export function MessagesPage() {
     ...(telegramBot
       ? [{ id: `${TELEGRAM_APP}:${telegramBot.id}`, label: "Telegram" }]
       : []),
+    ...apps,
   ];
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -210,6 +223,13 @@ export function MessagesPage() {
             {...section}
             routes={data.telegram}
             failed={data.stateFailed.telegram && telegramBot === undefined}
+          />
+          <AppSources
+            sources={data.sources}
+            held={held.apps}
+            now={now}
+            open={open}
+            setOpen={setOpen}
           />
         </div>
         {tab === "log" && (
