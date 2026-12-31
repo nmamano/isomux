@@ -79,7 +79,7 @@
       "symbols": {
         "writeMoveInSwapFile": "a7c4a73eabd4e61dcaf89a97bdf91b0041016c11d8645fd2801d26dc35c9900b",
         "readMoveInSwapFile": "861dec6575548e399a2ef24fbfecebcfe3cd721ec739f4009eb0176be7d56b01",
-        "runMoveInSwapAtBoot": "6b57d47f0c0470af8df6944623cb695340662e028abcba9b4acb8920aca084a3"
+        "runMoveInSwapAtBoot": "f6a8299dfb9cfedd8f73083336717fb644e3a697de3a8f65993487b0247a5148"
       }
     }
   ]

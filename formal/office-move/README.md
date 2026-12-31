@@ -40,7 +40,7 @@ It needs Java 11 or newer and fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | -------------------------------------------------------------- | ---------------------- | -------- |
 | `appsOff`: the apps of the old machine stay off after a reboot | `OneLive`              | e10bd17f |
 
-A read-only folder in the old home (task adfa41cf) is not in the model: a test shows it.
+File modes are not in the model: `server/office-move-swap.test.ts` tests a folder with no write permission.
 
 A fix, before and after: before, the `today-<property>` check of its rule breaks. After, the spec has the rule as built, the rule leaves `TODAY` in `check.sh` and the table above, and that check holds, or breaks only on another rule still in `TODAY`. Run `holds` and `rules` again when the spec changed.
 

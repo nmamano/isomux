@@ -14,10 +14,12 @@
 // - D5: a crash before each op and each step, then a resume, gives the same
 //   home as a run without a crash.
 // - D6, D7: the merges of users.json and office-config.json.
+// - Task adfa41cf: a folder its owner cannot write to moves too, and has its
+//   mode again at the end, wherever the swap was cut.
 // - Task 661f64dc: of the mail settings only an SMTP account moves; else the
 //   new machine keeps its own.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -34,10 +36,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Database } from "bun:sqlite";
 import { MOVE_IN_DIR, MOVE_IN_STATE_FILE } from "./office-move.ts";
-import { MOVE_IN_STAGE } from "./office-move-stage.ts";
+import { MOVE_IN_STAGE, removeMoveTree } from "./office-move-stage.ts";
 import { MOVE_UNITS_FILE, type AgentUnit } from "./office-move-units.ts";
 import { MOVE_IN_OUTSIDE_FILE } from "./office-move-outside.ts";
 import { isValidMemberName } from "./users.ts";
@@ -63,7 +65,7 @@ const UNIT_DIR = ".config/systemd/user";
 
 let base = "";
 afterEach(() => {
-  if (base) rmSync(base, { recursive: true, force: true });
+  if (base) removeMoveTree(base);
   base = "";
 });
 
@@ -101,6 +103,10 @@ interface FixtureOpts {
   members?: boolean;
   /** Task 661f64dc: files of the mail folder, by name, on each side. */
   mail?: { old?: Record<string, string>; fresh?: Record<string, string> };
+  /** Task adfa41cf: folders with no write permission. "top": entries of the
+   *  two homes. "all": also .config down to the unit folder, on both sides,
+   *  and an entry of the outside folder `p`. */
+  readOnly?: "top" | "all";
 }
 
 /** Slice 5c-2: the members of a fixture with `members`. */
@@ -162,7 +168,7 @@ const FRESH_OWNER = {
  *  finish writes it (inputs only). Built at `dir` (the same path each time,
  *  so two runs compare byte for byte). */
 function fixture(dir: string, opts: FixtureOpts = {}): Fixture {
-  rmSync(dir, { recursive: true, force: true });
+  removeMoveTree(dir);
   const home = join(dir, "home");
   const root = join(home, ".isomux");
   const stage = join(home, MOVE_IN_DIR, MOVE_IN_STAGE);
@@ -388,6 +394,31 @@ function fixture(dir: string, opts: FixtureOpts = {}): Fixture {
     put(stage, `.isomux/mail/${name}`, data);
   for (const [name, data] of Object.entries(opts.mail?.fresh ?? {}))
     put(home, `.isomux/mail/${name}`, data);
+  if (opts.readOnly) {
+    put(home, "fresh-ro/a.txt", "fresh-ro");
+    put(home, "both-ro/a.txt", "fresh-both-ro");
+    put(stage, "both-ro/a.txt", "old-both-ro");
+    put(stage, "ro/a.txt", "old-ro");
+    // Not the move's: only a link to it moves.
+    put(dir, "linked/a.txt", "linked");
+    link(stage, "ro-link", join(dir, "linked"));
+    chmodSync(join(dir, "linked"), 0o500);
+    chmodSync(join(home, "fresh-ro"), 0o500);
+    chmodSync(join(home, "both-ro"), 0o555);
+    chmodSync(join(stage, "both-ro"), 0o500);
+    chmodSync(join(stage, "ro"), 0o500);
+  }
+  if (opts.readOnly === "all") {
+    if (oldUnit) chmodSync(join(stage, UNIT_DIR, `${oldUnit}.d`), 0o500);
+    if (opts.outside) chmodSync(join(outsideOf(dir).stageP, "sub"), 0o500);
+    for (const side of [home, stage])
+      for (const rel of [
+        `${UNIT_DIR}/default.target.wants`,
+        UNIT_DIR,
+        ".config",
+      ])
+        if (existsSync(join(side, rel))) chmodSync(join(side, rel), 0o500);
+  }
   writeMoveInSwapFile(home, { inputs, ops: null });
   return { dir, home, root, stage, aside, backups, inputs };
 }
@@ -416,6 +447,52 @@ function snap(root: string): Record<string, string> {
   };
   if (existsSync(root)) visit("");
   return out;
+}
+
+const modeOf = (p: string) => (statSync(p).mode & 0o7777).toString(8);
+
+/** The mode of every file and folder under the fixture, but for the stage: a
+ *  later step deletes what is left of it. */
+function modes(f: Fixture): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [rel, v] of Object.entries(snap(f.dir))) {
+    const p = join(f.dir, rel);
+    if (v.startsWith("link:") || p === f.stage || p.startsWith(`${f.stage}/`))
+      continue;
+    out[rel] = modeOf(p);
+  }
+  return out;
+}
+
+/** The disk as a crash between an op's chmod and its rename leaves it: the
+ *  folder that moves and its two parents have u+rwx, and nothing moved.
+ *  Whether one of them had no write permission before. */
+function openForOp(f: Fixture, step: string): boolean {
+  const m = /^(aside|in|drop|outside) (.+)$/.exec(step);
+  if (!m) return false;
+  const [, op, path] = m;
+  const { p, stageP } = outsideOf(f.dir);
+  const src =
+    op === "aside"
+      ? join(f.home, path)
+      : op !== "outside"
+        ? join(f.stage, path)
+        : path.startsWith(`${p}/`)
+          ? join(stageP, path.slice(p.length + 1))
+          : null;
+  if (!src) return false;
+  const parents = [
+    dirname(src),
+    ...(op === "in" ? [dirname(join(f.home, path))] : []),
+  ];
+  let opened = false;
+  for (const dir of [src, ...parents]) {
+    const st = lstatSync(dir);
+    if (!st.isDirectory() || (st.mode & 0o200) !== 0) continue;
+    chmodSync(dir, (st.mode & 0o7777) | 0o700);
+    opened = true;
+  }
+  return opened;
 }
 
 const text = (p: string) => readFileSync(p, "utf8");
@@ -1140,6 +1217,152 @@ describe("the mail settings", () => {
     });
 });
 
+// Task adfa41cf: a rename to another parent needs write permission on the
+// folder that moves and on both parents.
+describe("folders with no write permission", () => {
+  /** What the "top" folders are after the swap. */
+  const TOP = {
+    "home/ro": "500",
+    "home/both-ro": "500",
+    "aside/both-ro": "555",
+    "aside/fresh-ro": "500",
+    linked: "500",
+  };
+  const modesAt = (f: Fixture, paths: string[]) =>
+    Object.fromEntries(
+      paths.map((p) => [
+        p,
+        modeOf(
+          p.startsWith("aside/") ? join(f.aside, p.slice(6)) : join(f.dir, p),
+        ),
+      ]),
+    );
+  const swapPath = (f: Fixture) => join(f.home, MOVE_IN_DIR, MOVE_IN_SWAP_FILE);
+
+  it("move, and have their modes again at the place where they end", () => {
+    // No user unit here: .config moves whole, after the old unit left it.
+    const f = fixture(join(scratch(), "o"), {
+      readOnly: "all",
+      newUnit: null,
+      outside: true,
+    });
+    expect(planMoveInSwap(f.inputs)).toContainEqual({
+      op: "in",
+      path: ".config",
+    });
+    expect(swap(f)).toMatchObject({ kind: "swapped" });
+    const want = {
+      ...TOP,
+      "home/.config": "500",
+      [`home/${UNIT_DIR}`]: "500",
+      [`home/${UNIT_DIR}/default.target.wants`]: "500",
+      "aside/.config": "500",
+      [`aside/${MOVE_IN_FROM_STAGE}/${UNIT_DIR}/isomux.service.d`]: "500",
+      "out/p/sub": "500",
+      "out/p": "750",
+    };
+    expect(modesAt(f, Object.keys(want))).toEqual(want);
+    expect(text(join(f.home, "ro/a.txt"))).toBe("old-ro");
+    expect(text(join(f.home, "both-ro/a.txt"))).toBe("old-both-ro");
+    expect(text(join(f.aside, "both-ro/a.txt"))).toBe("fresh-both-ro");
+    expect(text(join(f.home, ".config/gh/hosts.yml"))).toBe("old-gh");
+  });
+
+  it("stay with their modes when the swap goes into them for a kept path", () => {
+    const f = fixture(join(scratch(), "o"), {
+      readOnly: "all",
+      newUnit: "new-office.service",
+    });
+    expect(planMoveInSwap(f.inputs)).toContainEqual({
+      op: "in",
+      path: ".config/gh",
+    });
+    expect(swap(f)).toMatchObject({ kind: "swapped" });
+    const want = {
+      ...TOP,
+      "home/.config": "500",
+      [`home/${UNIT_DIR}`]: "500",
+      [`home/${UNIT_DIR}/default.target.wants`]: "500",
+    };
+    expect(modesAt(f, Object.keys(want))).toEqual(want);
+    expect(text(join(f.home, UNIT_DIR, "new-office.service"))).toBe(
+      "fresh-unit",
+    );
+    expect(text(join(f.home, UNIT_DIR, "tunnel.service"))).toBe("old-tunnel");
+    expect(text(join(f.home, ".config/gh/hosts.yml"))).toBe("old-gh");
+  });
+
+  it("a swap that an older version left at such a folder goes on with its stored ops, also through one more crash", () => {
+    const f = fixture(join(scratch(), "o"), { readOnly: "top" });
+    const CRASH = new Error("crash");
+    const cutBefore = (step: string) =>
+      expect(() =>
+        swap(f, (s) => {
+          if (s === step) throw CRASH;
+        }),
+      ).toThrow(CRASH);
+    // The older version stopped here: every op before it ran, and its
+    // swap.json holds the inputs and the ops only.
+    cutBefore("aside both-ro");
+    expect(text(join(f.home, ".claude/settings.json"))).toBe("old-settings");
+    const { inputs, ops } = JSON.parse(text(swapPath(f))) as MoveInSwapFile;
+    writeFileSync(swapPath(f), JSON.stringify({ inputs, ops }));
+    put(f.home, "made-after-plan.txt", "x");
+    cutBefore("in ro");
+    expect((JSON.parse(text(swapPath(f))) as MoveInSwapFile).ops).toEqual(ops);
+    expect(swap(f)).toMatchObject({ kind: "swapped" });
+    expect(modesAt(f, Object.keys(TOP))).toEqual(TOP);
+    expect(text(join(f.home, "made-after-plan.txt"))).toBe("x");
+  });
+
+  describe("finish's dry run", () => {
+    /** The dry run as a user that owns no folder of the fixture. */
+    const checkAsOther = async (f: Fixture) => {
+      const uid = process.getuid!();
+      const spy = spyOn(process, "getuid").mockReturnValue(uid + 1);
+      try {
+        return await checkMoveInSwap(f.inputs);
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it("passes this user's own, and changes nothing", async () => {
+      const f = fixture(join(scratch(), "o"), { readOnly: "all" });
+      const before = { snap: snap(f.dir), modes: modes(f) };
+      expect(await checkMoveInSwap(f.inputs)).toEqual([]);
+      expect({ snap: snap(f.dir), modes: modes(f) }).toEqual(before);
+    });
+
+    for (const [what, folder] of [
+      ["moves", "fresh-ro"],
+      ["takes an entry out of", ".config"],
+      // Nothing goes aside from it: the old office's tunnel.service comes in.
+      ["only puts an entry into", UNIT_DIR],
+    ])
+      it(`refuses another user's that the swap ${what}, with its path`, async () => {
+        const f = fixture(join(scratch(), "o"));
+        const path = join(f.home, folder);
+        put(f.home, "fresh-ro/a.txt", "x");
+        // Another user's, but writable: no refusal.
+        expect(await checkAsOther(f)).toEqual([]);
+        chmodSync(path, 0o500);
+        const refusals = await checkAsOther(f);
+        expect(refusals).toMatchObject([{ code: "swap_unreadable" }]);
+        expect(JSON.stringify(refusals)).toContain(path);
+      });
+
+    it("passes another user's that no op needs: a kept one, one behind a link", async () => {
+      const f = fixture(join(scratch(), "o"));
+      put(f.dir, "linked/a.txt", "x");
+      link(f.home, "fresh-link", join(f.dir, "linked"));
+      chmodSync(join(f.dir, "linked"), 0o500);
+      chmodSync(join(f.home, ".cache"), 0o500);
+      expect(await checkAsOther(f)).toEqual([]);
+    });
+  });
+});
+
 describe("D5: a crash at any point, then a resume", () => {
   for (const opts of [
     { label: "with a name clash", o: { oldOwnerName: "MORGAN" } },
@@ -1159,6 +1382,14 @@ describe("D5: a crash at any point, then a resume", () => {
       label: "a mail relay key that leaves mail to set up",
       o: { mail: { old: { "settings.json": OLD_RELAY } } },
     },
+    {
+      label: "folders with no write permission, .config moved whole",
+      o: { readOnly: "all", newUnit: null, outside: true },
+    },
+    {
+      label: "folders with no write permission, .config entered",
+      o: { readOnly: "all", newUnit: "new-office.service" },
+    },
   ] as { label: string; o: FixtureOpts }[]) {
     it(`gives the same home as a run without a crash, before each op and each step (${opts.label})`, () => {
       const dir = join(scratch(), "o");
@@ -1169,11 +1400,13 @@ describe("D5: a crash at any point, then a resume", () => {
       const ref = swap(f, (s) => steps.push(s));
       expect(ref.kind).toBe("swapped");
       const want = snap(dir);
+      const wantModes = modes(f);
       // Each op, plus at least: the plan's write, users.json, the config,
       // the backups, move-units.json, the state and swap.json's delete.
       expect(steps.length).toBeGreaterThanOrEqual(opCount + 7);
       expect(new Set(steps).size).toBe(steps.length);
       const CRASH = new Error("crash");
+      let opened = 0;
       for (let k = 0; k < steps.length; k++) {
         f = fixture(dir, opts.o);
         let i = 0;
@@ -1182,6 +1415,8 @@ describe("D5: a crash at any point, then a resume", () => {
             if (i++ === k) throw CRASH;
           }),
         ).toThrow(CRASH);
+        // The later cut of the two: after the op's chmod, before its rename.
+        if (openForOp(f, steps[k])) opened++;
         const r = swap(f);
         if (r.kind !== "swapped")
           throw new Error(
@@ -1193,7 +1428,12 @@ describe("D5: a crash at any point, then a resume", () => {
             crashBefore: steps[k],
             home: want,
           });
+        expect({ crashBefore: steps[k], modes: modes(f) }).toEqual({
+          crashBefore: steps[k],
+          modes: wantModes,
+        });
       }
+      expect(opened > 0).toBe(opts.o.readOnly !== undefined);
     }, 60_000);
   }
 });

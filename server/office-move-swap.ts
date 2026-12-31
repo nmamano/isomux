@@ -13,6 +13,9 @@
 //   kept path inside is entered; any other entry moves whole. The first swap
 //   boot computes the ops from the home as it is then and writes them to
 //   swap.json before the first rename; a resumed boot uses the stored ops.
+// - folder modes: a folder that its owner cannot write to is made writable for
+//   the renames that need it, and gets its mode back after the ops. The modes
+//   are in swap.json with the ops, so a crash between the two loses none.
 // - then the merges (users.json, office-config.json), the fresh office's
 //   backups deleted, move-units.json, the state `moved` with the report, and
 //   swap.json deleted last. Every step can run again with the same result.
@@ -21,7 +24,9 @@
 // server (server/move-swap-failed-office.ts), which loads no state.
 
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -198,6 +203,15 @@ export interface MoveInSwapFile {
   inputs: MoveInSwapInputs;
   /** null until the first swap boot computes them. */
   ops: MoveInSwapOp[] | null;
+  /** The folders that the ops make writable (needsOpening), with the modes
+   *  they had: `path` is absolute, where the folder is after the ops. Written
+   *  with the ops; absent until then, and in the file of an older version. */
+  folderModes?: MoveInFolderMode[];
+}
+
+export interface MoveInFolderMode {
+  path: string;
+  mode: number;
 }
 
 /** Why finish refuses before it sends `done` (the dry run). */
@@ -516,6 +530,97 @@ export function planMoveInSwap(inputs: MoveInSwapInputs): MoveInSwapOp[] {
   ];
 }
 
+// ---- the renames, and the folders they need ----
+
+/** The two ends of an op's rename, absolute. */
+function opPaths(home: string, op: MoveInSwapOp): { src: string; dst: string } {
+  switch (op.op) {
+    case "aside":
+      return { src: join(home, op.path), dst: join(asideOf(home), op.path) };
+    case "in":
+      return { src: join(stageOf(home), op.path), dst: join(home, op.path) };
+    case "drop":
+      return {
+        src: join(stageOf(home), op.path),
+        dst: join(asideOf(home), MOVE_IN_FROM_STAGE, op.path),
+      };
+    case "outside":
+      return {
+        src: join(
+          outsideStageOf(op.folder),
+          op.path.slice(op.folder.length + 1),
+        ),
+        dst: op.path,
+      };
+    case "member":
+      return { src: memberStageOf(home, op.userId), dst: join(home, op.path) };
+  }
+}
+
+/** Whether the op still has its rename to do. An `aside` is done when its
+ *  place is taken: what is at `src` then came in from the stage. */
+const isPending = (op: MoveInSwapOp, src: string, dst: string) =>
+  exists(src) && !(op.op === "aside" && exists(dst));
+
+/** What a rename needs write permission on: the entry itself when it is a
+ *  folder (its parent changes), and both parents. */
+const renameNeeds = (src: string, dst: string) => [
+  src,
+  dirname(src),
+  dirname(dst),
+];
+
+/** A folder (never a link) that this process cannot change entries in. */
+function needsOpening(p: string): boolean {
+  if (!isRealDir(p)) return false;
+  try {
+    accessSync(p, constants.W_OK | constants.X_OK);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+const modeBits = (p: string) => lstatSync(p).mode & 0o7777;
+
+/** The folders that `ops` will open, with their modes now and their places
+ *  after the ops. Not one that the swap removes (what stays of a stage), nor
+ *  an outside folder itself: finishOutside gives it its mode. */
+function planFolderModes(
+  home: string,
+  ops: MoveInSwapOp[],
+): MoveInFolderMode[] {
+  const moves = ops.flatMap((op) => {
+    const { src, dst } = opPaths(home, op);
+    return isPending(op, src, dst) ? [{ op, src, dst }] : [];
+  });
+  const inside = (p: string, dir: string) =>
+    p === dir || p.startsWith(`${dir}/`);
+  const placeAfter = (dir: string): string => {
+    const move = moves.find((m) => inside(dir, m.src));
+    return move ? move.dst + dir.slice(move.src.length) : dir;
+  };
+  const out = new Map<string, number>();
+  for (const { op, src, dst } of moves)
+    for (const dir of renameNeeds(src, dst)) {
+      if (!needsOpening(dir)) continue;
+      const path = placeAfter(dir);
+      const stays = path === dir;
+      if (stays && inside(dir, moveInDirOf(home))) continue;
+      if (stays && op.op === "outside") continue;
+      out.set(path, modeBits(dir));
+    }
+  return [...out].map(([path, mode]) => ({ path, mode }));
+}
+
+/** After the ops. Deepest first: a parent's mode can close the way down. */
+function restoreFolderModes(folders: MoveInFolderMode[]): void {
+  for (const { path, mode } of [...folders].sort(
+    (a, b) => b.path.length - a.path.length,
+  ))
+    if (isRealDir(path)) chmodSync(path, mode);
+}
+
 // ---- finish's dry run ----
 
 function readJsonObject(p: string): Record<string, unknown> | null {
@@ -535,7 +640,8 @@ const stateRel = (inputs: MoveInSwapInputs) =>
   relInHome(inputs.home, inputs.stateRoot);
 
 /** finish's dry run, before `done`: the walk and its cap, the devices, the
- *  account id. Changes nothing. Yields to the event loop about every 10 ms. */
+ *  account id, another user's folder in the way. Changes nothing. Yields to
+ *  the event loop about every 10 ms. */
 export async function checkMoveInSwap(
   inputs: MoveInSwapInputs,
 ): Promise<MoveInSwapRefusal[]> {
@@ -581,7 +687,8 @@ export async function checkMoveInSwap(
     for (const { path: folder } of inputs.outside ?? [])
       if (listDir(folder).some((d) => d.name !== MOVE_IN_DIR))
         out.push({ code: "outside_folder_not_empty", path: folder });
-    for (const op of planWithKeep(inputs, keep)) {
+    const ops = planWithKeep(inputs, keep);
+    for (const op of ops) {
       if (op.op === "aside") check(join(inputs.home, op.path), op.path);
       else {
         check(join(stageOf(inputs.home), op.path), op.path);
@@ -593,6 +700,15 @@ export async function checkMoveInSwap(
     }
     if (mounts.size > 0)
       out.push({ code: "home_has_mounts", paths: [...mounts].sort() });
+    // Only its owner can open a folder for the renames. The error of another
+    // user's folder names it.
+    const uid = process.getuid?.();
+    for (const op of ops) {
+      const { src, dst } = opPaths(inputs.home, op);
+      for (const dir of renameNeeds(src, dst))
+        if (needsOpening(dir) && lstatSync(dir).uid !== uid)
+          accessSync(dir, constants.W_OK | constants.X_OK);
+    }
   } catch (err) {
     out.push({ code: "swap_unreadable", message: errMessage(err) });
   }
@@ -650,70 +766,27 @@ class StepFailed extends Error {
 }
 
 function runOp(home: string, op: MoveInSwapOp): void {
-  const stage = stageOf(home);
-  const aside = asideOf(home);
-  const move = (src: string, dst: string) => {
+  const { src, dst } = opPaths(home, op);
+  // Done already, or nothing to move.
+  if (!isPending(op, src, dst)) return;
+  if (exists(dst)) throw new Error(takenMessage(op));
+  // The parent of an `in` is the home or a hole folder, and the one of an
+  // `outside` its folder: they exist.
+  if (op.op !== "in" && op.op !== "outside")
     mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
-    renameSync(src, dst);
-  };
-  switch (op.op) {
-    case "aside": {
-      const src = join(home, op.path);
-      const dst = join(aside, op.path);
-      // Done already (and maybe its `in` too), or nothing to set aside.
-      if (exists(dst) || !exists(src)) return;
-      move(src, dst);
-      return;
-    }
-    case "in": {
-      const src = join(stage, op.path);
-      const dst = join(home, op.path);
-      if (!exists(src)) return;
-      if (exists(dst))
-        throw new Error(
-          `${op.path} is in the copy and also on this machine. Move one of them away, then try again.`,
-        );
-      // The parent is a hole folder of the home: it exists.
-      renameSync(src, dst);
-      return;
-    }
-    case "drop": {
-      const src = join(stage, op.path);
-      const dst = join(aside, MOVE_IN_FROM_STAGE, op.path);
-      if (!exists(src)) return;
-      if (exists(dst))
-        throw new Error(`${op.path} was set aside from the copy already.`);
-      move(src, dst);
-      return;
-    }
-    case "outside": {
-      const src = join(
-        outsideStageOf(op.folder),
-        op.path.slice(op.folder.length + 1),
-      );
-      if (!exists(src)) return;
-      if (exists(op.path))
-        throw new Error(
-          `${op.path} is in the copy and also on this machine. Move one of them away, then try again.`,
-        );
-      renameSync(src, op.path);
-      return;
-    }
-    case "member": {
-      const src = memberStageOf(home, op.userId);
-      const dst = join(home, op.path);
-      if (!exists(src)) return;
-      if (exists(dst))
-        throw new Error(
-          `The moved home of ${op.userId} is in the copy and also on this machine. Move one of them away, then try again.`,
-        );
-      // Office data, readable by the office user only.
-      mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
-      chmodSync(dirname(dst), 0o700);
-      renameSync(src, dst);
-      return;
-    }
-  }
+  // Office data, readable by the office user only.
+  if (op.op === "member") chmodSync(dirname(dst), 0o700);
+  for (const dir of renameNeeds(src, dst))
+    if (needsOpening(dir)) chmodSync(dir, modeBits(dir) | 0o700);
+  renameSync(src, dst);
+}
+
+/** Why an op stops when its place is taken. */
+function takenMessage(op: MoveInSwapOp): string {
+  if (op.op === "drop")
+    return `${op.path} was set aside from the copy already.`;
+  const what = op.op === "member" ? `The moved home of ${op.userId}` : op.path;
+  return `${what} is in the copy and also on this machine. Move one of them away, then try again.`;
 }
 
 /** Slice 5b: each outside folder after its entries are in place: its stage
@@ -996,11 +1069,13 @@ export function runMoveInSwapAtBoot(input: {
         "swap.json names another home or a data folder outside it.",
       );
     // B1: the ops come from the home as it is at this boot, and are on disk
-    // before the first rename.
-    if (file.ops === null) {
+    // before the first rename. So are the folder modes, before the first
+    // chmod. An older version stored ops alone and changed no mode.
+    if (file.ops === null || !file.folderModes) {
       const f = file;
       run("plan", () => {
-        f.ops = planMoveInSwap(inputs);
+        f.ops ??= planMoveInSwap(inputs);
+        f.folderModes = planFolderModes(home, f.ops);
         writeMoveInSwapFile(home, f);
       });
     }
@@ -1021,6 +1096,7 @@ export function runMoveInSwapAtBoot(input: {
         `${stray} is not part of the copy. Move it away, then try again.`,
       );
     for (const op of ops) run(`${op.op} ${op.path}`, () => runOp(home, op));
+    run("folder modes", () => restoreFolderModes(file.folderModes!));
     run("check the copy is in place", () => {
       const left = stageLeft(home);
       if (left.length > 0)
