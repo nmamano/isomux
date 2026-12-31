@@ -198,6 +198,19 @@ jobs:
           xcrun simctl spawn "$phone" log show --last 60m --info --style compact --predicate \
             '(category == "ProcessSuspension") OR (category == "AVAudioSession") OR (process == "runningboardd" AND eventMessage CONTAINS "com.isomux.app")' \
             > phone.log
+      # When Safari or the app closes itself, its crash report says why. The
+      # simulator's processes report to the Mac's folder, up to some minutes after
+      # the crash. A cancelled job has no time to wait. package.json is as old as
+      # this run's checkout.
+      - name: Take the simulator's crash reports
+        if: failure() || cancelled()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          [ "${{ job.status }}" = cancelled ] || sleep 180
+          mkdir -p crashes
+          find ~/Library/Logs/DiagnosticReports -name '*.ips' -newer package.json \
+            -exec grep -q CoreSimulator {} \; -exec cp {} crashes \;
       - name: Take the screenshots out of the test results
         if: always()
         run: |
@@ -217,5 +230,6 @@ jobs:
           name: ios
           path: |
             screenshots
+            crashes
             phone.log
             office.log
