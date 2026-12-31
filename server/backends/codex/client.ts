@@ -218,7 +218,7 @@ type Pending = {
   reject: (err: Error) => void;
 };
 
-// The host Codex fetches its model list from (Codex 0.179.0).
+// The host Codex fetches its model list from (Codex 0.180.0).
 const CODEX_MODEL_LIST_HOST = "chatgpt.com";
 
 export class JsonRpcLiteClient {
@@ -308,7 +308,10 @@ export class JsonRpcLiteClient {
     // Analytics starts with the App Server, before thread config overrides.
     // A launch override also covers per-user CODEX_HOME without file writes.
     // The office pins the engine, so the update check is off too, in case
-    // the App Server starts one.
+    // the App Server starts one. statsig_gates (on by default from 0.180)
+    // sends the installation id, the OS version, the locale and the Codex
+    // version to OpenAI at start, and lets OpenAI switch parts of a running
+    // Codex, which the pinned version was not proven with.
     const baseArgs = this.opts.args ?? ["app-server", "--listen", "stdio://"];
     const officeAuth =
       this.opts.officeAuth !== undefined && baseArgs[0] === "app-server";
@@ -341,10 +344,9 @@ export class JsonRpcLiteClient {
             `model_catalog_json=${JSON.stringify(this.opts.modelCatalogPath)}`,
           ]
         : []),
-      ...(this.opts.disableFeatures ?? []).flatMap((feature) => [
-        "--disable",
-        feature,
-      ]),
+      ...["statsig_gates", ...(this.opts.disableFeatures ?? [])].flatMap(
+        (feature) => ["--disable", feature],
+      ),
     ];
     let bin: string;
     let spawnArgs: string[];

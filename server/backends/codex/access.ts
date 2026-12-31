@@ -7,8 +7,9 @@
 // (server/folder-files.ts) and the safety hook confined to the folder
 // (confine-env.ts); web adds Codex's hosted web search. Measured on codex
 // 0.164.0 with gpt-5.5 (tasks e77304b1, 25015e41), again on 0.166.0 (task
-// 19d0dead), 0.170.0 (task 5d6e04da), 0.172.0 (task ccf09f09) and 0.179.0
-// (task f4998b48), there also with the other models of
+// 19d0dead), 0.170.0 (task 5d6e04da), 0.172.0 (task ccf09f09), 0.179.0
+// (task f4998b48) and 0.180.0 (task d95ae0f4), from 0.179.0 also with the
+// other models of
 // CODEX_BELOW_STANDARD_MODELS on the model catalog of
 // below-standard-catalog.ts (tasks 3a33f602, 376abdba); another version or
 // model runs these stops only after a new probe
@@ -33,13 +34,13 @@ import { makeEmptyFolder } from "../empty-folder-host.ts";
 import { getCodexPinnedVersion } from "../../engine-binaries.ts";
 
 // The Codex version the probe ran on. getCodexPinnedVersion() must equal it.
-export const CODEX_BELOW_STANDARD_PROVEN_VERSION = "0.179.0";
+export const CODEX_BELOW_STANDARD_PROVEN_VERSION = "0.180.0";
 
-// Every feature of Codex 0.179.0 that adds a tool, a tool source or a way
+// Every feature of Codex 0.180.0 that adds a tool, a tool source or a way
 // out. The ones from apps on add a tool only under a ChatGPT sign-in, and
 // agent_message_board_mcp only under a host, which the live test cannot see,
 // so they are named here. Codex 0.168 marks multi_agent deprecated, but on
-// 0.179.0 features.multi_agent=false is still what hides the subagent tools:
+// 0.180.0 features.multi_agent=false is still what hides the subagent tools:
 // agents.enabled=false alone does not beat a member's multi_agent=true.
 const FEATURES_OFF = [
   "shell_tool",

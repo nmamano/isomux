@@ -1,7 +1,7 @@
 // Codex's built-in model list (`codex debug models --bundled`), cut to what
 // the catalog of a Codex below Standard reads
 // (backends/codex/below-standard-catalog.ts), so a test of a launch starts no
-// real codex. The shapes are those of Codex 0.179.0: the models after gpt-5.5
+// real codex. The shapes are those of Codex 0.180.0: the models after gpt-5.5
 // get their tools through one script tool, and gpt-5.5 names no tool_mode.
 
 import { afterAll, beforeAll } from "bun:test";

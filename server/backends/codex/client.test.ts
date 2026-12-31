@@ -137,7 +137,7 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
     ["custom args", ["app-server", "-c", "analytics.enabled=true"], undefined],
     ["features off at launch", undefined, ["one_flag", "other_flag"]],
   ] as const) {
-    it(`pins analytics and the update check off on the subprocess argv (${label})`, async () => {
+    it(`pins analytics, the update check and the remote feature gates off on the subprocess argv (${label})`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "codex-telemetry-test-"));
       tmpDirs.push(dir);
       const argvFile = join(dir, "argv");
@@ -174,7 +174,10 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
           "-c",
           "check_for_update_on_startup=false",
           // Not -c: Codex 0.179 deprecates it for features.
-          ...(disableFeatures ?? []).flatMap((key) => ["--disable", key]),
+          ...["statsig_gates", ...(disableFeatures ?? [])].flatMap((key) => [
+            "--disable",
+            key,
+          ]),
         ]);
       } finally {
         await client.close();
@@ -268,6 +271,8 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
           "-c",
           "check_for_update_on_startup=false",
           ...(offline ? ["-c", "features.api_key_model_discovery=false"] : []),
+          "--disable",
+          "statsig_gates",
         ]);
       } finally {
         setVendorReach(before);

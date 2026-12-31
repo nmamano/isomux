@@ -295,7 +295,9 @@ export const DEFAULT_OPTS = {
   systemPrompt: "",
   modelFamily: "gpt-5.5",
   effort: "",
-  permissionMode: "on-request",
+  // The one mode whose start asks Codex nothing before the thread. The others
+  // read the approvals reviewer first (session-bootstrap.test.ts).
+  permissionMode: "never",
 };
 
 // Each test file passes closeCodexSessions to its own afterAll: it closes the

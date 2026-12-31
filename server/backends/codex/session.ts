@@ -143,6 +143,7 @@ import {
 } from "./stderr-records.ts";
 import {
   codexMcpServerEntries,
+  codexApprovalsReviewer,
   codexThreadConfig,
   codexTurnSandboxPolicy,
 } from "./thread-config.ts";
@@ -558,6 +559,11 @@ export class CodexSession implements BackendSession {
             this.opts.sandbox ?? CODEX_DEFAULT_SANDBOX,
           );
       this.effectiveSandbox = sandboxChoice.sandbox;
+      const approvalsReviewer = await codexApprovalsReviewer(
+        this.client,
+        this.opts.cwd,
+        this.approvalPolicy(),
+      );
       // The thread stores its collaboration mode, so a resumed thread can
       // already be in plan mode.
       let threadInPlanMode = false;
@@ -586,6 +592,7 @@ export class CodexSession implements BackendSession {
           threadId: this.opts.resumeThreadId,
           excludeTurns: true,
           approvalPolicy: this.approvalPolicy(),
+          ...approvalsReviewer,
           sandbox: sandboxChoice.sandbox,
           model: this.opts.modelFamily,
           developerInstructions: this.opts.systemPrompt,
@@ -608,7 +615,10 @@ export class CodexSession implements BackendSession {
           resumeResp.thread.path ?? null,
         );
       } else {
-        const startParams = this.buildThreadStartParams(sandboxChoice.sandbox);
+        const startParams = {
+          ...this.buildThreadStartParams(sandboxChoice.sandbox),
+          ...approvalsReviewer,
+        };
         const startResp = await this.client.request<{
           thread: { id: string };
           modelProvider?: string;

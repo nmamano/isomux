@@ -132,6 +132,10 @@ On 2026-12-05, the trust pin moved to Codex 0.172.0, with the office ChatGPT sig
 
 On 2026-12-21, the trust pin moved to Codex 0.179.0, with an API-key login. The trust contract passed. The paid pair passed on gpt-6.3-astra and gpt-6.2-sol. The coverage matrix, run in three parts, passed on gpt-6.2-sol with no validation error, and the model issued the tool call in all 34 cells. From 0.179, Codex trims the trailing periods of a deny reason before the model and stderr get it.
 
+On 2026-12-31, the trust pin moved to Codex 0.180.0, with the office ChatGPT sign-in (free plan). The trust contract passed. The paid pair and the coverage matrix passed on gpt-6-luna; the matrix ran in four parts, with no validation error, and the model issued the tool call in all 34 cells. The two managed cells need user namespaces, so from an agent session with process isolation they run through `systemd-run --user`.
+
+From 0.180, Codex gives the approval requests of a workspace-write `on-request` thread to a second model when nothing names a reviewer. Isomux names the member (`approvalsReviewer: "user"` at the start and the resume), unless the member's config.toml chose another reviewer (`codexApprovalsReviewer`, `server/backends/codex/thread-config.ts`). 0.180 also turns on `statsig_gates`, with which OpenAI can switch parts of a running Codex; every App Server starts with it disabled (`server/backends/codex/client.ts`).
+
 ## Refused cards
 
 A refused call shows in the chat as a refused card (`permission_denied`) between the call and its result, on every engine (tasks 0faacc4e, fcfffe51). On a shell call, a member who can use the agent's terminal can run the command from the card. A call that ran in another folder (OpenCode's `workdir`, a Codex call whose hook `cwd` is not the thread's) gets no Run, because Run runs in the terminal's folder. The card comes from the hook's own report of the refusal, never from the result's text, which a tool's output can print:

@@ -371,6 +371,92 @@ describe("CodexSession bootstrap", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Who answers the approval requests (task d95ae0f4)
+// ---------------------------------------------------------------------------
+// Codex 0.180 gives them to a second model by default, and a resumed thread
+// keeps the reviewer it was stored with. So Isomux names the member, unless
+// config.toml chose another reviewer.
+describe("CodexSession approvals reviewer", () => {
+  const read = (config: unknown) => ({ config, origins: {}, layers: null });
+  const MEMBER = { approvalsReviewer: "user" };
+  const cases: [string, unknown, { approvalsReviewer?: string }][] = [
+    [
+      "config.toml says nothing (null)",
+      read({ approvals_reviewer: null }),
+      MEMBER,
+    ],
+    ["config.toml says nothing (no key)", read({}), MEMBER],
+    // MUTANT: any string counts as "Codex knows it already", and a thread
+    // stored with auto_review keeps it over the member's "user".
+    ["config.toml says user", read({ approvals_reviewer: "user" }), MEMBER],
+    [
+      "config.toml says auto_review",
+      read({ approvals_reviewer: "auto_review" }),
+      {},
+    ],
+    ["the read fails", new Error("config/read: unknown method"), MEMBER],
+    ["the answer has no config", {}, MEMBER],
+    ["the answer is null", null, MEMBER],
+    ["the reviewer is no string", read({ approvals_reviewer: 3 }), MEMBER],
+  ];
+
+  // The requests up to the thread's own, and the reviewer it was sent.
+  async function started(
+    configReadResult: unknown,
+    permissionMode: string,
+    resume: boolean,
+  ) {
+    const fake = new FakeCodexTransport();
+    fake.configReadResult = configReadResult;
+    await bootstrapped(fake, {
+      cwd: "/srv/member-repo",
+      permissionMode,
+      ...(resume ? { resumeThreadId: FIXTURE_THREAD_ID } : {}),
+    });
+    const params = fake.requests.at(-1)!.params as Record<string, unknown>;
+    return {
+      methods: fake.requests.map((r) => r.method),
+      read: fake.requests.find((r) => r.method === "config/read")?.params,
+      approvalPolicy: params.approvalPolicy,
+      reviewer:
+        "approvalsReviewer" in params
+          ? { approvalsReviewer: params.approvalsReviewer }
+          : {},
+    };
+  }
+
+  for (const resume of [false, true]) {
+    const method = resume ? "thread/resume" : "thread/start";
+    it.each(cases)(`${method}: %s`, async (_label, answer, reviewer) => {
+      expect(await started(answer, "on-request", resume)).toEqual({
+        methods: ["config/read", method],
+        read: { cwd: "/srv/member-repo", includeLayers: false },
+        approvalPolicy: "on-request",
+        reviewer,
+      });
+    });
+
+    it(`${method}: untrusted names the member too`, async () => {
+      expect(await started(read({}), "untrusted", resume)).toMatchObject({
+        methods: ["config/read", method],
+        approvalPolicy: "untrusted",
+        reviewer: MEMBER,
+      });
+    });
+
+    // Nothing asks for approval, so the start does not wait for a read.
+    it(`${method}: never asks and names nobody`, async () => {
+      expect(await started(read({}), "never", resume)).toEqual({
+        methods: [method],
+        read: undefined,
+        approvalPolicy: "never",
+        reviewer: {},
+      });
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Network in a Codex sandbox (task ed37245c)
 // ---------------------------------------------------------------------------
 // Codex's sandbox blocks the network, loopback included, so a sandboxed agent
@@ -560,8 +646,9 @@ describe("CodexSession sandbox in a container", () => {
         permissionMode: "untrusted",
       });
       const ev = await eventAfterInit(fake, it);
-      expect(fake.requests[0].method).toBe(method);
-      expect(fake.requests[0].params).toMatchObject({
+      expect(
+        fake.requests.find((r) => r.method === method)?.params,
+      ).toMatchObject({
         sandbox: "danger-full-access",
         approvalPolicy: "untrusted",
       });

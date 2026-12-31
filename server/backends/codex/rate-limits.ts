@@ -158,7 +158,7 @@ export function mergeRateLimitSnapshots(
 }
 
 // Wire plan slugs -> the labels Codex itself shows in /status, copied from
-// openai/codex rust-v0.179.0 codex-rs/tui/src/subscription.rs
+// openai/codex rust-v0.180.0 codex-rs/tui/src/subscription.rs
 // (SubscriptionDisplay::Status; the plans it does not name take KnownPlan::display_name
 // in codex-rs/protocol/src/auth.rs). Typed over the whole PlanType union, so a
 // schema regen that adds a plan fails the typecheck until it has a label.

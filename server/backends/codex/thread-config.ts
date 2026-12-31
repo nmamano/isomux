@@ -100,3 +100,30 @@ function isomuxServerKeys(name: string): Record<string, unknown> {
       : {}),
   };
 }
+
+// Who answers the approval requests of a thread, as a key of thread/start and
+// thread/resume. When nothing names a reviewer, Codex 0.180 gives the requests
+// of a workspace-write "on-request" thread to a second model (auto review),
+// and a resumed thread keeps the reviewer it was stored with. Isomux names the
+// member, unless their config.toml chose another reviewer: that choice stands.
+// A read that fails, or that this code cannot read, names the member too.
+export async function codexApprovalsReviewer(
+  client: { request<T>(method: string, params?: unknown): Promise<T> },
+  cwd: string,
+  approvalPolicy: string,
+): Promise<{ approvalsReviewer?: "user" }> {
+  // Nothing asks for approval.
+  if (approvalPolicy === "never") return {};
+  let chosen: unknown;
+  try {
+    const answer = await client.request<{
+      config?: { approvals_reviewer?: unknown };
+    } | null>("config/read", { cwd, includeLayers: false });
+    chosen = answer?.config?.approvals_reviewer;
+  } catch {
+    chosen = null;
+  }
+  return typeof chosen === "string" && chosen !== "user"
+    ? {}
+    : { approvalsReviewer: "user" };
+}

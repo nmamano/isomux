@@ -35,6 +35,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
+import { JsonRpcLiteClient } from "./codex/client.ts";
 import { CodexSession } from "./codex/session.ts";
 import { CODEX_EMPTY_CWD_ROOT } from "./codex/access.ts";
 import { classifyCodexSandboxProbe } from "./codex/sandbox-probe.ts";
@@ -1357,6 +1358,104 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
 // the adapter builds on: the run is "blocked" with the hook's report among
 // its entries, the report names the model's call id, and the report never
 // reaches the model.
+// Task d95ae0f4: what Codex answers to the start of a sandboxed Standard
+// thread that asks for approvals. On Codex's built-in provider, since its
+// default reviewer depends on it: with the fake provider of the other homes
+// it is always the member. No turn runs, and the proxy refuses every host.
+describe.skipIf(!LIVE)("Codex at Standard on its own provider (live)", () => {
+  // `until`: a host Codex asks for, to wait for before the session ends.
+  async function startThread(configToml: string, until = "chatgpt.com:443") {
+    const codexHome = mkdtempSync(join(root, "codex-home-own-provider-"));
+    writeFileSync(join(codexHome, "config.toml"), configToml);
+    writeFileSync(
+      join(codexHome, "auth.json"),
+      JSON.stringify({ OPENAI_API_KEY: "sk-fake-c1" }),
+    );
+    const { url: proxyUrl, hosts } = startProxy();
+    const cwd = agentFolder();
+    const env = {
+      ...process.env,
+      CODEX_HOME: codexHome,
+      HTTPS_PROXY: proxyUrl,
+      https_proxy: proxyUrl,
+      HTTP_PROXY: proxyUrl,
+      http_proxy: proxyUrl,
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
+    };
+    const client = new JsonRpcLiteClient({ cwd, env });
+    // The session's own thread/start and Codex's answer to it.
+    let sent: Record<string, unknown> = {};
+    let answer: Record<string, unknown> = {};
+    const request = client.request.bind(client);
+    client.request = async <T = unknown>(method: string, params?: unknown) => {
+      const result = await request<T>(method, params);
+      if (method === "thread/start") {
+        sent = params as Record<string, unknown>;
+        answer = result as Record<string, unknown>;
+      }
+      return result;
+    };
+    const session = new CodexSession({
+      agentId: `codex-access-live-${process.pid}-${seq++}`,
+      cwd,
+      systemPrompt: "",
+      modelFamily: MODEL,
+      effort: "",
+      permissionMode: "on-request",
+      sandbox: "workspace-write",
+      env,
+      client,
+    });
+    try {
+      for await (const ev of session.stream())
+        if (ev.kind === "system_init") break;
+      // The condition: the thread started, in the sandbox it asked for.
+      expect(answer).toMatchObject({
+        approvalPolicy: "on-request",
+        sandbox: { type: "workspaceWrite" },
+      });
+      const { approvalsReviewer: _sent, ...bare } = sent;
+      const unnamed = await request<Record<string, unknown>>(
+        "thread/start",
+        bare,
+      );
+      for (let i = 0; i < 100 && !hosts.includes(until); i++)
+        await Bun.sleep(100);
+      return {
+        reviewer: answer.approvalsReviewer,
+        // The same start with no reviewer named.
+        unnamed: unnamed.approvalsReviewer,
+        hosts: [...new Set(hosts)],
+      };
+    } finally {
+      session.close();
+      await session.processEnded();
+    }
+  }
+
+  test("the member answers approvals, and Codex asks for no remote feature gates", async () => {
+    requireNamespaces();
+    // Codex asks for its plugin catalog after the feature gates.
+    const run = await startThread("", "github.com:443");
+    expect({ reviewer: run.reviewer, unnamed: run.unnamed }).toEqual({
+      reviewer: "user",
+      // The control: Codex's own default. When a later Codex answers "user"
+      // here, codexApprovalsReviewer is no longer needed.
+      unnamed: "auto_review",
+    });
+    // The condition: the start-up requests went out.
+    expect(run.hosts).toContain("github.com:443");
+    expect(run.hosts).not.toContain("ab.chatgpt.com:443");
+  }, 60_000);
+
+  test("a config.toml that chose auto_review keeps it", async () => {
+    requireNamespaces();
+    const run = await startThread('approvals_reviewer = "auto_review"\n');
+    expect(run.reviewer).toBe("auto_review");
+  }, 60_000);
+});
+
 describe.skipIf(!LIVE)(`Codex ${FIRST_MODEL} refused cards (live)`, () => {
   const COMMAND = "git push --force origin nothing";
   // The reason the hook gives the model for `command` run in `cwd`.
