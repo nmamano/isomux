@@ -122,6 +122,13 @@ export async function vapidAuthorization(
   return `vapid t=${header}.${claims}.${base64UrlEncode(sig)}, k=${keys.publicKey}`;
 }
 
+// The Topic header of a message with a tag, for the relay only: Apple and the
+// relay can count the tags of one phone, and read none.
+export async function pushTopic(auth: string, tag: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(auth + tag));
+  return base64UrlEncode(new Uint8Array(digest)).slice(0, 32);
+}
+
 async function hkdf(
   salt: Bytes,
   ikm: Bytes,

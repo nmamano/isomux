@@ -37,10 +37,16 @@
 // room gate and no repeat, one tag per sender. The caller skips a recipient
 // whose pack has no 1:1 chats.
 //
-// A push service that answers 401, 403, 404 or 410 refuses or no longer
-// knows the subscription, so the device is removed. Any other failure stays on the device record for
-// the settings list. Log lines are fixed text: an error may quote the
-// endpoint.
+// A browser's push service that answers 401, 403, 404 or 410 refuses or no
+// longer knows the subscription, so the device is removed. Any other failure
+// stays on the device record for the settings list. Log lines are fixed text:
+// an error may quote the endpoint.
+//
+// Phones in our app are behind the relay (push-relay/; the contract is section
+// 7 of internal-docs/mobile-apps.md). Only a 410 with the relay's mark ends
+// such a device: a wrong route or a proxy can answer the rest. When the relay
+// does not take a message now, the office tries again for RETRY_FOR_MS, so a
+// restart of the relay loses nothing. These tries are in memory.
 //
 // LEAF: the stores, the settings, the translator, fetch, the clock and the
 // timers are injected.
@@ -55,17 +61,35 @@ import {
   type PageItem,
   type PageItemSource,
 } from "./page-items.ts";
-import type { PushDeviceRecord, WebPushStore } from "./web-push-store.ts";
-import { encryptPushPayload, vapidAuthorization } from "./web-push-crypto.ts";
+import {
+  isPushRelay,
+  type PushDeviceRecord,
+  type WebPushStore,
+} from "./web-push-store.ts";
+import {
+  encryptPushPayload,
+  pushTopic,
+  vapidAuthorization,
+} from "./web-push-crypto.ts";
 
 const WEB_PUSH_SEND_TIMEOUT_MS = 10_000;
 // How long a push service keeps a message for a device that is offline.
 const TTL_SECONDS = 24 * 60 * 60;
 // The payload must fit one 4096-byte record (server/web-push-crypto.ts).
 const PAYLOAD_MAX_BYTES = 3000;
+// Apple and Google stop at 4096 bytes after the relay's own encoding.
+const RELAY_PAYLOAD_MAX_BYTES = 2700;
+// On a 410 of the relay, whatever its value: the phone's address is dead.
+const RELAY_MARK = "X-Isomux-Relay";
+// From the first try of a message to a phone to the last one.
+const RETRY_FOR_MS = 10 * 60_000;
+// The pause between two tries doubles from the first to the longest.
+const RETRY_FIRST_MS = 5_000;
+const RETRY_LONGEST_MS = 60_000;
 // setTimeout overflows above 2^31-1 ms; a longer wait re-arms in steps.
 const TIMER_STEP_MAX_MS = 24 * 60 * 60_000;
-// The VAPID contact when the office origin is not https.
+// The VAPID contact when the office origin is not https, and always for the
+// relay, which never learns the office's address.
 const FALLBACK_SUBJECT = "https://github.com/nmamano/isomux";
 
 type Handle = unknown;
@@ -119,14 +143,15 @@ export interface WebPushDeliveryService {
     title: string;
     preview: string;
   }): void;
-  // A ring (server/ask-rings.ts). True when a device accepted it.
+  // A ring (server/ask-rings.ts). True as soon as a device accepted it, false
+  // when the last try of the last device failed.
   sendRing(userId: string, payload: PushPayload): Promise<boolean>;
   start(): void;
   // The member changed their repeat interval: re-arm their open pages.
   rescheduleMember(userId: string): void;
   // Null when the member has no device with this id.
   sendTest(userId: string, deviceId: string): Promise<PushTestRes | null>;
-  // Resolves when every send started so far has ended (tests).
+  // Resolves when no request runs. Pauses between tries do not count (tests).
   flush(): Promise<void>;
   stop(): void;
 }
@@ -164,11 +189,14 @@ const encoder = new TextEncoder();
 // shorten the body, then the title, until the JSON fits. Every step makes a
 // field shorter, so the loop ends; with both empty and still too large, only
 // the office root remains.
-export function encodePayload(p: PushPayload): Uint8Array<ArrayBuffer> {
+export function encodePayload(
+  p: PushPayload,
+  maxBytes = PAYLOAD_MAX_BYTES,
+): Uint8Array<ArrayBuffer> {
   let next = p;
   for (;;) {
     const bytes = encoder.encode(JSON.stringify(next));
-    if (bytes.length <= PAYLOAD_MAX_BYTES) return bytes;
+    if (bytes.length <= maxBytes) return bytes;
     if (next.open) {
       const { open: _open, ...rest } = next;
       next = rest;
@@ -211,6 +239,45 @@ function buildPagePayload(
   };
 }
 
+interface TryResult {
+  failure: PushDeviceFailure | null;
+  // Set when a later try can work: the shortest pause that the answer wants.
+  againAfterMs?: number;
+}
+
+// What one message to one phone waits for.
+interface Sending {
+  userId: string;
+  deviceId: string;
+  tag?: string;
+  // No more tries. The answer of a running one changes nothing, except that a
+  // dead address is dead.
+  over: boolean;
+  end(): void;
+}
+
+function browserResult(res: Response): TryResult {
+  if (res.ok) return { failure: null };
+  if ([401, 403, 404, 410].includes(res.status)) return { failure: "gone" };
+  return { failure: res.status >= 500 ? "unreachable" : "rejected" };
+}
+
+function relayResult(res: Response): TryResult {
+  const { status } = res;
+  if (res.ok) return { failure: null };
+  if (status === 410 && res.headers.has(RELAY_MARK)) return { failure: "gone" };
+  // The relay gives no 401, 403 or 404 for a phone's address, and no 410
+  // without its mark. Those are from something in front of it.
+  const busy = status === 429;
+  if (!busy && status < 500 && ![401, 403, 404, 410].includes(status))
+    return { failure: "rejected" };
+  const seconds = res.headers.get("Retry-After") ?? "";
+  return {
+    failure: busy ? "rejected" : "unreachable",
+    againAfterMs: /^[0-9]+$/.test(seconds) ? Number(seconds) * 1000 : 0,
+  };
+}
+
 async function discard(res: Response): Promise<void> {
   try {
     await res.body?.cancel();
@@ -226,6 +293,8 @@ export function createWebPushDelivery(
   // When each open page last went out (or, after a boot, the boot).
   const lastPushAt = new Map<string, number>();
   const inflight = new Set<Promise<void>>();
+  // The messages that phones have not taken yet.
+  const sendings = new Set<Sending>();
   let stopped = false;
 
   const log = (what: string) => console.error(`[web-push] ${what}`);
@@ -249,7 +318,9 @@ export function createWebPushDelivery(
   const sendTo = async (
     device: PushDeviceRecord,
     payload: Uint8Array<ArrayBuffer>,
-  ): Promise<PushDeviceFailure | null> => {
+    tag: string | undefined,
+  ): Promise<TryResult> => {
+    const relay = isPushRelay(device.endpoint);
     let res: Response;
     try {
       const keys = await deps.store.vapid();
@@ -261,10 +332,13 @@ export function createWebPushDelivery(
           Urgency: "high",
           "Content-Encoding": "aes128gcm",
           "Content-Type": "application/octet-stream",
+          ...(relay && tag !== undefined
+            ? { Topic: await pushTopic(device.auth, tag) }
+            : {}),
           Authorization: await vapidAuthorization(
             device.endpoint,
             keys,
-            subject(),
+            relay ? FALLBACK_SUBJECT : subject(),
             deps.now(),
           ),
         },
@@ -275,43 +349,13 @@ export function createWebPushDelivery(
         signal: AbortSignal.timeout(WEB_PUSH_SEND_TIMEOUT_MS),
       });
     } catch {
-      return "unreachable";
+      return {
+        failure: "unreachable",
+        ...(relay ? { againAfterMs: 0 } : {}),
+      };
     }
     await discard(res);
-    if (res.ok) return null;
-    if ([401, 403, 404, 410].includes(res.status)) return "gone";
-    return res.status >= 500 ? "unreachable" : "rejected";
-  };
-
-  // Send to one device and keep its record current.
-  const deliver = async (
-    device: PushDeviceRecord,
-    payload: Uint8Array<ArrayBuffer>,
-  ): Promise<PushDeviceFailure | null> => {
-    const failure = await sendTo(device, payload);
-    try {
-      if (failure === "gone") deps.store.drop(device.id);
-      else deps.store.setFailure(device.id, failure);
-    } catch {
-      log("cannot record a push result");
-    }
-    if (failure) log(`device ${device.id}: send failed: ${failure}`);
-    return failure;
-  };
-
-  const sendPage = async (entry: PageItem, kind: MessageKind) => {
-    const userId = entry.targetUserId;
-    // A gone member has no settings; a page ignores the room filter.
-    if (deps.notifRooms(userId) === null) return;
-    const devices = devicesOf(userId);
-    if (devices.length === 0) return;
-    const payload = encodePayload(
-      buildPagePayload(entry, kind, {
-        t: deps.translator(userId),
-        roomName: entry.roomId === null ? null : deps.roomName(entry.roomId),
-      }),
-    );
-    await Promise.all(devices.map((d) => deliver(d, payload)));
+    return relay ? relayResult(res) : browserResult(res);
   };
 
   const track = (work: Promise<void>) => {
@@ -321,9 +365,116 @@ export function createWebPushDelivery(
     inflight.add(run);
   };
 
-  const send = (entry: PageItem, kind: MessageKind) => {
-    track(sendPage(entry, kind));
+  const schedule = (fn: () => void, ms: number): Handle => {
+    const handle = deps.scheduler.setTimeout(
+      fn,
+      Math.min(Math.max(0, ms), TIMER_STEP_MAX_MS),
+    );
+    (handle as { unref?: () => void } | null)?.unref?.();
+    return handle;
   };
+
+  // Send to one device and keep its record current: one try for a browser,
+  // and for a phone more tries, unless `once`. Resolves when the device took
+  // the message or the tries ended; never rejects.
+  const deliver = (
+    first: PushDeviceRecord,
+    message: PushPayload,
+    once = false,
+  ): Promise<PushDeviceFailure | null> => {
+    const { id, userId } = first;
+    const relay = isPushRelay(first.endpoint);
+    const payload = encodePayload(
+      message,
+      relay ? RELAY_PAYLOAD_MAX_BYTES : PAYLOAD_MAX_BYTES,
+    );
+    const { tag } = message;
+    const lastTryAt = deps.now() + RETRY_FOR_MS;
+    let pause = RETRY_FIRST_MS;
+    let timer: Handle = null;
+    let failure: PushDeviceFailure | null = "unreachable";
+    return new Promise((resolve) => {
+      const sending: Sending = {
+        userId,
+        deviceId: id,
+        tag,
+        over: false,
+        end() {
+          sending.over = true;
+          sendings.delete(sending);
+          if (timer !== null) deps.scheduler.clearTimeout(timer);
+          timer = null;
+          resolve(failure);
+        },
+      };
+
+      const attempt = async (device: PushDeviceRecord) => {
+        const result = await sendTo(device, payload, tag);
+        try {
+          if (result.failure !== "gone") {
+            if (!sending.over) deps.store.setFailure(id, result.failure);
+          } else if (relay) deps.store.end(id);
+          else deps.store.drop(id);
+        } catch {
+          log("cannot record a push result");
+        }
+        if (result.failure) log(`device ${id}: send failed: ${result.failure}`);
+        if (sending.over) return;
+        failure = result.failure;
+        const wait = Math.max(pause, result.againAfterMs ?? Infinity);
+        if (once || deps.now() + wait > lastTryAt) {
+          sending.end();
+          return;
+        }
+        pause = Math.min(pause * 2, RETRY_LONGEST_MS);
+        timer = schedule(again, wait);
+      };
+
+      const run = (device: PushDeviceRecord) =>
+        track(
+          attempt(device).catch((err) => {
+            sending.end();
+            throw err;
+          }),
+        );
+
+      const again = () => {
+        timer = null;
+        let device: PushDeviceRecord | null = null;
+        try {
+          device = deps.paused?.(userId) ? null : deps.store.get(id);
+        } catch {
+          log("cannot read the device of a waiting push");
+        }
+        // Removed, ended, or another member's by now.
+        if (device?.userId === userId) run(device);
+        else sending.end();
+      };
+
+      if (relay && !once) {
+        for (const older of sendings) {
+          if (tag !== undefined && older.deviceId === id && older.tag === tag)
+            older.end();
+        }
+        sendings.add(sending);
+      }
+      run(first);
+    });
+  };
+
+  const sendPage = (entry: PageItem, kind: MessageKind) =>
+    guard(() => {
+      const userId = entry.targetUserId;
+      // A gone member has no settings; a page ignores the room filter.
+      if (deps.notifRooms(userId) === null) return;
+      const devices = devicesOf(userId);
+      if (devices.length === 0) return;
+      const payload = buildPagePayload(entry, kind, {
+        t: deps.translator(userId),
+        roomName: entry.roomId === null ? null : deps.roomName(entry.roomId),
+      });
+      for (const d of devices) void deliver(d, payload);
+    });
 
   const turnEndOn = (userId: string, roomId: string): boolean => {
     try {
@@ -334,38 +485,30 @@ export function createWebPushDelivery(
     }
   };
 
-  const sendTurnEnd = async (
+  const sendTurnEnd = (
     userId: string,
     agent: { id: string; name: string },
     roomId: string,
-  ) => {
-    const devices = devicesOf(userId);
-    if (devices.length === 0) return;
-    const payload = encodePayload({
-      title: deps.translator(userId)("push.turnEnd.title", {
-        agent: agent.name,
-      }),
-      body: deps.roomName(roomId) ?? "",
-      tag: `turn-end:${agent.id}`,
-      url: "/",
-      renotify: true,
+  ) =>
+    guard(() => {
+      const devices = devicesOf(userId);
+      if (devices.length === 0) return;
+      const payload = {
+        title: deps.translator(userId)("push.turnEnd.title", {
+          agent: agent.name,
+        }),
+        body: deps.roomName(roomId) ?? "",
+        tag: `turn-end:${agent.id}`,
+        url: "/",
+        renotify: true,
+      };
+      for (const d of devices) void deliver(d, payload);
     });
-    await Promise.all(devices.map((d) => deliver(d, payload)));
-  };
 
   const clearTimer = (pageId: string) => {
     if (!timers.has(pageId)) return;
     deps.scheduler.clearTimeout(timers.get(pageId));
     timers.delete(pageId);
-  };
-
-  const schedule = (fn: () => void, ms: number): Handle => {
-    const handle = deps.scheduler.setTimeout(
-      fn,
-      Math.min(Math.max(0, ms), TIMER_STEP_MAX_MS),
-    );
-    (handle as { unref?: () => void } | null)?.unref?.();
-    return handle;
   };
 
   const repeatMinutes = (userId: string): number | null => {
@@ -397,7 +540,7 @@ export function createWebPushDelivery(
           lastPushAt.delete(entry.id);
           return;
         }
-        send(current, "repeat");
+        sendPage(current, "repeat");
         arm(current, deps.now());
       });
     };
@@ -408,7 +551,7 @@ export function createWebPushDelivery(
     onRaised(entry, kind) {
       guard(() => {
         if (stopped || kind !== "created") return;
-        send(entry, "page");
+        sendPage(entry, "page");
         arm(entry, deps.now());
       });
     },
@@ -416,18 +559,15 @@ export function createWebPushDelivery(
     onDirectMessage(message) {
       guard(() => {
         if (stopped) return;
-        const devices = devicesOf(message.recipientId);
-        if (devices.length === 0) return;
-        const payload = encodePayload({
+        const payload = {
           title: message.title,
           body: message.preview,
           tag: `dm:${message.senderId}`,
           url: `/chats/${encodeURIComponent(message.senderId)}`,
           renotify: true,
-        });
-        track(
-          Promise.all(devices.map((d) => deliver(d, payload))).then(() => {}),
-        );
+        };
+        for (const d of devicesOf(message.recipientId))
+          void deliver(d, payload);
       });
     },
 
@@ -435,9 +575,14 @@ export function createWebPushDelivery(
       if (stopped) return false;
       const devices = devicesOf(userId);
       if (devices.length === 0) return false;
-      const bytes = encodePayload(payload);
-      const results = await Promise.all(devices.map((d) => deliver(d, bytes)));
-      return results.includes(null);
+      // Not one failed try but the end of them all: a ring that failed goes out
+      // again later (server/ask-rings.ts), and the first one could still come.
+      return new Promise((resolve, reject) => {
+        const sends = devices.map(async (d) => {
+          if ((await deliver(d, payload)) === null) resolve(true);
+        });
+        Promise.all(sends).then(() => resolve(false), reject);
+      });
     },
 
     onTurnEnd(agent) {
@@ -449,7 +594,7 @@ export function createWebPushDelivery(
         for (const userId of agent.memberIds) {
           if (!audience.includes(userId) || !turnEndOn(userId, roomId))
             continue;
-          track(sendTurnEnd(userId, agent, roomId));
+          sendTurnEnd(userId, agent, roomId);
         }
       });
     },
@@ -458,7 +603,10 @@ export function createWebPushDelivery(
       guard(() => {
         clearTimer(entry.id);
         lastPushAt.delete(entry.id);
-        if (!stopped && to === "resolved") send(entry, "resolved");
+        for (const s of sendings) {
+          if (s.userId === entry.targetUserId && s.tag === entry.id) s.end();
+        }
+        if (!stopped && to === "resolved") sendPage(entry, "resolved");
       });
     },
 
@@ -485,13 +633,14 @@ export function createWebPushDelivery(
       if (!device || device.userId !== userId || deps.paused?.(userId))
         return null;
       if (stopped) return { delivered: false, failure: "unreachable" };
-      const payload = encodePayload({
+      const payload = {
         title: deps.translator(userId)("push.test"),
         body: "",
         url: "/",
         renotify: true,
-      });
-      const failure = await deliver(device, payload);
+      };
+      // The member waits for the answer.
+      const failure = await deliver(device, payload, true);
       return failure ? { delivered: false, failure } : { delivered: true };
     },
 
@@ -502,6 +651,7 @@ export function createWebPushDelivery(
     stop() {
       stopped = true;
       for (const id of [...timers.keys()]) clearTimer(id);
+      for (const s of sendings) s.end();
       lastPushAt.clear();
     },
   };

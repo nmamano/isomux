@@ -32,6 +32,8 @@ export interface PushDeviceRecord {
   label: string;
   createdAt: number;
   lastFailure?: PushDeviceFailure;
+  // The relay said that this phone's address is dead.
+  endedAt?: number;
 }
 
 // A member's rings (server/ask-rings.ts).
@@ -54,14 +56,27 @@ interface WebPushFile {
 const LABEL_MAX = 80;
 const ENDPOINT_MAX = 2048;
 
-// The push services of the browsers that support Web Push. The server POSTs
-// to the saved endpoint, so any other host is refused at save time.
+// How long an ended device stays in its member's list.
+const ENDED_KEPT_MS = 90 * 24 * 60 * 60_000;
+
+// Phones keep this name in their addresses, so it can never change.
+const PUSH_RELAY_HOST = "push.isomux.com";
+
+// The push services of the browsers that support Web Push, and the relay of
+// our phone apps. The server POSTs to the saved endpoint, so any other host is
+// refused at save time.
 const PUSH_HOSTS: ReadonlyArray<string | RegExp> = [
+  PUSH_RELAY_HOST,
   "fcm.googleapis.com",
   /^([a-z0-9-]+\.)*push\.services\.mozilla\.com$/,
   /^([a-z0-9-]+\.)*push\.apple\.com$/,
   /^([a-z0-9-]+\.)*notify\.windows\.com$/,
 ];
+
+// A phone in our app, behind the relay (push-relay/), and no browser.
+export function isPushRelay(endpoint: string): boolean {
+  return URL.parse(endpoint)?.hostname === PUSH_RELAY_HOST;
+}
 
 function isPushEndpoint(raw: string): boolean {
   if (raw.length > ENDPOINT_MAX) return false;
@@ -85,9 +100,12 @@ export interface PushDeviceInput {
   p256dh: string;
   auth: string;
   label: string;
+  // PushDeviceReq has what they mean.
+  replaces?: string;
+  asked?: boolean;
 }
 
-// Validate a subscribe body: { endpoint, keys: { p256dh, auth }, label? }.
+// Validate a subscribe body (PushDeviceReq).
 export function parsePushDeviceInput(
   raw: unknown,
 ): { ok: true; input: PushDeviceInput } | { ok: false; message: string } {
@@ -98,7 +116,8 @@ export function parsePushDeviceInput(
   if (typeof body.endpoint !== "string" || !isPushEndpoint(body.endpoint)) {
     return {
       ok: false,
-      message: "endpoint must be an https URL of a browser push service",
+      message:
+        "endpoint must be an https URL of a browser push service or of the Isomux relay",
     };
   }
   const keys = body.keys as Record<string, unknown> | undefined;
@@ -114,6 +133,12 @@ export function parsePushDeviceInput(
   if (body.label !== undefined && typeof body.label !== "string") {
     return { ok: false, message: "label must be a string" };
   }
+  if (body.replaces !== undefined && typeof body.replaces !== "string") {
+    return { ok: false, message: "replaces must be a string" };
+  }
+  if (body.asked !== undefined && typeof body.asked !== "boolean") {
+    return { ok: false, message: "asked must be a boolean" };
+  }
   return {
     ok: true,
     input: {
@@ -121,6 +146,8 @@ export function parsePushDeviceInput(
       p256dh,
       auth,
       label: (body.label ?? "").trim().slice(0, LABEL_MAX),
+      ...(body.replaces === undefined ? {} : { replaces: body.replaces }),
+      ...(body.asked === undefined ? {} : { asked: body.asked }),
     },
   };
 }
@@ -131,6 +158,7 @@ export function toPushDevice(r: PushDeviceRecord): PushDevice {
     label: r.label,
     createdAt: r.createdAt,
     ...(r.lastFailure ? { lastFailure: r.lastFailure } : {}),
+    ...(r.endedAt === undefined ? {} : { ended: true }),
   };
 }
 
@@ -252,13 +280,31 @@ export class PushDeviceRefusedError extends Error {
   }
 }
 
+// The device replaces one that is not in the member's list.
+export class PushDeviceNotReplacedError extends Error {
+  constructor() {
+    super("the device to replace is not in the member's list");
+    this.name = "PushDeviceNotReplacedError";
+  }
+}
+
+// An ended device counts as removed: only listAll shows it, and a member can
+// remove it or replace it.
 export interface WebPushStore {
   // The key pair, made and saved on first use.
   vapid(): Promise<VapidKeys>;
   list(userId: string): PushDeviceRecord[];
+  // Also the ended ones.
+  listAll(userId: string): PushDeviceRecord[];
   get(id: string): PushDeviceRecord | null;
   // Save the device for this member. The same endpoint saved by another
-  // member moves to this one: a device belongs to who turned it on last.
+  // member moves to this one: a device belongs to who turned it on last. An
+  // ended one is live again.
+  // With `replaces`: a device that this member has already stays as it is.
+  // Else the new one takes the place of the old one, when the old one is in
+  // this member's list (also as ended) or when the member asked for it. Else
+  // it rejects with PushDeviceNotReplacedError. The old one leaves another
+  // member's list only when it has the same `auth`.
   // `stillAllowed` is asked in the step of the write; a no rejects.
   upsert(
     userId: string,
@@ -278,6 +324,8 @@ export interface WebPushStore {
   startRings(): void;
   // Delivery: the push service said the subscription is gone.
   drop(id: string): void;
+  // Delivery: the relay said that the phone's address is dead.
+  end(id: string): void;
   setFailure(id: string, failure: PushDeviceFailure | null): void;
 }
 
@@ -304,7 +352,14 @@ export function createWebPushStore(
     if (!available) throw new WebPushUnavailableError();
   };
 
-  const write = (next: WebPushFile) => {
+  const kept = (devices: PushDeviceRecord[]) =>
+    devices.filter(
+      (d) => d.endedAt === undefined || now() - d.endedAt < ENDED_KEPT_MS,
+    );
+  const live = () => file.devices.filter((d) => d.endedAt === undefined);
+
+  const write = (changed: WebPushFile) => {
+    const next = { ...changed, devices: kept(changed.devices) };
     persistence.save(next);
     file = next;
   };
@@ -340,12 +395,17 @@ export function createWebPushStore(
 
     list(userId) {
       ensureAvailable();
-      return file.devices.filter((d) => d.userId === userId);
+      return live().filter((d) => d.userId === userId);
+    },
+
+    listAll(userId) {
+      ensureAvailable();
+      return kept(file.devices).filter((d) => d.userId === userId);
     },
 
     get(id) {
       ensureAvailable();
-      return file.devices.find((d) => d.id === id) ?? null;
+      return live().find((d) => d.id === id) ?? null;
     },
 
     async upsert(userId, input, stillAllowed) {
@@ -353,6 +413,16 @@ export function createWebPushStore(
       const id = await pushDeviceId(input.endpoint);
       assertMemberOpen(userId);
       if (stillAllowed && !stillAllowed()) throw new PushDeviceRefusedError();
+      const { replaces } = input;
+      if (replaces !== undefined) {
+        const here = live().find((d) => d.id === id && d.userId === userId);
+        // The answer to an earlier try was lost.
+        if (here) return here;
+        const mine = kept(file.devices).some(
+          (d) => d.id === replaces && d.userId === userId,
+        );
+        if (!mine && !input.asked) throw new PushDeviceNotReplacedError();
+      }
       const record: PushDeviceRecord = {
         id,
         userId,
@@ -363,10 +433,19 @@ export function createWebPushStore(
         createdAt: now(),
       };
       // The member's first device: their rings start now.
-      const first = !file.devices.some((d) => d.userId === userId);
+      const first = !live().some((d) => d.userId === userId);
       write({
         ...file,
-        devices: [...file.devices.filter((d) => d.id !== id), record],
+        devices: [
+          ...file.devices.filter((d) => {
+            if (d.id === id) return false;
+            if (d.id !== replaces) return true;
+            // An id is no secret: only the same phone, which keeps its secret,
+            // takes a device out of another member's list.
+            return d.userId !== userId && d.auth !== input.auth;
+          }),
+          record,
+        ],
         ...(first
           ? { rings: { ...file.rings, [userId]: { since: record.createdAt } } }
           : {}),
@@ -393,7 +472,7 @@ export function createWebPushStore(
 
     memberIds() {
       ensureAvailable();
-      return [...new Set(file.devices.map((d) => d.userId))];
+      return [...new Set(live().map((d) => d.userId))];
     },
 
     ring(userId) {
@@ -418,7 +497,7 @@ export function createWebPushStore(
       ensureAvailable();
       const since = now();
       const added = Object.fromEntries(
-        file.devices
+        live()
           .filter((d) => !ringOf(d.userId))
           .map((d) => [d.userId, { since }]),
       );
@@ -431,9 +510,21 @@ export function createWebPushStore(
       withDevices(file.devices.filter((d) => d.id !== id));
     },
 
+    end(id) {
+      ensureAvailable();
+      const current = live().find((d) => d.id === id);
+      if (!current) return;
+      const { lastFailure: _lastFailure, ...rest } = current;
+      const ended: PushDeviceRecord = { ...rest, endedAt: now() };
+      write({
+        ...file,
+        devices: file.devices.map((d) => (d.id === id ? ended : d)),
+      });
+    },
+
     setFailure(id, failure) {
       ensureAvailable();
-      const current = file.devices.find((d) => d.id === id);
+      const current = live().find((d) => d.id === id);
       if (!current || (current.lastFailure ?? null) === failure) return;
       const next: PushDeviceRecord = { ...current };
       if (failure) next.lastFailure = failure;

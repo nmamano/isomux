@@ -3,7 +3,8 @@
 //
 // Pins: the member and their own API token turn devices on, list, test and
 // remove them; no agent token and no other member does; no response carries
-// an endpoint; the keys and devices live in a 0600 file; a page an agent
+// an endpoint; a phone whose address is dead stays in the list as ended until
+// its new address takes its place; the keys and devices live in a 0600 file; a page an agent
 // raises reaches the member's device with no Discord set up; deleting the
 // member removes their devices.
 //
@@ -19,6 +20,7 @@ import { getUserByName } from "../users.ts";
 import { evictSessionsForUserId } from "../auth.ts";
 import { webPushStore } from "../office-managers.ts";
 import * as webPushCrypto from "../web-push-crypto.ts";
+import { phoneDevice } from "./web-push-receiver.ts";
 import { base64UrlDecode, base64UrlEncode } from "../../shared/web-push.ts";
 import type {
   ApiTokenCreateRes,
@@ -80,7 +82,7 @@ async function waitFor(pred: () => boolean): Promise<void> {
   }
 }
 
-async function office() {
+async function office(pushAnswer = () => new Response(null, { status: 201 })) {
   const pushed: string[] = [];
   const discord: string[] = [];
   const srv = await startTestServer({
@@ -91,7 +93,7 @@ async function office() {
       },
       webPushFetch: async (url) => {
         pushed.push(url);
-        return new Response(null, { status: 201 });
+        return pushAnswer();
       },
     },
   });
@@ -247,6 +249,52 @@ describe("push devices REST: access", () => {
     expect(del.status).toBeLessThan(300);
     expect(readFileSync(file, "utf8")).not.toContain(miaEndpoint);
     expect(readFileSync(file, "utf8")).toContain(ENDPOINT);
+  });
+});
+
+// The rules of the swap are in web-push-store.test.ts.
+describe("push devices REST: a phone whose address is dead", () => {
+  it("is ended in the list, its new address takes its place, and a new address of a phone that is not there is refused", async () => {
+    const { srv, morgan, path } = await office(
+      () =>
+        new Response(null, {
+          status: 410,
+          headers: { "X-Isomux-Relay": "token-dead" },
+        }),
+    );
+    const { rawSessionId } = morgan;
+    const add = async (n: number, more: Record<string, unknown> = {}) => {
+      const { endpoint, p256dh, auth, label } = (await phoneDevice(n)).input;
+      return api(srv, path, {
+        method: "POST",
+        rawSessionId,
+        body: { endpoint, keys: { p256dh, auth }, label, ...more },
+      });
+    };
+    const list = async () =>
+      ((await api(srv, path, { rawSessionId })).body as PushDevicesRes).devices;
+
+    const old = (await add(1)).body as PushDevice;
+    expect(await list()).toEqual([old]);
+    const tested = await api(srv, `${path}/${old.id}/test`, {
+      method: "POST",
+      rawSessionId,
+    });
+    expect(tested.body).toEqual({ delivered: false, failure: "gone" });
+    expect(await list()).toEqual([{ ...old, ended: true }]);
+
+    for (const more of [{ replaces: 1 }, { replaces: old.id, asked: "yes" }])
+      expect((await add(2, more)).status).toBe(422);
+    const swapped = await add(2, { replaces: old.id });
+    expect(swapped.status).toBe(200);
+    expect(swapped.body).not.toHaveProperty("ended");
+    expect(await list()).toEqual([swapped.body as PushDevice]);
+
+    const refused = await add(3, { replaces: old.id });
+    expect(refused.status).toBe(409);
+    expect(refused.text).toContain("push_device_not_replaced");
+    expect(await list()).toEqual([swapped.body as PushDevice]);
+    expect((await add(3, { replaces: old.id, asked: true })).status).toBe(200);
   });
 });
 

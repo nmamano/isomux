@@ -283,7 +283,7 @@ export const FIELDS: Record<string, FieldClass> = {
   "target.cronjobId": item("schedule"),
   ids: item("task"),
   askId: item("ask"),
-  replaces: because("the office does not read it before task deab4c1e"),
+  replaces: item("pushDevice"),
   "step.agentId": item("agent"),
   "step.set.agentId": item("agent"),
   "step.username": item("member"),

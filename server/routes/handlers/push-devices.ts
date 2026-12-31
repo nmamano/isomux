@@ -21,6 +21,7 @@ import type {
 } from "../../../shared/contract-shapes.ts";
 import {
   parsePushDeviceInput,
+  PushDeviceNotReplacedError,
   toPushDevice,
   WebPushUnavailableError,
   type WebPushStore,
@@ -59,7 +60,7 @@ export function pushDevicesHandlers(
       const userId = memberIdOf(ctx);
       const res: PushDevicesRes = {
         publicKey: (await deps.store.vapid()).publicKey,
-        devices: deps.store.list(userId).map(toPushDevice),
+        devices: deps.store.listAll(userId).map(toPushDevice),
       };
       return ok(res);
     },
@@ -82,6 +83,8 @@ export function pushDevicesHandlers(
       } catch (err) {
         const refused = atWrite.refusal();
         if (refused) return refused;
+        if (err instanceof PushDeviceNotReplacedError)
+          return fail(409, "push_device_not_replaced", err.message);
         throw err;
       }
     },

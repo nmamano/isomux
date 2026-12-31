@@ -151,6 +151,9 @@ device where the member turned on notifications, encrypted for the device
 first use). Every page goes, whatever the member's room notification settings
 (PM ruling, 2026-10-16); the turn-end push follows the rooms the member set to the Push view level (pushRooms). An ask that is no page rings too, by its own rule (`internal-docs/asks-design.md`, "Rings"). Repeat timers are in memory, so a restart between a
 resolve and its push loses that "Resolved" push. Sign-out removes the device.
+A phone in our app gets its pushes through the relay (`push-relay/`); what the
+office does with the relay's answers is in `internal-docs/mobile-apps.md`,
+section 7.
 Code: `server/web-push-*.ts`, `ui/sw.js`, `ui/components/PushDevicesBlock.tsx`.
 
 Failure: a failed send records its class on the page's send record. The next

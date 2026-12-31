@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
-import { browserDevice } from "./web-push-receiver.ts";
+import { browserDevice, phoneDevice } from "./web-push-receiver.ts";
 import { validateSession } from "../auth.ts";
 import { STATE_ROOT } from "../config.ts";
 import {
@@ -304,6 +304,32 @@ describe("POST /admin/revoke: notifications and chat bridges", () => {
     );
     expect(paged).toEqual([pageUrl("Dana")]);
     expect(pushed).toHaveLength(2);
+  });
+
+  it("takes the phones of our app too, and one whose address is dead cannot come back with a new one", async () => {
+    const { srv, revoke } = await office();
+    const store = managers.webPushStore;
+    const id = idOf("Casey");
+    await store.upsert(id, (await phoneDevice(1)).input);
+    const dead = await store.upsert(id, (await phoneDevice(2)).input);
+    store.end(dead.id);
+    expect(store.listAll(id)).toHaveLength(4);
+
+    const res = await revoke("Casey");
+    expect(res.status).toBe(200);
+    // The ended one counted as removed before.
+    expect(res.body).toMatchObject({ ok: true, notificationDevices: 3 });
+    expect(store.listAll(id)).toEqual([]);
+    expect(left(srv, "Casey")).toEqual(NONE);
+    expect(
+      await store
+        .upsert(id, { ...(await phoneDevice(3)).input, replaces: dead.id })
+        .then(
+          () => "saved",
+          () => "refused",
+        ),
+    ).toBe("refused");
+    expect(left(srv, "Dana")).toEqual(ALL("Dana"));
   });
 
   // The file or folder of one step cannot be written or removed.
