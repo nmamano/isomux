@@ -11,11 +11,8 @@ One Capacitor project for iPhone and Android. The plan and its reasons:
   a second web view, which has no Capacitor bridge and stays on the office's
   address.
 - `android/app/src/release/` and `src/debug/`: Google's part of the
-  notifications is only in the first. The test build has a stand-in, `TestPush`,
-  so no test run is a phone at Google. A release build needs the four public
-  values of our Firebase project, which are not in git:
-  `src/release/res/values/firebase.xml` with `google_app_id`,
-  `gcm_defaultSenderId`, `google_api_key` and `project_id`.
+  notifications is only in the first. The test build has a stand-in
+  (`PhoneAddress`, `TestPush`), so no test run is a phone at Google.
 - `ios/App/ShareExtension/`: Isomux in the share sheet of other apps. It puts what
   the person shares into the app group's folder (`ios/App/Share/`), and the app
   gives it to the office's page. A build for a real iPhone needs the app group at

@@ -18,8 +18,12 @@ import org.json.JSONObject;
 /** The offices' notifications on the screen (internal-docs/mobile-apps.md, section 7). */
 final class PushNotifications {
 
-    /** The words that the first screen gives: when a message does not open, and Android's name for all of them. */
+    /**
+     * The words that the first screen gives: when a message has no words of its own or does not
+     * open, when the office needs the phone's new address, and Android's name for all of them.
+     */
     static final String UNREADABLE = "unreadable";
+    static final String REOPEN = "reopen";
     static final String CHANNEL_NAME = "channel";
 
     private static final String CHANNEL = "messages";
@@ -33,16 +37,8 @@ final class PushNotifications {
 
     private PushNotifications() {}
 
-    /** office: what the relay calls it. body: the encrypted message, base64url. */
-    static synchronized void show(Context context, String office, String body) {
-        PushStore.Registration from = PushStore.all(context)
-            .stream()
-            .filter((registration) -> registration.id().equals(office))
-            .findFirst()
-            .orElse(null);
-        // The person turned it off, or took the office out of the app.
-        if (from == null) return;
-
+    /** body: the encrypted message, or null. */
+    static void show(Context context, PushStore.Registration from, byte[] body) {
         String title;
         String text = "";
         // Null: each message stands for itself.
@@ -50,8 +46,8 @@ final class PushNotifications {
         String path = "/";
         boolean again = true;
         try {
-            JSONObject message = new JSONObject(from.keys().open(PushKeys.bytes(body)));
-            title = message.opt("title") instanceof String given && !given.isEmpty() ? given : context.getString(R.string.app_name);
+            JSONObject message = new JSONObject(from.keys().open(body));
+            title = message.opt("title") instanceof String given && !given.isEmpty() ? given : PushStore.text(context, UNREADABLE);
             text = message.optString("body");
             path = message.optString("url", "/");
             if (message.has("tag")) {
@@ -62,6 +58,33 @@ final class PushNotifications {
             Log.w("Isomux", "notifications: a message does not open", broken);
             title = PushStore.text(context, UNREADABLE);
         }
+        // The id stands first, so that no office replaces the notification of another.
+        String name = from.id() + (tag == null ? UUID.randomUUID().toString() : tag);
+        put(context, from, name, title, text, path, again);
+    }
+
+    /** The office has an old address of this phone, and gets the new one when it opens. */
+    static void askToReopen(Context context, PushStore.Registration office) {
+        put(context, office, reopen(office.id()), PushStore.text(context, REOPEN), "", "/", true);
+    }
+
+    static void clearReopen(Context context, String id) {
+        cancel(context, reopen(id)::equals);
+    }
+
+    private static String reopen(String id) {
+        return id + " " + REOPEN;
+    }
+
+    private static synchronized void put(
+        Context context,
+        PushStore.Registration from,
+        String name,
+        String title,
+        String text,
+        String path,
+        boolean again
+    ) {
         boolean hidden = PushStore.recording(context, from.office());
         if (hidden) {
             title = context.getString(R.string.app_name);
@@ -69,8 +92,6 @@ final class PushNotifications {
         }
 
         makeChannel(context);
-        // The id stands first, so that no office replaces the notification of another.
-        String name = office + (tag == null ? UUID.randomUUID().toString() : tag);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -79,7 +100,7 @@ final class PushNotifications {
             .setGroup(GROUP)
             .setSilent(!again)
             .setAutoCancel(true)
-            .setContentIntent(tap(context, office, path, name));
+            .setContentIntent(tap(context, from.id(), path, name));
         if (!hidden) builder.setSubText(PushStore.nameAmongOthers(context, from.office()));
         try {
             NotificationManagerCompat phone = NotificationManagerCompat.from(context);
@@ -106,10 +127,10 @@ final class PushNotifications {
     }
 
     /** Android keeps one intent for each address: with the same one, the newest message would win. */
-    private static PendingIntent tap(Context context, String office, String path, String name) {
+    private static PendingIntent tap(Context context, String id, String path, String name) {
         Intent intent = new Intent(context, TapActivity.class)
             .setData(new Uri.Builder().scheme("isomux-tap").opaquePart(name).build())
-            .putExtra(TapActivity.OFFICE, office)
+            .putExtra(TapActivity.OFFICE, id)
             .putExtra(TapActivity.PATH, path);
         return PendingIntent.getActivity(
             context,
@@ -120,8 +141,8 @@ final class PushNotifications {
     }
 
     /** Takes the notifications of an office off the screen. */
-    static void clear(Context context, String office) {
-        cancel(context, (name) -> name.startsWith(office));
+    static void clear(Context context, String id) {
+        cancel(context, (name) -> name.startsWith(id));
     }
 
     /**
@@ -132,7 +153,7 @@ final class PushNotifications {
         cancel(context, name.getSchemeSpecificPart()::equals);
     }
 
-    /** Not at the same time as show(): a new one goes with the header too. */
+    /** Not at the same time as put(): a new one goes with the header too. */
     private static synchronized void cancel(Context context, Predicate<String> which) {
         NotificationManager shown = context.getSystemService(NotificationManager.class);
         boolean others = false;

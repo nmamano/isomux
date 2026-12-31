@@ -1,21 +1,39 @@
 package com.isomux.app;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
 
-/** In the test build: a stand-in for Google, and the relay on the test computer. This build has nothing of Google. */
+/** In the test build: a stand-in for Google's Play services. This build has nothing of Google. */
 final class PhoneAddress {
 
-    static final String RELAY = "http://localhost:4176";
+    /** The lines that the test reads. */
+    private static final String LOG = "TestGoogle";
 
     private PhoneAddress() {}
 
-    static String get(Context context) {
-        return context.getSharedPreferences("test", Context.MODE_PRIVATE).getString("phone", "test-phone-1");
+    static String get(Context context, String key, String id) throws GoogleAnswer.None {
+        Log.i(LOG, "get " + id + " " + key);
+        answer(context);
+        return GoogleAnswer.endpoint(kept(context).getString("phone", "test-phone-1") + ":" + id, null);
     }
 
-    static void set(Context context, String phone) {
-        context.getSharedPreferences("test", Context.MODE_PRIVATE).edit().putString("phone", phone).commit();
+    static void end(Context context, String key, String id) throws GoogleAnswer.None {
+        answer(context);
+        Log.i(LOG, "end " + id + " " + key);
     }
 
-    static void end(Context context) {}
+    private static void answer(Context context) throws GoogleAnswer.None {
+        String none = kept(context).getString("google", "answers");
+        if (!none.equals("answers")) throw new GoogleAnswer.None(none, "the test");
+    }
+
+    /** name: "phone", the name of the phone at Google, or "google", with "answers" or why there is no answer. */
+    static void set(Context context, String name, String value) {
+        kept(context).edit().putString(name, value).commit();
+    }
+
+    private static SharedPreferences kept(Context context) {
+        return context.getSharedPreferences("test", Context.MODE_PRIVATE);
+    }
 }

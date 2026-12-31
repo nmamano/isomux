@@ -168,11 +168,6 @@ public class OfficeActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void onNotificationsSaved(String key) {
-                    Push.saved(OfficeActivity.this, origin, key);
-                }
-
-                @Override
                 public void onRecording(boolean on) {
                     PushStore.setRecording(OfficeActivity.this, origin, on);
                 }
@@ -224,7 +219,7 @@ public class OfficeActivity extends AppCompatActivity {
             channel,
             permission
         );
-        Push.listen(onNewAddress);
+        Push.listen(origin, onNewAddress);
         frame = new FrameLayout(this);
         frame.setBackgroundColor(getColor(R.color.office_background));
         setContentView(frame);

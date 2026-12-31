@@ -5,7 +5,8 @@
 // on asks permission, subscribes with the office key and saves the
 // subscription with a label; turning off removes the device and
 // unsubscribes; a refused permission saves nothing; other devices list with
-// a remove action; a pack at pager read leaves the list without a control.
+// a remove action; a pack at pager read leaves the list without a control; in
+// our phone app the same control drives the app instead of the browser.
 
 import {
   describe,
@@ -28,6 +29,10 @@ const { StateCtx } = await import("../store.tsx");
 const { selfUserRecord, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
+const { runTestFileResets } = await import("../test-file-resets.ts");
+const { openAppChannel } = await import("../app-channel.ts");
+const { en } = await import("../../shared/i18n/en.ts");
+const { ANA, appPush, idOf } = await import("../test-support/app-push.ts");
 const { pushDeviceId, base64UrlDecode } =
   await import("../../shared/web-push.ts");
 
@@ -391,5 +396,113 @@ describe("a pack that gives pager at read only", () => {
       );
       view.unmount();
     }
+  });
+});
+
+// Task 49e075ad: an app's web view has no Notification, no PushManager and no
+// service worker. What the app and the office make of each case:
+// ../app-push.dom.test.ts.
+describe("in our phone app", () => {
+  let phone: ReturnType<typeof appPush>["phone"];
+  let office: ReturnType<typeof appPush>["office"];
+  let shell: ReturnType<typeof appPush>["shell"];
+  beforeEach(() => {
+    runTestFileResets();
+    ({ phone, office, shell } = appPush());
+    expect("Notification" in window).toBe(false);
+  });
+  afterEach(() => {
+    delete window.isomuxApp;
+    setApiShim(shim);
+  });
+  const settle = () =>
+    act(async () => {
+      await new Promise((done) => setTimeout(done, 5));
+    });
+  const show = async (element: ReactElement) => {
+    const base = stateWithSelfUser("en");
+    const sessionContext = { ...base.sessionContext!, ...ANA };
+    const view = render(
+      <StateCtx.Provider value={{ ...base, sessionContext }}>
+        {element}
+      </StateCtx.Provider>,
+    );
+    await settle();
+    return view;
+  };
+
+  it("turns the phone on and off, and goes on with a new address", async () => {
+    await office.has("laptop");
+    const view = await show(<PushDevicesBlock username={ANA.username} />);
+    // Before the app's hello, and in an old app.
+    expect(view.queryByTestId("push-toggle")).toBeNull();
+    act(() => openAppChannel());
+    await settle();
+    const toggle = () => view.getByTestId("push-toggle");
+    expect(toggle().getAttribute("data-on")).toBe("false");
+    fireEvent.click(view.getByTestId("push-others"));
+    expect(view.getAllByTestId("push-device")).toHaveLength(1);
+
+    fireEvent.click(toggle());
+    await settle();
+    expect(toggle().getAttribute("data-on")).toBe("true");
+    expect(savedMarkKind(toggle())).toBe("saved");
+    expect(office.ids()).toContain(await idOf("first-1"));
+
+    // A new address: the open page goes on with it.
+    phone.address = "second";
+    shell.say({ type: "hello", takes: ["notifications"] });
+    await settle();
+    expect(toggle().getAttribute("data-on")).toBe("true");
+    expect(view.getAllByTestId("push-device")).toHaveLength(1);
+
+    fireEvent.click(toggle());
+    await settle();
+    expect(office.calls).toContain(`DELETE ${await idOf("second")}`);
+    expect(phone.address).toBeNull();
+    expect(toggle().getAttribute("data-on")).toBe("false");
+    view.unmount();
+  });
+
+  it("says that the phone's settings stand in the way, at the load and after a press", async () => {
+    openAppChannel();
+    phone.person = "denied";
+    for (const address of [null, "a"]) {
+      phone.address = address;
+      const view = await show(<PushThisDevice username={ANA.username} />);
+      const button = view.queryByTestId("push-turn-on");
+      // With no registration only a press meets the phone's no.
+      expect(button === null).toBe(address !== null);
+      if (button) {
+        fireEvent.click(button);
+        await settle();
+      }
+      expect(view.queryByTestId("push-turn-on")).toBeNull();
+      expect(view.container.textContent).toBe(en["push.settings.blockedInApp"]);
+      view.unmount();
+    }
+    expect(office.saved).toEqual([]);
+  });
+
+  it("says why Google gave no address, and leaves the switch off", async () => {
+    openAppChannel();
+    phone.person = "failed";
+    const view = await show(<PushDevicesBlock username={ANA.username} />);
+    for (const [reason, text] of [
+      ["no-answer", "noAnswer"],
+      ["no-google", "noGoogle"],
+      ["refused", "refused"],
+    ] as const) {
+      phone.reason = reason;
+      fireEvent.click(view.getByTestId("push-toggle"));
+      await settle();
+      const status = view.getByTestId("push-status");
+      expect([status.getAttribute("data-ok"), status.textContent]).toEqual([
+        "false",
+        en[`push.settings.${text}`],
+      ]);
+      expect(savedMarkKind(view.getByTestId("push-toggle"))).toBe("idle");
+    }
+    view.unmount();
   });
 });

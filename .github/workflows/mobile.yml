@@ -87,7 +87,7 @@ jobs:
           # stand over our app.
           "$adb" shell settings put global hide_error_dialogs 1
           # The office and its door, at the same address on the phone.
-          for port in 4170 4171 4174 4175 4176 4177 4178 4179 4180 4182; do
+          for port in 4170 4171 4174 4175 4177 4178 4179 4180 4182; do
             "$adb" reverse "tcp:$port" "tcp:$port"
           done
           "$adb" install mobile/android/app/build/outputs/apk/debug/app-debug.apk

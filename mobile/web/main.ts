@@ -66,6 +66,7 @@ mountFirstScreen(document.getElementById("screen")!, {
         offices,
         texts: {
           unreadable: t("mobile.push.unreadable"),
+          reopen: t("mobile.push.reopen"),
           channel: t("mobile.push.channel"),
         },
       }).catch(() => {});

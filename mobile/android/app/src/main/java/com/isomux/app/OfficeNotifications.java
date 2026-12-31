@@ -61,23 +61,23 @@ final class OfficeNotifications {
         // An "off" or a new load can come under Android's question.
         if (!channel.waitsFor(question)) return;
         if (PushNotifications.areOff(activity)) answer(question, false);
-        else Push.turnOn(activity, office, key, (state) -> say(question, state));
+        else Push.turnOn(activity, office, key, (whyNot) -> say(question, whyNot == null ? "on" : "failed", whyNot));
     }
 
     private void answer(AppChannel.Question question, boolean on) {
         boolean off = PushNotifications.areOff(activity);
-        say(question, on ? (off ? "denied" : "on") : (permission.isRefused() ? "denied" : "off"));
+        say(question, on ? (off ? "denied" : "on") : (permission.isRefused() ? "denied" : "off"), null);
     }
 
-    private void say(AppChannel.Question question, String state) {
-        if (channel.waitsFor(question)) channel.answer(question, Push.answer(activity, office, question.want(), state));
+    private void say(AppChannel.Question question, String state, String whyNot) {
+        if (channel.waitsFor(question)) channel.answer(question, Push.answer(activity, office, question.want(), state, whyNot));
     }
 
     /** "Off" also ends a question that waits for the person. */
     void turnOff(AppChannel.Question open) {
         closeQuestion();
         Push.turnOff(activity, office);
-        if (open != null) say(open, "off");
+        if (open != null) say(open, "off", null);
     }
 
     /** The page is gone, or asks something else. */

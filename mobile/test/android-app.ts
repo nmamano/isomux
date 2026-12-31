@@ -194,6 +194,13 @@ export async function tapBundle(title: string): Promise<void> {
   await tapNative(title);
 }
 
+// What the stand-in for Google heard from the app (PhoneAddress of the test build).
+export const google = async () =>
+  String(await device.shell("logcat -d -v raw -s TestGoogle"))
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^(get|end) /.test(line));
+
 // What Google does (TestPush of the test build), also when the app does not run.
 export const tellApp = (what: Record<string, string>) =>
   device.shell(
@@ -204,7 +211,7 @@ export const tellApp = (what: Record<string, string>) =>
   );
 
 export interface Shown {
-  // The relay's name of the office, and the message's tag.
+  // The id of the office's registration, and the message's tag.
   tag: string;
   title: string;
   text: string;

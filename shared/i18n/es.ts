@@ -6487,6 +6487,13 @@ Cosas que puedes hacer por él:
     "Este navegador no puede mostrar notificaciones push.",
   "push.settings.blocked":
     "Las notificaciones de Isomux están bloqueadas en los ajustes de este navegador.",
+  "push.settings.blockedInApp":
+    "Las notificaciones de Isomux están desactivadas en los ajustes de este teléfono.",
+  "push.settings.noGoogle":
+    "Este teléfono no tiene los servicios de Google Play, que las notificaciones necesitan.",
+  "push.settings.noAnswer": "Google no ha respondido. Inténtalo de nuevo.",
+  "push.settings.refused":
+    "Google ha rechazado las notificaciones para este teléfono.",
   "push.settings.failed":
     "No se pudieron cambiar las notificaciones de este dispositivo.",
   "push.settings.otherDevices": "Otros dispositivos ({count})",
@@ -6631,6 +6638,7 @@ Cosas que puedes hacer por él:
   "mobile.push.allow": "Permitir",
   "mobile.push.channel": "Mensajes",
   "mobile.push.unreadable": "Mensaje nuevo en Isomux",
+  "mobile.push.reopen": "Abre Isomux para seguir recibiendo notificaciones",
   "mobile.share.copying": "Preparando…",
   "mobile.share.office": "Elige una oficina",
   "mobile.share.failed":

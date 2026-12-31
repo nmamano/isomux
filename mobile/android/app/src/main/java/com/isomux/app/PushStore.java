@@ -18,32 +18,20 @@ import org.json.JSONObject;
 final class PushStore {
 
     /**
-     * office: Origin.text(). key: the office's public push key. id: what the relay
-     * calls this office. phone: Google's address of the phone, for which the relay
-     * gave the endpoint, at the time of date. saved: the page said that the office
-     * has this endpoint. confirmed: the last endpoint of which it said so, or null.
+     * office: Origin.text(). key: the office's public push key. id: random, the name
+     * of this registration at Google and on the phone. endpoint: where the office sends.
      */
-    record Registration(
-        String office,
-        String key,
-        String id,
-        PushKeys keys,
-        String endpoint,
-        String phone,
-        long date,
-        boolean saved,
-        String confirmed
-    ) {
-        Registration at(String newEndpoint, String newPhone, long now) {
-            return new Registration(office, key, id, keys, newEndpoint, newPhone, now, false, confirmed);
-        }
-
-        Registration confirm(String told) {
-            return new Registration(office, key, id, keys, endpoint, phone, date, told.equals(endpoint), told);
+    record Registration(String office, String key, String id, PushKeys keys, String endpoint) {
+        Registration at(String newEndpoint) {
+            return new Registration(office, key, id, keys, newEndpoint);
         }
     }
 
+    /** An address that is off here, and that Google still has. */
+    record End(String id, String key) {}
+
     private static final String REGISTRATION = "registration ";
+    private static final String ENDS = "ends";
     private static final String RECORDING = "recording";
     private static final String OFFICES = "offices";
     private static final String TEXTS = "texts";
@@ -78,6 +66,27 @@ final class PushStore {
 
     static synchronized void delete(Context context, Origin office) {
         kept(context).edit().remove(REGISTRATION + office.text()).commit();
+    }
+
+    static synchronized void addEnd(Context context, End end) {
+        Set<String> ends = new HashSet<>(kept(context).getStringSet(ENDS, Set.of()));
+        ends.add(end.id() + " " + end.key());
+        kept(context).edit().putStringSet(ENDS, ends).commit();
+    }
+
+    static synchronized void dropEnd(Context context, End end) {
+        Set<String> ends = new HashSet<>(kept(context).getStringSet(ENDS, Set.of()));
+        ends.remove(end.id() + " " + end.key());
+        kept(context).edit().putStringSet(ENDS, ends).commit();
+    }
+
+    static synchronized List<End> ends(Context context) {
+        List<End> all = new ArrayList<>();
+        for (String one : kept(context).getStringSet(ENDS, Set.of())) {
+            String[] parts = one.split(" ", 2);
+            all.add(new End(parts[0], parts[1]));
+        }
+        return all;
     }
 
     /** While an office is recorded, its notifications say nothing. */
@@ -153,10 +162,6 @@ final class PushStore {
                 .put("private", of.keys().privateKey())
                 .put("secret", of.keys().secret())
                 .put("endpoint", of.endpoint())
-                .put("phone", of.phone())
-                .put("date", of.date())
-                .put("saved", of.saved())
-                .putOpt("confirmed", of.confirmed())
                 .toString();
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
@@ -172,11 +177,7 @@ final class PushStore {
                 from.getString("key"),
                 from.getString("id"),
                 new PushKeys(from.getString("public"), from.getString("private"), from.getString("secret")),
-                from.getString("endpoint"),
-                from.getString("phone"),
-                from.getLong("date"),
-                from.getBoolean("saved"),
-                from.has("confirmed") ? from.getString("confirmed") : null
+                from.getString("endpoint")
             );
         } catch (JSONException broken) {
             return null;

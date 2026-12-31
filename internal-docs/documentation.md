@@ -123,8 +123,8 @@ Keep these consistent across all surfaces below.
 
 - **File:** `site/mobile-app-privacy.html`.
 - **Audience:** People who install the phone apps, and the reviewers of the two stores. The app links it from its consent and Report screens (`PRIVACY_URL` in `mobile/web/consent.ts`).
-- **Structure:** what goes to the office and from there to the AI companies, dictation and read aloud, calls, how long Google and OpenAI keep a voice, reports, what stays on the phone, permissions, deletion and consent. Styled like the legal pages (section 2c).
-- **Update when:** the app or the office's pages send something new or to a new receiver, a permission changes, or the voice lines of `docs/data-retention.md` change. The consent words (`mobile.consent.*` in `shared/i18n`) must agree with it: a new receiver in them needs a new `CONSENT_VERSION`.
+- **Structure:** what goes to the office and from there to the AI companies, dictation and read aloud, calls, how long Google and OpenAI keep a voice, notifications, reports, what stays on the phone, permissions, deletion and consent. Styled like the legal pages (section 2c).
+- **Update when:** the app or the office's pages send something new or to a new receiver, the way of the notifications changes ([mobile-apps.md](mobile-apps.md), section 3), a permission changes, or the voice lines of `docs/data-retention.md` change. The consent words (`mobile.consent.*` in `shared/i18n`) must agree with it: a new receiver in them needs a new `CONSENT_VERSION`.
 - **Before the apps go to the stores:** check each line against the app that goes out. The page describes the first store version, and some of it is not built yet: the QR scanner.
 - **Language:** English only.
 - **Deploy note:** static, `cleanUrls`, served at `/mobile-app-privacy`. No page links it, and it is not in the sitemap or `site/llms.txt`, until the apps are in the stores.

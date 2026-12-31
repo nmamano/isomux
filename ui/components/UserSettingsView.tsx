@@ -739,7 +739,7 @@ export function UserSettingsView({
     setLogoutBlockedReason(null);
     // First, while the session still works: this device stops getting the
     // member's pages.
-    if (sessionContext) await forgetThisDevice(sessionContext.username);
+    if (sessionContext) await forgetThisDevice(sessionContext);
     // DELETE /api/sessions/current revokes this session; the server core then
     // fans out session_expired and closes the socket, so the page reload lands
     // us on the login wall. A 409 means the lockout-prevention refused it

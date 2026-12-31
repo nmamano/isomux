@@ -22,11 +22,9 @@
 //   GET /to-share   a page for another app: its buttons share a text, a link, files
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
-//   GET /relay   what the relay below registered, as JSON; /relay/silent and
-//                /relay/answers change whether it answers
 //   GET /devices/<port>   the devices that the page of this push office got
-//   GET /message/<port>?<payload as JSON>   {o, m} for the newest one of them, as
-//                                           the relay sends it to Google
+//   GET /message/<port>?<payload as JSON>   {o, m} for the newest one of them: the
+//                                           id of the registration and the body
 //   GET /last-words   how many calls of the call office below ended in peace
 //
 // Any other path of the door answers as a website that is no office. Three ports
@@ -36,8 +34,8 @@
 // the error>". The one after it is an office whose page tells the app of a call,
 // with no microphone; it says what it heard of the app and what it told it.
 //
-// Then come the relay of the test build, and two offices whose pages ask the app
-// for notifications. The page of the second one does not know "open".
+// The port after the next one has an office whose page asks the app for
+// notifications, and so has the one after it, whose page does not know "open".
 //
 // The next one is an office whose page takes what the person shared. The door's
 // /share/<open|locked|silent> says how it answers from then on: as a locked office
@@ -377,13 +375,11 @@ const OTHER_APP = `
 </script>`;
 
 let lastWords = 0;
-let relayAnswers = true;
 let shareOffice = "open";
 let sheetEnds = "well";
 let sheets = 0;
 let sheetState = "";
 let callbacks = 0;
-const registered: Record<string, string>[] = [];
 interface Device {
   endpoint: string;
   keys: { p256dh: string; auth: string };
@@ -397,7 +393,8 @@ async function message(port: string, payload: string): Promise<Response> {
     auth: device.keys.auth,
   });
   return Response.json({
-    o: registered.find((one) => one.endpoint === device.endpoint)!.id,
+    // The stand-in for Google in the test build (PhoneAddress) puts it there.
+    o: device.endpoint.split(":").at(-1),
     m: Buffer.from(body).toString("base64url"),
   });
 }
@@ -409,11 +406,6 @@ Bun.serve({
   idleTimeout: 120,
   async fetch(req) {
     const { pathname, search } = new URL(req.url);
-    if (pathname === "/relay") return Response.json(registered);
-    if (pathname === "/relay/silent" || pathname === "/relay/answers") {
-      relayAnswers = pathname === "/relay/answers";
-      return new Response();
-    }
     if (pathname === "/sheets") return new Response(String(sheets));
     if (pathname === "/sheet-state") return new Response(sheetState);
     if (pathname === "/callbacks") return new Response(String(callbacks));
@@ -616,19 +608,6 @@ Bun.serve({
     });
   },
 });
-Bun.serve({
-  hostname: "127.0.0.1",
-  port: PORT + 6,
-  idleTimeout: 0,
-  async fetch(req) {
-    if (!relayAnswers) return new Promise<Response>(() => {});
-    if (new URL(req.url).pathname !== "/register")
-      return new Response(null, { status: 404 });
-    const endpoint = `http://localhost:${PORT + 6}/s/${registered.length}`;
-    registered.push({ ...((await req.json()) as object), endpoint });
-    return Response.json({ endpoint }, { status: 201 });
-  },
-});
 // Each button first takes away what the page said before.
 const PUSH_PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width">
@@ -637,7 +616,6 @@ const PUSH_PAGE = `<!doctype html>
 <button>On</button>
 <button>Off</button>
 <button>Off and on</button>
-<button>Saved</button>
 <button>New key</button>
 <button>Record</button>
 <button>Call</button>
@@ -654,15 +632,11 @@ const PUSH_PAGE = `<!doctype html>
     tell({ type: "notifications", want, key });
   window.isomuxApp.onmessage = async ({ data }) => {
     const message = JSON.parse(data);
-    const { type, want, state, device, save, replaces } = message;
+    const { type, want, state, device, reason } = message;
     if (type === "notifications") {
       if (device)
         await fetch("/device", { method: "POST", body: JSON.stringify(device) });
-      say(
-        [want, state, device && "device", save && "save", replaces]
-          .filter(Boolean)
-          .join(" "),
-      );
+      say([want, state, device && "device", reason].filter(Boolean).join(" "));
     } else if (type === "open") say("heard open " + message.path);
     else if (type === "call-end") {
       tell({ type: "call", on: false });
@@ -680,7 +654,6 @@ const PUSH_PAGE = `<!doctype html>
       push("off");
       push("on");
     },
-    "Saved": () => push("saved"),
     "New key": () => push("state", "another key"),
     "Record": () => tell({ type: "recording", on: true }),
     "Call": () => tell({ type: "call", on: true, text: "Call with Ana" }),

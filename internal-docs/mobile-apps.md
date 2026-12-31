@@ -41,12 +41,16 @@ Wall Game carries its pages because it has one server and one version. We have n
 
 ## 3. Notifications
 
-Open. The app shows none yet, and an office offers none in the app.
+**The rule:** no message of an office goes through a server of ours, also not an encrypted one. Web push does not exist in an app's web view, on [either phone](https://github.com/mdn/browser-compat-data/blob/main/api/PushManager.json), so the app does the phone's part itself.
 
-- Web push does not exist in an app's web view, on [either phone](https://github.com/mdn/browser-compat-data/blob/main/api/PushManager.json).
-- Apple takes a notification for an app only from the owner of the app's key, and we cannot give that key to every office.
-- **The rule:** no message of an office goes through a server of ours, also not an encrypted one.
-- `mobile/android` still has a part that registers at a server of ours. No page of an office turns it on, and it goes with the next change to Android's notifications.
+**Android: straight through Google**, as in a browser. The office sends its normal web push to Google, encrypted for this one phone, and the app opens it. For the address, the app asks Google's Play services on the phone in the way that Chrome does, with the office's public push key as the sender. There is no Firebase project and no library of Google in the app. Google gets what it gets for a browser: its own address of the phone, the office's push key, the IP address of the office's server, the time and the size. Until a member turns notifications on in the app, nothing goes to Google.
+
+- **Tried** with Google's real Play services on an emulator, 2026-12-31: notifications come with the app open, closed or swiped away, in deep sleep, and after a restart of the phone. After "Force stop" in Android's settings nothing comes until the person opens the app: Android does this to every app. When the app is removed, Google answers 410 and the office drops the phone.
+- **A new address can be refused at first:** on 2026-12-31 Google answered 410 at once for 17 of 60 new ones, 20 of them Chrome's own on the same phone, and took all 60 after 15 s. So the office keeps a new device (`server/web-push-delivery.ts`).
+- **The risk:** Google's pages describe this only for browsers. If Google closes it, a new registration fails and the page says so. For a phone that is registered, the office gets Google's error and drops it, or the messages just stop.
+- **Later, only a wake-up:** the office can then send no text at all, and the app asks the office for it. The app handles each message in one place beside the main thread (`Push.onMessage`), and one with no title shows "New message in Isomux", so an app that does not know a wake-up still shows a line.
+
+**iPhone: open.** The app shows none yet. Apple takes a notification for an app only from the owner of the app's key, and we cannot give that key to every office.
 
 ## 4. A call on a locked phone
 
@@ -75,14 +79,14 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; on a real phone, a locked call whose connection drops (Wi-Fi to mobile data) and comes back by itself; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
 3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Files to attach and to save: built. The QR scanner: built, on the app's own page (`mobile/web/scan.ts`), one for both phones. The demo: built, the one of isomux.com as pages of the app (`mobile/build.ts`).
 4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) `share` comes with task 7. An office without the channel has dark bars on Android. After a sign-in, neither Back nor the swipe leads to the sign-in page again.
-5. Notifications: open (section 3).
+5. Notifications: Android (built), iPhone (open, section 3).
 6. "Open in the Isomux app": the app's side (built); `isomux.com/open`, its two files under `/.well-known` and the button on the invite page, when a store has the app. Company sign-in: both halves and the page `isomux.com/app/signed-in` (built); in Apple's file `webcredentials` beside `applinks`, else the iPhone's sheet closes with no word. The real sheets are to be tried on real phones.
 7. Share to an agent ("Sharing" in section 7): the page, Android, iPhone.
 8. (Built: consent, Report, the iPhone's privacy manifest.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review.
 
 ## 7. The messages
 
-The contract between the shell and the office's page (tasks 4 and 7), and the only place for it. Each side skips a message type or a field that it does not know, so the contract grows without a version number.
+The contract between the shell and the office's page (tasks 4, 5 and 7), and the only place for it. Each side skips a message type or a field that it does not know, so the contract grows without a version number.
 
 ### Page and shell
 
@@ -95,14 +99,18 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | `{type:"hello", signedIn, takes:[...]}` | Answers `hello`. The page sends it at each load, once it can take messages, also at the sign-in, again when `signedIn` changes with no load, and when Back brings the page out of the browser's memory. `takes` holds the types that the page understands. Each `hello` starts from zero, with no call. |
 | `{type:"theme", color:"#rrggbb"}` | Colors the bars on Android, until the next load. The iPhone reads the page's theme color itself, and has no "theme" in its `takes`. |
 | `{type:"call", on:true, text}`, `{type:"call", on:false}` | Whether the call has the microphone: "off" also when it stops and waits for Continue. Android starts and ends the microphone service; `text` stands in its notification ("Call with Ana's agent"). A new load, the end of the page's process and leaving the office end it too. Both phones ask the person before they leave an office with a call. |
+| `{type:"recording", on}` | While it is on, a notification of this office shows only "Isomux", as in the browser (`ui/sw.js`). |
+| `{type:"notifications", want:"on"\|"off"\|"state", key}` | See "Notifications on and off". Only "off" can have an empty `key`. |
 | `{type:"share-read", id, file, offset}` | Answers one `share-part`. |
 | `{type:"share-end", id}` | Forgets the shared files. |
 | `{type:"save", name, mime, text}` | Android puts a file that the page made into Downloads. The iPhone has no "save" in its `takes`: it loads the page's own `blob:` link, with its name. |
 
 | From the shell | What it says |
 | --- | --- |
-| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. The shell can say it again: the page then sends its color and its call again, and sends no `hello`. Android does so at the start of each load, because it hears of the load late, when the new page can have spoken already. |
+| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. The shell can say it again: the page then sends its color, its call and its recording mode again, asks for the state of the notifications, and sends no `hello`. Android does so at the start of each load, because it hears of the load late, when the new page can have spoken already. It also does so when the phone has a new address for notifications, because a page can stay open for days, and when the person comes back with another choice in the phone's settings for notifications. |
 | `{type:"call-end"}` | The person ended the call in Android's notification, or by leaving the office. The page sends what still waits and then `{type:"call", on:false}`. The shell leaves then, or after 1 second. |
+| `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, reason?}` | One answer for each question, in their order; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. It is an answer to "state" too, and has the `device` when there is a registration, so that a sign-out finds it. "failed" has a `reason`: "no-google" (no Play services), "refused" (by Google), or "no-answer" (within 20 seconds). An address that comes later is kept, and the next "on" finds it. |
+| `{type:"open", path}` | The person tapped a notification of this office. The page goes there with a new load, which ends a call. So with a call the shell first asks, as before it leaves the office, sends `call-end`, and sends `open` after the page's "off" or after 1 second. When the call ends by itself while the question stands, the question goes and the shell sends `open`. |
 | `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true`, and at once when the page has said it already, until `share-end`. The page skips one that it has. |
 | `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
 
@@ -110,6 +118,30 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 - An office that is signed in and whose `takes` has no "share" cannot take a file: the app says that the office needs an update. The same holds for a page that has loaded and sends no `hello` for 20 seconds.
 - The way back to the list of offices needs no message: the shell has its own (task 3).
 - Company sign-in needs no message: the app goes by the addresses that the web view opens.
+
+### Notifications on and off
+
+`key` is the office's public push key. For each office the app keeps at most one registration: a random id (16 bytes, base64url), the address at Google, a key pair (P-256), a 16-byte secret, and the `key` it is for. The page keeps a note in its own storage: in the list of which member this phone is, and as which device.
+
+- **"on":** with a registration for this `key`, the answer has its `device`. With none, the app asks the person first, in its own words and with the office's whole address, and only then comes the phone's own question. The phone asks once for the whole app, so without the app's question a second office could turn itself on. Then the app asks Google for an address.
+- **"state":** the same answer, but it never asks and never registers.
+- **"off":** deletes the registration with its keys and takes the office's notifications off the screen. A `key` that is not the one of the registration does the same: the office has new keys. So does taking the office out of the app. The app also ends the address at Google. When Google does not answer, it tries again at the next start and at the next message for this address; until then such a message shows nothing. At a sign-out the page removes the device at the office and sends "off".
+- **One question at a time:** the page asks "state" or "on" only when the one before has its answer. A `hello` of the page drops an open question on both sides, and the shell sends no answer to it. A second `hello` of the shell drops nothing. The page skips an answer whose `want` is not the one of its open question. "off" never waits.
+- **`device`** is `{endpoint, keys:{p256dh, auth}, label}`, the body that the office's route for a push device takes.
+- **The page looks** at each load and at each `hello` of the shell: it gets the member's list from the office, and the state from the app. A list that did not load changes nothing.
+  - The device is in the list: On. When the note names another device that is still in the list, that one goes. Then the page writes the note.
+  - It is not, and the note names this member and another device: the phone has a new address. The page saves it with no press of the member. The office can have dropped the old one already, because Google refuses it from then on.
+  - Else the page sends "off": another member is signed in now, or the member removed the phone, or its address is dead. The next "on" gives a new address with new keys, so the messages of the member before never open there.
+- **One case stays:** the member removes the phone in another browser, and Google gives a new address before the phone opens the office again. The phone then turns itself on again, for the same member with a live session. Only a mark in the office could stop it.
+
+**A new address.** Google can give a phone another address and does not say so. So the app asks for each address again when an office opens, at most once a day. The id, the key pair and the secret stay. An open page hears `hello`. For an office that is not open the app shows "Open Isomux to keep getting notifications", until its page asks for the state. A person who opens no office gets no such line, and the messages stop.
+
+**A message** goes to `PushMessages`, which only Android's Play services can call. The app finds the registration by the id (`wp:<id>`), opens the text ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), and gets what a browser gets (`PushPayload` in `server/web-push-delivery.ts`): `{title, body, tag?, url, renotify}`.
+
+- For an id that it does not have, it shows nothing. A message of a known office that does not open, or has no title, shows "New message in Isomux".
+- It makes no sound when there is a `tag` and `renotify` is false. A new one takes the place of the old one with the same id and `tag`; an office never reaches another office's.
+- With several offices in the app, the app adds the office's name from its own list, never from the message.
+- `url` is a path. The page resolves it against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. For a page that does not take `open`, the app loads the path itself, always behind the office's own address, so it leads to no other place. When another office is open, the app changes to the office of the notification.
 
 ### Sharing
 

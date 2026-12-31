@@ -30,9 +30,6 @@ final class AppChannel {
         /** open: the question that still waits, or null. */
         void onNotificationsOff(Question open);
 
-        /** The office has the device of the last answer. */
-        void onNotificationsSaved(String key);
-
         void onRecording(boolean on);
 
         /** The page said hello: it can take what waits for it. */
@@ -154,7 +151,6 @@ final class AppChannel {
                 question = new Question(want);
                 shell.onNotifications(question, key);
             }
-            case "saved" -> shell.onNotificationsSaved(key);
             default -> {
                 // A newer office knows more.
             }

@@ -7,7 +7,7 @@ import android.os.Bundle;
 /** Where a tap on an office's notification goes: it brings the app to the front, and shows nothing itself. */
 public class TapActivity extends Activity {
 
-    /** What the relay calls the office. */
+    /** The id of its registration. */
     static final String OFFICE = "office";
     static final String PATH = "path";
 

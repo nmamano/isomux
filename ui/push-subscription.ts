@@ -2,6 +2,8 @@
 // (ui/components/PushDevicesBlock.tsx, server/web-push-*.ts).
 
 import { apiFetch } from "./api.ts";
+import { shellTakesNow } from "./app-channel.ts";
+import { removeAppDevice, turnOffAppPush, type AppMember } from "./app-push.ts";
 import { isIsomuxApp } from "../shared/in-app-view.ts";
 import { base64UrlDecode, pushDeviceId } from "../shared/web-push.ts";
 
@@ -46,7 +48,7 @@ export function isIos(
 }
 
 // iOS offers Web Push only to a site opened from the Home Screen. Our phone
-// app has none on either phone.
+// app has its own notifications (ui/app-push.ts), and none in an old version.
 export function pushSupport(env: PushEnv): PushSupport {
   if (isIsomuxApp(env.userAgent)) return "unsupported";
   if (isIos(env) && !env.standalone) return "ios-install";
@@ -127,11 +129,13 @@ export async function unsubscribeIfDevice(
   }
 }
 
-// Sign-out: remove this browser from the member's devices and unsubscribe
-// it, so the lock screen stops showing their pages. Best effort: it never
-// throws, and it gives up after FORGET_DEVICE_TIMEOUT_MS.
-export async function forgetThisDevice(username: string): Promise<void> {
+// Sign-out: remove this browser or phone from the member's devices and
+// unsubscribe it, so the lock screen stops showing their pages. Best effort: it
+// never throws, and it gives up after FORGET_DEVICE_TIMEOUT_MS.
+export async function forgetThisDevice(member: AppMember): Promise<void> {
+  const inApp = shellTakesNow("notifications");
   const work = (async () => {
+    if (inApp) return removeAppDevice(member);
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
       return;
     }
@@ -141,7 +145,7 @@ export async function forgetThisDevice(username: string): Promise<void> {
     const id = await pushDeviceId(sub.endpoint);
     await apiFetch<void>(
       "DELETE",
-      `/api/users/${encodeURIComponent(username)}/push-devices/${id}`,
+      `/api/users/${encodeURIComponent(member.username)}/push-devices/${id}`,
     ).catch(() => {});
     await sub.unsubscribe();
   })().catch(() => {});
@@ -153,4 +157,6 @@ export async function forgetThisDevice(username: string): Promise<void> {
     }),
   ]);
   clearTimeout(timer);
+  // Any key deletes the registration.
+  if (inApp) turnOffAppPush("");
 }

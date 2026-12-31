@@ -19,6 +19,7 @@ import {
   downloaded,
   everySound,
   goBack,
+  google,
   goHome,
   inFront,
   keptPhotos,
@@ -51,7 +52,6 @@ import {
   unlockScreen,
 } from "./android-app.ts";
 import { MAX_UPLOAD_BYTES } from "../../shared/types/chat.ts";
-import { pushDeviceId } from "../../shared/web-push.ts";
 
 const OFFICE = "http://localhost:4170";
 const DOOR = "http://localhost:4171";
@@ -620,8 +620,6 @@ async function pushes(page: Page, button: string, says?: string) {
 const hears = (page: Page, text: string) =>
   page.getByText(text, { exact: true }).waitFor();
 
-type Registered = Record<"phone" | "token" | "key" | "id" | "endpoint", string>;
-const relay = async () => JSON.parse(await ask("/relay")) as Registered[];
 const devices = async (office: string) =>
   JSON.parse(await ask(`/devices/${new URL(office).port}`)) as {
     endpoint: string;
@@ -654,6 +652,17 @@ async function send(office: string, payload: Payload) {
   await wait(1_200);
 }
 
+// The registrations of this scenario that the app asked Google for, or ended.
+const newest = async (office: string) => {
+  const { endpoint, keys } = (await devices(office)).at(-1)!;
+  const [, phone, id] =
+    /^https:\/\/fcm\.googleapis\.com\/fcm\/send\/([\w-]+):([\w-]{22})$/.exec(
+      endpoint,
+    )!;
+  return { phone, id, keys };
+};
+const googleHeard = async (line: string) => (await google()).includes(line);
+
 // The app asks for each office, and then the phone once for the whole app. The
 // registration outlives the app's end, and a new address keeps its keys.
 async function turnsNotificationsOn() {
@@ -661,7 +670,8 @@ async function turnsNotificationsOn() {
   let app = await startApp();
   const yes = await ask("/text/mobile.push.allow");
   const no = await ask("/text/mobile.consent.decline");
-  const before = (await relay()).length;
+  const key = `key of ${new URL(PUSH_OFFICE).port}`;
+  const before = (await google()).length;
   let page = await openOffice(app, PUSH_OFFICE, {
     consent: true,
     name: "Push office",
@@ -690,67 +700,72 @@ async function turnsNotificationsOn() {
   );
   await hears(page, "on denied");
   await pushes(page, "State", "state denied");
-  assert.equal((await relay()).length, before);
+  assert.equal((await google()).length, before);
 
   // As a yes in the phone's settings.
   await allow("POST_NOTIFICATIONS");
   await pushes(page, "State", "state off");
-  await ask("/relay/silent");
+  for (const why of ["no-google", "refused", "no-answer"]) {
+    await tellApp({ google: why });
+    await pushes(page, "On");
+    await tapNative(yes);
+    await hears(page, `on failed ${why}`);
+  }
+  await tellApp({ google: "answers" });
   await pushes(page, "On");
   await tapNative(yes);
-  await hears(page, "on failed");
-  await ask("/relay/answers");
-  await pushes(page, "On");
-  await tapNative(yes);
-  await hears(page, "on on device save");
-  const made = (await relay()).slice(before);
-  assert.equal(made.length, 1);
-  const { id, endpoint, ...rest } = made[0];
-  assert.deepEqual(rest, {
-    phone: "android",
-    token: "test-phone-1",
-    key: "key of 4177",
-  });
-  assert.match(id, /^[\w-]{22}$/);
-  // It is on: no question, and nothing new at the relay.
-  await pushes(page, "On", "on on device save");
-  await pushes(page, "Saved");
-  await pushes(page, "State", "state on device");
+  await hears(page, "on on device");
+  const first = await newest(PUSH_OFFICE);
+  assert.equal(first.phone, "test-phone-1");
+  assert.ok(await googleHeard(`get ${first.id} ${key}`));
+  // It is on: no question, and the same address.
+  await pushes(page, "On", "on on device");
+  assert.deepEqual(await newest(PUSH_OFFICE), first);
 
-  // Google gives the phone a new address, and the page hears hello for it.
-  await pushes(page, "Saved");
+  // Google gives the phone a new address, and the next start finds it.
   await tellApp({ phone: "test-phone-2" });
-  await hears(page, "heard hello");
-  const replaces = await pushDeviceId(endpoint);
-  await pushes(page, "State", `state on device save ${replaces}`);
-  const all = await devices(PUSH_OFFICE);
-  const [old, now] = [
-    all.find((one) => one.endpoint === endpoint)!,
-    all.at(-1)!,
-  ];
-  assert.deepEqual(now.keys, old.keys);
-  assert.deepEqual((await relay()).slice(before + 1), [
-    { ...made[0], token: "test-phone-2", endpoint: now.endpoint },
-  ]);
-
   app = await startApp();
   page = await app.office(PUSH_OFFICE);
-  await pushes(page, "State", `state on device save ${replaces}`);
-  await pushes(page, "Saved");
-  await pushes(page, "State", "state on device");
+  await until("the new address", async () => {
+    await pushes(page, "State", "state on device");
+    return (await newest(PUSH_OFFICE)).phone === "test-phone-2";
+  });
+  assert.deepEqual(await newest(PUSH_OFFICE), {
+    ...first,
+    phone: "test-phone-2",
+  });
+  // The page that is open hears hello for it, and nothing asks to open the office.
+  assert.ok(await noNotification());
 
   // Off and on at once gives another one, and so do new keys of the office.
+  // Google hears of each end.
   await pushes(page, "Off and on");
   await tapNative(yes);
-  await hears(page, "on on device save");
-  const [again] = (await relay()).slice(before + 2);
-  assert.notEqual(again.id, id);
-  assert.equal(again.token, "test-phone-2");
+  await hears(page, "on on device");
+  const second = await newest(PUSH_OFFICE);
+  assert.notEqual(second.id, first.id);
+  assert.notDeepEqual(second.keys, first.keys);
+  await until("the first end", () => googleHeard(`end ${first.id} ${key}`));
   await pushes(page, "New key", "state off");
+  await until("the second end", () => googleHeard(`end ${second.id} ${key}`));
   await pushes(page, "State", "state off");
   await pushes(page, "On");
   await tapNative(yes);
-  await hears(page, "on on device save");
+  await hears(page, "on on device");
+
+  // Off while Google does not answer: it hears of the end at the next start.
+  const third = await newest(PUSH_OFFICE);
+  await tellApp({ google: "no-answer" });
+  await pushes(page, "Off", "off off");
+  await wait(1_000);
+  assert.ok(!(await googleHeard(`end ${third.id} ${key}`)));
+  await tellApp({ google: "answers" });
+  app = await startApp();
+  page = await app.office(PUSH_OFFICE);
+  await until("the third end", () => googleHeard(`end ${third.id} ${key}`));
+  await pushes(page, "On");
+  await tapNative(yes);
+  await hears(page, "on on device");
 
   // The person switches them off in the phone's settings.
   await openNotificationSettings();
@@ -758,7 +773,58 @@ async function turnsNotificationsOn() {
   await shot("6-settings");
   app = await startApp();
   page = await app.office(PUSH_OFFICE);
-  await pushes(page, "State", "state denied device save");
+  await pushes(page, "State", "state denied device");
+}
+
+// Two offices, and Google gives the phone a new address. The page of the open
+// one tells its office; the other one needs the person.
+async function asksToOpenAnOffice() {
+  await clearApp();
+  await allow("POST_NOTIFICATIONS");
+  let app = await startApp();
+  const yes = await ask("/text/mobile.push.allow");
+  const reopen = await ask("/text/mobile.push.reopen");
+  const page = await openOffice(app, OLDER_OFFICE, {
+    consent: true,
+    name: "Older office",
+    origin: OLDER_OFFICE,
+  });
+  await pushes(page, "On");
+  await tapNative(yes);
+  await hears(page, "on on device");
+  const { id } = await newest(OLDER_OFFICE);
+  await goBack();
+  const first = await app.firstScreen();
+  await atStep(first, "offices");
+  await press(first, "add");
+  const push = await openOffice(app, PUSH_OFFICE, {
+    consent: false,
+    name: "Push office",
+    origin: PUSH_OFFICE,
+  });
+  await pushes(push, "On");
+  await tapNative(yes);
+  await hears(push, "on on device");
+
+  await tellApp({ phone: "test-phone-2" });
+  app = await startApp();
+  await app.office(PUSH_OFFICE);
+  await notified(reopen, id);
+  const [line, ...more] = await notifications();
+  assert.deepEqual([line.office, more], ["Older office", []]);
+  await openNotifications();
+  await shot("6-reopen");
+  await closeNotifications();
+
+  // It goes when that office's page asks, however the person got there.
+  await goBack();
+  const list = await app.firstScreen();
+  await atStep(list, "offices");
+  await press(list.locator(`[data-office="${OLDER_OFFICE}"]`), "pick");
+  const older = await app.office(OLDER_OFFICE);
+  await pushes(older, "State", "state on device");
+  await until("no notification", noNotification);
+  assert.equal((await newest(OLDER_OFFICE)).phone, "test-phone-2");
 }
 
 // Two offices. A tap leads to the right one, with the app closed or in another
@@ -777,7 +843,7 @@ async function showsNotifications() {
   await pushes(page, "On");
   await tapNative(yes);
   await tapNative("permission_allow_button");
-  await hears(page, "on on device save");
+  await hears(page, "on on device");
   await goBack();
   let first = await app.firstScreen();
   await atStep(first, "offices");
@@ -790,7 +856,7 @@ async function showsNotifications() {
   // The phone said yes for the whole app: only the app asks for this office.
   await pushes(older, "On");
   await tapNative(yes);
-  await hears(older, "on on device save");
+  await hears(older, "on on device");
 
   // Two notifications: each one leads to its own place.
   const body = "é".repeat(1_300);
@@ -927,7 +993,8 @@ async function showsNotifications() {
   await tapNotification("Soon");
   await hears(page, "heard open /soon");
 
-  // Recorded, it says nothing. What does not open says only that it came.
+  // Recorded, it says nothing. What does not open, or has no title, says only
+  // that something came.
   await pushes(page, "Record");
   const secret = await message(PUSH_OFFICE, { title: "Secret", body: "Text" });
   await tellApp(secret);
@@ -938,10 +1005,13 @@ async function showsNotifications() {
   assert.deepEqual([hidden.text, hidden.office], ["", null]);
   const { o, m } = await message(OLDER_OFFICE, { title: "" });
   await tellApp({ o, m: secret.m });
-  await notified(await ask("/text/mobile.push.unreadable"), o);
-  // As in the browser, a message with no title has the app's name.
+  const unreadable = await ask("/text/mobile.push.unreadable");
+  await notified(unreadable, o);
   await tellApp({ o, m });
-  await notified("Isomux", o);
+  await until("the second one", async () => {
+    const all = await notifications();
+    return all.filter((it) => it.title === unreadable).length === 2;
+  });
 
   // Off, an office's notifications go, and none comes after it.
   await pushes(page, "Off", "off off");
@@ -1472,6 +1542,7 @@ for (const scenario of [
   asksForTheMicrophone,
   tellsTheAppOfACall,
   turnsNotificationsOn,
+  asksToOpenAnOffice,
   showsNotifications,
   takesWhatOtherAppsShare,
   savesAndAttachesFiles,

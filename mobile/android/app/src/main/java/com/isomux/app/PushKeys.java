@@ -37,6 +37,8 @@ record PushKeys(String publicKey, String privateKey, String secret) {
     /** The salt, the record size (4 bytes), the length of the key (1 byte), the key. */
     private static final int HEADER = SALT + 4 + 1 + POINT;
     private static final int TAG = 16;
+    /** One record of the office, the most that a push service takes. */
+    private static final int MOST = 4_096;
 
     static PushKeys make() throws GeneralSecurityException {
         KeyPairGenerator maker = KeyPairGenerator.getInstance("EC");
@@ -52,6 +54,7 @@ record PushKeys(String publicKey, String privateKey, String secret) {
     /** The text of a message, or a GeneralSecurityException when it is not for these keys. */
     String open(byte[] message) throws GeneralSecurityException {
         // The office sends one record, and its key is always a full point.
+        if (message == null || message.length > MOST) throw new GeneralSecurityException("no message");
         if (message.length < HEADER + 1 + TAG || message[SALT + 4] != POINT) throw new GeneralSecurityException("not a message");
         int recordSize = ByteBuffer.wrap(message, SALT, 4).getInt();
         if (recordSize < message.length - HEADER) throw new GeneralSecurityException("more than one record");

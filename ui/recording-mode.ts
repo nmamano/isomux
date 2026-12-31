@@ -14,6 +14,7 @@ import {
   type RecordingRules,
   type Redactor,
 } from "../shared/recording-redact.ts";
+import { tellRecording } from "./app-channel.ts";
 import { setShownRedactor } from "./shorten.ts";
 import { resetBetweenTestFiles } from "./test-file-resets.ts";
 
@@ -504,7 +505,9 @@ function markedIcon(): string {
   return `${prefix}<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>${dot}</svg>`;
 }
 
-function postToServiceWorker(on: boolean): void {
+// Whoever shows this office's notifications: our phone app, or the worker.
+function tellNotifier(on: boolean): void {
+  tellRecording(on);
   try {
     const sw = navigator.serviceWorker;
     if (!sw) return;
@@ -557,7 +560,7 @@ export function isRecording(): boolean {
 export function setRecording(on: boolean): void {
   writeFlag(on);
   apply(on);
-  postToServiceWorker(on);
+  tellNotifier(on);
 }
 
 // The store calls it when the office name, the floors, the elevator panel
@@ -577,7 +580,7 @@ let booted = false;
 export function startRecordingMode(): void {
   const on = readFlag();
   apply(on);
-  postToServiceWorker(on);
+  tellNotifier(on);
   if (booted) return;
   booted = true;
   window.addEventListener("storage", onStorage);
@@ -592,7 +595,7 @@ function onStorage(e: StorageEvent): void {
   if (e.key !== RECORDING_STORAGE_KEY && e.key !== null) return;
   const now = readFlag();
   apply(now);
-  postToServiceWorker(now);
+  tellNotifier(now);
 }
 
 // A DOM test file gets a new document, while this module stays evaluated: the
