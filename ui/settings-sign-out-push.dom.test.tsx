@@ -4,8 +4,7 @@
 // from the member's list and unsubscribes it, both before the session ends,
 // so the lock screen stops showing the member's pages; with no
 // subscription, Sign out only ends the session; a device removal that fails
-// still lets the sign-out go; in our phone app the same, with the app in the
-// browser's place (more: app-push.dom.test.ts).
+// still lets the sign-out go.
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -20,8 +19,6 @@ const { createElement } = await import("react");
 const { pushDeviceId } = await import("../shared/web-push.ts");
 const { settingsReportsApi } =
   await import("./test-support/settings-reports-fixture.ts");
-const { appShell } = await import("./test-support/app-shell.ts");
-const { openAppChannel } = await import("./app-channel.ts");
 
 const ENDPOINT = "https://web.push.apple.com/this-phone";
 const DEVICE_ID = await pushDeviceId(ENDPOINT);
@@ -40,8 +37,6 @@ setApiShim(async (method, path, body) => {
     }
     return undefined;
   }
-  if (path === "/api/users/Tester/push-devices")
-    return { publicKey: "office-key", devices: [] };
   return settingsReportsApi(method, path, body);
 });
 afterAll(() => setApiShim(null));
@@ -112,26 +107,5 @@ describe("sign out and this device's pushes", () => {
     failDevice = true;
     await signOut();
     expect(events).toEqual([DEVICE, "unsubscribe", SESSION]);
-  });
-
-  it("removes a phone with our app before the session ends, and tells the app", async () => {
-    const shell = appShell(["notifications"], ({ type, want }) => {
-      if (type !== "notifications") return;
-      if (want === "off") events.push("app off");
-      else
-        shell.say({
-          type,
-          want,
-          state: "on",
-          device: { endpoint: ENDPOINT, keys: { p256dh: "P", auth: "A" } },
-        });
-    });
-    openAppChannel();
-    try {
-      await signOut();
-      expect(events).toEqual([DEVICE, "app off", SESSION]);
-    } finally {
-      delete window.isomuxApp;
-    }
   });
 });

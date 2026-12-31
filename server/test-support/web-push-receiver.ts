@@ -29,18 +29,6 @@ export async function browserDevice(n: number) {
   };
 }
 
-// The same for a phone in our app: its address is one of the relay's.
-export async function phoneDevice(n: number) {
-  const device = await browserDevice(n);
-  return {
-    ...device,
-    input: {
-      ...device.input,
-      endpoint: `https://push.isomux.com/send/phone-${n}`,
-    },
-  };
-}
-
 async function hkdf(
   salt: Uint8Array<ArrayBuffer>,
   ikm: Uint8Array<ArrayBuffer>,

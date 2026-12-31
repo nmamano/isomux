@@ -5633,7 +5633,6 @@ export const zh: Catalog = {
     "在 iPhone 和 iPad 上，请将 Isomux 添加到主屏幕，然后从主屏幕打开。",
   "push.settings.unsupported": "此浏览器无法显示推送通知。",
   "push.settings.blocked": "此浏览器的设置已阻止 Isomux 的通知。",
-  "push.settings.blockedInApp": "此手机的设置已关闭 Isomux 的通知。",
   "push.settings.failed": "无法更改此设备上的通知。",
   "push.settings.otherDevices": "其他设备（{count}）",
   "push.settings.remove": "移除",

@@ -132,5 +132,4 @@ Four gaps, all fixed:
 - What an agent read and then shows in its own chat: a privileged agent that reads another room's chat or its manager's 1:1 chats puts that text in its room's view. That is the documented soft boundary "Agents of another member" (docs/isolation-model.md); the authority model owns an agent's reach.
 - Agents below Standard (their fixed office grant is the authority model's), the receptionist and other lobby agents, and agents with no manager (their posts carry an empty user id, which no identity owns: `record.cedar`).
 - The step from a permitted call to the data it opens. `server/test-support/routes-request-ids*.test.ts` tests it: it sends each API route that takes an id the ids of other members' items and ids of no valid shape.
-- The later tries of a web push to a phone, at most 10 minutes. They go by the decision when the message was written, and end when the device is no longer the member's.
 - An upload that no post names, the web push's content and devices, backup and restore (`backup-restore`), and a shell that reads the chat folders (security audit, section 3.2).

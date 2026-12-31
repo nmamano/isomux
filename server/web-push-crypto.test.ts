@@ -10,7 +10,6 @@ import {
   encryptPushPayload,
   generateVapidKeys,
   isP256PublicKey,
-  pushTopic,
   vapidAuthorization,
 } from "./web-push-crypto.ts";
 import { base64UrlDecode, base64UrlEncode } from "../shared/web-push.ts";
@@ -72,17 +71,6 @@ describe("encryptPushPayload", () => {
       err = e;
     }
     expect(err).toBeInstanceOf(Error);
-  });
-});
-
-describe("pushTopic", () => {
-  // The relay and the app go by this rule (internal-docs/mobile-apps.md,
-  // section 7), so the value stands here: made with
-  //   printf '%s' "$auth$tag" | openssl dgst -sha256 -binary | basenc --base64url
-  it("is the first 32 characters of the hash of the secret's text and the tag, in UTF-8", async () => {
-    expect(await pushTopic(RFC.auth, "ask:añ1")).toBe(
-      "Bnne5AtTarlanoXyaPFKR-sSJj9mtO1F",
-    );
   });
 });
 

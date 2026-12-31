@@ -2,24 +2,15 @@
 // call tells it: voice-call/active-call-away.dom.test.tsx; the page's color:
 // theme-provider.dom.test.tsx.
 
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 import { appShell } from "./test-support/app-shell.ts";
 import { THEMES } from "./themes.ts";
 
 setUpDomTestFile();
 
-const {
-  askNotifications,
-  onCallEnd,
-  openAppChannel,
-  tellBadge,
-  tellCall,
-  tellRecording,
-  tellTheme,
-} = await import("./app-channel.ts");
-const { syncAppBadge } = await import("./inbox.ts");
-const { setRecording } = await import("./recording-mode.ts");
+const { onCallEnd, openAppChannel, tellCall, tellTheme } =
+  await import("./app-channel.ts");
 const { runTestFileResets } = await import("./test-file-resets.ts");
 
 beforeEach(() => runTestFileResets());
@@ -41,7 +32,7 @@ it("says hello when it can hear the answer, and then the newest color and call",
   expect(shell.messages[0]).toEqual({
     type: "hello",
     signedIn: true,
-    takes: ["call-end", "open", "share"],
+    takes: ["call-end", "share"],
   });
   expect(shell.messages).toHaveLength(3);
   expect([shell.theme, shell.call]).toEqual([
@@ -68,11 +59,9 @@ it("tells each change once", () => {
 });
 
 it("sends an app only what it understands", () => {
-  const shell = appShell(["call", "later"]);
+  const shell = appShell(["call", "badge"]);
   openAppChannel();
   tellTheme("#111111");
-  tellBadge(1);
-  tellRecording(true);
   tellCall("Call with Ana");
   expect(shell.messages.map(({ type }) => type)).toEqual(["hello", "call"]);
 });
@@ -117,94 +106,6 @@ it("ends the call at call-end, and skips what it does not know", () => {
   onCallEnd(null);
   shell.say({ type: "call-end" });
   expect(ends).toBe(1);
-});
-
-it("tells the badge and the recording mode after each hello of either side, and each change once", () => {
-  const shell = appShell(["badge", "recording"]);
-  const told = () =>
-    shell.messages
-      .splice(0)
-      .map(({ type, count, on }) => [type, count ?? on ?? null]);
-  tellRecording(false);
-  openAppChannel();
-  // The Inbox has not loaded.
-  expect(told()).toEqual([
-    ["hello", null],
-    ["recording", false],
-  ]);
-  for (const count of [0, 2, 2]) syncAppBadge(count);
-  for (const on of [true, true]) setRecording(on);
-  expect(told()).toEqual([
-    ["badge", 0],
-    ["badge", 2],
-    ["recording", true],
-  ]);
-  const both = [
-    ["badge", 2],
-    ["recording", true],
-  ];
-  shell.say({ type: "hello", takes: ["badge", "recording"] });
-  expect(told()).toEqual(both);
-  pageShow(true);
-  expect(told()).toEqual([["hello", null], ...both]);
-  setRecording(false);
-});
-
-it("opens only an address of this office from a notification, and else its start", () => {
-  const { origin, host } = window.location;
-  const assign = spyOn(window.location, "assign").mockImplementation(() => {});
-  try {
-    const shell = appShell();
-    openAppChannel();
-    for (const [path, opened] of [
-      ["/agent/a1?tab=2#end", `${origin}/agent/a1?tab=2#end`],
-      [`${origin}//other.example/`, `${origin}//other.example/`],
-      ["//other.example/a", `${origin}/`],
-      ["https://other.example/a", `${origin}/`],
-      [`blob:${origin}/a`, `${origin}/`],
-      ["javascript:alert(1)", `${origin}/`],
-      [`ftp://${host}/a`, `${origin}/`],
-      ["http://[", `${origin}/`],
-      [7, `${origin}/`],
-      [undefined, `${origin}/`],
-    ]) {
-      shell.say({ type: "open", path });
-      const [address] = assign.mock.calls.at(-1)!;
-      expect([path, new URL(address, origin).href]).toEqual([path, opened]);
-    }
-    expect(assign).toHaveBeenCalledTimes(10);
-  } finally {
-    assign.mockRestore();
-  }
-});
-
-it("gives an answer only to the question it is for, and none after the page's own hello", async () => {
-  const shell = appShell(["notifications", "badge"]);
-  openAppChannel();
-  tellBadge(1);
-  const badges = () =>
-    shell.messages.splice(0).filter(({ type }) => type === "badge").length;
-  badges();
-  const answer = (want: string, more = {}) =>
-    shell.say({ type: "notifications", want, state: "on", ...more });
-  // To nothing.
-  answer("on");
-  const state = askNotifications("state", "key");
-  // A late one to a question that the page gave up.
-  answer("on", { late: true });
-  // The app says hello again: the question stays.
-  shell.say({ type: "hello", takes: ["notifications", "badge"] });
-  expect(badges()).toBe(1);
-  answer("state", { save: true });
-  expect(await state).toMatchObject({ want: "state", save: true });
-  expect(badges()).toBe(0);
-
-  const on = askNotifications("on", "key");
-  pageShow(true);
-  expect(await on).toBeNull();
-  badges();
-  answer("on");
-  expect(badges()).toBe(0);
 });
 
 // The app takes no other form, and says nothing of it.

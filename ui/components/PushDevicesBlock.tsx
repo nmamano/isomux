@@ -2,8 +2,7 @@
 // This device: switch pushes on or off for this browser, send a test, and
 // remove the member's other devices (a collapsed row). PushThisDevice is the
 // "Turn on for this device" control under the Push level of the room view
-// legend. Both read and change the same devices through usePushDevices, in a
-// browser (ui/push-subscription.ts) and in our phone app (ui/app-push.ts).
+// legend. Both read and change the same devices through usePushDevices.
 // Server side: server/web-push-*.ts and the pushDevices.* routes.
 
 import { useEffect, useRef, useState } from "react";
@@ -26,17 +25,6 @@ import {
 } from "./dialog-styles.ts";
 import { cardStyle } from "./access-shared.tsx";
 import { SavedMark, useSavedMark } from "./SavedMark.tsx";
-import {
-  onShellHello,
-  tellNotifications,
-  useShellTakes,
-} from "../app-channel.ts";
-import {
-  lookAtAppPush,
-  turnOnAppPush,
-  type PushHere,
-  type TurnedOn,
-} from "../app-push.ts";
 import { getDevice } from "../device-settings.ts";
 import {
   currentDeviceId,
@@ -58,59 +46,40 @@ export function usePushDevices(username: string) {
   const { t } = useI18n();
   const path = `/api/users/${encodeURIComponent(username)}/push-devices`;
   const [env] = useState(readPushEnv);
-  const inApp = useShellTakes("notifications");
-  const [here, setHere] = useState<PushHere | null>(null);
-  const data = here?.data ?? null;
-  const thisId = here?.id ?? null;
+  const [data, setData] = useState<PushDevicesRes | null>(null);
+  const [thisId, setThisId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
   const mounted = useRef(true);
   // An office with no key (the demo) cannot send.
-  const support =
-    data?.publicKey === "" ? "unsupported" : inApp ? "ok" : pushSupport(env);
-
-  const blockedText = t(
-    inApp ? "push.settings.blockedInApp" : "push.settings.blocked",
-  );
-
-  async function lookAtBrowser(): Promise<PushHere> {
-    const next = await apiFetch<PushDevicesRes>("GET", path);
-    if (!next.publicKey || pushSupport(env) !== "ok")
-      return { data: next, id: null, blocked: false };
-    const sub = await currentDeviceId(next.publicKey).catch(() => null);
-    const id = next.devices.some((d) => d.id === sub) ? sub : null;
-    return {
-      data: next,
-      id,
-      blocked: !id && Notification.permission === "denied",
-    };
-  }
+  const support = data?.publicKey === "" ? "unsupported" : pushSupport(env);
 
   async function load() {
-    const next = await (inApp ? lookAtAppPush(username) : lookAtBrowser());
-    if (mounted.current) setHere(next);
+    const next = await apiFetch<PushDevicesRes>("GET", path);
+    let id: string | null = null;
+    if (next.publicKey && pushSupport(env) === "ok") {
+      id = await currentDeviceId(next.publicKey).catch(() => null);
+    }
+    if (!mounted.current) return;
+    setData(next);
+    setThisId(id && next.devices.some((d) => d.id === id) ? id : null);
   }
 
   useEffect(() => {
     mounted.current = true;
     // The viewer is not known yet (PagerSettingsPane.tsx).
     if (!username) return;
-    const loadNow = () =>
-      void load().catch(() => {
-        // The block stays hidden: the pager pane above reports a dead server.
-      });
-    loadNow();
-    // The app says hello again when the phone has a new address.
-    const stop = inApp ? onShellHello(loadNow) : undefined;
+    load().catch(() => {
+      // The block stays hidden: the pager pane above reports a dead server.
+    });
     return () => {
       mounted.current = false;
-      stop?.();
     };
-    // load reads only path, inApp and the browser.
+    // load reads only path and the browser.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, inApp]);
+  }, [path]);
 
   async function run(
     work: () => Promise<{ ok: boolean; text: string } | null>,
@@ -132,35 +101,23 @@ export function usePushDevices(username: string) {
     }
   }
 
-  async function turnOnBrowser(publicKey: string): Promise<TurnedOn> {
-    // First, inside the tap: iOS asks only from a user gesture.
-    const permission = await Notification.requestPermission();
-    if (permission === "default") return "dismissed";
-    if (permission !== "granted") return "blocked";
-    const sub = await subscribe(publicKey);
-    const body: PushDeviceReq = {
-      ...sub,
-      label: getDevice() ?? guessDeviceLabel(env),
-    };
-    await apiFetch<PushDevice>("POST", path, body);
-    return "on";
-  }
-
   // Each resolves true only when this device really turned on or off.
   const turnOn = async () => {
     let done = false;
     await run(async () => {
-      const result = await (inApp
-        ? turnOnAppPush(username, data!)
-        : turnOnBrowser(data!.publicKey));
+      // First, inside the tap: iOS asks only from a user gesture.
+      const permission = await Notification.requestPermission();
       // A dismissed prompt is not a refusal: nothing to say, tap again.
-      if (result === "dismissed") return null;
-      if (result === "blocked") {
-        if (mounted.current) setHere((now) => now && { ...now, blocked: true });
-        return { ok: false, text: blockedText };
+      if (permission === "default") return null;
+      if (permission !== "granted") {
+        return { ok: false, text: t("push.settings.blocked") };
       }
-      if (result === "failed")
-        return { ok: false, text: t("push.settings.failed") };
+      const sub = await subscribe(data!.publicKey);
+      const body: PushDeviceReq = {
+        ...sub,
+        label: getDevice() ?? guessDeviceLabel(env),
+      };
+      await apiFetch<PushDevice>("POST", path, body);
       await load();
       done = true;
       return null;
@@ -172,10 +129,7 @@ export function usePushDevices(username: string) {
     let done = false;
     await run(async () => {
       await apiFetch<void>("DELETE", `${path}/${encodeURIComponent(id)}`);
-      if (id === thisId) {
-        if (inApp) tellNotifications("off", data!.publicKey);
-        else await unsubscribe().catch(() => {});
-      }
+      if (id === thisId) await unsubscribe().catch(() => {});
       await load();
       done = true;
       return null;
@@ -199,13 +153,15 @@ export function usePushDevices(username: string) {
       };
     });
 
+  const blocked =
+    support === "ok" && Notification.permission === "denied" && !thisId;
+
   return {
     data,
     support,
     thisId,
     on: thisId !== null,
-    blocked: support === "ok" && (here?.blocked ?? false),
-    blockedText,
+    blocked,
     busy,
     status,
     turnOn,
@@ -222,7 +178,7 @@ export function PushThisDevice({
   username: string;
 }): React.ReactElement | null {
   const { t } = useI18n();
-  const { data, support, on, blocked, blockedText, busy, status, turnOn } =
+  const { data, support, on, blocked, busy, status, turnOn } =
     usePushDevices(username);
   // Set by a tap here, so a browser that was on before says nothing.
   const [tapped, setTapped] = useState(false);
@@ -249,7 +205,9 @@ export function PushThisDevice({
       : null;
   // A refused prompt leaves the browser blocked: one line says so.
   if (blocked) {
-    return <p style={{ ...dialogHint, margin: 0 }}>{blockedText}</p>;
+    return (
+      <p style={{ ...dialogHint, margin: 0 }}>{t("push.settings.blocked")}</p>
+    );
   }
   return (
     <div style={row}>
@@ -294,7 +252,6 @@ export function PushDevicesBlock({ username }: { username: string }) {
     thisId,
     on,
     blocked,
-    blockedText,
     busy,
     status,
     turnOn,
@@ -307,7 +264,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
   // A removed device stops getting pages, and only that device can add
   // itself again: Remove asks first.
   const removeStep = useConfirmStep();
-  const others = data?.devices.filter((d) => d.id !== thisId && !d.ended) ?? [];
+  const others = data?.devices.filter((d) => d.id !== thisId) ?? [];
   // The switch's own result; removing another device does not change it.
   const mark = useSavedMark();
   const toggle = async () => {
@@ -371,7 +328,9 @@ export function PushDevicesBlock({ username }: { username: string }) {
         </p>
       )}
       {blocked && (
-        <p style={{ ...dialogHint, margin: "8px 0 0" }}>{blockedText}</p>
+        <p style={{ ...dialogHint, margin: "8px 0 0" }}>
+          {t("push.settings.blocked")}
+        </p>
       )}
       {others.length > 0 && (
         <div style={{ marginTop: 12 }}>

@@ -18,7 +18,6 @@
     "companion/**/*.test.ts",
     "formal/**/*.test.ts",
     "mobile/**/*.test.ts",
-    "push-relay/**/*.test.ts",
     "server/**/*.test.ts",
     "server/**/*.test.tsx",
     "shared/**/*.test.ts",

@@ -1,6 +1,0 @@
-# The build context of push-relay/Dockerfile.
-*
-!shared/web-push.ts
-!push-relay/*.ts
-push-relay/*.test.ts
-push-relay/test-stand-ins.ts

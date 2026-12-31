@@ -458,9 +458,6 @@ export interface PushDevice {
   label: string;
   createdAt: number;
   lastFailure?: PushDeviceFailure;
-  // A phone whose address is dead, kept for a time so that its new address can
-  // replace it. It gets nothing, and counts as removed.
-  ended?: boolean;
 }
 
 export interface PushDevicesRes {
@@ -473,11 +470,6 @@ export interface PushDeviceReq {
   endpoint: string;
   keys: { p256dh: string; auth: string };
   label?: string;
-  // The id of the device whose place it takes: the phone has a new address.
-  replaces?: string;
-  // The member pressed the button. Else the office refuses a device that
-  // replaces one that is not in their list.
-  asked?: boolean;
 }
 
 export type PushTestRes =

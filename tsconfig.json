@@ -30,7 +30,6 @@
     "deploy",
     "formal",
     "mobile",
-    "push-relay",
     "scripts",
     "site-host",
     "middleware.ts"

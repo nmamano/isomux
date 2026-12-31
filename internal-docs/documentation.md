@@ -123,9 +123,9 @@ Keep these consistent across all surfaces below.
 
 - **File:** `site/mobile-app-privacy.html`.
 - **Audience:** People who install the phone apps, and the reviewers of the two stores. The app links it from its consent and Report screens (`PRIVACY_URL` in `mobile/web/consent.ts`).
-- **Structure:** what goes to the office and from there to the AI companies, dictation and read aloud, calls, how long Google and OpenAI keep a voice, notifications, reports, what stays on the phone, permissions, deletion and consent. Styled like the legal pages (section 2c).
-- **Update when:** the app or the office's pages send something new or to a new receiver, the notification relay sees or stores something else ([mobile-apps.md](mobile-apps.md), sections 3 and 7), a permission changes, or the voice lines of `docs/data-retention.md` change. The consent words (`mobile.consent.*` in `shared/i18n`) must agree with it: a new receiver in them needs a new `CONSENT_VERSION`.
-- **Before the apps go to the stores:** check each line against the app that goes out. The page describes the first store version, and some of it is not built yet: notifications, the QR scanner, more than one office.
+- **Structure:** what goes to the office and from there to the AI companies, dictation and read aloud, calls, how long Google and OpenAI keep a voice, reports, what stays on the phone, permissions, deletion and consent. Styled like the legal pages (section 2c).
+- **Update when:** the app or the office's pages send something new or to a new receiver, a permission changes, or the voice lines of `docs/data-retention.md` change. The consent words (`mobile.consent.*` in `shared/i18n`) must agree with it: a new receiver in them needs a new `CONSENT_VERSION`.
+- **Before the apps go to the stores:** check each line against the app that goes out. The page describes the first store version, and some of it is not built yet: the QR scanner.
 - **Language:** English only.
 - **Deploy note:** static, `cleanUrls`, served at `/mobile-app-privacy`. No page links it, and it is not in the sitemap or `site/llms.txt`, until the apps are in the stores.
 
@@ -262,7 +262,6 @@ These aren't user-facing docs, but they do describe features and can fall out of
 - `internal-docs/post-release-verification.md` - the **maintained** mandatory playbook run after every release: fresh install, update from the previous release, the onboarding walk, and environment-shape checks, with the disposition rule for what earns a same-day patch tag. Keep it current when the install/update paths or the first-run surfaces change.
 - `internal-docs/testing-guide.md` - the **maintained** living reference for the test suite: the tiers (T0-T3), how to run (`bun test` vs `bun run test:live`), the seam-to-test-file map, and conventions. Unlike the rest of `internal-docs/`, keep this current as the test suite evolves. (Its companion `internal-docs/generic-runtime-refactor.md` stays the historical design/decision record.)
 - `mobile/README.md` and `internal-docs/mobile-apps.md` - the phone apps: what each folder holds, and the plan with its status. Update when `mobile/` or a task of the plan changes.
-- `push-relay/README.md` - the **maintained** reference for the notification relay of the phone apps: its routes and limits, the config, and what to do with its keys. Its contract with the app and the office is section 7 of `internal-docs/mobile-apps.md`.
 - `control-plane/README.md` - the **maintained** reference for the hosted control
   plane: its store and driver protocol, the web app (including its own copy of
   the i18n catalogs under `control-plane/web/lib/i18n/`, which the office's

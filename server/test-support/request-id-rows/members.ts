@@ -1,23 +1,6 @@
 // The rows of a member's own settings and sign-ins, and of the tasks.
 import { type RequestRow, text, VERSION } from "./row.ts";
 
-// A phone's new address. Its secret is not the one of Carol's device: Bob
-// knows only the id of hers.
-const newPhone = (replaces: string) => ({
-  endpoint: `https://push.isomux.com/send/${crypto.randomUUID()}`,
-  keys: {
-    p256dh:
-      "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
-    auth: "AAAAAAAAAAAAAAAAAAAAAA",
-  },
-  label: "walk",
-  replaces,
-});
-const AFTER_A_PRESS = {
-  status: 200,
-  why: "Bob pressed the button: his phone is saved, and Carol's device stays",
-};
-
 export const MEMBER_ROWS: Record<string, RequestRow> = {
   "prefs.update": {
     theirs: {
@@ -50,20 +33,15 @@ export const MEMBER_ROWS: Record<string, RequestRow> = {
     body: () => ({ repeatMinutes: null }),
   },
   "pushDevices.add": {
-    theirs: {
-      replaces: [
-        { status: 409, why: "the old device is not in Bob's list" },
-        AFTER_A_PRESS,
-      ],
-    },
-    malformed: { replaces: AFTER_A_PRESS },
-    bodies: [
-      async (b) => newPhone(await b.make("pushDevice")),
-      async (b) => ({
-        ...newPhone(await b.make("pushDevice")),
-        asked: true,
-      }),
-    ],
+    body: () => ({
+      endpoint: `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`,
+      keys: {
+        p256dh:
+          "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        auth: "BTBZMqHH6r4Tts7J_aSIgg",
+      },
+      label: "walk",
+    }),
   },
   "apiTokens.mint": {
     copies: {

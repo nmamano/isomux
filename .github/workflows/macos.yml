@@ -18,7 +18,6 @@ on:
     paths-ignore:
       - "site/**"
       - "site-host/**"
-      - "push-relay/**"
       - "docs/**"
       - "internal-docs/**"
       - "formal/**"
@@ -31,7 +30,6 @@ on:
     paths-ignore:
       - "site/**"
       - "site-host/**"
-      - "push-relay/**"
       - "docs/**"
       - "internal-docs/**"
       - "formal/**"
