@@ -36,6 +36,7 @@ import {
   APP_UNREACHABLE_BODY,
   AUTH_REQUIRED_BODY,
 } from "../app-host-responses.ts";
+import { captureConsole, linesOf, restoreConsole } from "./console-lines.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
 import type { AppRuntime } from "../app-supervisor.ts";
 import type { AppRecord } from "../../shared/types.ts";
@@ -321,6 +322,10 @@ async function settlesTo<T>(read: () => T, expected: T): Promise<void> {
 
 const NO_PERMITS = { total: 0, perApp: 0 };
 
+// The lines of the relay and of the app's own setup.
+const relayLines = (lines: string[]) => linesOf(lines, "[app");
+
+afterEach(restoreConsole);
 afterEach(async () => {
   await up?.stop();
   up = null;
@@ -1160,30 +1165,26 @@ describe("relay: a member's access", () => {
     it(`answers 401, with nothing of the app's, when the session ended before ${what} came`, async () => {
       up = startUpstream();
       const app = appRecord(up.port);
-      const errors = spyOn(console, "error").mockImplementation(() => {});
-      try {
-        const res = await relay(get(path, { method }), {
-          app,
-          access: { allowed: () => false, ...registry(() => [app]) },
-        });
-        expect({
-          seen: up.seen.map((r) => r.path),
-          status: res.status,
-          body: await res.text(),
-          cookies: res.headers.getSetCookie(),
-          encoding: res.headers.get("Content-Encoding"),
-        }).toEqual({
-          seen: [path],
-          status: 401,
-          body: AUTH_REQUIRED_BODY,
-          cookies: [],
-          encoding: null,
-        });
-        // The app did nothing wrong.
-        expect(errors.mock.calls.length).toBe(0);
-      } finally {
-        errors.mockRestore();
-      }
+      const lines = captureConsole();
+      const res = await relay(get(path, { method }), {
+        app,
+        access: { allowed: () => false, ...registry(() => [app]) },
+      });
+      expect({
+        seen: up.seen.map((r) => r.path),
+        status: res.status,
+        body: await res.text(),
+        cookies: res.headers.getSetCookie(),
+        encoding: res.headers.get("Content-Encoding"),
+      }).toEqual({
+        seen: [path],
+        status: 401,
+        body: AUTH_REQUIRED_BODY,
+        cookies: [],
+        encoding: null,
+      });
+      // The app did nothing wrong.
+      expect(relayLines(lines)).toEqual([]);
       expect(_testRelayInFlight()).toEqual(NO_PERMITS);
     });
 
@@ -1196,7 +1197,7 @@ describe("relay: a member's access", () => {
       socket.on("close", () => connections--);
     });
     await new Promise<void>((done) => slow.listen(0, "127.0.0.1", done));
-    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const lines = captureConsole();
     try {
       const app = appRecord((slow.address() as { port: number }).port);
       let allowed = true;
@@ -1223,10 +1224,9 @@ describe("relay: a member's access", () => {
       ]);
       expect(outcome).toEqual([401, AUTH_REQUIRED_BODY]);
       await settlesTo(() => connections, 0);
-      expect(errors.mock.calls.length).toBe(0);
+      expect(relayLines(lines)).toEqual([]);
       expect(_testRelayInFlight()).toEqual(NO_PERMITS);
     } finally {
-      errors.mockRestore();
       slow.close();
     }
   });
@@ -1439,95 +1439,72 @@ describe("relay: a stranger", () => {
 
   // The system journal drops an office's lines past about 300 a second, so a
   // stranger who fails on purpose must not write one per request.
-  // The lines of the relay only: the whole gate is one process, and a server of
-  // an earlier file can still write a late line.
-  const relayLines = () => {
-    const lines: unknown[][] = [];
-    const log = spyOn(console, "error").mockImplementation(
-      (...args: unknown[]) => {
-        if (typeof args[0] !== "string" || args[0].startsWith("[app"))
-          lines.push(args);
-      },
-    );
-    return { lines, restore: () => log.mockRestore() };
-  };
-
   it("writes no log line when they hang up, send too much or lose the app, and one for an app that does not answer", async () => {
     up = startUpstream();
     const app = appRecord(up.port);
-    const { lines, restore } = relayLines();
-    try {
-      const statuses: number[] = [];
-      for (let i = 0; i < 3; i++) {
-        const gone = new AbortController();
-        const hangUp = relay(get("/slow-headers", { signal: gone.signal }), {
-          app,
-          stranger: true,
-        });
-        await settlesTo(() => up!.seen.length, i + 1);
-        gone.abort();
-        statuses.push((await hangUp).status);
-        const body = new Blob(["0123456789a"]).stream();
-        statuses.push(
-          (
-            await relay(get("/echo", { method: "POST", body }), {
-              app,
-              stranger: true,
-              maxStrangerBody: 10,
-            })
-          ).status,
-        );
-      }
-      expect(statuses).toEqual([502, 413, 502, 413, 502, 413]);
-      const waiting = relay(get("/slow-headers"), { app, stranger: true });
-      await settlesTo(() => up!.seen.length, 4);
-      closeStrangers(app);
-      expect((await waiting).status).toBe(502);
-      expect(lines).toHaveLength(0);
-
-      const dead = appRecord(exclusiveTestPort());
-      const ask = async (stranger: boolean) =>
-        (await relay(get("/plain"), { app: dead, stranger })).status;
-      expect([await ask(true), await ask(true), await ask(true)]).toEqual([
-        502, 502, 502,
-      ]);
-      expect(lines).toHaveLength(1);
-      // One line of text: an error object prints about 30.
-      expect(lines[0].map((part) => typeof part)).toEqual(["string"]);
-      expect(String(lines[0][0])).not.toContain("\n");
-      // A member's failure is still in the log.
-      expect(await ask(false)).toBe(502);
-      expect(lines).toHaveLength(2);
-    } finally {
-      restore();
+    const lines = captureConsole();
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const gone = new AbortController();
+      const hangUp = relay(get("/slow-headers", { signal: gone.signal }), {
+        app,
+        stranger: true,
+      });
+      await settlesTo(() => up!.seen.length, i + 1);
+      gone.abort();
+      statuses.push((await hangUp).status);
+      const body = new Blob(["0123456789a"]).stream();
+      statuses.push(
+        (
+          await relay(get("/echo", { method: "POST", body }), {
+            app,
+            stranger: true,
+            maxStrangerBody: 10,
+          })
+        ).status,
+      );
     }
+    expect(statuses).toEqual([502, 413, 502, 413, 502, 413]);
+    const waiting = relay(get("/slow-headers"), { app, stranger: true });
+    await settlesTo(() => up!.seen.length, 4);
+    closeStrangers(app);
+    expect((await waiting).status).toBe(502);
+    expect(relayLines(lines)).toEqual([]);
+
+    const dead = appRecord(exclusiveTestPort());
+    const ask = async (stranger: boolean) =>
+      (await relay(get("/plain"), { app: dead, stranger })).status;
+    expect([await ask(true), await ask(true), await ask(true)]).toEqual([
+      502, 502, 502,
+    ]);
+    // One line of text: an error object prints about 30.
+    expect(relayLines(lines)).toEqual([expect.not.stringContaining("\n")]);
+    // A member's failure is still in the log.
+    expect(await ask(false)).toBe(502);
+    expect(relayLines(lines)).toEqual(Array(2).fill(expect.any(String)));
   });
 
   it("writes one log line for an app whatever the office finds wrong with it", async () => {
     const app = appRecord(exclusiveTestPort());
-    const { lines, restore } = relayLines();
-    try {
-      const fails = async (stranger: boolean) => {
-        const base = { app, stranger };
-        const answers = [
-          await relay(get("/plain"), {
-            ...base,
-            proxySecret: () => {
-              throw new Error("no key");
-            },
-          }),
-          await relay(get("/plain"), { ...base, appUid: 1000 }),
-        ];
-        return answers.map((r) => r.status);
-      };
-      expect(await fails(true)).toEqual([502, 502]);
-      expect(lines).toHaveLength(1);
-      // Each of the two writes its line for a member.
-      expect(await fails(false)).toEqual([502, 502]);
-      expect(lines).toHaveLength(3);
-    } finally {
-      restore();
-    }
+    const lines = captureConsole();
+    const fails = async (stranger: boolean) => {
+      const base = { app, stranger };
+      const answers = [
+        await relay(get("/plain"), {
+          ...base,
+          proxySecret: () => {
+            throw new Error("no key");
+          },
+        }),
+        await relay(get("/plain"), { ...base, appUid: 1000 }),
+      ];
+      return answers.map((r) => r.status);
+    };
+    expect(await fails(true)).toEqual([502, 502]);
+    expect(relayLines(lines)).toEqual([expect.any(String)]);
+    // Each of the two writes its line for a member.
+    expect(await fails(false)).toEqual([502, 502]);
+    expect(relayLines(lines)).toEqual(Array(3).fill(expect.any(String)));
   });
 });
 

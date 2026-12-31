@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -38,6 +38,11 @@ import {
   type OfficeUsageProbe,
   type ProbeResult,
 } from "./office-usage.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "./test-support/console-lines.ts";
 import { normalizeClaudeSubscriptionUsage } from "./backends/claude/subscription-usage.ts";
 import {
   CODEX_PREFERRED_LIMIT_ID,
@@ -1286,6 +1291,7 @@ describe("createAccountUsageReader", () => {
 describe("createAccountUsageReader: the failed-read log", () => {
   const OFFICE_DIR = "/office-dir-q9x/claude";
   const MEMBER = "acct-zq7w";
+  afterEach(restoreConsole);
 
   function logHarness(
     read: (
@@ -1327,41 +1333,25 @@ describe("createAccountUsageReader: the failed-read log", () => {
     };
   }
 
-  // The lines console.warn got while `run` ran, each as one string.
-  async function warnLines(run: () => Promise<unknown>): Promise<string[]> {
-    const lines: string[] = [];
-    const spy = spyOn(console, "warn").mockImplementation((...args) => {
-      lines.push(args.map(String).join(" "));
-    });
-    try {
-      await run();
-    } finally {
-      spy.mockRestore();
-    }
-    return lines;
+  // The usage lines logged while `run` ran. No line of any kind may hold the
+  // directory or the member's key.
+  async function usageLines(run: () => Promise<unknown>): Promise<string[]> {
+    const lines = captureConsole();
+    await run();
+    restoreConsole();
+    const all = lines.join("\n");
+    expect(all).not.toContain("q9x");
+    expect(all).not.toContain(MEMBER);
+    const own = linesOf(lines, "[account-usage]");
+    // Other test files use such addresses too, so only the own lines.
+    expect(own.join("\n")).not.toContain("@example.test");
+    return own;
   }
-
-  const noSecrets = (line: string) => {
-    expect(line).not.toContain(OFFICE_DIR);
-    expect(line).not.toContain("q9x");
-    expect(line).not.toContain(MEMBER);
-    expect(line).not.toContain("@example.test");
-  };
-
-  it("logs nothing for a good read", async () => {
-    const h = logHarness(async () => accountResult(30));
-    let answer: unknown;
-    const lines = await warnLines(async () => {
-      answer = await h.reader.readAccount(h.target("claude", MEMBER));
-    });
-    expect(answer).toMatchObject({ reading: { kind: "usage" } });
-    expect(lines).toEqual([]);
-  });
 
   it("logs one line for a read that times out, with its provider and how long it ran", async () => {
     const h = logHarness(() => new Promise<AccountProbeResult>(() => {}));
     let answer: unknown;
-    const lines = await warnLines(async () => {
+    const lines = await usageLines(async () => {
       const read = h.reader.readAccount(h.target("claude", MEMBER));
       await settled();
       const live = h.timers.filter((t) => t.live);
@@ -1372,10 +1362,8 @@ describe("createAccountUsageReader: the failed-read log", () => {
       answer = await read;
     });
     expect(answer).toMatchObject({ reading: { kind: "failed" } });
-    expect(lines).toHaveLength(1);
+    expect(lines).toEqual([expect.stringContaining("20000")]);
     expect(lines[0]!.toLowerCase()).toContain("claude");
-    expect(lines[0]).toContain("20000");
-    noSecrets(lines[0]!);
   });
 
   it("logs one line for a read that throws, with the error on one short line and how long it ran", async () => {
@@ -1385,28 +1373,29 @@ describe("createAccountUsageReader: the failed-read log", () => {
       throw new Error(`${marker}\n${"x".repeat(2000)}`);
     });
     let answer: unknown;
-    const lines = await warnLines(async () => {
+    const lines = await usageLines(async () => {
       answer = await h.reader.readAccount(h.target("codex", MEMBER));
     });
     expect(answer).toMatchObject({ reading: { kind: "failed" } });
-    expect(lines).toHaveLength(1);
+    expect(lines).toEqual([expect.stringContaining(marker)]);
     const line = lines[0]!;
     expect(line.toLowerCase()).toContain("codex");
     expect(line.toLowerCase()).not.toContain("claude");
-    expect(line).toContain(marker);
     expect(line).toContain("1234");
     expect(line).not.toContain("\n");
     expect(line.length).toBeLessThan(400);
-    noSecrets(line);
   });
 
-  it("logs one line for an answer it could not read, and tells the office's account from a member's and each cause from the others", async () => {
+  it("logs one line for an answer it could not read and none for a good one, and tells the office's account from a member's and each cause from the others", async () => {
     const h = logHarness(async (account) => {
+      if (account === "good") return accountResult(30);
       if (account === "throws") throw new Error("rpc died");
       if (account === "slow") return new Promise<AccountProbeResult>(() => {});
       return failedResult;
     });
-    const lines = await warnLines(async () => {
+    const lines = await usageLines(async () => {
+      const good = await h.reader.readAccount(h.target("claude", "good"));
+      expect(good.reading.kind).toBe("usage");
       const office = await h.reader.readAccount(h.target("claude", "office"));
       const member = await h.reader.readAccount(h.target("claude", MEMBER));
       const thrown = await h.reader.readAccount(h.target("claude", "throws"));
@@ -1422,7 +1411,7 @@ describe("createAccountUsageReader: the failed-read log", () => {
         [office, member, thrown, timedOut].map((a) => a.reading.kind),
       ).toEqual(["failed", "failed", "failed", "failed"]);
     });
-    expect(lines).toHaveLength(4);
+    expect(lines).toEqual(Array(4).fill(expect.any(String)));
     const [office, member, thrown, timedOut] = lines as [
       string,
       string,
@@ -1435,6 +1424,5 @@ describe("createAccountUsageReader: the failed-read log", () => {
     // A member's account read three ways, no time passed: only the cause
     // tells them apart.
     expect(new Set([member, thrown, timedOut]).size).toBe(3);
-    for (const line of lines) noSecrets(line);
   });
 });

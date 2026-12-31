@@ -15,7 +15,7 @@
 // check needs a root-owned parent, which a test user cannot make, so its
 // probe reports the parent as root's; everything else is the real file
 // system.
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   cpSync,
@@ -59,6 +59,11 @@ import {
 } from "./member-share-check.ts";
 import { connectMemberHosts, resetMemberHosts } from "./member-hosts.ts";
 import { memberOsUsersPath, reloadMemberOsUsers } from "./member-os-users.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "./test-support/console-lines.ts";
 import { expectRejection } from "./test-support/expect-rejection.ts";
 
 const GID = process.getgid!();
@@ -179,20 +184,15 @@ function filesIn(dir: string): string[] {
   );
 }
 
-// The lines `run` writes through console.log, console.warn and console.error.
+// The member runtime's lines while `run` runs.
 async function logged(run: () => Promise<unknown>): Promise<string[]> {
-  const lines: string[] = [];
-  const spies = (["log", "warn", "error"] as const).map((level) =>
-    spyOn(console, level).mockImplementation((...args: unknown[]) => {
-      lines.push(args.map(String).join(" "));
-    }),
-  );
+  const lines = captureConsole();
   try {
     await run();
   } finally {
-    for (const spy of spies) spy.mockRestore();
+    restoreConsole();
   }
-  return lines;
+  return linesOf(lines, "[member-runtime]");
 }
 
 const runtimeDir = (hash: string) => join(share, "runtime", hash);
@@ -416,7 +416,7 @@ describe("installMemberRuntime", () => {
     }
   });
 
-  it("links every file of a later share from the first share's runtime", async () => {
+  it("links every file of a later share from the first share's runtime, and logs nothing", async () => {
     const hookFile = join(root, "office", "hook");
     writeFileSync(hookFile, "hook bytes\n");
     chmodSync(hookFile, 0o700);
@@ -424,7 +424,11 @@ describe("installMemberRuntime", () => {
     const b = makeShare("isomux-bob");
     await install(src);
     const fs = recordingFs();
-    const result = await installIn(b, src, fs);
+    let result: Awaited<ReturnType<typeof install>> | undefined;
+    const lines = await logged(async () => {
+      result = await installIn(b, src, fs);
+    });
+    expect(lines).toEqual([]);
     const first = runtimeDir(src.hash);
     const later = join(b, "runtime", src.hash);
     expect(filesIn(later).sort()).toEqual(filesIn(first).sort());
@@ -444,14 +448,6 @@ describe("installMemberRuntime", () => {
     expect(fs.linked.every((p) => p.startsWith(first + "/"))).toBe(true);
     expect(readlinkSync(join(b, "runtime", "current"))).toBe(src.hash);
     expect(shareCheck(b)).toEqual({ ok: true });
-  });
-
-  it("logs nothing for an install that links every file", async () => {
-    const src = source();
-    const b = makeShare("isomux-bob");
-    await install(src);
-    const lines = await logged(() => installIn(b, src, recordingFs()));
-    expect(lines).toEqual([]);
   });
 
   // Boot connects every member at once (connectMemberHosts, Promise.all).
@@ -661,8 +657,7 @@ describe("installMemberRuntime", () => {
     for (const rel of filesIn(later)) expect(nlink(join(later, rel))).toBe(1);
     expect(modeOf(join(later, "node_modules/pkg-a/bin/tool"))).toBe(0o755);
     expect(modeOf(join(later, "node_modules/pkg-a/lib/index.js"))).toBe(0o644);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("EXDEV");
+    expect(lines).toEqual([expect.stringContaining("EXDEV")]);
   });
 
   it("keeps the folder it builds closed to everyone but the office while it writes", async () => {

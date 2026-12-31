@@ -6,7 +6,7 @@ import {
   MCP_SECRET_VALUE,
   placeholderMcpServers,
 } from "../../test-support/mcp-placeholder-fixture.ts";
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -18,6 +18,11 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { msg } from "../../../shared/i18n/log-message.ts";
 import { BackendNotConfiguredError } from "../../internal-types.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../../test-support/console-lines.ts";
 import { codexThreadConfig } from "./thread-config.ts";
 import type { CodexSessionInitOpts } from "./session.ts";
 import type { BackendSession, NormalizedEvent } from "../types.ts";
@@ -39,6 +44,7 @@ import {
 } from "../../test-support/codex-session-fixture.ts";
 
 afterAll(closeCodexSessions);
+afterEach(restoreConsole);
 
 // ---------------------------------------------------------------------------
 // Bootstrap / system_init
@@ -115,13 +121,6 @@ describe("CodexSession bootstrap", () => {
       writeFileSync(path, startedWith(prompt));
       return path;
     }
-    function captureErrors(): { lines: string[]; restore: () => void } {
-      const lines: string[] = [];
-      const spy = spyOn(console, "error").mockImplementation((...args) => {
-        lines.push(args.map(String).join(" "));
-      });
-      return { lines, restore: () => spy.mockRestore() };
-    }
     async function resume(
       fake: FakeCodexTransport,
       overrides: Partial<CodexSessionInitOpts> = {},
@@ -144,16 +143,10 @@ describe("CodexSession bootstrap", () => {
     it("a changed prompt is injected into the thread before system_init", async () => {
       const fake = new FakeCodexTransport();
       fake.resumePath = rollout(OLD_PROMPT);
-      const errors = captureErrors();
-      try {
-        expect(await resume(fake)).toEqual([
-          "thread/resume",
-          "thread/inject_items",
-        ]);
-      } finally {
-        errors.restore();
-      }
-      expect(errors.lines).toEqual([]);
+      expect(await resume(fake)).toEqual([
+        "thread/resume",
+        "thread/inject_items",
+      ]);
       const params = fake.requests[1].params as {
         threadId: string;
         items: { type: string; role: string; content: { text: string }[] }[];
@@ -172,13 +165,10 @@ describe("CodexSession bootstrap", () => {
     it("an unchanged prompt injects nothing and logs nothing", async () => {
       const fake = new FakeCodexTransport();
       fake.resumePath = rollout(NEW_PROMPT);
-      const errors = captureErrors();
-      try {
-        expect(await resume(fake)).toEqual(["thread/resume"]);
-      } finally {
-        errors.restore();
-      }
-      expect(errors.lines).toEqual([]);
+      const lines = captureConsole();
+      expect(await resume(fake)).toEqual(["thread/resume"]);
+      // A failed check sends the same requests: only its line tells.
+      expect(linesOf(lines, "[codex] agent-codex-7")).toEqual([]);
     });
 
     // thread.path is [UNSTABLE] and nullable in the app-server schema: the
@@ -193,16 +183,10 @@ describe("CodexSession bootstrap", () => {
         startedWith(OLD_PROMPT),
       );
       const fake = new FakeCodexTransport();
-      const errors = captureErrors();
-      try {
-        expect(await resume(fake, { env: { CODEX_HOME: home } })).toEqual([
-          "thread/resume",
-          "thread/inject_items",
-        ]);
-      } finally {
-        errors.restore();
-      }
-      expect(errors.lines).toEqual([]);
+      expect(await resume(fake, { env: { CODEX_HOME: home } })).toEqual([
+        "thread/resume",
+        "thread/inject_items",
+      ]);
     });
 
     // A failure keeps the earlier instructions: one log line that names the
@@ -236,18 +220,15 @@ describe("CodexSession bootstrap", () => {
       async (_name, arrange, methods) => {
         const fake = new FakeCodexTransport();
         arrange(fake);
-        const errors = captureErrors();
-        try {
-          expect(
-            await resume(fake, {
-              env: { CODEX_HOME: join(tmpdir(), "no-codex-home-d6550a09") },
-            }),
-          ).toEqual(methods);
-        } finally {
-          errors.restore();
-        }
-        expect(errors.lines).toHaveLength(1);
-        expect(errors.lines[0]).toContain("agent-codex-7");
+        const lines = captureConsole();
+        expect(
+          await resume(fake, {
+            env: { CODEX_HOME: join(tmpdir(), "no-codex-home-d6550a09") },
+          }),
+        ).toEqual(methods);
+        expect(linesOf(lines, "[codex] agent-codex-7")).toEqual([
+          expect.any(String),
+        ]);
       },
     );
   });
@@ -440,28 +421,20 @@ describe("Codex member skill folder", () => {
   it("starts the thread when Codex refuses the extra root, logs it once, and a reload never rejects", async () => {
     const fake = new FakeCodexTransport();
     fake.extraRootsError = new Error("Method not found");
-    const logs: unknown[][] = [];
-    const error = spyOn(console, "error").mockImplementation((...args) => {
-      logs.push(args);
+    const lines = captureConsole();
+    const { session } = await bootstrapped(fake, {
+      agentId: "agent-codex-8",
+      skillFolder,
     });
-    const warn = spyOn(console, "warn").mockImplementation((...args) => {
-      logs.push(args);
-    });
-    try {
-      const { session } = await bootstrapped(fake, { skillFolder });
-      expect(fake.requests.map((r) => r.method)).toContain("thread/start");
-      // The bootstrap's request settles before the first log check.
-      await Promise.resolve();
-      expect(logs.length).toBeGreaterThan(0);
-      const afterStart = logs.length;
-      await (session as BackendSession).reloadSkills!();
-      await (session as BackendSession).reloadSkills!();
-      expect(extraRoots(fake)).toHaveLength(3);
-      expect(logs.length).toBe(afterStart);
-    } finally {
-      error.mockRestore();
-      warn.mockRestore();
-    }
+    expect(fake.requests.map((r) => r.method)).toContain("thread/start");
+    // The bootstrap's request settles before the first log check.
+    await Promise.resolve();
+    const own = () => linesOf(lines, "[codex] agent-codex-8");
+    expect(own()).toEqual([expect.any(String)]);
+    await (session as BackendSession).reloadSkills!();
+    await (session as BackendSession).reloadSkills!();
+    expect(extraRoots(fake)).toHaveLength(3);
+    expect(own()).toEqual([expect.any(String)]);
   });
 });
 

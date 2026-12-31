@@ -55,6 +55,7 @@ import {
 import { chmodShare } from "../split/share-mode.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { forgetMemberHost } from "../member-hosts.ts";
+import { captureConsole, linesOf, restoreConsole } from "./console-lines.ts";
 import { FakeSdkClient } from "./fake-sdk-client.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 import { removeStateDir } from "./temp-state.ts";
@@ -82,8 +83,10 @@ const att = (filename: string, mediaType: string, size = 1) => ({
 });
 
 let share: string;
-let errors: string[];
-const realError = console.error;
+let lines: string[];
+// The attachment lines that name the file.
+const linesAbout = (file: string) =>
+  linesOf(lines, "[attachments]").filter((line) => line.includes(file));
 
 beforeEach(() => {
   mkdirSync(FILES, { recursive: true });
@@ -94,14 +97,11 @@ beforeEach(() => {
   share = tmp("member-share-");
   chmodShare(share, 0o2750);
   setAgentShareResolver((id) => (id === AGENT ? share : null));
-  errors = [];
-  console.error = (...args: unknown[]) => {
-    errors.push(args.map(String).join(" "));
-  };
+  lines = captureConsole();
 });
 
 afterEach(() => {
-  console.error = realError;
+  restoreConsole();
   setAgentShareResolver(null);
   for (const dir of scratch.splice(0))
     rmSync(dir, { recursive: true, force: true });
@@ -246,7 +246,7 @@ describe("the notices of a member's agent at standard", () => {
     expect(
       resolveAttachmentNotices(AGENT, [att("notes.md", "text/markdown")]),
     ).toEqual([]);
-    expect(errors.some((e) => e.includes("notes.md"))).toBe(true);
+    expect(linesAbout("notes.md")).toEqual([expect.any(String)]);
   });
 
   it("of an office agent keep the stored path", () => {
@@ -368,7 +368,7 @@ describe("a member's copies through their runner", () => {
     ).toEqual([]);
     expect(readdirSync(outside)).toEqual(["notes.md"]);
     expect(readFileSync(join(outside, "notes.md"), "utf8")).toBe("OUTSIDE");
-    expect(errors.filter((e) => e.includes("notes.md"))).toHaveLength(2);
+    expect(linesAbout("notes.md")).toEqual(Array(2).fill(expect.any(String)));
   });
 
   it("leaves out a file the office has not stored, or one with no share, with a log line and no runner call", async () => {
@@ -391,7 +391,10 @@ describe("a member's copies through their runner", () => {
       ),
     ).toEqual([]);
     expect(calls).toEqual([]);
-    expect(errors).toHaveLength(2);
+    expect(linesOf(lines, "[attachments]")).toEqual([
+      expect.stringContaining("gone.md"),
+      expect.stringContaining("notes.md"),
+    ]);
   });
 });
 
@@ -570,7 +573,7 @@ describe("a member's Claude agent at folder", () => {
     await s.send("see", [att("notes.md", "text/markdown")]);
     expect(entries).toEqual([]);
     expect(textOf(conv.sends[0])).not.toContain(join(cwd, "attachments"));
-    expect(errors.some((e) => e.includes("notes.md"))).toBe(true);
+    expect(linesAbout("notes.md")).toEqual([expect.any(String)]);
     s.close();
   });
 

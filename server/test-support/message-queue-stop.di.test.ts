@@ -11,7 +11,7 @@
 // - the acceptance write (persistQueueStateThrow) without the stop check:
 //   "a send after the stop" dies on the ok:false line.
 // - persistQueueState without its own stop check (it leans on the throw):
-//   "a late queue change" dies on the error count.
+//   "a late queue change" dies on the log lines.
 // - both of them without the check: "a late queue change" dies on the
 //   B-record line.
 // - a cancel that saves best-effort: "a cancel after the stop" dies on the
@@ -21,7 +21,8 @@
 // - the restore prune without the stop check: "a restore the stop overtakes"
 //   dies on the B-record line.
 
-import { describe, it, expect, spyOn } from "bun:test";
+import { afterEach, describe, it, expect } from "bun:test";
+import { captureConsole, restoreConsole } from "./console-lines.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import type { RoomWire } from "../../shared/types.ts";
@@ -140,6 +141,8 @@ async function busyAgent(
 }
 
 describe("a stopped manager does not write message-queues.json", () => {
+  afterEach(restoreConsole);
+
   it("a late queue change (best-effort write) leaves the live office's records", async () => {
     const room = "room-mqstop-late";
     const a = manager(room, true);
@@ -167,20 +170,14 @@ describe("a stopped manager does not write message-queues.json", () => {
     const bId = await liveOffice(`${room}-b`);
 
     // A skipped write is not a failed one: it logs nothing.
-    let errors = 0;
-    const spy = spyOn(console, "error").mockImplementation(() => {
-      errors += 1;
-    });
-    try {
-      await accept(aId);
-      await sleep(20);
-    } finally {
-      spy.mockRestore();
-    }
+    const lines = captureConsole();
+    await accept(aId);
+    await sleep(20);
+    restoreConsole();
     expect(stored(bId)).toBeDefined();
     // A's write did not happen: the file still holds a0.
     expect(storedQueueTexts(aId)).toEqual(["a0", "a1"]);
-    expect(errors).toBe(0);
+    expect(lines.filter((line) => line.includes(aId))).toEqual([]);
   });
 
   // The next office has the message on disk and delivers it, so nobody may

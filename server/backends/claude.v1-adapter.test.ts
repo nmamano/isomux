@@ -1,4 +1,9 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../test-support/console-lines.ts";
 import { expectRejection } from "../test-support/expect-rejection.ts";
 import type {
   SDKMessage,
@@ -1043,13 +1048,8 @@ describe("registerMcpServers", () => {
     },
   };
 
-  function captureWarnings() {
-    const lines: string[] = [];
-    const spy = spyOn(console, "warn").mockImplementation((...args) => {
-      lines.push(args.map(String).join(" "));
-    });
-    return { lines, restore: () => spy.mockRestore() };
-  }
+  const TAG = "[mcp] agent-mcp";
+  afterEach(restoreConsole);
 
   it("holds every message until setMcpServers settles, in the order sent", async () => {
     const q = new FakeQuery();
@@ -1115,37 +1115,31 @@ describe("registerMcpServers", () => {
         "isomux-docs": "connect to https://docs.example.com/secret-path failed",
       },
     });
-    const warn = captureWarnings();
-    try {
-      await registerMcpServers(q, mcp);
-      q.setMcpServers = async () => {
-        throw new Error("https://docs.example.com/secret-path refused");
-      };
-      await registerMcpServers(q, mcp);
-    } finally {
-      warn.restore();
-    }
-    expect(warn.lines).toHaveLength(2);
-    expect(warn.lines[0]).toContain("isomux-docs");
-    expect(warn.lines.join("\n")).not.toContain("secret-path");
-    expect(warn.lines.join("\n")).not.toContain("fake-mcp-value");
+    const lines = captureConsole();
+    await registerMcpServers(q, mcp);
+    q.setMcpServers = async () => {
+      throw new Error("https://docs.example.com/secret-path refused");
+    };
+    await registerMcpServers(q, mcp);
+    expect(linesOf(lines, TAG)).toEqual([
+      expect.stringContaining("isomux-docs"),
+      expect.any(String),
+    ]);
+    expect(lines.join("\n")).not.toContain("secret-path");
+    expect(lines.join("\n")).not.toContain("fake-mcp-value");
   });
 
   it("stops waiting after its time limit, so a message is never held for good", async () => {
     const q = new FakeQuery();
     q.setMcpServers = () => new Promise(() => {});
-    const warn = captureWarnings();
-    try {
-      const ready = registerMcpServers(q, mcp, 20);
-      const input = makePushableInput<SDKUserMessage>();
-      const conv = wrapV1Query(q, input, new AbortController(), ready);
-      await conv.send("hello");
-      const r = await input.iterable[Symbol.asyncIterator]().next();
-      expect((r.value as SDKUserMessage).message.content).toBe("hello");
-    } finally {
-      warn.restore();
-    }
-    expect(warn.lines.join("\n")).toContain("did not answer in time");
+    const lines = captureConsole();
+    const ready = registerMcpServers(q, mcp, 20);
+    const input = makePushableInput<SDKUserMessage>();
+    const conv = wrapV1Query(q, input, new AbortController(), ready);
+    await conv.send("hello");
+    const r = await input.iterable[Symbol.asyncIterator]().next();
+    expect((r.value as SDKUserMessage).message.content).toBe("hello");
+    expect(linesOf(lines, TAG)).toEqual([expect.any(String)]);
   });
 
   it("logs the status of the servers it set once the session answers, names and statuses only", async () => {
@@ -1164,18 +1158,14 @@ describe("registerMcpServers", () => {
       },
       { name: "user-notes", status: "failed", scope: "user" },
     ];
-    const lines: string[] = [];
-    const spy = spyOn(console, "log").mockImplementation((...args) => {
-      lines.push(args.map(String).join(" "));
-    });
-    try {
-      await registerMcpServers(q, mcp);
-      // The status line is not waited for: it lands a moment later.
-      await Bun.sleep(5);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(lines).toEqual(["[mcp] agent-mcp status: isomux-docs=connected"]);
+    const lines = captureConsole();
+    await registerMcpServers(q, mcp);
+    // The status line is not waited for: it lands a moment later.
+    await Bun.sleep(5);
+    expect(linesOf(lines, TAG)).toEqual([
+      "[mcp] agent-mcp status: isomux-docs=connected",
+    ]);
+    expect(lines.join("\n")).not.toContain("secret-path");
   });
 
   it("does nothing with no servers", () => {

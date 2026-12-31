@@ -4,7 +4,7 @@
 //
 // The credentials of the member are in company-sign-in-ways.test.ts. Zero LLM.
 
-import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFileSync, writeFileSync } from "fs";
@@ -44,11 +44,13 @@ import {
   setEmail,
   tokenOf,
 } from "./email-sign-in-fixture.ts";
+import { captureConsole, linesOf, restoreConsole } from "./console-lines.ts";
 import type { TestServer } from "./harness.ts";
 
 const DAY = 24 * 60;
 beforeAll(warmUp, 30_000);
 afterEach(resetCompanyFixture);
+afterEach(restoreConsole);
 
 // Olga, an owner with a company account.
 async function withOlga(...others: string[]) {
@@ -291,28 +293,28 @@ it("a session is gone when it ended, not on a hold", async () => {
 });
 
 it("every job of a changed standing runs, whatever another one does", async () => {
-  const errors = spyOn(console, "error").mockImplementation(() => {});
-  try {
-    const seen: unknown[] = [];
-    runStandingJobs(
-      {
-        throws: () => {
-          throw new Error("first");
-        },
-        rejects: () => Promise.reject(new Error("second")),
-        works: (userId, now) => void seen.push([userId, now]),
+  const lines = captureConsole();
+  const seen: unknown[] = [];
+  runStandingJobs(
+    {
+      throws: () => {
+        throw new Error("first");
       },
-      "member-1",
-      "refused",
-    );
-    // An unhandled rejection would end the process here.
-    await Bun.sleep(1);
-    expect(seen).toEqual([["member-1", "refused"]]);
-    const lines = errors.mock.calls.map((args) => args.join(" "));
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain("throws");
-    expect(lines[1]).toContain("rejects");
-  } finally {
-    errors.mockRestore();
-  }
+      rejects: () => Promise.reject(new Error("second")),
+      works: (userId, now) => void seen.push([userId, now]),
+    },
+    "member-1",
+    "refused",
+  );
+  // An unhandled rejection would end the process here.
+  await Bun.sleep(1);
+  expect(seen).toEqual([["member-1", "refused"]]);
+  // The error after the first line can quote this file.
+  const heads = linesOf(lines, "[company-sign-in]").map(
+    (line) => line.split("\n")[0],
+  );
+  expect(heads).toEqual([
+    expect.stringContaining("throws"),
+    expect.stringContaining("rejects"),
+  ]);
 });

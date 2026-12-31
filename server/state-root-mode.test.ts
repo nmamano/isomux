@@ -2,7 +2,7 @@
 // fe7619bc): with no group or other bits on the root, nothing below it is
 // reachable for them, whatever the modes of the files below.
 
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -15,6 +15,11 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { secureStateRoot } from "./state-root-mode.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "./test-support/console-lines.ts";
 
 const ENTRY_POINT = `${import.meta.dir}/isomux-office.ts`;
 
@@ -22,27 +27,20 @@ const mode = (path: string) => statSync(path).mode & 0o777;
 
 let dir: string;
 let previousUmask: number;
-let spies: ReturnType<typeof spyOn>[];
+let lines: string[];
 
-/** Every console line the function printed, by channel. */
-function printed() {
-  const [log, info, warn, error] = spies.map((s) =>
-    s.mock.calls.map((args: unknown[]) => args.map(String).join(" ")),
-  );
-  return { log, info, warn, error, all: [...log, ...info, ...warn, ...error] };
-}
+/** Every console line the function printed. */
+const printed = () => linesOf(lines, "[state-root]");
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isomux-state-root-mode-"));
   // The common ambient umask, under which a plain mkdir gives 0775.
   previousUmask = process.umask(0o002);
-  spies = (["log", "info", "warn", "error"] as const).map((channel) =>
-    spyOn(console, channel).mockImplementation(() => {}),
-  );
+  lines = captureConsole();
 });
 
 afterEach(() => {
-  for (const spy of spies) spy.mockRestore();
+  restoreConsole();
   process.umask(previousUmask);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -53,7 +51,7 @@ describe("secureStateRoot", () => {
     secureStateRoot(root);
     expect(mode(root)).toBe(0o700);
     // Created private, not created open and then closed.
-    expect(printed().all).toEqual([]);
+    expect(printed()).toEqual([]);
   });
 
   // 0711 and 0701 matter as much as 0775: execute alone lets another user
@@ -70,9 +68,7 @@ describe("secureStateRoot", () => {
       secureStateRoot(root);
 
       expect(mode(root)).toBe(0o700);
-      const lines = printed().all;
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain(root);
+      expect(printed()).toEqual([expect.stringContaining(root)]);
     },
   );
 
@@ -89,7 +85,7 @@ describe("secureStateRoot", () => {
 
     expect(statSync(root, { bigint: true }).ctimeNs).toBe(before);
     expect(mode(root)).toBe(0o700);
-    expect(printed().all).toEqual([]);
+    expect(printed()).toEqual([]);
   });
 
   test("an unusable root path warns once and returns", () => {
@@ -106,9 +102,10 @@ describe("secureStateRoot", () => {
     secureStateRoot(file);
     expect(mode(file)).toBe(0o644);
 
-    const out = printed();
-    expect(out.warn).toHaveLength(2);
-    expect(out.all).toHaveLength(2);
+    expect(printed()).toEqual([
+      expect.stringContaining(under),
+      expect.stringContaining(file),
+    ]);
   });
 });
 

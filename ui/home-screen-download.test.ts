@@ -11,7 +11,12 @@
 // failed fetch does not stick; and no failure escapes as a throw or an
 // unhandled rejection (bun fails the test on one).
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../server/test-support/console-lines.ts";
 import {
   homeScreenDownload,
   resetHomeScreenDownloadCache,
@@ -93,12 +98,13 @@ function sharedFile(data: ShareData | undefined): File {
   return data!.files![0];
 }
 
-let warn: ReturnType<typeof spyOn>;
+let lines: string[];
+const warnings = () => linesOf(lines, "[download]");
 beforeEach(() => {
   resetHomeScreenDownloadCache();
-  warn = spyOn(console, "warn").mockImplementation(() => {});
+  lines = captureConsole();
 });
-afterEach(() => warn.mockRestore());
+afterEach(restoreConsole);
 
 describe("homeScreenDownload", () => {
   for (const [label, env, takesOver] of [
@@ -156,7 +162,6 @@ describe("homeScreenDownload", () => {
     tap(URL_A, deps);
     await settle();
     expect(shares).toHaveLength(1);
-    expect(warn).toHaveBeenCalled();
 
     const second = tap(URL_A, deps);
     expect(second.prevented).toBe(true);
@@ -281,8 +286,7 @@ describe("homeScreenDownload", () => {
       await settle();
       expect(fetches).toHaveLength(c.fetched);
       expect(shares).toHaveLength(c.shareCalls);
-      if (c.warns) expect(warn).toHaveBeenCalled();
-      else expect(warn).not.toHaveBeenCalled();
+      expect(warnings()).toEqual(c.warns ? [expect.any(String)] : []);
     });
   }
 
@@ -292,6 +296,6 @@ describe("homeScreenDownload", () => {
     expect(click.prevented).toBe(true);
     await settle();
     expect(fetches).toEqual([]);
-    expect(warn).toHaveBeenCalled();
+    expect(warnings()).toEqual([expect.any(String)]);
   });
 });

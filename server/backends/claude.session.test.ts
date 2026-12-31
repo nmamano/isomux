@@ -1,10 +1,15 @@
 // The running ClaudeSession: its stream, send, approvals, close, abort and plan
 // mode. Shared helpers: ../test-support/claude-session-fixture.ts.
 
-import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../test-support/console-lines.ts";
 import { expectRejection } from "../test-support/expect-rejection.ts";
 import type {
   SDKUserMessage,
@@ -26,6 +31,12 @@ import {
   nextEvent,
   fakeCallOpts,
 } from "../test-support/claude-session-fixture.ts";
+
+afterEach(restoreConsole);
+
+// The lines that say what bypass allowed the agent of these sessions.
+const permissionLines = (lines: string[]) =>
+  linesOf(lines, "[permission] test-agent");
 
 // ---------------------------------------------------------------------------
 // ClaudeSession - stream pumping
@@ -417,55 +428,49 @@ describe("ClaudeSession approval flow", () => {
   it("bypass allows a CLI safety-check ask with no chat event, recorded in the server log", async () => {
     const fake = new FakeSdkClient();
     const { conv, canUseTool, stream } = bypassSession(fake);
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const input = { command: "API_TOKEN=very-secret-value printf ok" };
-      expect(
-        await canUseTool(
-          "Bash",
-          input,
-          fakeCallOpts("bypass-1", {
-            decisionReason: "shell parse\nAPI_KEY=reason-secret differs",
-            decisionReasonType: "safetyCheck",
-          }),
-        ),
-      ).toEqual({
-        behavior: "allow",
-        updatedInput: { command: "API_TOKEN=very-secret-value printf ok" },
-      });
-      // Nothing reached the chat: the next event is the one emitted after.
-      conv.emit({
-        type: "assistant",
-        message: { content: [{ type: "text", text: "after" }] },
-      });
-      expect(await nextEvent(stream)).toEqual({
-        kind: "assistant_text",
-        text: "after",
-      });
-      // One server-log line: agent, tool, reason and command, no secret,
-      // no line break from the reason.
-      expect(warn).toHaveBeenCalledTimes(1);
-      const line = warn.mock.calls[0].map(String).join(" ");
-      expect(line).toContain("test-agent");
-      expect(line).toContain("Bash");
-      expect(line).toContain("shell parse");
-      expect(line).toContain("printf ok");
-      expect(line).not.toContain("very-secret-value");
-      expect(line).not.toContain("reason-secret");
-      expect(line).not.toContain("\n");
-      // An ask with no reason text leaves the reason out.
+    const lines = captureConsole();
+    const input = { command: "API_TOKEN=very-secret-value printf ok" };
+    expect(
       await canUseTool(
         "Bash",
-        { command: "echo two" },
-        fakeCallOpts("bypass-2", { decisionReasonType: "safetyCheck" }),
-      );
-      expect(warn).toHaveBeenCalledTimes(2);
-      expect(warn.mock.calls[1].map(String).join(" ")).not.toContain(
-        "undefined",
-      );
-    } finally {
-      warn.mockRestore();
-    }
+        input,
+        fakeCallOpts("bypass-1", {
+          decisionReason: "shell parse\nAPI_KEY=reason-secret differs",
+          decisionReasonType: "safetyCheck",
+        }),
+      ),
+    ).toEqual({
+      behavior: "allow",
+      updatedInput: { command: "API_TOKEN=very-secret-value printf ok" },
+    });
+    // Nothing reached the chat: the next event is the one emitted after.
+    conv.emit({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "after" }] },
+    });
+    expect(await nextEvent(stream)).toEqual({
+      kind: "assistant_text",
+      text: "after",
+    });
+    // One server-log line: agent, tool, reason and command, no secret,
+    // no line break from the reason.
+    expect(permissionLines(lines)).toEqual([expect.stringContaining("Bash")]);
+    const [line] = permissionLines(lines);
+    expect(line).toContain("shell parse");
+    expect(line).toContain("printf ok");
+    expect(lines.join("\n")).not.toContain("very-secret-value");
+    expect(lines.join("\n")).not.toContain("reason-secret");
+    expect(line).not.toContain("\n");
+    // An ask with no reason text leaves the reason out.
+    await canUseTool(
+      "Bash",
+      { command: "echo two" },
+      fakeCallOpts("bypass-2", { decisionReasonType: "safetyCheck" }),
+    );
+    expect(permissionLines(lines)).toEqual([
+      line,
+      expect.not.stringContaining("undefined"),
+    ]);
   });
 
   // A permissions.ask rule from the member's or the project's settings is
@@ -484,37 +489,33 @@ describe("ClaudeSession approval flow", () => {
     it(`bypass still asks the member for ${name}`, async () => {
       const fake = new FakeSdkClient();
       const { session, canUseTool, stream } = bypassSession(fake);
-      const warn = spyOn(console, "warn").mockImplementation(() => {});
-      try {
-        let settled = false;
-        const result = canUseTool(
-          "Bash",
-          { command: "echo hi" },
-          fakeCallOpts("rule-1", extras),
-        ).then((r) => {
-          settled = true;
-          return r;
-        });
-        // A decision that settles before any event fails here at once,
-        // naming it, instead of waiting for an event that never comes.
-        expect(
-          await Promise.race([
-            nextEvent(stream),
-            result.then((r) => ({ kind: `settled ${r?.behavior}` })),
-          ]),
-        ).toMatchObject({
-          kind: "approval_request",
-          approvalId: "rule-1",
-          toolName: "Bash",
-        });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(settled).toBe(false);
-        expect(warn).not.toHaveBeenCalled();
-        await session.approve("rule-1", { kind: "deny" });
-        expect((await result)?.behavior).toBe("deny");
-      } finally {
-        warn.mockRestore();
-      }
+      const lines = captureConsole();
+      let settled = false;
+      const result = canUseTool(
+        "Bash",
+        { command: "echo hi" },
+        fakeCallOpts("rule-1", extras),
+      ).then((r) => {
+        settled = true;
+        return r;
+      });
+      // A decision that settles before any event fails here at once,
+      // naming it, instead of waiting for an event that never comes.
+      expect(
+        await Promise.race([
+          nextEvent(stream),
+          result.then((r) => ({ kind: `settled ${r?.behavior}` })),
+        ]),
+      ).toMatchObject({
+        kind: "approval_request",
+        approvalId: "rule-1",
+        toolName: "Bash",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+      expect(permissionLines(lines)).toEqual([]);
+      await session.approve("rule-1", { kind: "deny" });
+      expect((await result)?.behavior).toBe("deny");
     });
   }
 
@@ -870,32 +871,28 @@ describe("ClaudeSession plan mode", () => {
     const conv = fake.conversations[0];
     const canUseTool = fake.createCalls[0].opts.canUseTool!;
     const kinds = streamKinds(session);
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      // EnterPlanMode: the CLI reports plan with no /plan from the member.
-      conv.emit({ type: "system", subtype: "status", permissionMode: "plan" });
-      await tick();
-      let result: Awaited<ReturnType<CanUseTool>> | null = null;
-      void canUseTool(
-        "ExitPlanMode",
-        { plan: PLAN },
-        fakeCallOpts("exit-model"),
-      ).then((r) => (result = r));
-      await tick();
-      // Settled with no member answer: nothing waits for an approval.
-      expect(result).toMatchObject({ behavior: "allow" });
-      conv.emit({
-        type: "system",
-        subtype: "status",
-        permissionMode: "bypassPermissions",
-      });
-      conv.finish();
-      // The bypass allow goes to the server log, not the chat.
-      expect(await kinds).toEqual([]);
-      expect(warn).toHaveBeenCalledTimes(1);
-    } finally {
-      warn.mockRestore();
-    }
+    const lines = captureConsole();
+    // EnterPlanMode: the CLI reports plan with no /plan from the member.
+    conv.emit({ type: "system", subtype: "status", permissionMode: "plan" });
+    await tick();
+    let result: Awaited<ReturnType<CanUseTool>> | null = null;
+    void canUseTool(
+      "ExitPlanMode",
+      { plan: PLAN },
+      fakeCallOpts("exit-model"),
+    ).then((r) => (result = r));
+    await tick();
+    // Settled with no member answer: nothing waits for an approval.
+    expect(result).toMatchObject({ behavior: "allow" });
+    conv.emit({
+      type: "system",
+      subtype: "status",
+      permissionMode: "bypassPermissions",
+    });
+    conv.finish();
+    // The bypass allow goes to the server log, not the chat.
+    expect(await kinds).toEqual([]);
+    expect(permissionLines(lines)).toEqual([expect.any(String)]);
   });
 
   it("reports the plan state the CLI announces, once per change", async () => {

@@ -21,6 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { writeFileSync } from "fs";
 import { join } from "path";
+import { captureConsole, linesOf, restoreConsole } from "./console-lines.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { mintAgentToken, mintRunToken } from "../identity/tokens.ts";
 import { mintApiToken } from "../api-tokens.ts";
@@ -29,6 +30,7 @@ import { _resetReadyLimiterForTests } from "../ready-limiter.ts";
 import { _testResetBrowserSessionDiagnostics } from "../browser-session-log.ts";
 
 let server: TestServer | null = null;
+afterEach(restoreConsole);
 afterEach(async () => {
   await server?.stop();
   server = null;
@@ -64,12 +66,11 @@ function sendAndReset(srv: TestServer, request: string): void {
   }).toEqual({ exitCode: 0, stderr: "" });
 }
 
-function captureWarnings(): { lines: string[]; restore: () => void } {
-  const lines: string[] = [];
-  const original = console.warn;
-  console.warn = (...args: unknown[]) => lines.push(args.join(" "));
-  return { lines, restore: () => (console.warn = original) };
-}
+// The auth lines about a refused token. The session diagnostics, which say
+// what a request brought, are not among them.
+const DIAGNOSTIC = "[auth] browser session";
+const refusals = (lines: string[]) =>
+  linesOf(lines, "[auth]").filter((line) => !line.startsWith(DIAGNOSTIC));
 
 const tasks = (
   srv: TestServer,
@@ -137,18 +138,13 @@ describe("F7: agent, cron-run and app tokens work only on-box", () => {
       const onBox = await tasks(srv, token);
       expect(onBox.status).not.toBe(401);
       for (const [name, value] of FORWARDING) {
-        const warnings = captureWarnings();
-        let res: Response;
-        try {
-          res = await tasks(srv, token, { [name]: value });
-        } finally {
-          warnings.restore();
-        }
+        const lines = captureConsole();
+        const res = await tasks(srv, token, { [name]: value });
+        restoreConsole();
         expect(res.status).toBe(401);
         expect((await res.json()).error.code).toBe("unauthenticated");
-        expect(warnings.lines).toHaveLength(1);
-        expect(warnings.lines[0]).toContain(scope);
-        expect(warnings.lines[0]).not.toContain(token);
+        expect(refusals(lines)).toEqual([expect.stringContaining(scope)]);
+        expect(lines.join("\n")).not.toContain(token);
       }
     }
 
@@ -161,13 +157,13 @@ describe("F7: agent, cron-run and app tokens work only on-box", () => {
     expect((await tasks(srv, raw, FORWARDING_HEADER)).status).toBe(200);
 
     // A valid cookie passes beside a refused agent token.
-    const warnings = captureWarnings();
-    let res: Response;
-    try {
-      res = await tasks(srv, agentToken, FORWARDING_HEADER, owner.rawSessionId);
-    } finally {
-      warnings.restore();
-    }
+    captureConsole();
+    const res = await tasks(
+      srv,
+      agentToken,
+      FORWARDING_HEADER,
+      owner.rawSessionId,
+    );
     expect(res.status).toBe(200);
   });
 });
@@ -201,36 +197,26 @@ describe("a caller that closed its connection before the office read the request
       body,
     ].join("\r\n");
 
-    const warnings = captureWarnings();
-    const logs: string[] = [];
-    const originalLog = console.log;
-    console.log = (...args: unknown[]) => logs.push(args.join(" "));
-    let closedLines: string[];
-    let closedState: string[];
-    let offBoxLines: string[];
-    try {
-      _testResetBrowserSessionDiagnostics();
-      sendAndReset(srv, request);
-      const deadline = performance.now() + 2_000;
-      while (warnings.lines.length === 0 && performance.now() < deadline)
-        await Bun.sleep(5);
-      closedLines = warnings.lines.splice(0);
-      closedState = logs.flatMap((l) => l.match(/bearer=\w+/g) ?? []);
-      expect((await createTask("proxied", FORWARDING_HEADER)).status).toBe(401);
-      offBoxLines = warnings.lines.splice(0);
-    } finally {
-      warnings.restore();
-      console.log = originalLog;
-    }
+    const lines = captureConsole();
+    _testResetBrowserSessionDiagnostics();
+    sendAndReset(srv, request);
+    const deadline = performance.now() + 2_000;
+    while (refusals(lines).length === 0 && performance.now() < deadline)
+      await Bun.sleep(5);
+    const closed = lines.splice(0);
+    expect((await createTask("proxied", FORWARDING_HEADER)).status).toBe(401);
+    const offBoxLines = refusals(lines);
+    restoreConsole();
 
-    expect(closedLines).toHaveLength(1);
-    expect(closedLines[0]).toContain("agent-gone-away");
-    expect(closedLines[0]).not.toContain(token);
-    expect(closedState).toEqual(["bearer=caller_closed"]);
+    const closedLines = refusals(closed);
+    expect(closedLines).toEqual([expect.stringContaining("agent-gone-away")]);
+    expect([...closed, ...lines].join("\n")).not.toContain(token);
+    expect(
+      linesOf(closed, DIAGNOSTIC).flatMap((l) => l.match(/bearer=\w+/g) ?? []),
+    ).toEqual(["bearer=caller_closed"]);
     // "off-box" is the word an owner searches the log for: it stays on a real
     // use from elsewhere, and only there.
-    expect(offBoxLines).toHaveLength(1);
-    expect(offBoxLines[0]).toContain("off-box");
+    expect(offBoxLines).toEqual([expect.stringContaining("off-box")]);
     expect(closedLines[0]).not.toContain("off-box");
 
     // The refused requests did nothing.

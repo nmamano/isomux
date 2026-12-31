@@ -34,6 +34,11 @@ import type {
 } from "./rest.ts";
 import type { DiscordMessagePlace } from "./routes.ts";
 import { POLICY_ENGINE_ERROR } from "../policy/core.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../test-support/console-lines.ts";
 import * as senders from "../policy/senders.ts";
 
 const U = "u-alice";
@@ -841,10 +846,7 @@ describe("discord inbound: what a reply needs to know (slice 2)", () => {
 });
 
 describe("discord inbound: the 👀 reaction (slice 2)", () => {
-  const logs: ReturnType<typeof spyOn>[] = [];
-  afterEach(() => {
-    for (const l of logs.splice(0)) l.mockRestore();
-  });
+  afterEach(restoreConsole);
 
   it("on a route with react, each line that counts gets 👀 where it was posted after the delivery; context lines do not; a route without react gets none", async () => {
     const { h, inbound, msg } = harness();
@@ -924,14 +926,8 @@ describe("discord inbound: the 👀 reaction (slice 2)", () => {
     expect(h.reactions).toHaveLength(3);
   });
 
-  it("reactions that fail, reject or throw never escape: at most one log line per delivery, and the next delivery still goes", async () => {
-    const lines: string[] = [];
-    for (const method of ["log", "warn", "error"] as const)
-      logs.push(
-        spyOn(console, method).mockImplementation((...args: unknown[]) => {
-          lines.push(args.map(String).join(" "));
-        }),
-      );
+  it("reactions that fail, reject or throw never escape: one log line per delivery, and the next delivery still goes", async () => {
+    const lines = captureConsole();
     const answers: (() => Promise<DiscordReactResult>)[] = [
       () =>
         Promise.resolve({
@@ -953,8 +949,8 @@ describe("discord inbound: the 👀 reaction (slice 2)", () => {
       h.clock.advance(DISCORD_BURST_QUIET_MS);
       await settle();
       expect(h.deliveries).toHaveLength(1);
-      expect(lines.length).toBeLessThanOrEqual(1);
-      for (const line of lines) expect(line).not.toContain("fake-token");
+      expect(linesOf(lines, "[discord]")).toEqual([expect.any(String)]);
+      expect(lines.join("\n")).not.toContain("fake-token");
       const next = msg();
       inbound.onMessage(U, BOT, next);
       h.clock.advance(DISCORD_BURST_QUIET_MS);
