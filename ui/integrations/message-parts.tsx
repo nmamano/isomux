@@ -16,7 +16,7 @@ import { sessionTime } from "../../shared/i18n/time.ts";
 import type { MessagingRight } from "../../shared/messaging.ts";
 import type { DiscordReplyMode } from "../../shared/discord.ts";
 import type { WhatsAppRouteDead } from "../../shared/whatsapp.ts";
-import type { AppSourceState, SourceState } from "./messages-data.ts";
+import type { SourceState } from "./messages-data.ts";
 import {
   Btn,
   Field,
@@ -105,10 +105,7 @@ export function useWhen(): (at: number) => string {
   return (at) => sessionTime(language, at);
 }
 
-const STATE: Record<
-  SourceState | AppSourceState,
-  { tone: Tone; label: PlainMessageKey }
-> = {
+const STATE: Record<SourceState, { tone: Tone; label: PlainMessageKey }> = {
   connected: {
     tone: "green",
     label: "integrations.discord.state.connected",
@@ -120,15 +117,10 @@ const STATE: Record<
   lost: { tone: "red", label: "integrations.messages.state.lost" },
   dead: { tone: "red", label: "integrations.discord.state.dead" },
   paused: { tone: "orange", label: "integrations.messages.state.paused" },
-  stopped: { tone: "neutral", label: "integrations.messages.state.stopped" },
-  down: { tone: "red", label: "integrations.messages.state.down" },
-  problem: { tone: "red", label: "integrations.messages.state.problem" },
-  late: { tone: "orange", label: "integrations.messages.state.late" },
 };
 
-// One connection. `source` null: a held head, with bars; `app` null: that of
-// an app that reports, whose name is not known yet. `manage`: what its Edit
-// opens, under it.
+// One connection. `source` null: a held head, with bars. `manage`: what its
+// Edit opens, under it.
 export function SourceHead({
   app,
   source,
@@ -136,14 +128,12 @@ export function SourceHead({
   open,
   setOpen,
 }: {
-  app: string | null;
+  app: string;
   source: {
     id: string;
     who: string;
-    state: SourceState | AppSourceState;
+    state: SourceState;
     since?: number;
-    // An app's newest report.
-    reportedAt?: number;
     lastAt?: number;
   } | null;
   manage?: ReactNode;
@@ -151,51 +141,11 @@ export function SourceHead({
   const { t } = useI18n();
   const { isMobile } = useAppState();
   const when = useWhen();
-  // On a phone each time takes a line of its own, under the row: beside the
-  // pill and Edit, a time with its day wraps. A held head has a line for the
-  // last message, and an app's one more for its report.
+  // On a phone each time takes a line of its own, and a held head has room for
+  // the last message: the words do not fit beside the name.
   const Time = isMobile ? "div" : "span";
   const managing = open?.kind === "manage" && open.id === source?.id;
   const down = source?.state === "lost" || source?.state === "dead";
-  const times = source ? (
-    <>
-      {down && source.since !== undefined && (
-        <Time data-message-source-since="">
-          {!isMobile && " · "}
-          {t("integrations.messages.noContact", {
-            time: when(source.since),
-          })}
-        </Time>
-      )}
-      {source.reportedAt !== undefined && (
-        <Time data-message-source-report="">
-          {!isMobile && " · "}
-          {t("integrations.messages.lastReport", {
-            time: when(source.reportedAt),
-          })}
-        </Time>
-      )}
-      {source.lastAt !== undefined && (
-        <Time data-message-source-last="">
-          {!isMobile && " · "}
-          {t("integrations.messages.lastMessage", {
-            time: when(source.lastAt),
-          })}
-        </Time>
-      )}
-    </>
-  ) : (
-    <>
-      <div>
-        <Placeholder width="10em" />
-      </div>
-      {app === null && (
-        <div>
-          <Placeholder width="10em" />
-        </div>
-      )}
-    </>
-  );
   return (
     <div
       {...(source
@@ -207,23 +157,39 @@ export function SourceHead({
       style={{ padding: "10px 2px" }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <Logo label={app ?? ""} />
+        <Logo label={app} />
         <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-          <div style={{ fontSize: 13, fontWeight: 600 }}>
-            {app === null ? (
-              <Placeholder width="8em" />
-            ) : (
-              <span {...noTranslate()}>{app}</span>
-            )}
-          </div>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>{app}</div>
           <div style={{ ...hintText, fontSize: 11.5, marginTop: 2 }}>
             {source ? (
               <>
                 <span {...noTranslate()}>{source.who}</span>
-                {!isMobile && times}
+                {down && source.since !== undefined && (
+                  <Time data-message-source-since="">
+                    {!isMobile && " · "}
+                    {t("integrations.messages.noContact", {
+                      time: when(source.since),
+                    })}
+                  </Time>
+                )}
+                {source.lastAt !== undefined && (
+                  <Time data-message-source-last="">
+                    {!isMobile && " · "}
+                    {t("integrations.messages.lastMessage", {
+                      time: when(source.lastAt),
+                    })}
+                  </Time>
+                )}
               </>
             ) : (
-              <Placeholder width={isMobile ? "8em" : "14em"} />
+              <>
+                <Placeholder width={isMobile ? "8em" : "14em"} />
+                {isMobile && (
+                  <div>
+                    <Placeholder width="10em" />
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -250,11 +216,6 @@ export function SourceHead({
           </Btn>
         )}
       </div>
-      {isMobile && (
-        <div style={{ ...hintText, fontSize: 11.5, marginLeft: 38 }}>
-          {times}
-        </div>
-      )}
       {managing && (
         <div
           style={{
@@ -422,12 +383,6 @@ export function ChatRow({
                 )}
                 {chat.more.length > 0 &&
                   `${chat.agent === null ? "" : " · "}${chat.more.join(" · ")}`}
-                {/* The held row has this line too. A dead route's reason
-                    takes its place. */}
-                {chat.agent === null &&
-                  chat.more.length === 0 &&
-                  !chat.dead &&
-                  "\u00a0"}
               </>
             ) : (
               <Placeholder width="10em" />

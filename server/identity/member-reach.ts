@@ -392,7 +392,6 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "telegramRoutes.delete",
       "apiTokenInbox.send",
       "apps.sendMessage",
-      "apps.reportMessages",
     ].map((opId) => [opId, MESSAGE]),
   ),
   // Through the caller's own host.

@@ -30,13 +30,11 @@ import {
 // editing it is meant to feel like a decision. It grew from [] to one entry when
 // app-to-agent messaging landed, and to three when apps could page their owner
 // (PM ruling, pager loop P3), and to eight when apps could open asks (Nil,
-// 2026-10-31, task 1f453011), and an app reports its messages for its owner's
-// Messages page (Nil, 2026-12-28, task eea114cc); anything joining it should have as much argument
+// 2026-10-31, task 1f453011); anything joining it should have as much argument
 // behind it as that did.
 
 const APP_REACHABLE_OPIDS = [
   "apps.sendMessage",
-  "apps.reportMessages",
   "pager.appRaise",
   "pager.appResolve",
   "asks.appCreate",

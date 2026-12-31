@@ -38,7 +38,7 @@ export const AGENT_REFERENCE_TOPICS = {
   "connections-settings":
     "You change a member's or the office's variables, secrets, MCP servers, voice or pager settings",
   "apps-server":
-    "You write app code that messages agents, pages, opens asks, reports its messages, or acts for the member behind a request",
+    "You write app code that messages agents, pages, opens asks, or acts for the member behind a request",
   "public-apps":
     "An app that anyone can open without signing in: ask for it, write for it, or make it private",
   "browser-failures":
@@ -50,7 +50,7 @@ export const AGENT_REFERENCE_TOPICS = {
   "messaging-apps":
     "Replies to the member's contacts in messaging apps, or reading a WhatsApp chat routed to you",
   "messaging-log":
-    "You need to know what happened to messages from your member's messaging apps, or from an app that reports them: which ones came, and why one did not reach its agent",
+    "You need to know what happened to messages from your member's messaging apps: which ones came, and why one did not reach its agent",
   "message-changes":
     "You edit or delete a message that you posted on Discord or Telegram",
   rescue:

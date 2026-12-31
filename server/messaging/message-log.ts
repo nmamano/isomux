@@ -12,16 +12,11 @@
 //   message -> delivered, unreadable -> unreadable, context -> context.
 // A "context" line whose delivery does not go through goes back to what it
 // was: skipped, or refused with the reason that it had.
-//
-// A row that an app reports has the role "app" and no run: the app alone says
-// what became of its message. It has no place, its route is its source, and
-// `note` holds the app's own words.
 
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import {
   PROBLEM_RESULTS,
-  type AppMessageResult,
   type GapReason,
   type MessageAnswer,
   type MessageLogItem,
@@ -136,32 +131,6 @@ export interface MessageLogSummary {
   lost: { refused: number; unreadable: number };
 }
 
-// One report of an app, checked. A chat's agent is null when it has none.
-export interface AppReport {
-  userId: string;
-  // appSourceId
-  source: string;
-  at: number;
-  problem: string | null;
-  everySeconds: number | null;
-  items: {
-    id: string;
-    chat: string;
-    at: number;
-    result: AppMessageResult;
-    reason: string | null;
-    agent: { id: string; name: string } | null;
-  }[];
-}
-
-// The newest report of an app's source.
-export interface AppSourceState {
-  source: string;
-  problem?: string;
-  everySeconds?: number;
-  reportedAt: number;
-}
-
 export interface MessageLogBootFacts {
   // The refs in every restored queue.
   queued: ReadonlySet<string>;
@@ -208,19 +177,6 @@ export interface MessageLog {
   askChanged(change: LogAskChange): void;
   // The waiting rows of earlier runs. Gives the refs that wait for a resume.
   settleAtBoot(facts: MessageLogBootFacts): { agentId: string; ref: string }[];
-  // One report of an app: its messages and the state of its source, all or
-  // none. False when it was not written.
-  appReported(report: AppReport): boolean;
-  // `live` is every registration of an app with its owner. The sources of all
-  // others end: nobody can tell what became of a message that still waits
-  // there. Doing it again changes nothing.
-  settleAppSources(live: readonly { userId: string; source: string }[]): void;
-  appSources(userId: string): AppSourceState[];
-  // The chats of the source's newest messages, newest first.
-  appChats(
-    userId: string,
-    source: string,
-  ): { name: string; agentId?: string }[];
   removeMember(userId: string): void;
   list(query: MessageLogQuery): MessageLogPage;
   summary(
@@ -248,8 +204,7 @@ export interface GapLog<Route> {
 }
 
 // One message or gap as stored. `note` is the note's own reason (or the gap's),
-// `reason` that of a refusal. A row shows the one that fits its result. The
-// note of an app's row is no reason of ours (MessageLogItem.said).
+// `reason` that of a refusal. A row shows the one that fits its result.
 interface Row {
   seq: number;
   source: string;
@@ -260,7 +215,6 @@ interface Row {
   at: number;
   agent_id: string;
   agent_name: string;
-  role: string;
   note: string | null;
   result: MessageResult;
   reason: string | null;
@@ -272,9 +226,6 @@ interface Row {
 // How many of a route's newest rows a reply that names no message can go on:
 // the log has no limit, and a reply does not answer an older message.
 const ANSWER_LOOKBACK = 1000;
-// An app's chats are those of this many of its newest messages, up to the most.
-const APP_CHATS_LOOKBACK = 1000;
-const APP_CHATS_MAX = 50;
 const GAP_OPEN = "gap:open";
 const gapKey = (id: string) => `gap:${id}`;
 const PROBLEMS = `result IN (${PROBLEM_RESULTS.map((r) => `'${r}'`).join(",")})`;
@@ -292,9 +243,8 @@ export function isLogCursor(before: string): boolean {
 
 // In the database of a copied office (task 63490736): the old office still has
 // the queues, so nothing that waits here arrives. Without this, settleAtBoot
-// finds no queue for these rows and calls them delivered. A message that waits
-// in an app stays: the copy has the app's files. An older release's database
-// has no log.
+// finds no queue for these rows and calls them delivered. An older release's
+// database has no log.
 export function refuseWaitingInCopy(db: Database): void {
   const table = db
     .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
@@ -302,15 +252,15 @@ export function refuseWaitingInCopy(db: Database): void {
   if (!table) return;
   db.query(
     `UPDATE message_log SET result='refused', reason='restart'
-     WHERE result='waiting' AND run IS NOT NULL`,
+     WHERE result='waiting'`,
   ).run();
 }
 
 export function createMessageLog(deps: MessageLogDeps): MessageLog {
   // A write that fails prints its name and SQLite's code, and nothing else:
   // an error's text can hold a value of the row. A write that is kept names the
-  // members of the rows that it changed. False when it failed.
-  function write(name: string, work: (db: Database) => void): boolean {
+  // members of the rows that it changed.
+  function write(name: string, work: (db: Database) => void): void {
     changedMembers.clear();
     try {
       const db = deps.db();
@@ -320,7 +270,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       console.error(
         `[messages] ${name} was not written to the message log${typeof code === "string" ? ` (${code})` : ""}`,
       );
-      return false;
+      return;
     }
     for (const userId of [...changedMembers])
       try {
@@ -328,7 +278,6 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       } catch (err) {
         console.error("[messages] a change was not told:", err);
       }
-    return true;
   }
 
   // The members whose rows the write that runs now changed.
@@ -350,7 +299,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
     chat: LogChat,
     note: Omit<MessageNote, "role" | "messageId" | "reason"> & {
       messageId: string | null;
-      role: MessageRole | "gap" | "app";
+      role: MessageRole | "gap";
       reason?: string;
     },
     state: { result: MessageResult; reason?: RefusedReason; ref?: string },
@@ -382,7 +331,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       state.result,
       state.reason ?? null,
       state.ref ?? null,
-      note.role === "app" ? null : deps.run,
+      deps.run,
     );
   }
 
@@ -504,16 +453,14 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
 
   // askId and url are on the member's own read alone (query.linkOf).
   function itemOf(row: Row, query: MessageLogQuery): MessageLogItem {
-    const byApp = row.role === "app";
     const wait: QueueWait | null =
-      row.result !== "waiting" || byApp
+      row.result !== "waiting"
         ? null
         : row.ref === null
           ? { reason: "gathering" }
           : deps.queueWait(row.agent_id);
     const reason =
-      wait?.reason ??
-      (row.result === "refused" ? row.reason : byApp ? null : row.note);
+      wait?.reason ?? (row.result === "refused" ? row.reason : row.note);
     const shown = row.result === "delivered" ? null : reason;
     const url = query.linkOf?.({
       source: row.source,
@@ -529,12 +476,10 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       routeId: row.route_id,
       at: row.at,
       ...(row.message_id !== null ? { messageId: row.message_id } : {}),
-      ...(row.agent_id !== ""
-        ? { agentId: row.agent_id, agentName: row.agent_name }
-        : {}),
+      agentId: row.agent_id,
+      agentName: row.agent_name,
       result: row.result,
       ...(shown !== null ? { reason: shown as MessageReason } : {}),
-      ...(byApp && row.note !== null ? { said: row.note } : {}),
       ...(wait?.until !== undefined ? { until: wait.until } : {}),
       ...(row.answer !== null ? { answer: row.answer } : {}),
       ...(query.linkOf && row.answer === "draft" && row.ask_id !== null
@@ -716,116 +661,10 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       return limited;
     },
 
-    appReported({ userId, source, at, problem, everySeconds, items }) {
-      return write("an app's report", (db) => {
-        for (const item of items)
-          put(
-            db,
-            {
-              userId,
-              source,
-              routeId: source,
-              chat: item.chat,
-              agentId: item.agent?.id ?? "",
-              agentName: item.agent?.name ?? "",
-            },
-            {
-              place: "",
-              key: item.id,
-              messageId: item.id,
-              at: item.at,
-              role: "app",
-              ...(item.reason !== null ? { reason: item.reason } : {}),
-            },
-            { result: item.result },
-          );
-        run(
-          db,
-          `INSERT INTO message_sources(member,source,problem,every_s,reported_at)
-           VALUES (?,?,?,?,?)
-           ON CONFLICT(member,source) DO UPDATE SET problem=excluded.problem,
-             every_s=excluded.every_s, reported_at=excluded.reported_at`,
-          userId,
-          source,
-          problem,
-          everySeconds,
-          at,
-        );
-      });
-    },
-
-    settleAppSources(live) {
-      write("the end of an app's source", (db) => {
-        const keep = new Set(live.map((l) => `${l.userId} ${l.source}`));
-        const rows = db
-          .query("SELECT member, source FROM message_sources")
-          .all() as { member: string; source: string }[];
-        for (const { member, source } of rows) {
-          if (keep.has(`${member} ${source}`)) continue;
-          run(
-            db,
-            "DELETE FROM message_sources WHERE member=? AND source=?",
-            member,
-            source,
-          );
-          run(
-            db,
-            `UPDATE message_log SET result='refused', reason='route_gone'
-             WHERE member=? AND source=? AND result='waiting' AND run IS NULL`,
-            member,
-            source,
-          );
-        }
-      });
-    },
-
-    appSources(userId) {
-      const rows = deps
-        .db()
-        .query(
-          `SELECT source, problem, every_s, reported_at FROM message_sources
-           WHERE member=? ORDER BY source`,
-        )
-        .all(userId) as {
-        source: string;
-        problem: string | null;
-        every_s: number | null;
-        reported_at: number;
-      }[];
-      return rows.map((row) => ({
-        source: row.source,
-        ...(row.problem !== null ? { problem: row.problem } : {}),
-        ...(row.every_s !== null ? { everySeconds: row.every_s } : {}),
-        reportedAt: row.reported_at,
-      }));
-    },
-
-    appChats(userId, source) {
-      const rows = deps
-        .db()
-        .query(
-          `SELECT chat, agent_id FROM message_log INDEXED BY message_log_source
-           WHERE member=? AND source=?
-           ORDER BY at DESC, seq DESC LIMIT ${APP_CHATS_LOOKBACK}`,
-        )
-        .all(userId, source) as { chat: string; agent_id: string }[];
-      const chats = new Map<string, { name: string; agentId?: string }>();
-      for (const row of rows) {
-        if (chats.size === APP_CHATS_MAX) break;
-        if (!chats.has(row.chat))
-          chats.set(row.chat, {
-            name: row.chat,
-            ...(row.agent_id !== "" ? { agentId: row.agent_id } : {}),
-          });
-      }
-      return [...chats.values()];
-    },
-
     removeMember(userId) {
-      write("a member's removal", (db) => {
-        run(db, "DELETE FROM message_log WHERE member=?", userId);
-        run(db, "DELETE FROM message_sources WHERE member=?", userId);
-      });
+      write("a member's removal", (db) =>
+        run(db, "DELETE FROM message_log WHERE member=?", userId),
+      );
     },
 
     // Each query reads its own index, so an open page can ask after each

@@ -3,7 +3,6 @@
 
 import {
   MESSAGES_LOST_MS,
-  appSourceId,
   type AgentStuck,
   type MessageSourcesResult,
 } from "../../shared/message-log.ts";
@@ -31,7 +30,7 @@ export interface MessageSourcesDeps {
   now(): number;
   // Company sign-in paused this member, now.
   paused(userId: string): boolean;
-  log: Pick<MessageLog, "summary" | "appSources" | "appChats">;
+  log: Pick<MessageLog, "summary">;
   // Why the agent cannot run now; null when it can, and for no such agent.
   cannotRun(agentId: string): AgentStuck | null;
   // lastMessageAt: the newest message the app gave, also of a chat with no
@@ -53,18 +52,7 @@ export interface MessageSourcesDeps {
     routes(userId: string): TelegramRoute[];
     chatsSeen(userId: string): TelegramChatSeen[];
   };
-  apps: {
-    // The registrations that the member owns now, without the archived ones.
-    owned(userId: string): { name: string; createdAt: number }[];
-    // AppSource.service of each app that has one, by name.
-    services(names: readonly string[]): Map<string, "stopped" | "down">;
-    // An app that promised to report cannot have been late before.
-    officeStartedAt: number;
-  };
 }
-
-// An app is late this long after the report that it promised.
-export const APP_LATE_GRACE_MS = 60_000;
 
 // The chats of the app that no route of the member has, live or dead.
 const withoutRoute = (
@@ -102,9 +90,8 @@ export function messageSources(
   deps: MessageSourcesDeps,
   userId: string,
 ): MessageSourcesResult {
-  // The connected apps, with what each one knows by itself, and the member's
-  // own apps that report.
-  const found: MessageSourcesResult["sources"] = [];
+  // The connected apps, with what each one knows by itself.
+  const found: { id: string; lastAt?: number; others?: number }[] = [];
   const routes: { agentId: string; dead?: unknown }[] = [];
 
   const whatsapp = deps.whatsapp.status(userId).state;
@@ -143,45 +130,6 @@ export function messageSources(
     });
   }
 
-  const reports = new Map(
-    deps.log.appSources(userId).map((s) => [s.source, s]),
-  );
-  const apps =
-    reports.size === 0
-      ? []
-      : deps.apps.owned(userId).flatMap((app) => {
-          const report = reports.get(appSourceId(app));
-          return report ? [{ name: app.name, report }] : [];
-        });
-  const services =
-    apps.length === 0
-      ? new Map<string, "stopped" | "down">()
-      : deps.apps.services(apps.map((a) => a.name));
-  for (const { name, report } of apps) {
-    const { source: id, problem, everySeconds, reportedAt } = report;
-    const service = services.get(name);
-    const chats = deps.log.appChats(userId, id);
-    for (const { agentId } of chats) if (agentId) routes.push({ agentId });
-    found.push({
-      id,
-      app: {
-        name,
-        ...(problem === undefined ? {} : { problem }),
-        reportedAt,
-        ...(everySeconds === undefined
-          ? {}
-          : {
-              lateAt:
-                Math.max(reportedAt, deps.apps.officeStartedAt) +
-                everySeconds * 1000 +
-                APP_LATE_GRACE_MS,
-            }),
-        ...(service === undefined ? {} : { service }),
-        chats,
-      },
-    });
-  }
-
   const summary = deps.log.summary(
     userId,
     found.map((s) => s.id),
@@ -190,13 +138,12 @@ export function messageSources(
   const agentIds = new Set(routes.filter((r) => !r.dead).map((r) => r.agentId));
   return {
     paused: deps.paused(userId),
-    sources: found.map(({ id, lastAt, others, app }) => {
+    sources: found.map(({ id, lastAt, others }) => {
       const at = newest([lastAt, summary.lastAt[id]]);
       return {
         id,
         ...(at === undefined ? {} : { lastAt: at }),
         ...(others === undefined ? {} : { others }),
-        ...(app === undefined ? {} : { app }),
       };
     }),
     agents: [...agentIds].flatMap((agentId) => {

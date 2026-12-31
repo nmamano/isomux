@@ -31,7 +31,7 @@
         "stopAppsThatMayNotRun": "0c72194421b0b10f7dad311587fb26a0030f5039449006b7d5a0f4df45bf9755",
         "refuseAppThatMayNotRun": "338c85709767d7d03351931185cccb741b3f6cc0419d646010a6b2c62a682d60",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
-        "updateAppOwner": "67451a48a5f12bd991eebb2fe236923ebe4821718043748d28c4f10b7971b341",
+        "updateAppOwner": "0d4dff320f3ad5396661cf525f28762e6ac559d91ea54c3f2b033450d8976dbe",
         "bootApps": "fb64311e4d702ae6dca6b9e512f19298b012d9c26dd628ea463e366a3fa5793c",
         "reconcileMemberApps": "920a95f3c5314a222cb403f6ebac3fd8a0583602465b2d52768d54ebc041ab6a",
         "putBackAppsOf": "5ed161f5bdf13b3c05eea2a2c253b8c00700b9e1d566cb005daee74876bccd3e"

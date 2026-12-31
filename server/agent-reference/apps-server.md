@@ -23,32 +23,8 @@ When a person must act and the agent may be down, the app server can page its ow
 
 When the app needs a member's decision, the app server can open an ask: `POST /api/app/asks` with the body of the agent ask route (`asks` reference), except `step`. The ask is in the name of the app's message target, and that agent gets the answer. It goes to the app owner; `member` names another member only while the owner agent is live (else 403). `GET /api/app/asks` lists the app's open asks, and `GET`, `PATCH` (`ask-edits` page) and `DELETE /api/app/asks/:askId` read, edit and delete an open one; a closed one returns 404. The app keeps its asks when its target changes. An app with no target gets 409 `no_target`, and a gone target 404 `target_gone`.
 
-When the app brings messages from outside to agents (from a mailbox or a form, for example), it can report them with `POST /api/app/messages`: see "Report messages" below.
-
 Send a new `Idempotency-Key` header with each message, page and ask. When a request times out, send exactly the same body again with the same key within five minutes: the office then acts on it only once. An office restart forgets the keys.
 
 An app whose message target you are opens these asks in your name. Such an ask has `app: {name, createdAt}`, and you can manage it like your own. Its answer names the app: `[Reply to app <name>'s ask <id>: "<prompt>"]`, and the same for a dismiss or a postpone. Act on it for the app.
 
 To limit an action to one member, read the member from the request. A request through either app address carries `X-Isomux-Member-Id` and `X-Isomux-Member-Name` (percent-encoded). Authorize on the id. Change state only on POST, PUT, PATCH or DELETE. The office refuses those when they come from a page that is not the app's own; a GET from a link on any site still carries the member. The office removes every `X-Isomux-*` header that the browser sends, so the app cannot use that prefix for its own headers. A screenshot capture has no member, and a stranger in a public app has none (`public-apps` page). A request sent directly to the app's port skips the office, and any process on the box can set these headers on it. So trust the member headers only when `X-Isomux-Proxy-Secret` equals `ISOMUX_APP_PROXY_SECRET` from the app's environment: compare in constant time, and never log either. Every request through the office carries the secret, also one with no member. An agent that controls a member's browser sends that member's headers through the office, so before a public or costly action, such as a post or a payment, ask for a confirmation in the app's own page.
-
-## Report messages
-
-The app owner sees the app beside their messaging apps, on the Messages tab of Integrations: how it stands, its chats, and what happened to each message. Agents read the same lines on the `messaging-log` page. A report wakes nobody.
-
-`POST /api/app/messages` with `ISOMUX_APP_TOKEN` and `{state, problem?, everySeconds?, items?}`. Each report replaces the `state`, `problem` and `everySeconds` before it.
-
-- `state`: `ok` or `problem`. With `problem`, add `problem`: what is wrong, for the owner to read.
-- `everySeconds`: how often the app promises to report, 60 to 604800. After a longer silence the page says that the app is late. Without it, the app is never late. Report when the app starts and then on time, with no `items` when no message came.
-- `items`: at most 100 messages, each `{id, chat, at, result, reason?, agentId?}`.
-  - `id`: 1 to 200 characters, unique in the whole app. A report of the same `id` again changes that message; twice in one report, the last one counts.
-  - `chat`: the name that the owner knows the place by.
-  - `at`: when the message came, in epoch ms, not in the future.
-  - `result`: `waiting`, `delivered`, `refused`, `skipped`, `context` or `unreadable`, as on the `messaging-log` page. Report a `waiting` message again when it ends.
-  - `reason`: why, in a few words.
-  - `agentId`: the agent that the message is for, one of the app owner's.
-
-Never put a message's text, or who wrote in a group, in a report. `problem`, `chat` and `reason` are plain text on one line, 1 to 120 characters.
-
-A report is saved whole (204) or not at all, and it is safe to send again. Send reports one after the other: a late retry sets an old result again. Errors: 400 `invalid_request` names the wrong field. 400 `invalid_agent` names an `agentId` that is no agent of the owner now: send that message without it. 409 `owner_changed` and 500 `not_saved`: send the report again. 409 `no_owner`: the app has nobody to report to. 429 `rate_limited`, over 30 reports a minute: wait `retryAfterSec`.
-
-A new owner starts with no messages: the earlier ones stay with the owner before. When the app is deleted or gets a new owner, its waiting messages become `refused`.

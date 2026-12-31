@@ -2,27 +2,20 @@
 // app, the member's routes in each, and GET /api/messages/sources. The states
 // go to the store, where their events keep them current. The rest is read
 // again after a messages_changed event, a state's event, and a change of an
-// app or of an agent that has a chat.
+// agent that has a route.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api.ts";
 import { useAppState, useDispatch } from "../store.tsx";
 import { agentAccessOf } from "../../shared/agent-access.ts";
 import type { DiscordBot, DiscordRoute } from "../../shared/discord.ts";
-import type {
-  AppSource,
-  MessageSourcesResult,
-} from "../../shared/message-log.ts";
+import type { MessageSourcesResult } from "../../shared/message-log.ts";
 import type { TelegramBot, TelegramRoute } from "../../shared/telegram.ts";
 import type { WhatsAppRoute, WhatsAppStatus } from "../../shared/whatsapp.ts";
 
 // The least time between two rounds of reads: a busy chat sends an event a
 // second.
 export const MESSAGES_REFRESH_MS = 2_000;
-
-// While the page shows an app that reports, it reads the sources this often:
-// no event says that the app's service crashed.
-export const APP_SOURCES_REFRESH_MS = 60_000;
 
 // Runs `run` soon, and at most once each MESSAGES_REFRESH_MS: a call while one
 // waits asks for nothing more. A run that gives false could not start now, and
@@ -97,7 +90,6 @@ export interface MessagesData {
 export function useMessagesData(): MessagesData {
   const {
     agents,
-    appsRevision,
     messagesChanged,
     whatsappStatus,
     discordBots,
@@ -159,24 +151,14 @@ export function useMessagesData(): MessagesData {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrationEpoch]);
 
-  const appSources = (sources.value?.sources ?? []).flatMap((s) => s.app ?? []);
-  const hasApps = appSources.length > 0;
-  const readSources = sources.read;
-  useEffect(() => {
-    if (!hasApps) return;
-    const timer = setInterval(() => void readSources(), APP_SOURCES_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [hasApps, readSources]);
-
-  // The agents that have a route or a chat of an app: whether each one runs
-  // decides what the page says of its messages.
+  // The agents that have a route: whether each one runs decides what the
+  // page says of its messages.
   const routed = [
-    ...new Set([
-      ...[whatsapp.value, discord.value, telegram.value].flatMap((routes) =>
+    ...new Set(
+      [whatsapp.value, discord.value, telegram.value].flatMap((routes) =>
         (routes ?? []).map((r) => r.agentId),
       ),
-      ...appSources.flatMap((app) => app.chats.flatMap((c) => c.agentId ?? [])),
-    ]),
+    ),
   ].sort();
   const agentStates = routed.map((id) => {
     const a = agents.find((x) => x.id === id);
@@ -184,7 +166,6 @@ export function useMessagesData(): MessagesData {
   });
   const news = [
     messagesChanged,
-    appsRevision,
     whatsappStatus,
     discordBots,
     telegramBot,
@@ -239,14 +220,3 @@ export const botSource = ({ status }: DiscordBot | TelegramBot) => ({
   dead: status.state === "dead",
   since: status.state === "connected" ? undefined : status.since,
 });
-
-// How an app that reports stands: the first that holds. A stopped app is as a
-// person left it, so nothing else is said of it.
-export type AppSourceState =
-  "stopped" | "down" | "problem" | "late" | "connected";
-
-export function appSourceState(app: AppSource, now: number): AppSourceState {
-  if (app.service) return app.service;
-  if (app.problem !== undefined) return "problem";
-  return app.lateAt !== undefined && now >= app.lateAt ? "late" : "connected";
-}

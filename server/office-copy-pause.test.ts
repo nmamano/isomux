@@ -257,7 +257,7 @@ it("turns every schedule, app, webhook and company sign-in off, and drops the wo
   expect(statSync(join(root, COPY_SETUP_FILE)).mode & 0o777).toBe(0o600);
 });
 
-it("a message that waited in the old office is refused in the message log of the copy, never delivered; one that waits in an app is the app's to tell", () => {
+it("a message that waited in the old office is refused in the message log of the copy, never delivered", () => {
   const logOf = (db: Database, run: string) =>
     createMessageLog({
       db: () => db,
@@ -292,24 +292,6 @@ it("a message that waited in the old office is refused in the message log of the
     note("4"),
   ]);
   old.waiting(chat, [note("5")]);
-  // An app's own queue is in its files, which the copy has: it tells later.
-  old.appReported({
-    userId: "u-anna",
-    source: "app:mail:1",
-    at: 6,
-    problem: null,
-    everySeconds: null,
-    items: [
-      {
-        id: "6",
-        chat: "Orders",
-        at: 6,
-        result: "waiting",
-        reason: null,
-        agent: null,
-      },
-    ],
-  });
   db.close();
 
   pause();
@@ -325,7 +307,6 @@ it("a message that waited in the old office is refused in the message log of the
       "3: skipped no_mention",
       "4: refused restart",
       "5: refused restart",
-      "6: waiting",
     ]);
   } finally {
     copy.close();

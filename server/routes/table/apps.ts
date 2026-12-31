@@ -19,7 +19,6 @@ import type {
   AppWire,
 } from "../../../shared/contract-shapes.ts";
 import { resourceTargets, namedResource, selectedTargets } from "../audit.ts";
-import type { AppMessagesReq } from "../../../shared/message-log.ts";
 import type { PagerEntry } from "../../../shared/types.ts";
 import {
   type RouteDef,
@@ -253,19 +252,6 @@ export const APP_ROUTES: readonly RouteDef[] = [
     auth: cap("app:message", "appScope"),
     emits: ["log_entry"],
     preconditions: ["officeNotEnterpriseLocked"],
-  }),
-  // The app reports its messages and how it is, for its owner's Messages page.
-  // It wakes no agent.
-  defineRoute<AppMessagesReq, NoContent>({
-    opId: "apps.reportMessages",
-    audit: {
-      owner: "none",
-      reason: "an app reports each minute; the message log holds the result",
-    },
-    method: "POST",
-    path: "/api/app/messages",
-    auth: cap("app:message", "appScope"),
-    emits: ["messages_changed"],
   }),
   // The app raises and resolves its own pages (internal-docs/pager-design.md),
   // so a health app can page when the agent it would message is down. Source

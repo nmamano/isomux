@@ -11,8 +11,8 @@ import type {
 } from "../../shared/discord.ts";
 import type { TelegramBot, TelegramRoute } from "../../shared/telegram.ts";
 import type { WhatsAppRoute, WhatsAppStatus } from "../../shared/whatsapp.ts";
-import type { AppSourceState, MessageLogSummary } from "./message-log.ts";
-import { APP_LATE_GRACE_MS, messageSources } from "./sources.ts";
+import type { MessageLogSummary } from "./message-log.ts";
+import { messageSources } from "./sources.ts";
 
 const U = "u-mia";
 const NOW = 1_800_000_000_000;
@@ -45,11 +45,6 @@ function harness() {
     telegram: null as TelegramBot | null,
     tgRoutes: [] as TelegramRoute[],
     tgChats: [] as { chat: string; lastAt: number }[],
-    apps: [] as { name: string; createdAt: number }[],
-    reported: [] as AppSourceState[],
-    appChats: {} as Record<string, { name: string; agentId?: string }[]>,
-    services: {} as Record<string, "stopped" | "down">,
-    officeStartedAt: 0,
   };
   const only = <T>(userId: string, value: T): T => {
     if (userId !== U) throw new Error(`read of ${userId}`);
@@ -65,8 +60,6 @@ function harness() {
             h.asked.push({ sources: [...sources], since });
             return only(id, h.summary);
           },
-          appSources: (id) => only(id, h.reported),
-          appChats: (id, source) => only(id, h.appChats[source] ?? []),
         },
         cannotRun: (agentId) => h.stuck[agentId] ?? null,
         whatsapp: {
@@ -93,14 +86,6 @@ function harness() {
               id,
               h.tgChats.map((c) => ({ ...c, type: "group", title: c.chat })),
             ),
-        },
-        apps: {
-          owned: (id) => only(id, h.apps),
-          services: (names) =>
-            new Map(
-              Object.entries(h.services).filter(([n]) => names.includes(n)),
-            ),
-          officeStartedAt: h.officeStartedAt,
         },
       },
       U,
@@ -351,101 +336,6 @@ describe("the member's message sources", () => {
     expect([[...h.asked[0].sources].sort(), h.asked[0].since]).toEqual([
       ["discord:9", "whatsapp"],
       NOW - MESSAGES_LOST_MS,
-    ]);
-  });
-});
-
-describe("the member's apps that report their messages", () => {
-  const MAIL = "app:mail:5";
-  const at = NOW - 10_000;
-  const appOf = (got: ReturnType<ReturnType<typeof harness>["read"]>) =>
-    got.sources.map((s) => s.app);
-
-  it("one for each live registration that reported, by the app's own words, with the chats and the newest message; none for an app that never did, nor for a report that no live app of the member made", () => {
-    const { h, read } = harness();
-    h.apps = [
-      { name: "mail", createdAt: 5 },
-      { name: "quiet", createdAt: 6 },
-      // Registered again: the report below is the earlier one's.
-      { name: "feed", createdAt: 8 },
-    ];
-    h.reported = [
-      { source: MAIL, problem: "signed out", reportedAt: at },
-      { source: "app:feed:7", reportedAt: at },
-      { source: "app:gone:1", reportedAt: at },
-    ];
-    h.appChats = { [MAIL]: [{ name: "Orders", agentId: "a" }, { name: "Me" }] };
-    h.summary = { ...NOTHING, lastAt: { [MAIL]: 700 } };
-    expect(read().sources).toStrictEqual([
-      {
-        id: MAIL,
-        lastAt: 700,
-        app: {
-          name: "mail",
-          problem: "signed out",
-          reportedAt: at,
-          chats: [{ name: "Orders", agentId: "a" }, { name: "Me" }],
-        },
-      },
-    ]);
-    expect(h.asked.at(-1)?.sources).toEqual([MAIL]);
-  });
-
-  it("late from its promise on, with a minute more; the office's own start counts, for no report comes in while it is down; never late with no promise", () => {
-    const { h, read } = harness();
-    h.apps = [{ name: "mail", createdAt: 5 }];
-    h.reported = [{ source: MAIL, everySeconds: 300, reportedAt: at }];
-    const lateAt = () => appOf(read())[0]?.lateAt;
-    expect(lateAt()).toBe(at + 300_000 + APP_LATE_GRACE_MS);
-    h.officeStartedAt = at + 5_000;
-    expect(lateAt()).toBe(at + 305_000 + APP_LATE_GRACE_MS);
-    h.reported = [{ source: MAIL, reportedAt: at }];
-    expect(lateAt()).toBeUndefined();
-  });
-
-  it("says that its service is stopped or down, and nothing while it runs or the office cannot tell", () => {
-    const { h, read } = harness();
-    h.apps = ["one", "two", "three"].map((name) => ({ name, createdAt: 1 }));
-    h.reported = h.apps.map((a) => ({
-      source: `app:${a.name}:1`,
-      reportedAt: at,
-    }));
-    h.services = { one: "stopped", two: "down" };
-    expect(
-      appOf(read())
-        .map((a) => [a?.name, a && "service" in a, a?.service])
-        .sort(),
-    ).toEqual([
-      ["one", true, "stopped"],
-      ["three", false, undefined],
-      ["two", true, "down"],
-    ]);
-  });
-
-  it("the agents of its chats that cannot run are told as those of a route, once", () => {
-    const { h, read } = harness();
-    h.telegram = tgBot();
-    h.tgRoutes = [tgRoute("1", { agentId: "both" })];
-    h.apps = [{ name: "mail", createdAt: 5 }];
-    h.reported = [{ source: MAIL, reportedAt: at }];
-    h.appChats = {
-      [MAIL]: [
-        { name: "A", agentId: "both" },
-        { name: "B", agentId: "app-only" },
-        { name: "C", agentId: "fine" },
-        { name: "D" },
-      ],
-    };
-    h.stuck = {
-      both: { reason: "stopped" },
-      "app-only": { reason: "signed_out" },
-    };
-    h.summary = { ...NOTHING, waiting: { "app-only": 2 } };
-    expect(
-      read().agents.sort((a, b) => a.agentId.localeCompare(b.agentId)),
-    ).toEqual([
-      { agentId: "app-only", reason: "signed_out", waiting: 2 },
-      { agentId: "both", reason: "stopped", waiting: 0 },
     ]);
   });
 });

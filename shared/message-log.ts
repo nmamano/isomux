@@ -1,7 +1,6 @@
 // The message log (task eea114cc): one row for each message that a member's
-// contacts sent in a chat that has an agent, with what happened to it, and one
-// for each message that an app of the member reports. No row holds a message's
-// text, a file's name or a sender's name.
+// contacts sent in a chat that has an agent, with what happened to it. No row
+// holds a message's text, a file's name or a sender's name.
 
 export const MESSAGE_RESULTS = [
   // In its burst, in the wait for its files, or in the agent's queue.
@@ -67,9 +66,8 @@ export type MessageAnswer = "draft" | "sent" | "approved" | "unknown";
 
 export interface MessageLogItem {
   id: number;
-  // "whatsapp", "discord:<bot>", "telegram:<bot>" or an app's (appSourceId).
+  // "whatsapp", "discord:<bot>" or "telegram:<bot>".
   source: string;
-  // The part of the source before the first ":".
   app: string;
   // The member's name for the route, when the message came.
   chat: string;
@@ -78,13 +76,10 @@ export interface MessageLogItem {
   at: number;
   // Absent on a gap.
   messageId?: string;
-  // Absent when an app names no agent.
-  agentId?: string;
-  agentName?: string;
+  agentId: string;
+  agentName: string;
   result: MessageResult;
   reason?: MessageReason;
-  // An app's own words on the result: data from outside.
-  said?: string;
   // With reason usage_limit: when the agent goes on, epoch ms.
   until?: number;
   answer?: MessageAnswer;
@@ -123,81 +118,13 @@ export interface MessageSourcesResult {
     lastAt?: number;
     // The chats that have no route; absent while the app has not listed them.
     others?: number;
-    // Set on the source of an app that reports its messages.
-    app?: AppSource;
   }[];
-  // The agents of the member's live routes, and of the chats of their apps,
-  // that cannot run now.
+  // The agents of the member's live routes that cannot run now.
   agents: (AgentStuck & { agentId: string; waiting: number })[];
   // The rows of the last MESSAGES_LOST_MS, without the messages that somebody
   // took out of the queue ("removed").
   lost: { refused: number; unreadable: number };
 }
-
-// An app that reports its messages, as it is now.
-export interface AppSource {
-  name: string;
-  // The app reports a problem, in its own words.
-  problem?: string;
-  reportedAt: number;
-  // From then on it is late, if it does not report before. Absent when the app
-  // does not say how often it reports.
-  lateAt?: number;
-  // stopped: a person stopped the app. down: it should run and does not.
-  // Absent when it runs, and when the office cannot tell.
-  service?: "stopped" | "down";
-  // The chats of its newest messages, newest first.
-  chats: { name: string; agentId?: string }[];
-}
-
-// The id of the source of one registration of an app: a later app with the
-// same name has another one.
-export const appSourceId = (app: { name: string; createdAt: number }) =>
-  `app:${app.name}:${app.createdAt}`;
-
-// The name of the app of a source, or null for any other source.
-export function appOfSource(source: string): string | null {
-  return /^app:([a-z0-9-]+):\d+$/.exec(source)?.[1] ?? null;
-}
-
-// What an app can say of a message. "too_old" stands for a gap in Discord.
-export const APP_MESSAGE_RESULTS = [
-  "waiting",
-  "delivered",
-  "refused",
-  "skipped",
-  "context",
-  "unreadable",
-] as const satisfies readonly MessageResult[];
-export type AppMessageResult = (typeof APP_MESSAGE_RESULTS)[number];
-
-export interface AppMessageItem {
-  // Unique in the app. A later report of the same id changes the message.
-  id: string;
-  chat: string;
-  // Epoch ms.
-  at: number;
-  result: AppMessageResult;
-  reason?: string;
-  // An agent of the app's owner.
-  agentId?: string;
-}
-
-// POST /api/app/messages
-export interface AppMessagesReq {
-  state: "ok" | "problem";
-  // With state problem.
-  problem?: string;
-  // How often the app promises to report.
-  everySeconds?: number;
-  items?: AppMessageItem[];
-}
-
-export const APP_MESSAGES_ITEMS_MAX = 100;
-export const APP_MESSAGES_ID_MAX = 200;
-export const APP_MESSAGES_TEXT_MAX = 120;
-export const APP_MESSAGES_EVERY_MIN = 60;
-export const APP_MESSAGES_EVERY_MAX = 7 * 24 * 60 * 60;
 
 export const MESSAGES_LOST_MS = 24 * 60 * 60_000;
 

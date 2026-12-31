@@ -23,7 +23,6 @@ import {
   MESSAGE_LOG_LIMIT_DEFAULT,
   MESSAGE_LOG_LIMIT_MAX,
   PROBLEM_RESULTS,
-  appOfSource,
   type MessageAnswer,
   type MessageLogItem,
   type MessageLogPage,
@@ -248,11 +247,7 @@ export function MessageLog({
         >
           <option value="">{t("integrations.messages.log.allSources")}</option>
           {sources.map((s) => (
-            <option
-              key={s.id}
-              value={s.id}
-              {...(appOfSource(s.id) !== null ? noTranslate() : {})}
-            >
+            <option key={s.id} value={s.id}>
               {s.label}
             </option>
           ))}
@@ -428,13 +423,11 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
     );
 
   const { result, reason } = outcomeOf(item);
-  // An app of the member has no logo that says its name.
-  const own = appOfSource(item.source);
-  const app = own ?? messagingAppName(item.app) ?? item.app;
+  const app = messagingAppName(item.app) ?? item.app;
   // The app opens a message that did not get through, or that a rule left
   // out; the agent, one that it has.
   const inApp = isProblem(item) || item.result === "skipped";
-  const agentHere = agents.find((a) => a.id === item.agentId)?.id;
+  const agentHere = agents.some((a) => a.id === item.agentId);
   const go: "inbox" | "app" | "agent" | null =
     item.askId !== undefined && openLink
       ? "inbox"
@@ -448,19 +441,8 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
       mobile={isMobile}
       time={formatDateTime(language, item.at, "clock")}
       logo={<Logo label={app} size={18} />}
-      chat={
-        <span {...noTranslate()}>
-          {item.chat}
-          {own !== null && (
-            <span style={{ color: "var(--text-muted)" }}> · {own}</span>
-          )}
-        </span>
-      }
-      agent={
-        item.agentName !== undefined && (
-          <span {...noTranslate()}>→ {item.agentName}</span>
-        )
-      }
+      chat={<span {...noTranslate()}>{item.chat}</span>}
+      agent={<span {...noTranslate()}>→ {item.agentName}</span>}
       outcome={
         <>
           <span
@@ -473,9 +455,6 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
             {result}
           </span>
           {reason !== null && ` · ${reason}`}
-          {item.said !== undefined && (
-            <span {...noTranslate()}> · {item.said}</span>
-          )}
         </>
       }
       go={
@@ -519,9 +498,9 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
       className="message-log-row"
       onClick={() =>
         openLink?.(
-          go === "agent" && agentHere
-            ? { agentId: agentHere }
-            : { page: "asks", askId: item.askId },
+          go === "inbox"
+            ? { page: "asks", askId: item.askId }
+            : { agentId: item.agentId },
         )
       }
       style={rowStyle(isMobile)}

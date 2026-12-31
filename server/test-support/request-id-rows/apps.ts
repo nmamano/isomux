@@ -72,26 +72,6 @@ export const APP_ROWS: Record<string, RequestRow> = {
 
     body: async (b) => ({ ...text, targetAgentId: await b.make("agent") }),
   },
-  "apps.reportMessages": {
-    theirs: {
-      "items[].agentId": {
-        status: 400,
-        why: "one answer for another member's agent and for none",
-      },
-    },
-    body: async (b) => ({
-      state: "ok",
-      items: [
-        {
-          id: "walk",
-          chat: "Orders",
-          at: 1,
-          result: "delivered",
-          agentId: await b.make("agent"),
-        },
-      ],
-    }),
-  },
   "webhooks.create": {
     bodies: [
       async (b) => ({

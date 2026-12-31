@@ -102,10 +102,6 @@ export function openOfficeDatabase(path: string): Database {
         ON message_log(ref) WHERE ref IS NOT NULL;
       CREATE INDEX IF NOT EXISTS message_log_ask
         ON message_log(ask_id) WHERE ask_id IS NOT NULL;
-      CREATE TABLE IF NOT EXISTS message_sources (
-        member TEXT NOT NULL, source TEXT NOT NULL, problem TEXT,
-        every_s INTEGER, reported_at INTEGER NOT NULL,
-        PRIMARY KEY(member, source));
       PRAGMA user_version=1;`);
     })();
     return db;
