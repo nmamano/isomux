@@ -142,7 +142,11 @@ function statusOf(
   };
 }
 
-async function answerOf(agentId: string, offerSdp: string): Promise<string> {
+async function answerOf(
+  agentId: string,
+  offerSdp: string,
+  signal: AbortSignal,
+): Promise<string> {
   let res: Response;
   try {
     res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/call`, {
@@ -150,6 +154,7 @@ async function answerOf(agentId: string, offerSdp: string): Promise<string> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ offerSdp } satisfies AgentCallReq),
       credentials: "same-origin",
+      signal,
     });
   } catch {
     throw new CallStartError({ kind: "voice", failure: "failed" });
@@ -256,8 +261,9 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     wall: Date.now,
     wake: (awayMs) => devices.wake(awayMs),
     stopMic: () => devices.stopMic(),
+    micLive: () => devices.micLive(),
     newId: randomId,
-    async connect(events) {
+    async connect(events, signal) {
       const mic = await devices.mic();
       // The member hung up while the browser asked.
       if (call.view.phase === "ended")
@@ -267,7 +273,8 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
           mic,
           audio: devices.audio,
           noise,
-          answer: (offerSdp) => answerOf(agentId, offerSdp),
+          answer: (offerSdp) => answerOf(agentId, offerSdp, signal),
+          signal,
         },
         events,
       );

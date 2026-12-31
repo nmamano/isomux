@@ -31,6 +31,9 @@ export interface GoogleLiveDeps {
   noise: CallNoise;
   // agents.call: the offer's answer.
   answer(offerSdp: string): Promise<string>;
+  // Aborted when nobody waits for the session any more. Of no use once it is
+  // open.
+  signal: AbortSignal;
 }
 
 interface GoogleLiveEvent {
@@ -270,8 +273,14 @@ export async function connectGoogleLive(
         lost();
       });
     });
-    // The offer can fail before anyone waits for it.
+    const dropped = new Promise<never>((_, reject) => {
+      deps.signal.addEventListener("abort", () =>
+        reject(new Error("the call dropped it")),
+      );
+    });
+    // The offer can fail before anyone waits for them.
     ready.catch(() => {});
+    dropped.catch(() => {});
     await pc.setLocalDescription(await pc.createOffer());
     await iceDone(pc);
     const sdp = await deps.answer(pc.localDescription!.sdp);
@@ -279,7 +288,7 @@ export async function connectGoogleLive(
       type: "answer",
       sdp: withFoundations(sdp),
     });
-    await ready;
+    await Promise.race([ready, dropped]);
   } catch (error) {
     release();
     pc.close();

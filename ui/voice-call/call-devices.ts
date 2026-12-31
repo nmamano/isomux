@@ -38,6 +38,8 @@ export interface CallDevices {
   mic(): Promise<MediaStream>;
   // CallDeps.wake
   wake(awayMs: number): Promise<CallReason<"woke">>;
+  // CallDeps.micLive
+  micLive(): boolean;
   // The sound stays.
   stopMic(): void;
   release(): void;
@@ -179,6 +181,7 @@ export function createCallDevices(deps: CallDevicesDeps): CallDevices {
       audio = next;
       return mic ? "newSound" : "newBoth";
     },
+    micLive: () => track()?.readyState === "live",
     stopMic,
     release() {
       stopMic();

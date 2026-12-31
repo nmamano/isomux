@@ -351,8 +351,10 @@ function freshWorld() {
     // How often the page asked for the microphone.
     micAsked: 0,
     // The answer of agents.call.
-    answer: googleAnswer,
+    answer: googleAnswer as () => Response | Promise<Response>,
     offers: [] as { url: string; body: unknown }[],
+    // How many of them have no answer yet, and the page still waits.
+    offersOpen: 0,
     // What agents.callReport got.
     reports: [] as CallReportReq[],
     // voice.speak: its answer, and what it was asked.
@@ -416,7 +418,15 @@ export function setUpCalls(): void {
       return Response.json({});
     }
     world.offers.push({ url, body });
-    return world.answer();
+    world.offersOpen++;
+    try {
+      const gone = Promise.withResolvers<never>();
+      const signal = init?.signal;
+      signal?.addEventListener("abort", () => gone.reject(signal.reason));
+      return await Promise.race([world.answer(), gone.promise]);
+    } finally {
+      world.offersOpen--;
+    }
   });
   beforeEach(() => {
     runTestFileResets();

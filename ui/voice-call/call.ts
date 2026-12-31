@@ -93,6 +93,8 @@ export const JUST_BACK_MS = 60_000;
 export const BACK_LIMIT_MS = 15_000;
 export const BACK_TRY_MS = 7_000;
 export const BACK_RETRY_MS = 1_000;
+// The same out of sight, where the network can be gone for minutes.
+export const AWAY_RETRY_MS = 5_000;
 export const MAX_HEARD_CHARS = MAX_CALL_HEARD_CHARS;
 
 // Why a call ended.
@@ -211,9 +213,15 @@ export interface CallDeps {
   wake(awayMs: number): Promise<CallReason<"woke">>;
   // The call stopped, so the microphone goes off, until resume().
   stopMic(): void;
+  // The microphone that the call has can still give sound to a new session.
+  micLive(): boolean;
   newId(): string;
   // Resolves when the session is ready to take sound.
-  connect(events: VoiceSessionEvents): Promise<VoiceSession>;
+  // signal: the call waits for it no more.
+  connect(
+    events: VoiceSessionEvents,
+    signal: AbortSignal,
+  ): Promise<VoiceSession>;
   // The member's words to the agent, marked as spoken. Rejects when the office
   // did not take them; a second call with the same id is safe. heard: an answer
   // was cut or not read, because the member spoke, and these are about the last
@@ -390,7 +398,9 @@ interface Moment {
 // session. stopped: it waits for the member's press.
 type Presence =
   | { at: "here" }
-  | { at: "away"; since: Moment }
+  // attempt: to get a new session out of sight, with the microphone that the
+  // call has. Null when it only waits for the page. failed: one of them did.
+  | { at: "away"; since: Moment; attempt: Attempt | null; failed: boolean }
   | {
       at: "returning";
       // How long there was no microphone.
@@ -409,6 +419,8 @@ type Attempt =
 
 // One voice session of the call.
 interface Line {
+  // Ends the try to open it.
+  readonly aborter: AbortController;
   // Null while it opens.
   session: VoiceSession | null;
   // Turns of the member.
@@ -451,6 +463,13 @@ function fromSentence(text: string, at: number): string {
     start += length;
   }
   return text.slice(start);
+}
+
+// Whether it is time for the next try.
+function isDue(attempt: Attempt, now: number): boolean {
+  return attempt.step === "waiting"
+    ? now >= attempt.until
+    : now - attempt.since >= BACK_TRY_MS;
 }
 
 // No new session or press takes these away.
@@ -496,6 +515,11 @@ export class VoiceCall {
   // The page itself, on every device, and when it was last shown again.
   private hidden = false;
   private shownAt = -Infinity;
+  // The last tick. A computer that sleeps has none.
+  private tickedAt: Moment = { now: 0, wall: 0 };
+  // livelyAt after a return out of sight, else null. While livelyAt still has
+  // this value, nobody spoke and nothing was read since.
+  private quietFrom: number | null = null;
 
   // The member's side. soundSince: the start of the sound that goes on now,
   // or of the wait for words in it.
@@ -584,6 +608,7 @@ export class VoiceCall {
     this.prompt = agent.prompt;
     this.turn = newTurn(agent.working || agent.prompt);
     this.livelyAt = this.workingSince = this.deps.now();
+    this.tickedAt = this.moment();
     if (agent.prompt) this.lines.push(this.deps.line("prompt"));
     this.deps.note({ name: "start" });
     this.open();
@@ -593,6 +618,8 @@ export class VoiceCall {
   tick(): void {
     if (this.ended) return;
     const now = this.deps.now();
+    if (this.slept()) this.stop();
+    this.tickedAt = this.moment();
     this.trackSound(now);
     this.noteFirstSound();
     this.settleMemberTurn(now);
@@ -815,7 +842,7 @@ export class VoiceCall {
     this.sendWords();
     this.sendNext();
     this.active?.session!.end();
-    this.opening?.session?.end();
+    this.dropOpening();
     this.deps.onChange();
   }
 
@@ -861,6 +888,21 @@ export class VoiceCall {
 
   // ----- a page that goes away and comes back -----
 
+  private moment(): Moment {
+    return { now: this.deps.now(), wall: this.deps.wall() };
+  }
+
+  // The device slept with the call in a page that is out of sight: as after
+  // that time away, it does not listen again without a press.
+  private slept(): boolean {
+    const { at } = this.presence;
+    return (
+      this.hidden &&
+      (at === "here" || at === "away") &&
+      this.since(this.tickedAt) >= AUTO_BACK_MS
+    );
+  }
+
   private since(moment: Moment): number {
     return Math.max(
       this.deps.now() - moment.now,
@@ -869,11 +911,14 @@ export class VoiceCall {
   }
 
   // The old session stays, with no sound: the member's last words can still
-  // come from it.
-  private goAway(): void {
+  // come from it. tryAt: when the call tries to get a new one out of sight. Null
+  // on a device where no call goes on there.
+  private goAway(tryAt: number | null = null): void {
     this.leave({
       at: "away",
-      since: { now: this.deps.now(), wall: this.deps.wall() },
+      since: this.moment(),
+      attempt: tryAt === null ? null : { step: "waiting", until: tryAt },
+      failed: false,
     });
   }
 
@@ -907,6 +952,7 @@ export class VoiceCall {
   }
 
   private dropOpening(): void {
+    this.opening?.aborter.abort();
     this.opening?.session?.end();
     this.opening = null;
   }
@@ -921,6 +967,15 @@ export class VoiceCall {
     const { presence } = this;
     if (presence.at === "away") {
       if (this.since(presence.since) >= AUTO_BACK_MS) this.stop();
+      else if (presence.attempt && isDue(presence.attempt, now)) {
+        this.dropOpening();
+        // Nobody opens the microphone of a page that is out of sight.
+        if (!this.deps.micLive()) presence.attempt = null;
+        else {
+          presence.attempt = { step: "trying", since: now };
+          this.open();
+        }
+      }
       return;
     }
     if (presence.at === "here") {
@@ -931,13 +986,8 @@ export class VoiceCall {
       return;
     }
     if (presence.at === "stopped" || presence.until === null) return;
-    const { attempt } = presence;
     if (now >= presence.until) this.stop();
-    else if (
-      attempt.step === "waiting"
-        ? now >= attempt.until
-        : now - attempt.since >= BACK_TRY_MS
-    ) {
+    else if (isDue(presence.attempt, now)) {
       this.dropOpening();
       presence.attempt = { step: "trying", since: now };
       this.wakePage();
@@ -985,8 +1035,14 @@ export class VoiceCall {
       return;
     }
     if (this.keepHearing()) this.cutTelling();
-    if (this.hidden) this.goAway();
-    else this.comeBack(0);
+    if (!this.hidden) this.comeBack(0);
+    else {
+      // One that opened out of sight and broke at once is a failed try.
+      const now = this.deps.now();
+      const broke =
+        this.quietFrom !== null && now - this.replacedAt < AWAY_RETRY_MS;
+      this.goAway(broke ? now + AWAY_RETRY_MS : now);
+    }
   }
 
   // The reading stops where it is, and nobody spoke over it. What is left of it
@@ -1014,6 +1070,7 @@ export class VoiceCall {
 
   private open(): void {
     const line: Line = {
+      aborter: new AbortController(),
       session: null,
       exchanges: 0,
       replace: null,
@@ -1064,7 +1121,7 @@ export class VoiceCall {
         this.show();
       },
     };
-    this.deps.connect(events).then(
+    this.deps.connect(events, line.aborter.signal).then(
       (session) => {
         if (this.ended || this.opening !== line) {
           session.end();
@@ -1110,8 +1167,12 @@ export class VoiceCall {
     } else this.livelyAt = now;
     if (this.presence.at !== "here") {
       // As at the start of a call: what was before the sleep counts no more.
+      const quiet = this.livelyAt === this.quietFrom;
+      // A connection that breaks again and again must not keep a call that
+      // nobody uses.
+      if (this.presence.at !== "away" || !quiet) this.livelyAt = now;
+      this.quietFrom = this.presence.at === "away" ? this.livelyAt : null;
       this.presence = { at: "here" };
-      this.livelyAt = now;
       this.hearing = "ok";
       this.replaceNotBefore = -Infinity;
     }
@@ -1123,15 +1184,16 @@ export class VoiceCall {
   private openFailed(end: CallEnd): void {
     this.opening?.session?.end();
     this.opening = null;
-    this.deps.note({ name: "openFailed" });
     const { active, presence } = this;
-    if (presence.at === "returning") {
+    // Out of sight there can be a hundred of them: one is enough in the report.
+    if (presence.at !== "away" || !presence.failed)
+      this.deps.note({ name: "openFailed" });
+    if (presence.at === "returning" || presence.at === "away") {
+      if (presence.at === "away") presence.failed = true;
+      const wait = presence.at === "away" ? AWAY_RETRY_MS : BACK_RETRY_MS;
       if (endsReturn(end)) this.finish(end);
       else
-        presence.attempt = {
-          step: "waiting",
-          until: this.deps.now() + BACK_RETRY_MS,
-        };
+        presence.attempt = { step: "waiting", until: this.deps.now() + wait };
     } else if (!active) this.finish(end);
     else if (active.lost) this.connectionGone();
     else {
@@ -1147,8 +1209,12 @@ export class VoiceCall {
     this.deps.note({ name: "lost" });
     // Nothing to end. What it had written of the member's turn goes in tick().
     if (this.presence.at !== "here") return;
-    if (!this.opening || this.opening.lost) this.connectionGone();
-    else if (this.opening.session) this.activate(this.opening);
+    const { opening } = this;
+    // One that was on its way when the network went can hang. Out of sight the
+    // call makes a new try.
+    if (!opening || opening.lost || (this.hidden && !opening.session))
+      this.connectionGone();
+    else if (opening.session) this.activate(opening);
   }
 
   // The new session opens at once, and waits for a quiet moment to take over.

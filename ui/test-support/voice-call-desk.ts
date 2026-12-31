@@ -169,6 +169,7 @@ export function desk(
       return promise;
     },
     stopMic: () => void micStops++,
+    micLive: () => true,
     newId: () => `m${++ids}`,
     connect: (events) => {
       const voice = new FakeSession(events);

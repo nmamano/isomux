@@ -14,6 +14,7 @@ import {
 } from "../test-support/voice-call-desk.ts";
 import {
   AUTO_BACK_MS,
+  AWAY_RETRY_MS,
   BACK_LIMIT_MS,
   BACK_RETRY_MS,
   BACK_TRY_MS,
@@ -602,18 +603,154 @@ describe("on a device where a call goes on out of sight", () => {
     expect(d.call.view.end).toEqual({ kind: "silence" });
   });
 
-  it("a lost connection does not end the call: it comes back when the page is in sight", async () => {
-    const d = await started();
+  // With the microphone that it has: nobody asks for one out of sight.
+  it("a lost connection comes back by itself, however often a try fails, and the reading goes on", async () => {
+    const d = await started({ holdLater: true });
     await given(d, STORY.join(""));
     await d.plays(STORY[0].length + 12);
     d.hide(false);
     d.voice.events.onLost();
-    await d.run(30_000);
-    expect(phase(d)).toBe("reconnecting");
-    expect([d.connects.length, d.readings.length]).toEqual([1, 1]);
-    await d.show();
+    await d.run(200);
+    for (const tries of [1, 2, 3]) {
+      expect(d.connects).toHaveLength(1 + tries);
+      await d.connects[tries].fail(new Error("no network"));
+      await d.run(AWAY_RETRY_MS - 200);
+      expect(d.connects).toHaveLength(1 + tries);
+      await d.run(400);
+    }
+    expect([phase(d), d.readings.length]).toEqual(["reconnecting", 1]);
+    await d.connects[4].open();
     await d.run(SAID_MS);
-    expect(phase(d)).toBe("live");
+    expect([phase(d), d.wakes.length]).toEqual(["live", 0]);
+    expect(hearing(d)).toEqual([d.connects[4]]);
     expect(d.said()[1]).toBe(STORY[1] + STORY[2]);
+    // One failure in the log, not one for each try.
+    expect(d.notes("lost", "openFailed", "swap", "back")).toEqual([
+      "lost",
+      "openFailed",
+      "swap",
+    ]);
+  });
+
+  it("a try that hangs makes room for the next one, and after a long time the call waits for the press", async () => {
+    const d = await started({ holdLater: true });
+    d.hide(false);
+    d.voice.events.onLost();
+    await d.run(BACK_TRY_MS);
+    expect(d.connects).toHaveLength(2);
+    await d.run(400);
+    expect(d.connects).toHaveLength(3);
+    await d.connects[1].open();
+    expect(d.connects[1].voice).toMatchObject({ activated: 0, ended: 1 });
+    await d.run(AUTO_BACK_MS);
+    expect([phase(d), d.micStops()]).toEqual(["stopped", 1]);
+    const { length } = d.connects;
+    await d.run(60_000);
+    expect(d.connects).toHaveLength(length);
+  });
+
+  // They speak into a network that is gone: the call takes that for a deaf
+  // session, and the request for a new one hangs.
+  it("a new session that was already on its way when the connection broke is a try like the others", async () => {
+    const d = await started({ holdLater: true });
+    d.hide(false);
+    await d.sound(NO_WORDS_MS + 500);
+    expect(d.connects).toHaveLength(2);
+    d.voice.events.onLost();
+    await d.run(BACK_TRY_MS + 1_000);
+    const { length } = d.connects;
+    expect(length).toBeGreaterThan(2);
+    await d.connects[length - 1].open();
+    await d.run(200);
+    expect(phase(d)).toBe("live");
+    expect(hearing(d)).toEqual([d.connects[length - 1]]);
+  });
+
+  it("a reason that no new try takes away ends it", async () => {
+    const d = await started({ holdLater: true });
+    d.hide(false);
+    d.voice.events.onLost();
+    await d.run(200);
+    const end = { kind: "voice", failure: "quotaReached" } as const;
+    await d.connects[1].fail(new CallStartError(end));
+    expect(d.call.view.end).toEqual(end);
+  });
+
+  it("a page that is shown in the middle of a try takes the return with sound and microphone", async () => {
+    const d = await started({ holdLater: true, holdWakes: true });
+    d.hide(false);
+    d.voice.events.onLost();
+    await d.run(200);
+    await d.show();
+    expect(d.wakes).toHaveLength(1);
+    await d.connects[1].open();
+    expect(hearing(d)).toHaveLength(0);
+    await d.wakes[0].answer("ready");
+    await d.connects[2].open();
+    await d.run(200);
+    expect(phase(d)).toBe("live");
+    expect(hearing(d)).toEqual([d.connects[2]]);
+  });
+
+  it("the first return gives the whole time before a quiet call ends", async () => {
+    const d = await started();
+    d.hide(false);
+    await d.run(SILENCE_ENDS_MS - 5_000);
+    d.voice.events.onLost();
+    await d.run(SILENCE_ENDS_MS - 5_000);
+    expect(phase(d)).toBe("live");
+    await d.run(10_000);
+    expect(d.call.view.end).toEqual({ kind: "silence" });
+  });
+
+  // A phone in a pocket, with nobody there.
+  it.each([200, 10_000])(
+    "a connection that breaks again each time after %p ms does not keep the microphone on for good",
+    async (lives) => {
+      const d = await started();
+      d.hide(false);
+      let since: number | null = null;
+      for (let t = 0; t < AUTO_BACK_MS; t += 100) {
+        await d.run(100);
+        if (phase(d) !== "live") since = null;
+        else if (d.now() - (since ??= d.now()) >= lives)
+          d.voice.events.onLost();
+        if (phase(d) === "ended") break;
+      }
+      expect(["ended", "stopped"]).toContain(phase(d));
+      const seconds = (d.now() - 5_000_000) / 1_000;
+      expect(d.connects.length).toBeLessThanOrEqual(
+        2 + (seconds * 1_000) / AWAY_RETRY_MS,
+      );
+    },
+  );
+
+  // A computer that slept with the call in a tab behind another one: only then
+  // the connection turns out to be gone, before or after the first tick.
+  it.each([true, false])(
+    "after a long sleep it does not listen again without the press, tick first: %p",
+    async (tickFirst) => {
+      const d = await started();
+      d.hide(false);
+      await d.run(1_000);
+      d.sleep(AUTO_BACK_MS);
+      const { events } = d.connects[0].voice;
+      if (tickFirst) await d.run(100);
+      events.onLost();
+      await d.run(AWAY_RETRY_MS + 1_000);
+      expect([phase(d), d.connects.length, d.micStops()]).toEqual([
+        "stopped",
+        1,
+        1,
+      ]);
+    },
+  );
+
+  it("after a long sleep with the page in sight the call is as before", async () => {
+    const d = await started();
+    d.sleep(AUTO_BACK_MS);
+    await d.run(1_000);
+    expect(phase(d)).toBe("live");
+    expect(hearing(d)).toEqual([d.connects[0]]);
   });
 });

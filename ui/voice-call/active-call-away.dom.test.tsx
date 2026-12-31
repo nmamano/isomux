@@ -17,6 +17,7 @@ const {
   call,
   callButton,
   click,
+  link,
   openChat,
   pass,
   peer,
@@ -25,7 +26,7 @@ const {
   told,
   world,
 } = await import("../test-support/call-fixture.tsx");
-const { AUTO_BACK_MS } = await import("./call.ts");
+const { AUTO_BACK_MS, SILENCE_ENDS_MS } = await import("./call.ts");
 const { openAppChannel } = await import("../app-channel.ts");
 const { appShell } = await import("../test-support/app-shell.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
@@ -172,6 +173,58 @@ it.each([
     expect(peer()).toBe(connection);
   },
 );
+
+it("a connection that drops out of sight comes back with the same microphone, and one request at a time", async () => {
+  onDevice(iphone(IOS_UA.isomuxApp));
+  const { container } = await openChat();
+  await call(container);
+  const [microphone] = world.tracks;
+  const { answer: works } = world;
+  // A Wi-Fi with no internet: nothing fails, and nothing comes.
+  world.answer = () => new Promise(() => {});
+  look("away");
+  await link("failed");
+  await pass(30_000, 1_000);
+  expect(world.offers.length).toBeGreaterThan(3);
+  expect(world.offersOpen).toBeLessThanOrEqual(1);
+  const open = () =>
+    world.peers.filter(({ connectionState }) => connectionState !== "closed");
+  expect(open()).toHaveLength(1);
+  // The office answers, and the way to Google does not open.
+  world.answer = () => Response.json({ answerSdp: "v=0" });
+  await pass(20_000, 1_000);
+  expect(open()).toHaveLength(1);
+
+  world.answer = works;
+  await pass(10_000, 1_000);
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("live");
+  expect(peer().outgoing!.enabled).toBe(true);
+  expect([world.micAsked, microphone.stopped]).toEqual([1, false]);
+});
+
+// A session with that track would hear nothing, and the quiet would end the
+// call.
+it("a microphone that the phone ends while the connection is gone waits until the page is in sight", async () => {
+  onDevice(iphone(IOS_UA.isomuxApp));
+  const { container } = await openChat();
+  await call(container);
+  const { answer: works } = world;
+  world.answer = () => new Response(null, { status: 502 });
+  look("away");
+  await link("failed");
+  await pass(2_000);
+  expect(world.offers).toHaveLength(2);
+  world.tracks[0].readyState = "ended";
+  world.answer = works;
+  await pass(SILENCE_ENDS_MS + 10_000, 1_000);
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("reconnecting");
+  expect(world.micAsked).toBe(1);
+  look("here");
+  await pass(5_000);
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("live");
+  expect(world.micAsked).toBe(2);
+  expect(peer().outgoing!.readyState).toBe("live");
+});
 
 // WebKit stops the sound of a page that goes out of sight, except in a session
 // of this type.
