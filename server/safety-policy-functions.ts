@@ -132,6 +132,21 @@ function runsInReference(node: WordsNode): boolean {
   );
 }
 
+/** Whether a command of the line may run text in a shell, by the names of
+ *  its words. The words of the line only: not a program that runs a line of
+ *  its own (su -c). */
+export function runsShellText(command: string): boolean {
+  const syntax: ShellSyntax[] = [];
+  parseCommands(stripHeredocBodies(command), true, true, syntax);
+  return mayRunText(syntax);
+}
+
+function mayRunText(syntax: ShellSyntax[]): boolean {
+  return wordsNodes(syntax).some(
+    (node) => namesRunner(node) || mayBeRunner(node) || runsInReference(node),
+  );
+}
+
 /**
  * The names a whole command may call as functions: those lineFunctions
  * reads in all its text, or only those its code defines when nothing on the
@@ -153,11 +168,7 @@ export function commandFunctions(
     // Set first: a call of the line's own function may run its argument.
     const code = codeFunctions(syntax);
     memo!.functions = code;
-    const runsText =
-      wordsNodes(syntax).some(
-        (node) =>
-          namesRunner(node) || mayBeRunner(node) || runsInReference(node),
-      ) || commandLines(command).length > 1;
+    const runsText = mayRunText(syntax) || commandLines(command).length > 1;
     return runsText ? written : code;
   } finally {
     setEvaluationMemo(outer);

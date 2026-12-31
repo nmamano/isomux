@@ -621,6 +621,50 @@ export function callsMove(line: string, calls: string[]): boolean {
   return movers.direct || movers.named > 0;
 }
 
+// An operand of cd that is a folder from the root or from home, as written.
+const ROOTED_OPERAND = /^(?:~(?:\/|$)|["']?\/)/;
+
+/**
+ * The operand of each cd in the line and in its argument lines (calls), when
+ * nothing else there may move: no other folder command, no command with a
+ * folder step or a name that expands, and no command that runs a line of its
+ * own, where the parts of an argument could make a cd. null: something else
+ * may move, or a cd has no single operand from / or ~.
+ */
+export function cdOperands(line: string, calls: string[]): ShellWord[] | null {
+  const operands: ShellWord[] = [];
+  const budget = findBudget();
+  for (const one of [line, ...calls]) {
+    const stripped = stripHeredocBodies(one);
+    for (const words of withNamesExpanded(stripped, parseCommands(stripped)))
+      for (const candidate of commandCandidates(words)) {
+        if (
+          candidate.cwd?.length ||
+          (candidate.named !== undefined && !candidate.call) ||
+          withFindRuns(candidate, budget).some(
+            (run) => commandPayloads(run).length,
+          )
+        )
+          return null;
+        if (!FOLDER_MOVERS.includes(candidate.name)) continue;
+        const given = candidate.args.filter((word) => !word.redirect);
+        const start = given.findIndex(
+          (word) => !/^-(?:-|[LPe]+)$/.test(word.text),
+        );
+        const operand = given[start];
+        if (
+          candidate.name !== "cd" ||
+          start === -1 ||
+          start !== given.length - 1 ||
+          !ROOTED_OPERAND.test(operand.raw ?? operand.text)
+        )
+          return null;
+        operands.push(operand);
+      }
+  }
+  return operands;
+}
+
 // Commands that move the folder of the shell that runs them.
 const FOLDER_MOVERS = ["cd", "pushd", "popd", "trap", "source", "."];
 

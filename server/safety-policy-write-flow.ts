@@ -43,6 +43,7 @@ import {
 } from "./safety-policy-denials.ts";
 import {
   callsMove,
+  cdOperands,
   callVariables,
   collectCommands,
   commandPayloads,
@@ -63,6 +64,7 @@ import {
   type FindBudget,
   positionalAt,
   lineFunction,
+  type LinePayloads,
   memo,
   type ShellCall,
   type ShellSyntax,
@@ -119,6 +121,7 @@ import {
   shellLinePositional,
 } from "./safety-policy-positional.ts";
 import type { ReadCheck } from "./safety-policy-read-flow.ts";
+import { runsShellText } from "./safety-policy-functions.ts";
 import { gitSearchDecision } from "./safety-policy-store-search.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
@@ -2352,6 +2355,28 @@ function shellWriteFlow(
 
   const start: DirectorySet =
     inheritedDirectories ?? new Set([policyCwd(initialCwd)]);
+  // Where the argument lines of a function call may run when the line moves
+  // only by cd to literal folders: there, or where the line starts. null: not
+  // known. Only for the whole command, since a payload does not show the
+  // moves of the line outside it, and only where no shell of the line runs
+  // text: that text could be a cd made from parts of the arguments.
+  const cdFolders = (fromLine: LinePayloads): DirectorySet | null => {
+    if (
+      command !== memo?.command ||
+      fromLine.texts.length ||
+      runsShellText(command)
+    )
+      return null;
+    const operands = cdOperands(command, fromLine.calls);
+    if (!operands) return null;
+    const folders = unionDirectories(
+      start,
+      ...operands.map((word) => wordFolders(word, start)),
+    );
+    return [...folders].every((folder) => typeof folder === "string")
+      ? unreadFolders(folders)
+      : null;
+  };
   const flow = walk(syntax, start);
   // The names were read with $PWD as the folders the line starts in. Where
   // the line gives one a value from it elsewhere, read the line once more,
@@ -2393,7 +2418,7 @@ function shellWriteFlow(
     // and run where the line may move them (callsMove, task 52b95e34).
     const away = typeof move === "string" ? namedMove(move, start) : null;
     const calls: DirectorySet = callsMove(command, fromLine.calls)
-      ? new Set([away ?? UNKNOWN_DIRECTORY])
+      ? (cdFolders(fromLine) ?? new Set([away ?? UNKNOWN_DIRECTORY]))
       : start;
     const payloads = [
       ...fromLine.texts.map((text) => ({

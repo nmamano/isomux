@@ -70,6 +70,32 @@ describe("an argument is a word where the line runs no text", () => {
     expect(decide(line)).toBe("allow");
   });
 
+  // A parameter in a quoted word with other text (task 106e083e).
+  it.each([
+    'h(){ echo "x $1"; }; h §',
+    'h(){ echo "$1."; }; h §',
+    'h(){ echo "$1|${2}|$3"; }; h §',
+    'h(){ echo "all: $*, or $@"; }; h §',
+    'h(){ rg "$1$2" f; }; h §',
+    'h(){ grep -n "$1 = " "$D/$2"; }; h §',
+    'h(){ git log "HEAD:$2" --grep "fix: $1"; }; h §',
+    'k(){ echo "k $1"; }; h(){ k "h $1"; }; h §',
+    // An option of another call.
+    'k(){ ls "$1"; }; h(){ echo "$1|$2"; }; h §; k -la',
+    'k(){ ls "$1"; }; h(){ echo "$*"; }; h §; k -la "$X"',
+  ])("%s", (form) => {
+    expect(
+      decide(form.replace("§", () => `'${HARM}' '*.test.ts' '&side=before'`)),
+    ).toBe("allow");
+  });
+
+  it.each([
+    'cd /tmp && up(){ echo "$1|$2|$3"; } && up shots/x.png "Settings > Move office, in the old office: before" "&pair=move&side=before"',
+    'up(){ echo "x $1"; } && up "a > ~/.isomux/b"',
+  ])("%s", (line) => {
+    expect(decide(line)).toBe("allow");
+  });
+
   it("allows a search helper called on every line of a script", () => {
     const calls = Array.from({ length: 200 }, (_, k) => `h 'a ${k}' '*.ts'`);
     expect(decide([`h(){ grep -n "$1" "$2"; }`, ...calls].join("\n"))).toBe(
@@ -153,6 +179,46 @@ describe("an argument is still read as a line", () => {
       `h(){ rg "\${*:1}" f; }; h -n '${HARM}'`,
     ],
     ["an offset read as arithmetic", run('echo "${@:$1}"', SUBSCRIPT)],
+    // A quoted word with other text that is an option, or can become one.
+    ["an option in quotes", run('git grep "-O$1" pat')],
+    ["a dash before the argument", run('git grep "-$1" pat')],
+    ["a file option in quotes", run('git log "--ou$1"')],
+    [
+      "an option after an empty argument",
+      `h(){ git grep "$1-O$2" pat; }; h '' '${HARM}'`,
+    ],
+    ["an option after an empty name", run('git grep "$X-O$1" pat')],
+    [
+      "an option from two arguments",
+      `h(){ git grep "$1$2" pat; }; h -O '${HARM}'`,
+    ],
+    [
+      "an option from two arguments after an empty name",
+      `h(){ git grep "$X$1$2" pat; }; h -O '${HARM}'`,
+    ],
+    [
+      "an option from another function's word",
+      `k(){ git grep "$1$2" pat; }; h(){ k -O "$1"; }; h '${HARM}'`,
+    ],
+    [
+      "an option from a glob in another function's word",
+      `k(){ rg "$1$3" f; }; h(){ k [-]O x "$1"; }; h '${HARM}'`,
+    ],
+    [
+      "an option from the last of all arguments",
+      `h(){ rg "x $@$2" f; }; h a '${HARM}' -O`,
+    ],
+    ["an option from output", run('git grep "$(echo -O)$1" pat')],
+    // A quoted word that is read as more than text.
+    ["an unquoted argument between quotes", run('rg "x"$1"y" f')],
+    ["a prompt string", run('echo "x ${1@P}"', `$(${HARM})`)],
+    ["an indirect name", run('echo "x ${!1}"', SUBSCRIPT)],
+    ["a subscript in zsh", run('echo "x $X[$1]"', SUBSCRIPT)],
+    [
+      "a subscript of an argument in zsh",
+      `h(){ echo "x $1[$2]"; }; h a '${SUBSCRIPT}'`,
+    ],
+    ["a loop over a word with text", run('for x in "a $1"; do rg $x f; done')],
     // A loop that gives a name the text of an argument, or sets a name
     // that changes what a command runs.
     ["a loop with no list", run("for x; do rg $x f; done")],

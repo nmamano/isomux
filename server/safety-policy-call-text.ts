@@ -60,9 +60,21 @@ const GIT_TEXT_READERS = [
 // The reserved words before a command, and those that close a block.
 const RESERVED = [...COMMAND_KEYWORDS, "fi", "done"];
 
-// A word that is one positional parameter, or all of them from a literal
-// place on ("${@:2}"), in double quotes.
-const WHOLE_POSITIONAL = /^"\$(?:[0-9@*]|\{(?:[0-9]+|[@*](?::[0-9]+)?)\})"$/;
+// One positional parameter, or all of them from a literal place on
+// (${@:2}).
+const POSITIONAL = String.raw`\$(?:[0-9@*]|\{(?:[0-9]+|[@*](?::[0-9]+)?)\})`;
+// A word that is one of them in double quotes.
+const WHOLE_POSITIONAL = new RegExp(`^"${POSITIONAL}"$`);
+const STARTS_POSITIONAL = new RegExp(`^${POSITIONAL}`);
+// A reference whose value stays text in a longer word: a positional or a
+// plain name other than $_. Before a [, zsh reads a subscript.
+const TEXT_REFERENCE = String.raw`(?:${POSITIONAL}|\$(?!_\b)[A-Za-z_]\w*\b|\$\{(?!_\})[A-Za-z_]\w*\})(?!\[)`;
+// A word that is one pair of double quotes around text and such references.
+// The references it starts with (the group) may be empty or hold a dash, so
+// a dash after them, or at the start, could make the word an option.
+const QUOTED_TEXT = new RegExp(
+  String.raw`^"((?:${TEXT_REFERENCE})*)(?![-$])(?:${TEXT_REFERENCE}|[^"\\$\x60]|\\[^\n])*"$`,
+);
 // A plain name at the start of a reference, with no operator or subscript.
 const PLAIN_NAME = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/;
 
@@ -70,12 +82,39 @@ const PLAIN_NAME = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/;
 // make a listed command run text, and zsh ties path to PATH.
 const LOOP_NAME = /^(?!path$)[a-z][a-z0-9_]*$/;
 
+/** The match of a word that holds a positional parameter in quoted text
+ *  (QUOTED_TEXT). */
+function quotedText(word: ShellWord): RegExpExecArray | null {
+  return holdsPositional(word) && !word.outputAt?.length
+    ? QUOTED_TEXT.exec(word.raw ?? "")
+    : null;
+}
+
+function holdsPositional(word: ShellWord): boolean {
+  return Boolean(
+    word.refs?.some(({ at }) => STARTS_POSITIONAL.test(word.text.slice(at))),
+  );
+}
+
+/** Whether quoted text may start with the text of an argument and go on
+ *  with other text: an argument "-O" then makes it an option with a value.
+ *  "x $@ y" ends one of the arguments. */
+function joinsText(word: ShellWord): boolean {
+  if (WHOLE_POSITIONAL.test(word.raw ?? "")) return false;
+  const match = quotedText(word);
+  return (
+    match !== null &&
+    (/\$\{?[0-9@*]/.test(match[1]) || /\$\{?[@*]/.test(match[0]))
+  );
+}
+
 /** Whether each value the word reads stays a value: it is one whole quoted
- *  positional parameter, or its references are plain names. An operator, a
- *  subscript and ! can evaluate text, and $_ holds the argument of another
- *  command. */
+ *  positional parameter, its references are plain names, or it is quoted
+ *  text that is no option (QUOTED_TEXT). An operator, a subscript and ! can
+ *  evaluate text, and $_ holds the argument of another command. */
 function plainReferences(word: ShellWord): boolean {
   if (!word.refs?.length || WHOLE_POSITIONAL.test(word.raw ?? "")) return true;
+  if (quotedText(word)) return true;
   return word.refs.every(({ at, end }) => {
     const match = PLAIN_NAME.exec(word.text.slice(at, end));
     return match !== null && (match[1] ?? match[2]) !== "_";
@@ -134,7 +173,7 @@ function runsNoText(words: ShellWord[], defined: Set<string>): boolean {
       !args.some(
         (one) =>
           one.outputAt?.length ||
-          WHOLE_POSITIONAL.test(one.raw ?? "") ||
+          holdsPositional(one) ||
           /(?:^|\s)-(?![>\s])/.test(one.text),
       )
     );
@@ -216,6 +255,11 @@ export function callTextNeverRuns(
   const defined = definedNames(syntax);
   if (defined === "any") return NO_CALL;
   let joins = false;
+  let textJoined = false;
+  // A call that passes on a value also gives a word that may start with a
+  // dash: joined to that value, it is an option (textJoined). A call of
+  // literal words is judged by itself (option, below).
+  let givesDash = false;
   const inert = (nodes: ShellSyntax[]): boolean =>
     nodes.every((node) => {
       if (!("words" in node)) return true;
@@ -228,16 +272,24 @@ export function callTextNeverRuns(
           return false;
         if (/^"\$(?:\*|\{\*(?::[0-9]+)?\})"$/.test(word.raw ?? ""))
           joins = true;
+        if (joinsText(word)) joins = textJoined = true;
       }
-      return (
-        runsNoText(
-          node.words.filter((word) => !word.redirect),
-          defined,
-        ) && node.substitutions.every(inert)
-      );
+      const words = node.words.filter((word) => !word.redirect);
+      if (
+        words.some((word) => defined.has(word.text)) &&
+        words.some(expands) &&
+        words.some(
+          (word) =>
+            word.text.startsWith("-") ||
+            (word.dynamic && /[*?[{]/.test(word.text)),
+        )
+      )
+        givesDash = true;
+      return runsNoText(words, defined) && node.substitutions.every(inert);
     });
-  if (!inert(syntax)) return NO_CALL;
-  // "$*" joins the arguments to one word: an option with a value.
+  if (!inert(syntax) || (textJoined && givesDash)) return NO_CALL;
+  // Joined to other text, as "$*" does too, any argument with a dash is an
+  // option with a value.
   const option = joins ? /^-/ : new RegExp(`^-.*${FUNCTION_LINE.source}`, "s");
   return (call) =>
     call.written !== undefined &&
