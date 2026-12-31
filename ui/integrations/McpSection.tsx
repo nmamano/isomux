@@ -138,7 +138,7 @@ function problemOf(
 
 function problemText(
   { t, rich }: Pick<UiTranslator, "t" | "rich">,
-  problem: McpServerProblem,
+  problem: Exclude<McpServerProblem, "sign_in" | "sign_in_again">,
   host: string,
 ): ReactNode {
   switch (problem) {
@@ -148,12 +148,8 @@ function problemText(
       return rich("settings.connections.list.mcpSecretHost", {
         host: <Data>{host}</Data>,
       });
-    case "secret_exchange":
-      return t("settings.connections.list.mcpSecretExchange");
-    case "sign_in":
-      return t("settings.connections.list.mcpSignIn");
     default:
-      return t("settings.connections.list.mcpSignInAgain");
+      return t("settings.connections.list.mcpSecretExchange");
   }
 }
 
@@ -568,6 +564,9 @@ function McpItem({
   const here =
     (mode.kind === "edit" || mode.kind === "remove") && mode.name === row.name;
   const needsSignIn = !!server?.oauth?.signInNeeded;
+  // The status pill already says that a sign-in is needed.
+  const problemLine =
+    problem === "sign_in" || problem === "sign_in_again" ? null : problem;
   const credential = server
     ? server.oauth
       ? null
@@ -645,9 +644,9 @@ function McpItem({
           style={{ fontSize: 12, margin: "6px 0 0" }}
         />
       )}
-      {problem && (
-        <div data-mcp-problem={problem} style={errorText}>
-          {problemText({ t, rich }, problem, row.host)}
+      {problemLine && (
+        <div data-mcp-problem={problemLine} style={errorText}>
+          {problemText({ t, rich }, problemLine, row.host)}
         </div>
       )}
       {overridden && (

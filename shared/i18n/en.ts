@@ -1829,8 +1829,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mcpServers.signInError.wrongMember":
     "Another member started this sign-in.",
   "settings.mcpServers.signInError.denied": "The sign-in was cancelled.",
-  "settings.connections.list.mcpSignIn": "Left out: not signed in",
-  "settings.connections.list.mcpSignInAgain": "Left out: sign in again",
   "settings.mcpServers.tokenPlaceholder": 'The token alone, without "Bearer"',
   "settings.mcpServers.error.name":
     "Use up to 24 lowercase letters, digits and hyphens, with a letter or digit at each end.",

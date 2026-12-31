@@ -250,7 +250,8 @@ it("offers a sign-in for a server whose old one is refused, on its row and at it
         ?.getAttribute("data-mcp-problem") ?? null,
   });
   expect([shown("mail"), shown("notes")]).toEqual([
-    { needs: true, signIn: true, test: false, problem: "sign_in_again" },
+    // The pill says it; no second line does.
+    { needs: true, signIn: true, test: false, problem: null },
     { needs: false, signIn: false, test: true, problem: null },
   ]);
   await click(row("mail").querySelector("[data-mcp-sign-in]"));

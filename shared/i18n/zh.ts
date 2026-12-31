@@ -1676,8 +1676,6 @@ export const zh: Catalog = {
   "settings.mcpServers.signInError.expired": "登录用时过长。请重试。",
   "settings.mcpServers.signInError.wrongMember": "此登录由另一位成员发起。",
   "settings.mcpServers.signInError.denied": "登录已取消。",
-  "settings.connections.list.mcpSignIn": "已排除：未登录",
-  "settings.connections.list.mcpSignInAgain": "已排除：请重新登录",
   "settings.mcpServers.tokenPlaceholder": '只填令牌，不带 "Bearer"',
   "settings.mcpServers.error.name":
     "最多 24 个小写字母、数字和连字符，首尾须为字母或数字。",

@@ -1875,9 +1875,6 @@ Coses que pots fer per ell:
     "Un altre membre ha començat aquest inici de sessió.",
   "settings.mcpServers.signInError.denied":
     "S'ha cancel·lat l'inici de sessió.",
-  "settings.connections.list.mcpSignIn": "Exclòs: sense sessió iniciada",
-  "settings.connections.list.mcpSignInAgain":
-    "Exclòs: torna a iniciar la sessió",
   "settings.mcpServers.tokenPlaceholder": 'Només el token, sense "Bearer"',
   "settings.mcpServers.error.name":
     "Fes servir fins a 24 lletres minúscules, dígits i guions, amb una lletra o un dígit a cada extrem.",

@@ -1877,9 +1877,6 @@ Cosas que puedes hacer por él:
   "settings.mcpServers.signInError.wrongMember":
     "Otro miembro empezó este inicio de sesión.",
   "settings.mcpServers.signInError.denied": "Se canceló el inicio de sesión.",
-  "settings.connections.list.mcpSignIn": "Excluido: sin sesión iniciada",
-  "settings.connections.list.mcpSignInAgain":
-    "Excluido: vuelve a iniciar sesión",
   "settings.mcpServers.tokenPlaceholder": 'Solo el token, sin "Bearer"',
   "settings.mcpServers.error.name":
     "Usa hasta 24 letras minúsculas, dígitos y guiones, con una letra o un dígito en cada extremo.",
