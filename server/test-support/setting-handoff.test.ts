@@ -29,9 +29,10 @@ import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { resetStateRoot } from "./temp-state.ts";
 import { createAgentManager } from "../agent-manager.ts";
+import { stripOutboundEnvelope } from "../agent-turn.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
-import { FakeBackend, type FakeSession } from "./fake-backend.ts";
+import { FakeBackend, sentStampsIn, type FakeSession } from "./fake-backend.ts";
 import { claudeFileMentions } from "./claude-file-mentions.ts";
 import { createMember } from "../users.ts";
 import {
@@ -437,6 +438,11 @@ async function expectHandedOff(
   expect(brief.session).not.toBe(previous);
   expect(brief.session.isResume).toBe(false);
   expect(brief.names.every((n) => n === previous.sessionId)).toBe(true);
+  // It says when it was sent, in front, as every message does.
+  const { raw } = brief.session.sent[0];
+  const stamps = sentStampsIn(raw);
+  expect(stamps).toHaveLength(1);
+  expect(stripOutboundEnvelope(raw).startsWith(stamps[0])).toBe(true);
   // The brief went to a fresh session, not into the brief turn's own.
   expect(fresh).not.toBe(brief.session);
   expect(fresh.isResume).toBe(false);

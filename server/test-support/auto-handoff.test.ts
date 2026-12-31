@@ -24,10 +24,11 @@ import {
   resetStateRoot,
 } from "./temp-state.ts";
 import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
+import { stripOutboundEnvelope } from "../agent-turn.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import { createMember, getUserByName } from "../users.ts";
-import { FakeBackend, type FakeSession } from "./fake-backend.ts";
+import { FakeBackend, sentStampsIn, type FakeSession } from "./fake-backend.ts";
 import {
   AUTO_HANDOFF_BACKOFF_FAILURES,
   AUTO_HANDOFF_BACKOFF_TURNS,
@@ -466,6 +467,11 @@ describe("automatic handoff: arming", () => {
       expect(texts(old).filter(isBriefPrompt)).toHaveLength(1);
       expect(texts(old).at(-1)).toContain("172,000 tokens (86% full)");
       expect(sent(old, NEXT)).toBe(false);
+      // It says when it was sent, in front, as every message does.
+      const { raw } = old.sent.at(-1)!;
+      const stamps = sentStampsIn(raw);
+      expect(stamps).toHaveLength(1);
+      expect(stripOutboundEnvelope(raw).startsWith(stamps[0])).toBe(true);
       // The fresh session got the notice, then the brief from the old one,
       // then the message that started the handoff.
       const first = fresh.sent[0].text;

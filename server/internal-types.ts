@@ -112,6 +112,8 @@ export interface ManualHandoffRequest {
   username?: string;
   device?: string;
   note?: string;
+  // When the member asked for it.
+  sentAt: number;
 }
 
 // Flags that belong to one turn. A turn can end with no turn_completed

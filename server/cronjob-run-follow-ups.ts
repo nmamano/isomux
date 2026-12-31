@@ -19,7 +19,10 @@ import { cwdProblem } from "./cwd-utils.ts";
 import { defuseFileMentions, formatPrefix } from "../shared/identity.ts";
 import { errMessage } from "../shared/errors.ts";
 import { stripOutboundEnvelope } from "./agent-turn.ts";
+import { sentTimeStamp } from "./sent-time.ts";
+import { localTimeZone } from "../shared/time-zone.ts";
 import {
+  editBackendUserText,
   editLogUserText,
   locateEditTarget,
   type EditBackendUser,
@@ -126,6 +129,10 @@ export function createRunFollowUps(ctx: {
   // holds it, or its last end is not saved.
   const runBusy = (runId: string): boolean =>
     slots.busy(runId) || runEnds.waits(runId);
+
+  // The time of a message, in the zone the run's session has.
+  const stampFor = (sentAt: number, options: CreateSessionOptions) =>
+    sentTimeStamp(sentAt, options.env?.TZ ?? localTimeZone());
 
   // With endRow, the one writer of a run row's state after its first append:
   // the row's own state decides whether the transition applies
@@ -330,6 +337,7 @@ export function createRunFollowUps(ctx: {
       code: "run_not_resumable",
       message,
     });
+    const sentAt = clock.now();
     const run = findRun(jobId, runId);
     if (!run)
       return {
@@ -410,8 +418,10 @@ export function createRunFollowUps(ctx: {
       if (opts?.stillAllowed?.() === false) return changed;
       let session: BackendSession;
       let account: SessionRun["account"];
+      let sentStamp: string;
       try {
         const options = buildRunSessionOptions(run, leaf);
+        sentStamp = stampFor(sentAt, options);
         account = sessionAccount(run.agentTypeSnapshot, options.env);
         session = getBackend(run.agentTypeSnapshot).resumeSession(
           leaf,
@@ -499,8 +509,7 @@ export function createRunFollowUps(ctx: {
         };
       }
 
-      const prefix = formatPrefix({ username, device });
-      const prefixedText = prefix ? `${prefix}${sentText}` : sentText;
+      const prefixedText = `${formatPrefix({ username, device, sentStamp })}${sentText}`;
       void (async () => {
         try {
           await session.send(prefixedText);
@@ -554,6 +563,7 @@ export function createRunFollowUps(ctx: {
       stillAllowed?: () => boolean;
     },
   ): Promise<void> {
+    const sentAt = clock.now();
     const run = findRun(jobId, runId);
     // A run that sent a message to an agent has no session to edit; the
     // route answers 409 before it gets here.
@@ -620,6 +630,7 @@ export function createRunFollowUps(ctx: {
         run,
         logEntryId,
         newText,
+        sentAt,
         leaf,
         username,
         device,
@@ -640,6 +651,7 @@ export function createRunFollowUps(ctx: {
     run: CronjobRun,
     logEntryId: string,
     newText: string,
+    sentAt: number,
     leaf: string,
     username?: string,
     device?: string,
@@ -708,7 +720,10 @@ export function createRunFollowUps(ctx: {
         promptSkipped = true;
         return;
       }
-      backendUsers.push({ index, text: stripOutboundEnvelope(m.text) });
+      backendUsers.push({
+        index,
+        text: editBackendUserText(stripOutboundEnvelope(m.text)),
+      });
     });
     const logUsers: EditLogUser[] = oldEntries
       .filter((e) => e.kind === "user_message")
@@ -780,8 +795,10 @@ export function createRunFollowUps(ctx: {
     //    leave the run pointing at the old leaf so a retry can start over.
     let session: BackendSession;
     let account: SessionRun["account"];
+    let sentStamp: string;
     try {
       const options = buildRunSessionOptions(run, newSessionId);
+      sentStamp = stampFor(sentAt, options);
       account = sessionAccount(run.agentTypeSnapshot, options.env);
       session = backend.resumeSession(newSessionId, options);
     } catch (err) {
@@ -893,8 +910,7 @@ export function createRunFollowUps(ctx: {
       undefined,
       opts?.messageId ? { id: opts.messageId } : undefined,
     );
-    const editPrefix = formatPrefix({ username, device });
-    const prefixedText = editPrefix ? `${editPrefix}${sentText}` : sentText;
+    const prefixedText = `${formatPrefix({ username, device, sentStamp })}${sentText}`;
     void (async () => {
       try {
         await session.send(prefixedText);

@@ -41,8 +41,21 @@ import type {
 } from "../backends/types.ts";
 import { DEFAULT_AGENT_CAPABILITIES } from "../../shared/types.ts";
 
+// The time stamps the office puts in what an engine gets (server/sent-time.ts).
+// `text` of a send, a steer and a tool-boundary delivery leaves them out, so a
+// test about something else compares what it wrote; `raw` is what the engine
+// got. The pattern is this file's own: a fault in the server's strip shows.
+const SENT_STAMP_RE =
+  /\[\d{4}-\d\d-\d\d \d\d:\d\d (?:[A-Z]{2,5}|GMT[+-][\d:]+)\] /g;
+export const sentStampsIn = (raw: string): string[] =>
+  raw.match(SENT_STAMP_RE) ?? [];
+const withoutSentStamps = (raw: string): string =>
+  raw.replace(SENT_STAMP_RE, "");
+
 export interface FakeSentMessage {
   text: string;
+  // With the time stamps (sentStampsIn).
+  raw: string;
   attachments?: AttachmentSpec[];
 }
 
@@ -69,7 +82,8 @@ export interface FakeSessionConfig {
         forceRefresh?: boolean;
       }) => Promise<SubscriptionUsageResult>);
   // Optional auto-responder invoked on each send() - lets a test script a
-  // reply turn without reaching into the session mid-flight.
+  // reply turn without reaching into the session mid-flight. `text` has no
+  // time stamps; session.sent has the raw text.
   onSend?: (
     text: string,
     attachments: AttachmentSpec[] | undefined,
@@ -136,6 +150,7 @@ export class FakeSession implements BackendSession {
   // the call: true = the engine accepted it for the active turn.
   readonly steerCalls: {
     text: string;
+    raw: string;
     steerId: string;
     resolve: (ok: boolean) => void;
   }[] = [];
@@ -212,9 +227,10 @@ export class FakeSession implements BackendSession {
     }
     if (cfg.steerPush) {
       const answer = cfg.steerAnswer;
-      this.steer = (text, steerId) =>
+      this.steer = (raw, steerId) =>
         new Promise<boolean>((resolve) => {
-          this.steerCalls.push({ text, steerId, resolve });
+          const text = withoutSentStamps(raw);
+          this.steerCalls.push({ text, raw, steerId, resolve });
           if (answer !== undefined) resolve(answer);
         });
     }
@@ -276,6 +292,12 @@ export class FakeSession implements BackendSession {
   // Play the SDK's main-thread PostToolBatch hook: what the orchestrator's
   // callback hands the model at this tool boundary (null: nothing).
   toolBoundary(): string | null {
+    const raw = this.toolBoundaryRaw();
+    return raw === null ? null : withoutSentStamps(raw);
+  }
+
+  // The same with the time stamps.
+  toolBoundaryRaw(): string | null {
     return this.opts.takeToolBoundaryMessage?.() ?? null;
   }
 
@@ -332,10 +354,11 @@ export class FakeSession implements BackendSession {
   }
 
   async send(
-    text: string,
+    raw: string,
     attachments?: AttachmentSpec[],
   ): Promise<SendReceipt | void> {
-    this.sent.push({ text, attachments });
+    const text = withoutSentStamps(raw);
+    this.sent.push({ text, raw, attachments });
     const inputId = this.inputIds ? `fake-input-${++fakeInputCounter}` : null;
     if (inputId) this.receipts.push(inputId);
     this.onSend?.(text, attachments, this);

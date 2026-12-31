@@ -247,6 +247,17 @@ export const Intl: any = {
     format(date: unknown) {
       return String(Number(date));
     }
+    // One fixed time: a clock here would make each step a new state.
+    formatToParts() {
+      return Object.entries({
+        year: "2000",
+        month: "01",
+        day: "01",
+        hour: "00",
+        minute: "00",
+        timeZoneName: "UTC",
+      }).map(([type, value]) => ({ type, value }));
+    }
   },
 };
 

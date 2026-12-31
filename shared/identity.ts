@@ -35,20 +35,24 @@ export function formatPrefix({
   username,
   device,
   timeZone,
+  sentStamp = "",
   call,
   callHeard,
 }: {
   username?: string | null;
   device?: string | null;
   timeZone?: string | null;
+  // The time the message was sent, as it stands in the message
+  // (server/sent-time.ts sentTimeStamp).
+  sentStamp?: string;
   // Spoken on a call: adds CALL_NOTE.
   call?: boolean;
   // With `call` only (callHeardNote).
   callHeard?: string;
 }): string {
-  if (!username) return "";
+  if (!username) return sentStamp;
   const extra = [device, timeZone].filter(Boolean).join(", ");
-  const label = extra ? `[${username} (${extra})] ` : `[${username}] `;
+  const label = `${extra ? `[${username} (${extra})]` : `[${username}]`} ${sentStamp}`;
   if (!call) return defuseFileMentions(label);
   const heard = callHeard === undefined ? "" : `${callHeardNote(callHeard)} `;
   return defuseFileMentions(`${label}${CALL_NOTE} ${heard}`);

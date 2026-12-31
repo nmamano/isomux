@@ -83,7 +83,7 @@ import {
   type Schedule,
 } from "../shared/types.ts";
 import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
-import { validTimeZone } from "../shared/time-zone.ts";
+import { localTimeZone, validTimeZone } from "../shared/time-zone.ts";
 import {
   createCronjobHostHold,
   sessionHostWork,
@@ -175,6 +175,7 @@ import {
 } from "./cronjob-limit-wait.ts";
 import type { ScheduleFallback, ScheduleSignIn } from "./provider-fallback.ts";
 import { createRunFollowUps } from "./cronjob-run-follow-ups.ts";
+import { sentTimeStamp } from "./sent-time.ts";
 import {
   createRunLog,
   loginHintText,
@@ -1640,6 +1641,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // backend's bootstrap (Codex: initialize + thread/start; Claude: SDK
     // handshake) and can reject if spawn / auth fails - wrap so async
     // bootstrap errors finalize the run instead of crashing the tick.
+    //
+    // The time goes first (server/sent-time.ts), but not before a "/": the
+    // engine runs a command only at the start of the message.
+    const stamp = prompt.trimStart().startsWith("/")
+      ? ""
+      : sentTimeStamp(clock.now(), opts.env?.TZ ?? localTimeZone());
     void (async () => {
       try {
         // Member usage cap: a run of a member's cronjob. The run's slot is
@@ -1659,7 +1666,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         }
         // The prompt was written ahead of time, by a member or an agent, and
         // may end in a webhook's data: no file mention in it is read.
-        await session.send(defuseFileMentions(prompt));
+        await session.send(`${stamp}${defuseFileMentions(prompt)}`);
       } catch (err) {
         // The run already ended (a kill, or a turn that ended before the send
         // settled): a late send failure is not news for it.

@@ -93,6 +93,7 @@ import { runAgentTurn } from "./agent-turn.ts";
 import { handlerRoute } from "./command-areas.ts";
 import { officeAnsweredMeta } from "./command-echo.ts";
 import type { DirectSend } from "./message-queue.ts";
+import { sentTimeStamp } from "./sent-time.ts";
 import {
   endAttempt,
   waitOn,
@@ -380,7 +381,10 @@ interface HandlerDeps {
     sender: CommandSender,
     rawText: string,
     sdkText: string,
+    sentAt: number,
   ) => string;
+  // MessageQueueDeps.timeZoneOf.
+  timeZoneOf: (agentId: string) => string;
   // Wake a DORMANT agent so a skill's turn has a live session to send on (lazy
   // restore). Returns true if a session is ready; false if starting one failed
   // (an error was already logged and the agent moved to "error"), in which case
@@ -530,6 +534,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           ...(username ? { username } : {}),
           ...(device ? { device } : {}),
           ...(note ? { note } : {}),
+          sentAt: Date.now(),
         },
         attemptId,
       );
@@ -1795,6 +1800,7 @@ export function createCommandHandling(deps: HandlerDeps) {
   ): Promise<CommandTurnOutcome> {
     const username = sender.kind === "user" ? sender.username : undefined;
     const device = sender.kind === "user" ? sender.device : undefined;
+    const sentAt = Date.now();
     // Files go with the command only when there are any, so a command
     // without files queues and logs as before.
     const files = attachments?.length ? attachments : undefined;
@@ -1848,6 +1854,7 @@ export function createCommandHandling(deps: HandlerDeps) {
       ...(files ? { attachments: files } : {}),
       ...(attemptId ? { memberAttemptId: attemptId } : {}),
       sender,
+      sentAt,
     };
     let echoed = false;
     const attempt = deps.openDirectAttempt(
@@ -1921,8 +1928,8 @@ export function createCommandHandling(deps: HandlerDeps) {
       const sdkText = native
         ? rawText
         : sender.kind === "agent"
-          ? deps.commandItemText(agentId, sender, rawText, fullPrompt)
-          : `${formatPrefix({ username, device })}${fullPrompt}`;
+          ? deps.commandItemText(agentId, sender, rawText, fullPrompt, sentAt)
+          : `${formatPrefix({ username, device, sentStamp: sentTimeStamp(sentAt, deps.timeZoneOf(agentId)) })}${fullPrompt}`;
       const send = openSend(managed);
       attempt.send = send;
       deps.dropQueuedContinues(agentId, managed);

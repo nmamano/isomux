@@ -9,15 +9,33 @@
 // the backend session and its fork ancestry - an entry from an earlier
 // conversation that is still on screen must not count.
 
-import type { LogEntry } from "../shared/types.ts";
+import type { AskRef, LogEntry } from "../shared/types.ts";
 import { CALL_UNREAD_NOTE, formatPrefix } from "../shared/identity.ts";
+import { askReplyNote } from "./ask-wire.ts";
+import { stripSentTime } from "./sent-time.ts";
+import { stripTurnNotes } from "./turn-notes.ts";
+
+// The engine's text of a user message as editLogUserText writes it: without
+// the notes and the time that only the engine got. `text` has no notice blocks
+// (stripOutboundEnvelope).
+export function editBackendUserText(text: string): string {
+  return stripSentTime(stripTurnNotes(text));
+}
 
 // The text a log user message was sent to the backend with: the note about an
 // answer that was not read, if any, the sender prefix, and `metadata.sdkText`
-// (the expanded prompt of a skill slash command) or else the content.
-export function editLogUserText(entry: LogEntry): string {
+// (the expanded prompt of a skill slash command) or else the content. An ask's
+// answer has the note about its ask, which names the ask's session when the
+// answer went to another one: `inEngine` (whether the engine holds a text)
+// tells which of the two was sent.
+export function editLogUserText(
+  entry: LogEntry,
+  inEngine: (text: string) => boolean = () => false,
+): string {
   const username = entry.metadata?.username as string | undefined;
   const device = entry.metadata?.device as string | undefined;
+  const timeZone = entry.metadata?.timeZone as string | undefined;
+  const ask = entry.metadata?.ask as AskRef | undefined;
   const sdkText =
     (entry.metadata?.sdkText as string | undefined) ?? entry.content;
   const call = entry.metadata?.call === true;
@@ -25,7 +43,12 @@ export function editLogUserText(entry: LogEntry): string {
   const note = entry.metadata?.lastAnswerUnread
     ? `${CALL_UNREAD_NOTE}\n\n`
     : "";
-  return `${note}${formatPrefix({ username, device, call, callHeard })}${sdkText}`;
+  const label = `${note}${formatPrefix({ username, device, timeZone, call, callHeard })}`;
+  if (!ask) return `${label}${sdkText}`;
+  const sameSession = `${label}${askReplyNote(ask, ask.sessionId)}${sdkText}`;
+  return inEngine(sameSession)
+    ? sameSession
+    : `${label}${askReplyNote(ask)}${sdkText}`;
 }
 
 export interface EditLogUser {

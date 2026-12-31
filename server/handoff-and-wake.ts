@@ -14,6 +14,7 @@ import type {
 import { officeAnsweredMeta } from "./command-echo.ts";
 import { errMessage } from "../shared/errors.ts";
 import { formatPrefix } from "../shared/identity.ts";
+import { sentTimeStamp } from "./sent-time.ts";
 import {
   msg,
   type LogMessage,
@@ -88,6 +89,8 @@ const LIMIT_RESUME_ENQUEUE_RETRY_MS = 60_000;
 
 export interface HandoffAndWakeDeps {
   agents: Map<string, ManagedAgent>;
+  // MessageQueueDeps.timeZoneOf.
+  timeZoneOf: (agentId: string) => string;
   limitResumeClock: LimitResumeClock;
   // The office switch for the resume after a usage limit.
   limitResumeEnabled: () => boolean;
@@ -173,6 +176,7 @@ type BriefFailureCause = "signedOut" | "limit" | "stopped" | "failed";
 export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   const {
     agents,
+    timeZoneOf,
     limitResumeClock,
     limitResumeEnabled,
     maybeEmitUiContextNotice,
@@ -302,12 +306,14 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
 
   // The manual brief turn's text: the member prefix, then the prompt. The
   // echo at the request names no running work: the list is read when the
-  // turn starts, and the member's line after the close names what ended.
+  // turn starts, and the member's line after the close names what ended. It
+  // has no time stamp either: only the engine's text has one.
   function manualBriefText(
     request: ManualHandoffRequest,
     running?: readonly BackgroundTask[],
+    sentStamp?: string,
   ): string {
-    return `${formatPrefix({ username: request.username, device: request.device })}${handoffBriefPrompt(request.note, running)}`;
+    return `${formatPrefix({ username: request.username, device: request.device, sentStamp })}${handoffBriefPrompt(request.note, running)}`;
   }
 
   // A member's /handoff waits for the current turn, and a setting handoff
@@ -1021,7 +1027,11 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
           ? {
               managed,
               attempt,
-              sdkText: manualBriefText(phase.manual, running),
+              sdkText: manualBriefText(
+                phase.manual,
+                running,
+                sentTimeStamp(phase.manual.sentAt, timeZoneOf(agentId)),
+              ),
               memberIds: memberIdsOf(phase.manual.username),
               starter: "member",
               usageCapped: directInputCapped(phase.manual.username),
@@ -1030,10 +1040,11 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
           : {
               managed,
               attempt,
-              sdkText:
+              sdkText: `${sentTimeStamp(Date.now(), timeZoneOf(agentId))}${
                 phase.kind === "setting"
                   ? settingHandoffBriefPrompt(phase.setting, agentId)
-                  : autoHandoffBriefPrompt(phase, running),
+                  : autoHandoffBriefPrompt(phase, running)
+              }`,
               memberIds: [],
               starter: "office",
               // No member sent it: capped as the agent's other input no

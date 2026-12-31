@@ -170,6 +170,18 @@ import {
   loadRecordTerminals,
 } from "./persistence.ts";
 import { starterOfItems } from "./usage-split.ts";
+import { sentTimeStamp } from "./sent-time.ts";
+import {
+  AGENT_INTERRUPT_NOTE,
+  AGENT_STOP_NOTE,
+  BACKEND_STOP_NOTE,
+  CALL_WORDS_NOTE,
+  CARRIED_NOTE_ONE,
+  CARRIED_NOTE_OTHER,
+  MEMBER_INTERRUPT_NOTE,
+  QUEUED_NOTE_ONE,
+  QUEUED_NOTE_OTHER,
+} from "./turn-notes.ts";
 import {
   accumulateAgentUsage,
   accumulateTurnUsage,
@@ -448,6 +460,7 @@ import {
 } from "./permission-audit.ts";
 import { stripAttachmentNotices } from "./attachment-prompt.ts";
 import {
+  editBackendUserText,
   editLogUserText,
   locateEditTarget,
   type EditBackendUser,
@@ -803,33 +816,15 @@ export function permissionPromptLines(request: {
   return joinLogText(lines, "\n");
 }
 
-// Notes Isomux puts before messages it delivers into or across a busy turn
-// (internal-docs/steer-delivery-design.md). The interrupt notes replace the
-// "queued while you were processing" note when a send-now cut the turn: the
-// backend reports the cut tool call as rejected by the user, and the receiver
-// must not read that as a human decision.
-export const AGENT_INTERRUPT_NOTE =
-  "[Isomux: another agent interrupted your turn to deliver this. Any rejection or interruption text just before it came from that interruption, not from an office member. A tool call cut short may have done partial work: check its effects before you continue.]";
-// An agent's abort delivers no message to carry the note above, so the
-// target's next turn carries this one instead (runAgentTurn's stop-notice).
-export const AGENT_STOP_NOTE =
-  "[Isomux: another agent stopped your previous turn. Any rejection or interruption text at the end of that turn came from that stop, not from an office member. A tool call cut short may have done partial work: check its effects before you continue.]";
-// The backend stopped the turn itself (turn_completed.backendStopped): the
-// engine may tell the model the user interrupted it.
-export const BACKEND_STOP_NOTE =
-  "[Isomux: Isomux stopped your previous turn. Any rejection or interruption text at the end of that turn came from that stop, not from an office member. A tool call cut short may have done partial work: check its effects before you continue.]";
-export const MEMBER_INTERRUPT_NOTE =
-  "[Isomux: a member interrupted your turn to deliver this. A tool call cut short may have done partial work: check its effects before you continue.]";
-// The member spoke on while the turn that had their first words had run no
-// tool (a call, task d49f6630).
-export const CALL_WORDS_NOTE =
-  "[Isomux: these words came while you worked on the message before, and stopped that turn. At most a part of its answer was read out: answer that message too.]";
-// Messages a conversation change carried to the next session (QueuedMessage.
-// carried) were written for the context before it.
-export const CARRIED_NOTE_ONE =
-  "[Note: this message was sent before a conversation change, so it may refer to context you do not have.]";
-export const CARRIED_NOTE_OTHER =
-  "[Note: these messages were sent before a conversation change, so they may refer to context you do not have.]";
+export {
+  AGENT_INTERRUPT_NOTE,
+  AGENT_STOP_NOTE,
+  BACKEND_STOP_NOTE,
+  CALL_WORDS_NOTE,
+  CARRIED_NOTE_ONE,
+  CARRIED_NOTE_OTHER,
+  MEMBER_INTERRUPT_NOTE,
+};
 export { TOOL_BOUNDARY_NOTE } from "./message-queue.ts";
 export { CALL_UNREAD_NOTE };
 
@@ -946,13 +941,15 @@ export function createAgentManager(deps: ManagerDeps) {
     device?: string,
     call?: boolean,
     callHeard?: string,
+    timeZone?: string,
   ): Record<string, unknown> | undefined {
     if (!username && !device && !call) return undefined;
     const meta: Record<string, unknown> = {};
     if (username) meta.username = username;
     if (device) meta.device = device;
-    if (call) meta.call = true;
     // An edit finds the message by the label that the agent got.
+    if (timeZone) meta.timeZone = timeZone;
+    if (call) meta.call = true;
     if (call && callHeard !== undefined) meta.callHeard = callHeard;
     return meta;
   }
@@ -1068,10 +1065,7 @@ export function createAgentManager(deps: ManagerDeps) {
   } = createMessageQueue({
     agents,
     deliveries,
-    timeZoneOf: (agentId) => {
-      const managed = agents.get(agentId);
-      return managed ? agentTimeZone(managed) : localTimeZone();
-    },
+    timeZoneOf,
     getBackend,
     emit,
     addLogEntry,
@@ -1326,6 +1320,7 @@ export function createAgentManager(deps: ManagerDeps) {
     autoHandoffLine,
   } = createHandoffAndWake({
     agents,
+    timeZoneOf,
     checkDeliveries: (agentId) => deliveries.check(agentId),
     limitResumeClock,
     limitResumeEnabled,
@@ -2174,6 +2169,7 @@ export function createAgentManager(deps: ManagerDeps) {
           id: generateQueuedId([...managed.messageQueue, ...retry]),
           echoed: true,
           modelRetry: true,
+          sentAt: item.sentAt ?? item.queuedAt,
           queuedAt: Date.now(),
         });
       }
@@ -6945,9 +6941,10 @@ export function createAgentManager(deps: ManagerDeps) {
       modelUnset,
       fillUnsetModel,
       senderMeta,
-      commandItemText: (agentId, sender, rawText, sdkText) =>
+      timeZoneOf,
+      commandItemText: (agentId, sender, rawText, sdkText, sentAt) =>
         queuedItemText(
-          { id: "", sender, text: rawText, sdkText, queuedAt: 0 },
+          { id: "", sender, text: rawText, sdkText, queuedAt: sentAt },
           agentId,
         ),
       wakeDormantSession: (agentId, managed, rawText, username, device, meta) =>
@@ -7359,10 +7356,7 @@ export function createAgentManager(deps: ManagerDeps) {
         if (
           !noteItems.every((m) => m.sender.kind === "user" && m.sender.call)
         ) {
-          const note =
-            busyCount === 1
-              ? `[Note: this message was queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent it.]`
-              : `[Note: these messages were queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent them.]`;
+          const note = busyCount === 1 ? QUEUED_NOTE_ONE : QUEUED_NOTE_OTHER;
           promptParts.push(note);
         }
         lastAnswerUnread = noteItems.some(
@@ -7923,6 +7917,11 @@ export function createAgentManager(deps: ManagerDeps) {
     );
   }
 
+  function timeZoneOf(agentId: string): string {
+    const managed = agents.get(agentId);
+    return managed ? agentTimeZone(managed) : localTimeZone();
+  }
+
   async function sendMessageInner(
     agentId: string,
     text: string,
@@ -7952,6 +7951,8 @@ export function createAgentManager(deps: ManagerDeps) {
     },
   ) {
     const { accept, refuse, ask, clientMessageId } = opts;
+    // Before the waits below: what the agent reads as the time of the message.
+    const sentAt = Date.now();
     const call = opts.call === true;
     const callHeard = call ? opts.callHeard : undefined;
     const callFrom = call ? (username ?? null) : null;
@@ -7983,10 +7984,11 @@ export function createAgentManager(deps: ManagerDeps) {
     const userMeta =
       Object.keys(extraMeta).length > 0
         ? {
-            ...(buildUserMeta(username, device, call, callHeard) ?? {}),
+            ...(buildUserMeta(username, device, call, callHeard, timeZone) ??
+              {}),
             ...extraMeta,
           }
-        : buildUserMeta(username, device, call, callHeard);
+        : buildUserMeta(username, device, call, callHeard, timeZone);
     // For an answer to a prompt or a picker.
     const answerMeta: LogEntryMetadata = { ...userMeta, starts: "nothing" };
     const promptGone = {
@@ -8179,6 +8181,7 @@ export function createAgentManager(deps: ManagerDeps) {
       attachments,
       ask,
       memberAttemptId: clientMessageId,
+      sentAt,
     };
     // The watchdog put the message back in the queue: nothing more to do here.
     const letGo = () => attempt?.state === "let_go";
@@ -8946,7 +8949,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // of the message, so the member prefix would turn it into plain text.
     const prefix = nativeCommand
       ? ""
-      : `${formatPrefix({ username, device, timeZone, call, callHeard })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
+      : `${formatPrefix({ username, device, timeZone, sentStamp: sentTimeStamp(sentAt, timeZoneOf(agentId)), call, callHeard })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
     // A replies-only token's text is data: no label lines, no file mentions.
     const body = asData ? defuseFileMentions(defuseSenderLabels(text)) : text;
     const prefixedText = prefix ? `${prefix}${body}` : body;
@@ -8975,7 +8978,7 @@ export function createAgentManager(deps: ManagerDeps) {
             // know it as its own message.
             ...(clientMessageId ? { clientMessageId } : {}),
             attachments,
-            queuedAt: Date.now(),
+            queuedAt: sentAt,
           },
         ],
       });
@@ -11075,6 +11078,7 @@ export function createAgentManager(deps: ManagerDeps) {
   ) {
     const managed = agents.get(agentId);
     if (!managed) return;
+    const sentAt = Date.now();
     // A swap holds the slot (a /resume pick): the edit starts after it, against
     // the conversation it installed (see newConversation).
     if (managed.sessionManager.swapping) {
@@ -11196,6 +11200,7 @@ export function createAgentManager(deps: ManagerDeps) {
       sender: { kind: "user", username, device },
       text: newText,
       attachments: targetEntry.attachments,
+      sentAt,
     };
     try {
       // 1. Get backend session messages and match by content + occurrence index.
@@ -11221,26 +11226,6 @@ export function createAgentManager(deps: ManagerDeps) {
           sessionAccess,
         ),
       );
-      // Only the user messages of this backend session and its fork ancestry
-      // count: the chat can still show entries of an earlier conversation
-      // (ContextMenu "New conversation" does not clear logCache).
-      // `metadata.sdkText` is the text the backend got for a skill-expanded
-      // slash command, whose `content` is the raw command (e.g. "/grill").
-      const logUsers: EditLogUser[] = loadLogWithAncestors(
-        agentId,
-        oldSessionId,
-      )
-        // A tool-boundary delivery reached the model as hook context, not as
-        // a backend user message, so it has nothing to match and must not
-        // shift the occurrence count of a message with the same text.
-        .filter(
-          (e) =>
-            e.kind === "user_message" &&
-            !e.ephemeral &&
-            e.metadata?.delivery !== "tool_boundary",
-        )
-        .map((e) => ({ id: e.id, text: editLogUserText(e) }));
-
       // stripOutboundEnvelope recovers `sdkText` from any turn where a built-in
       // notice contributed a prefix block - the SDK records the wrapped
       // `${blocks}\n\nUser message:\n${sdkText}` form, but log entries only carry
@@ -11260,9 +11245,36 @@ export function createAgentManager(deps: ManagerDeps) {
         if (m.role === "user")
           backendUsers.push({
             index,
-            text: stripAttachmentNotices(stripOutboundEnvelope(m.text)),
+            text: stripAttachmentNotices(
+              editBackendUserText(stripOutboundEnvelope(m.text)),
+            ),
           });
       });
+
+      // Only the user messages of this backend session and its fork ancestry
+      // count: the chat can still show entries of an earlier conversation
+      // (ContextMenu "New conversation" does not clear logCache).
+      // `metadata.sdkText` is the text the backend got for a skill-expanded
+      // slash command, whose `content` is the raw command (e.g. "/grill").
+      const logUsers: EditLogUser[] = loadLogWithAncestors(
+        agentId,
+        oldSessionId,
+      )
+        // A tool-boundary delivery reached the model as hook context, not as
+        // a backend user message, so it has nothing to match and must not
+        // shift the occurrence count of a message with the same text.
+        .filter(
+          (e) =>
+            e.kind === "user_message" &&
+            !e.ephemeral &&
+            e.metadata?.delivery !== "tool_boundary",
+        )
+        .map((e) => ({
+          id: e.id,
+          text: editLogUserText(e, (text) =>
+            backendUsers.some((u) => u.text === text),
+          ),
+        }));
       const location = locateEditTarget(backendUsers, logUsers, logEntryId);
 
       if (location.kind === "missing") {
@@ -11436,8 +11448,12 @@ export function createAgentManager(deps: ManagerDeps) {
         targetEntry.attachments,
       );
 
-      const editPrefix = formatPrefix({ username, device });
-      const prefixedNew = editPrefix ? `${editPrefix}${newText}` : newText;
+      const editPrefix = formatPrefix({
+        username,
+        device,
+        sentStamp: sentTimeStamp(sentAt, timeZoneOf(agentId)),
+      });
+      const prefixedNew = `${editPrefix}${newText}`;
       managed.editTurnText = newText;
       send = openSend(managed);
       try {

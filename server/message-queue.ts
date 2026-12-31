@@ -29,6 +29,7 @@ import {
 } from "../shared/identity.ts";
 import type { ManagerDeps } from "./agent-manager.ts";
 import { askReplyNote } from "./ask-wire.ts";
+import { sentTimeStamp } from "./sent-time.ts";
 import {
   formatAttachmentLines,
   resolveAttachmentNotices,
@@ -88,6 +89,8 @@ export interface DirectSend {
   sender: QueuedMessage["sender"];
   // QueuedMessage.clientMessageId.
   memberAttemptId?: string;
+  // QueuedMessage.sentAt.
+  sentAt?: number;
 }
 
 // Why items leave the queue for good. "accepted": the engine took them.
@@ -120,6 +123,7 @@ export interface MessageQueueDeps {
     device?: string,
     call?: boolean,
     callHeard?: string,
+    timeZone?: string,
   ) => Record<string, unknown> | undefined;
   getCurrentSessionId: (agentId: string) => string | null;
   // The zone the agent's session runs in (task 2f7ee072), for the times the
@@ -226,6 +230,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
           sender.device,
           sender.call,
           sender.callHeard,
+          sender.timeZone,
         );
       case "agent":
         return {
@@ -334,29 +339,33 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     return !senderMemberReachesRoom(sender, roomId);
   }
 
+  // The sender's label and the time stamp (server/sent-time.ts).
   function senderPrefixText(
     sender: QueuedMessage["sender"],
     receiverAgentId: string,
+    sentStamp: string,
   ): string {
-    const label = senderLabelText(sender, receiverAgentId);
+    const label =
+      sender.kind === "user"
+        ? formatPrefix({
+            username: sender.username,
+            device: sender.device,
+            timeZone: sender.timeZone,
+            sentStamp,
+            call: sender.call,
+            callHeard: sender.callHeard,
+          })
+        : `${senderLabelText(sender, receiverAgentId)}${sentStamp}`;
     return outsideSenderRooms(sender, receiverAgentId)
       ? `${label}${OUTSIDE_ROOMS_NOTICE} `
       : label;
   }
 
   function senderLabelText(
-    sender: QueuedMessage["sender"],
+    sender: Exclude<QueuedMessage["sender"], { kind: "user" }>,
     receiverAgentId: string,
   ): string {
     switch (sender.kind) {
-      case "user":
-        return formatPrefix({
-          username: sender.username,
-          device: sender.device,
-          timeZone: sender.timeZone,
-          call: sender.call,
-          callHeard: sender.callHeard,
-        });
       case "agent":
         return `${formatAgentSenderPrefix(
           sender.agentId,
@@ -388,7 +397,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     }
   }
 
-  // Per-item flush prefix. Plain messages get the bare sender prefix; a
+  // Per-item flush prefix, with the time the message was sent, first when no
+  // label comes before it. Plain messages get the bare sender prefix; a
   // SCHEDULED message (scheduledFor set by scheduled-messages.ts at fire time)
   // is explicitly marked so the receiver doesn't read it as a live
   // conversational turn: a self-addressed one reads as coming from the agent's
@@ -396,6 +406,10 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // scheduled messages always deliver - the
   // receiver decides what the sender's absence means.
   function queuedItemPrefix(m: QueuedMessage, receiverAgentId: string): string {
+    const stamp = sentTimeStamp(
+      m.sentAt ?? m.queuedAt,
+      timeZoneOf(receiverAgentId),
+    );
     // A self-handoff brief (POST /api/agents/:id/handoff):
     // injected into the agent's OWN freshly-reset session, so mark it as coming
     // from its previous session. The fresh copy reads it as its own brief and
@@ -405,7 +419,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       m.sender.kind === "agent" &&
       m.sender.agentId === receiverAgentId
     ) {
-      return `[Handoff from your previous session] `;
+      return `${stamp}[Handoff from your previous session] `;
     }
     // The resume after a usage limit, and the wake after a server restart,
     // are whole messages of their own.
@@ -414,24 +428,24 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       m.sender.kind === "agent" &&
       m.sender.agentId === receiverAgentId
     ) {
-      return "";
+      return stamp;
     }
     // An office notice is a whole message too, from no one the agent talks to.
-    if (m.notice) return "";
+    if (m.notice) return stamp;
     if (m.ask && m.sender.kind === "user") {
-      return `${senderPrefixText(m.sender, receiverAgentId)}${askReplyNote(m.ask, getCurrentSessionId(receiverAgentId))}`;
+      return `${senderPrefixText(m.sender, receiverAgentId, stamp)}${askReplyNote(m.ask, getCurrentSessionId(receiverAgentId))}`;
     }
     if (m.scheduledFor === undefined || m.sender.kind !== "agent") {
-      return senderPrefixText(m.sender, receiverAgentId);
+      return senderPrefixText(m.sender, receiverAgentId, stamp);
     }
     const when = formatZonedTime(m.scheduledFor, timeZoneOf(receiverAgentId));
     if (m.sender.agentId === receiverAgentId) {
-      return `[Scheduled message from your own past self, scheduled for delivery at ${when}] `;
+      return `${stamp}[Scheduled message from your own past self, scheduled for delivery at ${when}] `;
     }
     const gone = m.scheduledSenderGone
       ? " The sender agent no longer exists, so it will not see a reply."
       : "";
-    return `${senderPrefixText(m.sender, receiverAgentId)}[This message was scheduled by the sender for delivery at ${when}.${gone}] `;
+    return `${senderPrefixText(m.sender, receiverAgentId, stamp)}[This message was scheduled by the sender for delivery at ${when}.${gone}] `;
   }
 
   // What the receiver's model reads for one queued item. Shared by the flush
@@ -834,6 +848,14 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     return queueStoreCache;
   }
 
+  // A bad `sentAt` is dropped, not the message: `queuedAt` stands in for it.
+  function readQueuedMessage(v: unknown): QueuedMessage | null {
+    if (!isValidQueuedMessage(v)) return null;
+    if (v.sentAt === undefined || Number.isFinite(v.sentAt)) return v;
+    const { sentAt: _bad, ...rest } = v;
+    return rest;
+  }
+
   // Narrow an unknown loaded item to a QueuedMessage. Strict on the fields the
   // flush path reads (id/text/queuedAt/sender shape); parity-loose on optional
   // extras (sdkText/attachments/scheduledFor), matching the boundary style of
@@ -1000,7 +1022,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     const queue: QueuedMessage[] = [];
     if (Array.isArray(r.queue)) {
       for (const item of r.queue) {
-        if (isValidQueuedMessage(item)) queue.push(item);
+        const read = readQueuedMessage(item);
+        if (read) queue.push(read);
         else
           console.error(
             `Dropping invalid persisted queued message for ${agentId}:`,
@@ -1026,9 +1049,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     if (typeof r.unsaved === "object" && r.unsaved !== null) {
       const u = r.unsaved as Record<string, unknown>;
       const items = Array.isArray(u.items)
-        ? u.items.filter((item): item is QueuedMessage =>
-            isValidQueuedMessage(item),
-          )
+        ? u.items.flatMap((item) => readQueuedMessage(item) ?? [])
         : [];
       if (
         items.length > 0 &&
@@ -1057,8 +1078,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       const r = g as Record<string, unknown>;
       if (r.inputId !== null && typeof r.inputId !== "string") return null;
       if (!Array.isArray(r.items) || r.items.length === 0) return null;
-      if (!r.items.every((item) => isValidQueuedMessage(item))) return null;
-      groups.push({ inputId: r.inputId, items: r.items });
+      const items = r.items.map(readQueuedMessage);
+      if (!items.every((item) => item !== null)) return null;
+      groups.push({ inputId: r.inputId, items });
     }
     return groups;
   }
@@ -1085,6 +1107,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       back.push({
         ...item,
         id: generateQueuedId([...managed.messageQueue, ...back]),
+        sentAt: item.sentAt ?? item.queuedAt,
         queuedAt: Date.now(),
       });
     }
@@ -1168,6 +1191,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       back.push({
         ...item,
         id: generateQueuedId([...managed.messageQueue, ...back]),
+        sentAt: item.sentAt ?? item.queuedAt,
         queuedAt: Date.now(),
       });
     }
@@ -1310,6 +1334,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       notice?: boolean;
       // QueuedMessage.logRef.
       logRef?: string;
+      // QueuedMessage.sentAt.
+      sentAt?: number;
     },
     // Agent-initiated steering. Set by the inter-agent send
     // route when the sender passed "steer":true. Deliberately an option on THIS
@@ -1435,6 +1461,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       ...(msg.memberAttemptId ? { clientMessageId: msg.memberAttemptId } : {}),
       ...(echoed ? { echoed: true } : {}),
       ...(boundarySteer ? { steer: true } : {}),
+      ...(msg.sentAt !== undefined ? { sentAt: msg.sentAt } : {}),
       attachments: msg.attachments,
       queuedAt: Date.now(),
     };

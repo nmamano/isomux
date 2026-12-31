@@ -6,9 +6,19 @@
 // replacer stands in for it, so a test can hold it open. The office's own
 // search, end to end: receptionist.test.ts.
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+} from "bun:test";
 import { setClearDelayForTests } from "../restart-wake.ts";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend, sentStampsIn } from "./fake-backend.ts";
+import { sentTimeStamp } from "../sent-time.ts";
+import { localTimeZone } from "../../shared/time-zone.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import {
   DEFAULT_AGENT_CAPABILITIES,
@@ -48,6 +58,7 @@ beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
 afterAll(() => setClearDelayForTests(null));
 
 afterEach(() => {
+  setSystemTime();
   for (const fake of fakes.splice(0))
     for (const session of fake.sessions) session.close();
 });
@@ -149,7 +160,11 @@ async function harness(opts: { abortInPlace?: boolean } = {}) {
     fake.sessions
       .filter((s) => s.opts.agentId === agentId)
       .flatMap((s) =>
-        s.sent.map((m) => ({ model: s.opts.modelFamily, text: m.text })),
+        s.sent.map((m) => ({
+          model: s.opts.modelFamily,
+          text: m.text,
+          raw: m.raw,
+        })),
       );
   const logs = (agentId: string, kind: string) =>
     mgr.getAgentLogs(agentId).filter((e) => e.kind === kind);
@@ -170,12 +185,18 @@ describe("an agent the office seeded on a free model", () => {
     const h = await harness();
     const id = await h.spawn({ seeded: true });
     expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(SEEDED);
+    // The search takes an hour.
+    h.search.answer = () => {
+      setSystemTime(new Date(Date.now() + 3_600_000));
+      return Promise.resolve(NEXT);
+    };
     await h.mgr.sendMessage(id, "alpha message", "tester");
     await waitUntil(() => h.sends(id).length === 2 && h.done(id), "resent");
     expect(h.search.calls).toEqual([{ agentId: id, refused: SEEDED }]);
     expect(h.sends(id).map((m) => m.model)).toEqual([SEEDED, NEXT]);
-    // The same text, sender and all.
-    expect(h.sends(id)[1].text).toBe(h.sends(id)[0].text);
+    // The same text, sender, time and all.
+    expect(sentStampsIn(h.sends(id)[0].raw)).toHaveLength(1);
+    expect(h.sends(id)[1].raw).toBe(h.sends(id)[0].raw);
     expect(h.mgr.getAgent(id)?.modelFamily).toBe(NEXT);
     expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(NEXT);
     expect(h.switchLines(id)).toHaveLength(1);
@@ -184,6 +205,41 @@ describe("an agent the office seeded on a free model", () => {
     expect(h.logs(id, "text").map((e) => e.content)).toEqual(["answered"]);
     expect(h.mgr.getAgent(id)?.state).toBe("waiting_for_response");
   });
+
+  // A message of an agent comes from the queue. It has a time of its own only
+  // when it went back there before.
+  for (const [name, age] of [
+    ["the time it was queued", null],
+    ["its first time, when it went back in the queue before", 7_200_000],
+  ] as const)
+    it(`sends a queued message again with ${name}`, async () => {
+      const h = await harness();
+      h.search.answer = () => {
+        setSystemTime(new Date(Date.now() + 3_600_000));
+        return Promise.resolve(NEXT);
+      };
+      const id = await h.spawn({ seeded: true });
+      const other = await h.spawn({ seeded: false });
+      const queued = Date.now();
+      setSystemTime(new Date(queued));
+      const r = h.mgr.enqueueMessage(id, {
+        sender: {
+          kind: "agent",
+          agentId: other,
+          agentName: "Other",
+          roomName: ROOM.name,
+        },
+        text: "beta message",
+        ...(age === null ? {} : { sentAt: queued - age }),
+      });
+      expect(r.ok).toBe(true);
+      await waitUntil(() => h.sends(id).length === 2 && h.done(id), "resent");
+      expect(h.sends(id).map((m) => m.model)).toEqual([SEEDED, NEXT]);
+      expect(sentStampsIn(h.sends(id)[0].raw)).toEqual([
+        sentTimeStamp(queued - (age ?? 0), localTimeZone()),
+      ]);
+      expect(h.sends(id)[1].raw).toBe(h.sends(id)[0].raw);
+    });
 
   it("shows today's error and moves no further when the message is refused again on the new model", async () => {
     const h = await harness();

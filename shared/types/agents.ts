@@ -301,6 +301,10 @@ export interface QueuedMessage {
   logRef?: string;
   attachments?: Attachment[];
   queuedAt: number;
+  // When the message was sent, on an item that went back in the queue: its
+  // `queuedAt` is newer. Absent: `queuedAt`. The agent reads it with the
+  // message (server/sent-time.ts).
+  sentAt?: number;
 }
 
 // One waiting message as GET /api/agents/:id/queue returns it to an agent:

@@ -14,7 +14,7 @@
         "createAgentManager.claimUnsavedRecovery": "ad8ad36657a2867f052bb399bc736b4e83d604b3d209929654e3cd4988cd43f3",
         "createAgentManager.demoteToLazy": "ec3e1c55a7fefeefa33d139bc7680662fbb7c92cf2c8a58eb7472bd2153fbc24",
         "createAgentManager.dropUnresumableSession": "9affcf52ef9e18c6630b03ef9880e4a3f5ec563a3f96901a3c058fa5641fa973",
-        "createAgentManager.flushQueue": "38a5da69d7e574a983cd4f9adabe3619bb5388d798a0396b36ea6a12dadf83b6",
+        "createAgentManager.flushQueue": "6311656303df9564bd2bf9a08b8ace721e75eae30b7d93099cc7e6bb67bd1889",
         "createAgentManager.flushStillWanted": "483aa674879dbc80790ec7395d19f45e83fd0e34bd4b668ce36d9d37bea3d24c",
         "createAgentManager.newConversation": "73617ef204181bedc4e5d77b76c394a089c03c28786cf4e3ba22536469ce86f6",
         "createAgentManager.ownedTurnFailure": "c9b6a4bca7cca1a198b1c24e997145c20dc8f8800db0805d31c41b791c9eec5c",
@@ -54,9 +54,9 @@
       "path": "server/message-queue.ts",
       "symbols": {
         "createMessageQueue.drainQueueItems": "be31d4a41aa6de511b75e34ec843286bfcc6ea692952f37a168044a4108e6355",
-        "createMessageQueue.enqueueMessage": "8340a3e035223f5589f871376aca7756b4ac49bc2764d051f91ab3c95b80a370",
+        "createMessageQueue.enqueueMessage": "358309641fd8c04b4eeb6b9056048a4dc746304c56bb04d6cb182cc64f1e8fbb",
         "createMessageQueue.reconcileUnsavedDelivery": "304ef6919f2bfef931843aa47aff010bee56eeb8ee252695b17805770b73b7ab",
-        "createMessageQueue.requeueUnsavedDelivery": "d98d860c953eb52719dc92c7b37a5d9af29c129df9694a853a614e803e523932",
+        "createMessageQueue.requeueUnsavedDelivery": "e8a7d5ec77fcc2c5483cacbd9cebd3051289816bafd473bcd824cfdf1fc61093",
         "createMessageQueue.endUnsavedConversation": "872100134b0f5e40b7fab28670a05093cdb35d703c86e1beea3403517c7e2027",
         "createMessageQueue.dropQueuedContinues": "2f27e0aed0717efd08396d42d293c2fbcbc3435459ac63a129a30f19c6da6754"
       }
@@ -136,7 +136,7 @@
         "createHandoffAndWake.evaluateAutoHandoff": "f1c86d155e2b50ffd396dfa45a51cf31f2a9c3eb7d0301c8f30943d7826c3cb0",
         "createHandoffAndWake.armAutoHandoffFromEdit": "821a4f42fb605f7a6ed4b26019290a423fbfdef9862230dcb5bac863636fc518",
         "createHandoffAndWake.startAutoHandoffBrief": "9dc517fb382a26f1001b544018e82a78396b6660a824cf488fb247842970a041",
-        "createHandoffAndWake.runAutoHandoff": "9fdfc3231542292ab5151b2ae462d892843e59e2b7251e7a3ec8c8410fc250e2",
+        "createHandoffAndWake.runAutoHandoff": "d80aefad46bab572ed106ff4cd5da7f5563e5beb88f40e1bb0ddfc6e8192f175",
         "createHandoffAndWake.failAutoHandoff": "2849a6f8cb6575f8ddc50e9084521986fc58726e09fac92c54b38e1388610343"
       }
     },

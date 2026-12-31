@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { stripOutboundEnvelope } from "../agent-turn.ts";
+import { stripSentTime } from "../sent-time.ts";
 import {
   ALICE,
   MEMBERS,
@@ -57,9 +58,9 @@ async function turnAt(id: string, count: number) {
     session: report.sessionID,
     data: report.data,
     server: report.servePid,
-    // Without the name of the sender, which the office puts first.
+    // Without the name of the sender and the time, which the office puts first.
     said: (report.said as string[]).map((text) =>
-      stripOutboundEnvelope(text).replace(/^\[\w+\] /, ""),
+      stripSentTime(stripOutboundEnvelope(text)).replace(/^\[\w+\] /, ""),
     ),
   };
 }
