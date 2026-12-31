@@ -1951,7 +1951,7 @@ Cosas que puedes hacer por él:
   "integrations.messages.state.lost": "Sin conexión",
   "integrations.messages.state.paused": "En pausa",
   "integrations.messages.paused":
-    "El inicio de sesión de tu empresa está en pausa, así que tus aplicaciones no están conectadas. Vuelve a iniciar sesión con tu empresa.",
+    "El inicio de sesión de tu empresa está en pausa, así que tus aplicaciones de mensajería no están conectadas. Vuelve a iniciar sesión con tu empresa.",
   "integrations.messages.noContact": "Sin contacto desde {time}",
   "integrations.messages.lastMessage": "Último mensaje: {time}",
   "integrations.messages.right": "Permisos",

@@ -217,7 +217,7 @@ export function Logo({ label, size = 28 }: { label: string; size?: number }) {
         height: size,
         borderRadius: size / 4,
         background: "var(--border-strong, var(--border))",
-        color: "#fff",
+        color: "var(--text-primary)",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",

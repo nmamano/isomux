@@ -1903,7 +1903,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.messages.state.lost": "Not connected",
   "integrations.messages.state.paused": "Paused",
   "integrations.messages.paused":
-    "Your company sign-in is paused, so your apps are not connected. Sign in with your company again.",
+    "Your company sign-in is paused, so your messaging apps are not connected. Sign in with your company again.",
   "integrations.messages.noContact": "No contact since {time}",
   "integrations.messages.lastMessage": "Last message {time}",
   "integrations.messages.right": "Rights",

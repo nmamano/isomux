@@ -141,11 +141,36 @@ export function SourceHead({
   const { t } = useI18n();
   const { isMobile } = useAppState();
   const when = useWhen();
-  // On a phone each time takes a line of its own, and a held head has room for
-  // the last message: the words do not fit beside the name.
+  // On a phone each time takes a line of its own, under the row: beside the
+  // pill and Edit, a time with its day wraps. A held head has a line for the
+  // last message.
   const Time = isMobile ? "div" : "span";
   const managing = open?.kind === "manage" && open.id === source?.id;
   const down = source?.state === "lost" || source?.state === "dead";
+  const times = source ? (
+    <>
+      {down && source.since !== undefined && (
+        <Time data-message-source-since="">
+          {!isMobile && " · "}
+          {t("integrations.messages.noContact", {
+            time: when(source.since),
+          })}
+        </Time>
+      )}
+      {source.lastAt !== undefined && (
+        <Time data-message-source-last="">
+          {!isMobile && " · "}
+          {t("integrations.messages.lastMessage", {
+            time: when(source.lastAt),
+          })}
+        </Time>
+      )}
+    </>
+  ) : (
+    <div>
+      <Placeholder width="10em" />
+    </div>
+  );
   return (
     <div
       {...(source
@@ -164,32 +189,10 @@ export function SourceHead({
             {source ? (
               <>
                 <span {...noTranslate()}>{source.who}</span>
-                {down && source.since !== undefined && (
-                  <Time data-message-source-since="">
-                    {!isMobile && " · "}
-                    {t("integrations.messages.noContact", {
-                      time: when(source.since),
-                    })}
-                  </Time>
-                )}
-                {source.lastAt !== undefined && (
-                  <Time data-message-source-last="">
-                    {!isMobile && " · "}
-                    {t("integrations.messages.lastMessage", {
-                      time: when(source.lastAt),
-                    })}
-                  </Time>
-                )}
+                {!isMobile && times}
               </>
             ) : (
-              <>
-                <Placeholder width={isMobile ? "8em" : "14em"} />
-                {isMobile && (
-                  <div>
-                    <Placeholder width="10em" />
-                  </div>
-                )}
-              </>
+              <Placeholder width={isMobile ? "8em" : "14em"} />
             )}
           </div>
         </div>
@@ -216,6 +219,11 @@ export function SourceHead({
           </Btn>
         )}
       </div>
+      {isMobile && (
+        <div style={{ ...hintText, fontSize: 11.5, marginLeft: 38 }}>
+          {times}
+        </div>
+      )}
       {managing && (
         <div
           style={{

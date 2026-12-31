@@ -1950,7 +1950,7 @@ Coses que pots fer per ell:
   "integrations.messages.state.lost": "Sense connexió",
   "integrations.messages.state.paused": "En pausa",
   "integrations.messages.paused":
-    "L'inici de sessió de la teva empresa està en pausa, així que les teves aplicacions no estan connectades. Torna a iniciar sessió amb la teva empresa.",
+    "L'inici de sessió de la teva empresa està en pausa, així que les teves aplicacions de missatgeria no estan connectades. Torna a iniciar sessió amb la teva empresa.",
   "integrations.messages.noContact": "Sense contacte des de {time}",
   "integrations.messages.lastMessage": "Últim missatge: {time}",
   "integrations.messages.right": "Permisos",

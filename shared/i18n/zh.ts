@@ -1744,7 +1744,7 @@ export const zh: Catalog = {
   "integrations.messages.state.lost": "未连接",
   "integrations.messages.state.paused": "已暂停",
   "integrations.messages.paused":
-    "你的公司登录已暂停，因此你的应用未连接。请重新用公司账号登录。",
+    "你的公司登录已暂停，因此你的消息应用未连接。请重新用公司账号登录。",
   "integrations.messages.noContact": "自 {time} 起无连接",
   "integrations.messages.lastMessage": "最后一条消息：{time}",
   "integrations.messages.right": "权限",
