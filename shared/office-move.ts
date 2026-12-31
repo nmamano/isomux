@@ -58,15 +58,15 @@ export interface MoveExcludedUnit {
 }
 
 export interface MoveStageCheck {
-  /** Every manifest entry is in the stage and every requested item has its
-   *  end with the requested length. */
+  /** `missing` and `changed` are empty. */
   complete: boolean;
   files: number;
   bytes: number;
   /** Items with no end, a short end or an error record; directories and
    *  links not in the stage. */
   missing: { path: string; reason: string }[];
-  /** Files whose size or mtime moved while the old office read them. */
+  /** Files that changed while the old office read them, also at the second
+   *  fetch: they are in the stage, but can be damaged. */
   changed: string[];
 }
 
@@ -220,6 +220,9 @@ export interface MoveInReportInput {
   secretCount: number;
   /** The paths the owner accepted as missing (finish {acceptMissing}). */
   missing: { path: string; reason: string }[];
+  /** The paths the owner accepted as changed during the copy (absent in a
+   *  report of an earlier release). */
+  changed?: string[];
   /** Slice 5b: the folders outside the home that moved (absent in a report
    *  of an earlier release). */
   outsideMoved?: string[];

@@ -4870,6 +4870,10 @@ Cosas que puedes hacer por él:
     "La oficina antigua se reinició después de la copia, así que sus archivos pueden haber cambiado.",
   "officeMove.in.incomplete.one": "A la copia le falta {count} archivo:",
   "officeMove.in.incomplete.other": "A la copia le faltan {count} archivos:",
+  "officeMove.in.changed.one":
+    "{count} archivo cambió mientras se copiaba, así que su copia puede estar dañada:",
+  "officeMove.in.changed.other":
+    "{count} archivos cambiaron mientras se copiaban, así que sus copias pueden estar dañadas:",
   "officeMove.in.more": "y {count} más",
   "officeMove.in.outside.heading":
     "Carpetas fuera de la carpeta personal de la oficina, copiadas a la misma ruta aquí:",
@@ -4946,7 +4950,7 @@ Cosas que puedes hacer por él:
     "Consulta Ajustes → Miembros → el miembro → Usuario del sistema.",
   "officeMove.report.membersSettings":
     "Ajustes → Miembros → el miembro → Usuario del sistema muestra el mismo comando.",
-  "officeMove.in.acceptMissing": "Terminar sin estos archivos",
+  "officeMove.in.acceptMissing": "Terminar de todos modos",
   "officeMove.in.finishWarning":
     "Terminar sustituye esta oficina por la copia y la reinicia. Luego la oficina antigua muestra que se trasladó.",
   "officeMove.in.finish": "Terminar el traslado",
@@ -4965,6 +4969,10 @@ Cosas que puedes hacer por él:
   "officeMove.report.from": "Trasladada desde {origin} el {time} por {name}.",
   "officeMove.report.missing.one": "{count} archivo no se trasladó:",
   "officeMove.report.missing.other": "{count} archivos no se trasladaron:",
+  "officeMove.report.changed.one":
+    "{count} archivo cambió mientras se copiaba. Compáralo con el de la máquina antigua:",
+  "officeMove.report.changed.other":
+    "{count} archivos cambiaron mientras se copiaban. Compáralos con los de la máquina antigua:",
   "officeMove.report.excluded": "Se quedó atrás, para volver a configurar:",
   "officeMove.report.excludedItem.one": "{unit} ({count} archivo)",
   "officeMove.report.excludedItem.other": "{unit} ({count} archivos)",

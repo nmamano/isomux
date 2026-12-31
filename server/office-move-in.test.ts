@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   cpSync,
@@ -761,7 +762,7 @@ describe("a batch that fails", () => {
 });
 
 describe("a file the old office cannot read", () => {
-  it("gives incomplete with its path, is asked once, and sends no done", async () => {
+  it("gives incomplete with its path, is asked once more and no third time, and sends no done", async () => {
     moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
     const o = oldOffice();
     mkdirSync(join(o.home, "secret"));
@@ -776,9 +777,233 @@ describe("a file the old office cannot read", () => {
       (c) =>
         c.path === "/api/move/batch" && c.body?.includes("secret/locked.txt"),
     ).length;
-    expect(asked).toBe(1);
+    expect(asked).toBe(2);
     expect(paths(o, "/api/move/done")).toBe(0);
     expect(o.state()).toBe("move");
+  });
+});
+
+/** A fetch that changes one file of the old office while it is copied:
+ *  `before` runs before the k-th batch that asks for `path` (from 1) goes
+ *  out, `during` while its bytes are on the way (LIVE_BYTES: far more than
+ *  what the stream holds ahead of the reader). */
+function onAsk(
+  o: OldOffice,
+  path: string,
+  at: { before?: (k: number) => void; during?: (k: number) => void },
+) {
+  const asks: { state: string | null; whole: boolean }[] = [];
+  const fetch: MoveInDeps["fetch"] = async (url, init) => {
+    if (new URL(url).pathname !== "/api/move/batch") return o.fetch(url, init);
+    const item = (
+      JSON.parse(bodyText(init.body)!) as {
+        items: { path: string; length?: number }[];
+      }
+    ).items.find((i) => i.path === path);
+    if (!item) return o.fetch(url, init);
+    const k = asks.push({
+      state: o.state(),
+      whole: item.length === undefined,
+    });
+    at.before?.(k);
+    const res = await o.fetch(url, init);
+    if (!at.during || !res.body) return res;
+    const reader = res.body.getReader();
+    let got = 0;
+    let changed = false;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        async pull(c) {
+          const r = await reader.read();
+          if (r.done) return c.close();
+          got += r.value.byteLength;
+          if (!changed && got > LIVE_BYTES / 8) {
+            changed = true;
+            at.during!(k);
+          }
+          c.enqueue(r.value);
+        },
+        cancel: () => reader.cancel(),
+      }),
+      { status: res.status, headers: res.headers },
+    );
+  };
+  return { fetch, asks };
+}
+const LIVE_BYTES = 8 * 1024 * 1024;
+// One batch holds such a file whole.
+const LIVE_LIMITS = { batchBytes: 2 * LIVE_BYTES };
+
+/** A new version of a file: other bytes and another mtime. */
+function rewrite(file: string, version: number, size = LIVE_BYTES): void {
+  writeFileSync(file, Buffer.alloc(size, version));
+  const at = new Date(FILE_MTIME.getTime() + version * 1_000);
+  utimesSync(file, at, at);
+}
+
+const resultOf = (s: MoveInStatus) => {
+  const r = (
+    s as { result?: { missing: { path: string }[]; changed: string[] } }
+  ).result;
+  return {
+    phase: s.phase as string,
+    missing: r?.missing.map((m) => m.path) ?? null,
+    changed: r?.changed ?? null,
+  };
+};
+const WHOLE: ReturnType<typeof resultOf> = {
+  phase: "staged",
+  missing: [],
+  changed: [],
+};
+
+// Task d1716e79: something else still writes in the old home after the lock
+// (a cron job, a shell). The final pass fetches such a file once more; when
+// it changes again, the owner decides, as for a missing file.
+describe("a file that changes during the copy", () => {
+  it("changed while it was read, then not: fetched once more, staged as it is now, and nothing to tell the owner", async () => {
+    moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
+    const o = oldOffice();
+    const file = join(o.home, "docs/live.bin");
+    rewrite(file, 1);
+    const w = onAsk(o, "docs/live.bin", {
+      during: (k) => k === 1 && rewrite(file, 2),
+    });
+    const n = newOffice(o, { fetch: w.fetch, limits: LIVE_LIMITS });
+    const s = await toEnd(o, n);
+    expect(resultOf(s)).toEqual(WHOLE);
+    expect(w.asks.length).toBe(2);
+    expectStageIsOldHome(o, n);
+  });
+
+  it("changed at both reads: no third read; incomplete and named; finish needs the owner's yes, and the report keeps the name", async () => {
+    let asks: unknown[] = [];
+    const { o, n, s } = await stagedPair(
+      { limits: LIVE_LIMITS },
+      undefined,
+      (old) => {
+        const file = join(old.home, "docs/live.bin");
+        rewrite(file, 1);
+        const w = onAsk(old, "docs/live.bin", {
+          during: (k) => rewrite(file, k + 1),
+        });
+        asks = w.asks;
+        return w.fetch;
+      },
+    );
+    expect(resultOf(s)).toEqual({
+      phase: "incomplete",
+      missing: [],
+      changed: ["docs/live.bin"],
+    });
+    expect((s as { result?: { complete: boolean } }).result?.complete).toBe(
+      false,
+    );
+    expect(asks.length).toBe(2);
+    expect(n.audits).not.toContain("office.moveInStaged");
+
+    const refused = await finishAs(n);
+    expect(refused).toMatchObject({
+      ok: false,
+      status: 409,
+      code: "copy_incomplete",
+      extra: { missing: 0, changed: 1 },
+    });
+    expect(paths(o, "/api/move/done")).toBe(0);
+    expect((await finishAs(n, true)).ok).toBe(true);
+    const { missing, changed } = readSwap(n).inputs.report;
+    expect({ missing, changed }).toEqual({
+      missing: [],
+      changed: ["docs/live.bin"],
+    });
+  });
+
+  it("a write between two ranges of a big file, which no range sees: the file is fetched whole, in the size it has now", async () => {
+    moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
+    const o = oldOffice();
+    const file = join(o.home, "big.bin");
+    const w = onAsk(o, "big.bin", {
+      before: (k) => k === 3 && rewrite(file, 9, 60_000),
+    });
+    const n = newOffice(o, { fetch: w.fetch, limits: { concurrency: 1 } });
+    const s = await toEnd(o, n);
+    // The condition: the change came between two ranges.
+    expect(w.asks.slice(0, 4).map((a) => a.whole)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(resultOf(s)).toEqual(WHOLE);
+    expect(w.asks.filter((a) => a.whole).length).toBe(1);
+    expectStageIsOldHome(o, n);
+  });
+
+  for (const c of [
+    {
+      name: "a log that grows before each batch",
+      before: (file: string) => appendFileSync(file, "one more line\n"),
+      end: WHOLE,
+    },
+    {
+      name: "a file that is gone and comes back",
+      before: (file: string, k: number) =>
+        k === 1 ? rmSync(file) : rewrite(file, k, 10),
+      end: WHOLE,
+    },
+    {
+      name: "a file that a link replaces",
+      before: (file: string, k: number) => {
+        if (k > 1) return;
+        rmSync(file);
+        symlinkSync("a.txt", file);
+      },
+      end: { phase: "incomplete", missing: ["docs/x.txt"], changed: [] },
+    },
+    {
+      name: "a file that becomes a SQLite database",
+      before: (file: string, k: number) => {
+        if (k > 1) return;
+        const db = new Database(file);
+        db.run("CREATE TABLE t (id INTEGER PRIMARY KEY)");
+        db.run("INSERT INTO t VALUES (1), (2)");
+        db.close(true);
+      },
+      end: WHOLE,
+      path: "docs/late.sqlite",
+    },
+  ])
+    it(`after the manifest, ${c.name} never stops the move: one more fetch, then ${c.end.phase}`, async () => {
+      moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
+      const o = oldOffice();
+      const path = c.path ?? "docs/x.txt";
+      const file = join(o.home, path);
+      writeFileSync(file, "");
+      const w = onAsk(o, path, { before: (k) => c.before(file, k) });
+      const n = newOffice(o, { fetch: w.fetch });
+      const s = await toEnd(o, n);
+      expect(resultOf(s)).toEqual(c.end);
+      expect(w.asks.length).toBe(2);
+      if (c.path) expect(rows(join(stageOf(n), path))).toBe(2);
+      if (c.end === WHOLE) expectStageIsOldHome(o, n);
+    });
+
+  it("the live pass leaves it to the lock's pass: no second fetch, and the pass is not stopped", async () => {
+    moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
+    const o = oldOffice("old", { live: true });
+    const w = onAsk(o, "docs/a.txt", {
+      before: (k) =>
+        k === 1 && appendFileSync(join(o.home, "docs/a.txt"), " and more"),
+    });
+    const n = newOffice(o, { fetch: w.fetch });
+    await toConfirm(o, n);
+    const preflightId = await liveReady(n);
+    expect(w.asks.map((a) => a.state)).toEqual(["paired"]);
+    expect((await n.moveIn.lock({ preflightId, by: OWNER })).ok).toBe(true);
+    const s = await waitPhase(n.moveIn, [...TERMINAL], 15_000);
+    expect(resultOf(s)).toEqual(WHOLE);
+    expect(w.asks.map((a) => a.state)).toEqual(["paired", "move"]);
+    expectStageIsOldHome(o, n);
   });
 });
 
@@ -2090,6 +2315,24 @@ describe("slice 5b: folders outside the home", () => {
     ]);
     expect(sw.inputs.report.outsideMoved).toEqual([b.p]);
     expect(sw.inputs.report.outsideLeft).toEqual(LEFT);
+  });
+
+  it("a file of a folder that changes at both reads is named with its path on the old office", async () => {
+    let w: ReturnType<typeof onAsk> | null = null;
+    const b = outsideBed({
+      limits: LIVE_LIMITS,
+      fetch: (url, init) => w!.fetch(url, init),
+    });
+    const file = join(b.p, "live.bin");
+    rewrite(file, 1);
+    w = onAsk(b.o, "live.bin", { during: (k) => rewrite(file, k + 1) });
+    const s = await toEnd(b.o, b.n);
+    expect(resultOf(s)).toEqual({
+      phase: "incomplete",
+      missing: [],
+      changed: [file],
+    });
+    expect(w.asks.length).toBe(2);
   });
 
   it("the lock refuses a folder that cannot land (409 outside_folders_blocked with the checks) and sends no lock; once it can, the lock goes", async () => {

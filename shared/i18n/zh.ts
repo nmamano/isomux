@@ -4366,6 +4366,10 @@ export const zh: Catalog = {
   "officeMove.in.outdated": "旧办公室在复制后重启过，其文件可能已更改。",
   "officeMove.in.incomplete.one": "副本缺少 {count} 个文件：",
   "officeMove.in.incomplete.other": "副本缺少 {count} 个文件：",
+  "officeMove.in.changed.one":
+    "{count} 个文件在复制过程中发生了更改，其副本可能已损坏：",
+  "officeMove.in.changed.other":
+    "{count} 个文件在复制过程中发生了更改，其副本可能已损坏：",
   "officeMove.in.more": "另外 {count} 个",
   "officeMove.in.outside.heading":
     "办公室主文件夹之外的文件夹，会复制到这里的相同路径：",
@@ -4426,7 +4430,7 @@ export const zh: Catalog = {
     "请查看“设置 → 成员 → 该成员 → 系统用户”。",
   "officeMove.report.membersSettings":
     "“设置 → 成员 → 该成员 → 系统用户”中有同样的命令。",
-  "officeMove.in.acceptMissing": "不含这些文件，直接完成",
+  "officeMove.in.acceptMissing": "仍然完成",
   "officeMove.in.finishWarning":
     "完成后，副本将替换此办公室并重启。之后旧办公室会显示它已迁移。",
   "officeMove.in.finish": "完成迁移",
@@ -4445,6 +4449,10 @@ export const zh: Catalog = {
   "officeMove.report.from": "由 {name} 于 {time} 从 {origin} 迁移。",
   "officeMove.report.missing.one": "{count} 个文件没有迁移：",
   "officeMove.report.missing.other": "{count} 个文件没有迁移：",
+  "officeMove.report.changed.one":
+    "{count} 个文件在复制过程中发生了更改。请与旧机器上的文件核对：",
+  "officeMove.report.changed.other":
+    "{count} 个文件在复制过程中发生了更改。请与旧机器上的文件核对：",
   "officeMove.report.excluded": "留在旧机器上，需要重新设置：",
   "officeMove.report.excludedItem.one": "{unit}（{count} 个文件）",
   "officeMove.report.excludedItem.other": "{unit}（{count} 个文件）",

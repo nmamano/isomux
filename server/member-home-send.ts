@@ -354,23 +354,25 @@ function removeLeftSnapshots(home: string): void {
 }
 
 /** The bytes of the open file `fd` from `from`: `size` of them, as data
- *  frames, then the trailer. The header promised the size, so a file that
- *  shrank ends the call: the office fails it and the items after it. */
+ *  frames, then the trailer. `before` is the stat the header came from. The
+ *  header promised the size: when the file shrank, zeros fill it and the
+ *  trailer says `changed`, so the items after it still come. */
 async function* content(
   fd: number,
   i: number,
+  before: Stats,
   from: number,
   size: number,
 ): AsyncGenerator<Buffer> {
-  const before = fstatSync(fd);
+  let shrank = false;
   let sent = 0;
   while (sent < size) {
     const want = Math.min(DATA_FRAME_BYTES, size - sent);
     const buf = Buffer.alloc(want);
     let got = 0;
-    while (got < want) {
+    while (got < want && !shrank) {
       const n = readSync(fd, buf, got, want - got, from + sent + got);
-      if (n === 0) throw new Error("the file shrank while it was read");
+      if (n === 0) shrank = true;
       got += n;
     }
     sent += want;
@@ -378,7 +380,7 @@ async function* content(
   }
   const after = fstatSync(fd);
   const changed =
-    after.size !== before.size || after.mtimeMs !== before.mtimeMs;
+    shrank || after.size !== before.size || after.mtimeMs !== before.mtimeMs;
   yield jsonFrame({ i, end: true, ...(changed ? { changed: true } : {}) });
 }
 
@@ -449,15 +451,15 @@ async function* oneFile(
         db.close();
       }
       fd = openSync(snap, OPEN_FLAGS);
-      const size = fstatSync(fd).size;
-      yield jsonFrame({ ...header, size, q: 1 });
-      yield* content(fd, i, 0, size);
+      const made = fstatSync(fd);
+      yield jsonFrame({ ...header, size: made.size, q: 1 });
+      yield* content(fd, i, made, 0, made.size);
       return;
     }
     const left = Math.max(0, fst.size - offset);
     const size = item.length !== undefined ? Math.min(item.length, left) : left;
     yield jsonFrame({ ...header, size, ...(ranged ? { offset } : {}) });
-    yield* content(fd, i, offset, size);
+    yield* content(fd, i, fst, offset, size);
   } finally {
     if (fd !== null) closeSync(fd);
     if (snap) rmSync(snap, { force: true });

@@ -405,25 +405,6 @@ describe("a record stream that does not match the request", () => {
       events: (a, b) => [...itemEvents(b, A), ...itemEvents(a, A)],
     },
     {
-      name: "a folder or a link where a file was asked",
-      events: (a, b) => [
-        ...itemEvents(a, A),
-        {
-          type: "entry",
-          path: b.p,
-          t: "l",
-          mode: 0o777,
-          mtime: MTIME,
-          link: "/etc/passwd",
-        },
-        { type: "end", bytes: 0, sha256: sha(Buffer.alloc(0)) },
-      ],
-    },
-    {
-      name: "a SQLite flag the manifest does not have",
-      events: (a, b) => [...itemEvents(a, A), ...itemEvents(b, A, { q: 1 })],
-    },
-    {
       name: "an offset other than the one asked",
       items: (a, b) => [item(a), item(b, { offset: 0, length: 4 })],
       events: (a, b) => [
@@ -482,6 +463,51 @@ describe("a record stream that does not match the request", () => {
         complete: false,
         missing: ["a", "b"],
       });
+    });
+});
+
+// Task d1716e79: the file became something else on the old box after the
+// manifest. That is the file's own failure, not the batch's.
+describe("a file that is of another kind now", () => {
+  const A = Buffer.from("aaaa");
+  for (const c of [
+    {
+      name: "a link",
+      events: (b: MoveManifestEntry): MoveRecordEvent[] => [
+        {
+          type: "entry",
+          path: b.p,
+          t: "l",
+          mode: 0o777,
+          mtime: MTIME,
+          link: "/etc/passwd",
+        },
+        { type: "end", bytes: 0, sha256: sha(Buffer.alloc(0)) },
+      ],
+    },
+    {
+      name: "a SQLite file",
+      events: (b: MoveManifestEntry) => itemEvents(b, A, { q: 1 }),
+    },
+  ])
+    it(`${c.name}: only that file fails, with nothing written, and the files around it come`, async () => {
+      const { stage, root } = fresh();
+      const entries = [f("a", 4), f("b", 4), f("c", 4)];
+      prepareAll(stage, entries);
+      const [a, b, z] = entries;
+      await stage.writeBatch(
+        { n: 0, items: entries.map((e) => item(e)) },
+        each([...itemEvents(a, A), ...c.events(b), ...itemEvents(z, A)]),
+      );
+      expect(entries.filter((e) => stage.notAsListed(e))).toEqual([b]);
+      await stage.finish(each(entries));
+      const st = lstatSync(join(root, "b"));
+      expect([st.isFile(), st.size]).toEqual([true, 0]);
+      const check = await stage.check(each(entries));
+      expect({
+        complete: check.complete,
+        missing: missingPaths(check),
+      }).toEqual({ complete: false, missing: ["b"] });
     });
 });
 
@@ -622,7 +648,10 @@ describe("slice 4: the ledger", () => {
     return out;
   }
 
-  it("lists, in manifest order whatever order the batches came in, only the files that came whole and clean, with the manifest's size and mtime", async () => {
+  // The files it leaves out are the ones the final pass fetches again
+  // (notAsListed, task d1716e79), but for SQLite files: no row, and fetched
+  // again only for the flag or an error.
+  it("lists, in manifest order whatever order the batches came in, only the files that came whole and clean, with the manifest's size and mtime; the others did not come as listed", async () => {
     const { stage, root } = fresh();
     const five = Buffer.from("12345");
     const big = Buffer.alloc(300, 3);
@@ -636,6 +665,11 @@ describe("slice 4: the ledger", () => {
       short: f("e-short", 5),
       mtime: f("g-mtime", 5),
       part: f("h-part", 300),
+      // A write between two ranges: no range is "changed".
+      torn: f("i-torn", 200),
+      db: f("j-db", 8192, { q: 1 }),
+      dbChanged: f("k-db", 8192, { q: 1 }),
+      dbError: f("l-db", 8192, { q: 1 }),
       ln: l("ln", "b"),
       z: f("z", 5),
     };
@@ -668,6 +702,30 @@ describe("slice 4: the ledger", () => {
         }),
         { offset: n * 100, length: 100 },
       );
+    for (const n of [0, 1])
+      await write(
+        12 + n,
+        e.torn,
+        itemEvents(
+          { ...e.torn, m: MTIME + n * 1000 },
+          big.subarray(n * 100, n * 100 + 100),
+          { offset: n * 100 },
+        ),
+        { offset: n * 100, length: 100 },
+      );
+    // A snapshot is whole in any version: another size and mtime are fine.
+    await write(
+      14,
+      e.db,
+      itemEvents({ ...e.db, m: MTIME + 1000 }, five, { q: 1 }),
+    );
+    await write(15, e.dbChanged, [
+      ...itemEvents(e.dbChanged, five, { q: 1 }).slice(0, 2),
+      { type: "end", bytes: 5, sha256: sha(five), changed: true },
+    ]);
+    await write(16, e.dbError, [
+      { type: "error", path: e.dbError.p, error: "The snapshot failed" },
+    ]);
     for (const n of [2, 0, 1])
       await write(
         20 + n,
@@ -690,6 +748,20 @@ describe("slice 4: the ledger", () => {
     expect(await rowsOf(file)).toEqual(want);
     expect(count).toBe(4);
     expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(
+      entries
+        .filter((x) => x.t === "f" && stage.notAsListed(x))
+        .map((x) => x.p),
+    ).toEqual([
+      "c-changed",
+      "d-err",
+      "e-short",
+      "g-mtime",
+      "h-part",
+      "i-torn",
+      "k-db",
+      "l-db",
+    ]);
   });
 
   it("a line that does not parse ends the ledger", async () => {

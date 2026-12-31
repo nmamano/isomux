@@ -153,6 +153,7 @@ m lockEndsMove NoWorkingCode
 m lockKeepsSwap FinishLands
 m pullLocked+keepServed CopyWhole
 m stopEnds CopyWhole
+m namesChanged CopyWhole
 # pullStrict is two writes, of the new pull (PullAgain) and of its manifest
 # (PullStart): with one of them strict the property holds.
 m pullStrict StageAtRest

@@ -4708,6 +4708,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The old office restarted after the copy, so its files may have changed.",
   "officeMove.in.incomplete.one": "The copy is missing {count} file:",
   "officeMove.in.incomplete.other": "The copy is missing {count} files:",
+  "officeMove.in.changed.one":
+    "{count} file changed while it was copied, so its copy may be damaged:",
+  "officeMove.in.changed.other":
+    "{count} files changed while they were copied, so their copies may be damaged:",
   "officeMove.in.more": "and {count} more",
   "officeMove.in.outside.heading":
     "Folders outside the office's home folder, copied to the same path here:",
@@ -4781,7 +4785,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "See Settings → Members → the member → OS user.",
   "officeMove.report.membersSettings":
     "Settings → Members → the member → OS user shows the same command.",
-  "officeMove.in.acceptMissing": "Finish without these files",
+  "officeMove.in.acceptMissing": "Finish anyway",
   "officeMove.in.finishWarning":
     "Finish replaces this office with the copy and restarts it. The old office then shows that it moved.",
   "officeMove.in.finish": "Finish the move",
@@ -4800,6 +4804,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.report.from": "Moved from {origin} on {time} by {name}.",
   "officeMove.report.missing.one": "{count} file did not move:",
   "officeMove.report.missing.other": "{count} files did not move:",
+  "officeMove.report.changed.one":
+    "{count} file changed while it was copied. Check it against the old machine:",
+  "officeMove.report.changed.other":
+    "{count} files changed while they were copied. Check them against the old machine:",
   "officeMove.report.excluded": "Left behind, to set up again:",
   "officeMove.report.excludedItem.one": "{unit} ({count} file)",
   "officeMove.report.excludedItem.other": "{unit} ({count} files)",

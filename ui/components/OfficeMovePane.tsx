@@ -486,7 +486,7 @@ interface InState {
   errorCheck: string | null;
   /** The code field. */
   code: string;
-  /** "Finish without these files" on an incomplete copy. */
+  /** "Finish anyway" on an incomplete copy. */
   acceptMissing: boolean;
   /** The last cancel's answer: says whether the old office stays locked. */
   cancelled: MoveInCancelRes | null;
@@ -839,10 +839,28 @@ function MoveInCard({
               </p>
             ) : (
               <>
-                <p style={warning}>
-                  {tn("officeMove.in.incomplete", view.result.missing.length)}
-                </p>
-                <PathList items={view.result.missing} />
+                {view.result.missing.length > 0 && (
+                  <>
+                    <p style={warning}>
+                      {tn(
+                        "officeMove.in.incomplete",
+                        view.result.missing.length,
+                      )}
+                    </p>
+                    <PathList items={view.result.missing} />
+                  </>
+                )}
+                {view.result.changed.length > 0 && (
+                  <>
+                    <p style={warning}>
+                      {tn("officeMove.in.changed", view.result.changed.length)}
+                    </p>
+                    <ChangedList
+                      paths={view.result.changed}
+                      testId="move-changed"
+                    />
+                  </>
+                )}
                 <label style={{ ...text, display: "flex", gap: 6 }}>
                   <input
                     data-testid="move-accept-missing"
@@ -1626,6 +1644,22 @@ function LeftFolders({
   );
 }
 
+/** Files that changed while they were copied. */
+function ChangedList({ paths, testId }: { paths: string[]; testId: string }) {
+  const { t } = useI18n();
+  const { shown, more } = listHead(paths);
+  return (
+    <ul data-testid={testId} style={list}>
+      {shown.map((path) => (
+        <li key={path} data-path={path} style={mono}>
+          {path}
+        </li>
+      ))}
+      {more > 0 && <li>{t("officeMove.in.more", { count: more })}</li>}
+    </ul>
+  );
+}
+
 function PathList({ items }: { items: { path: string; reason: string }[] }) {
   const { t } = useI18n();
   const { shown, more } = listHead(items);
@@ -1705,6 +1739,14 @@ function ReportView({
             )}
           </p>
           <PathList items={r.missing} />
+        </>
+      )}
+      {(r.changed?.length ?? 0) > 0 && (
+        <>
+          <p style={text}>
+            {tn("officeMove.report.changed", r.changed!.length)}
+          </p>
+          <ChangedList paths={r.changed!} testId="move-report-changed" />
         </>
       )}
       {r.copy && <CopyReport copy={r.copy} onOpenSetup={onOpenCopySetup} />}

@@ -101,6 +101,9 @@ export interface MoveStageBatch {
   /** The batch number (the AAD's). A retry keeps it. */
   n: number;
   items: MoveStageItem[];
+  /** The second fetch of files that did not come as listed: each one whole,
+   *  in the version and the size it has now. */
+  again?: true;
 }
 
 /** One item's outcome in a batch. */
@@ -123,6 +126,11 @@ export interface MoveStage {
     batch: MoveStageBatch,
     events: AsyncIterable<MoveRecordEvent>,
   ): Promise<MoveStageItemResult[]>;
+  /** Whether a regular file did not come as the manifest's version: it
+   *  changed, it came with another size or mtime, or it did not come. A
+   *  SQLite snapshot is whole in any version, so only the flag or an error
+   *  counts. */
+  notAsListed(entry: MoveManifestEntry): boolean;
   /** Modes and mtimes (by fd for files), then the links, then the
    *  directories deepest first. The manifest is read again. */
   finish(entries: AsyncIterable<MoveManifestEntry>): Promise<void>;
@@ -190,8 +198,12 @@ export interface MoveLedgerRow {
 type Outcome =
   | {
       bytes: number;
+      /** The bytes a whole copy has; null when any size is (a SQLite
+       *  snapshot, a second fetch). */
       want: number | null;
       changed?: true;
+      /** From the second fetch: the file has the header's mtime. */
+      again?: true;
       /** The mtime in the record's header (slice 4: clean only when it is
        *  the manifest's). */
       mtime: number;
@@ -373,9 +385,11 @@ export function createMoveStage(root: string): MoveStage {
     return n && typeof n === "object" ? n : null;
   };
 
-  const clearOutcome = (item: MoveStageItem) => {
+  const clearOutcome = (item: MoveStageItem, again: boolean) => {
     const row = fileRow(item.path);
     if (!row) return;
+    // The second fetch replaces the whole file, also one that came in ranges.
+    if (again) delete row.ranges;
     if (item.length === undefined) delete row.whole;
     else row.ranges?.delete(item.offset ?? 0);
   };
@@ -446,9 +460,10 @@ export function createMoveStage(root: string): MoveStage {
 
     async writeBatch(batch, events) {
       const items = batch.items;
+      const again = batch.again === true;
       // A link can be put in the stage between two batches: check again.
       lastParent = null;
-      for (const item of items) clearOutcome(item);
+      for (const item of items) clearOutcome(item, again);
       const results: MoveStageItemResult[] = [];
       const done: { item: MoveStageItem; outcome: Outcome }[] = [];
       let next = 0;
@@ -456,8 +471,10 @@ export function createMoveStage(root: string): MoveStage {
         item: MoveStageItem;
         fd: number | null;
         error: string | null;
-        written: number;
-        limit: number;
+        /** The content that came, written or not. */
+        got: number;
+        /** The most bytes that are written. */
+        room: number;
         mtime: number;
       } | null = null;
       const closeCur = () => {
@@ -492,28 +509,33 @@ export function createMoveStage(root: string): MoveStage {
                 throw mismatch(
                   `An entry the batch did not ask for next: ${ev.path}`,
                 );
-              if (ev.t !== "f")
-                throw mismatch(`Not a regular file: ${ev.path}`);
-              if ((ev.q === 1) !== (item.entry.q === 1))
-                throw mismatch(`The SQLite flag differs: ${ev.path}`);
               if ((ev.offset ?? 0) !== (item.offset ?? 0))
                 throw mismatch(`Another offset than asked: ${ev.path}`);
-              const limit =
+              const room =
                 item.length !== undefined
                   ? item.length
-                  : item.entry.q === 1
+                  : again || item.entry.q === 1
                     ? Number.POSITIVE_INFINITY
                     : item.entry.s;
               const row = fileRow(item.path);
-              const opened = row
-                ? openMade(item.path, row, WRITE_FLAGS)
-                : { error: "The file is not in the manifest's first pass." };
+              // Another kind than the manifest's is the file's own failure.
+              const opened =
+                ev.t !== "f"
+                  ? { error: "It is not a regular file any more." }
+                  : !again && (ev.q === 1) !== (item.entry.q === 1)
+                    ? { error: "It changed to another kind of file." }
+                    : row
+                      ? openMade(item.path, row, WRITE_FLAGS)
+                      : {
+                          error:
+                            "The file is not in the manifest's first pass.",
+                        };
               cur = {
                 item,
                 fd: "fd" in opened ? opened.fd : null,
                 error: "error" in opened ? opened.error : null,
-                written: 0,
-                limit,
+                got: 0,
+                room,
                 mtime: ev.mtime,
               };
               break;
@@ -521,18 +543,21 @@ export function createMoveStage(root: string): MoveStage {
             case "data": {
               if (!cur) throw mismatch("Content outside an entry.");
               const len = ev.bytes.byteLength;
-              if (cur.written + len > cur.limit)
+              if (cur.item.length !== undefined && cur.got + len > cur.room)
                 throw mismatch(`More content than asked: ${cur.item.path}`);
               if (cur.fd !== null) {
-                const at = (cur.item.offset ?? 0) + cur.written;
+                const at = (cur.item.offset ?? 0) + cur.got;
+                // A file that grew after the manifest: the rest is counted,
+                // so it does not come as listed, and not written.
+                const end = Math.min(len, cur.room - cur.got);
                 let off = 0;
                 try {
-                  while (off < len)
+                  while (off < end)
                     off += writeSync(
                       cur.fd,
                       ev.bytes,
                       off,
-                      len - off,
+                      end - off,
                       at + off,
                     );
                 } catch (err) {
@@ -540,19 +565,19 @@ export function createMoveStage(root: string): MoveStage {
                   closeCur();
                 }
               }
-              cur.written += len;
+              cur.got += len;
               break;
             }
             case "end": {
               if (!cur) throw mismatch("A trailer outside an entry.");
-              if (ev.bytes !== cur.written)
+              if (ev.bytes !== cur.got)
                 throw mismatch(
                   `A trailer that does not match: ${cur.item.path}`,
                 );
               if (cur.fd !== null && cur.item.length === undefined) {
                 try {
                   // A retry that got fewer bytes leaves no tail.
-                  ftruncateSync(cur.fd, cur.written);
+                  ftruncateSync(cur.fd, Math.min(cur.got, cur.room));
                 } catch (err) {
                   cur.error = `The stage file could not be cut: ${errMessage(err)}`;
                 }
@@ -561,7 +586,7 @@ export function createMoveStage(root: string): MoveStage {
               const want =
                 cur.item.length !== undefined
                   ? cur.item.length
-                  : cur.item.entry.q === 1
+                  : again || cur.item.entry.q === 1
                     ? null
                     : cur.item.entry.s;
               finishItem(
@@ -573,6 +598,7 @@ export function createMoveStage(root: string): MoveStage {
                       want,
                       mtime: cur.mtime,
                       ...(ev.changed ? { changed: true as const } : {}),
+                      ...(again ? { again: true as const } : {}),
                     },
               );
               cur = null;
@@ -601,11 +627,19 @@ export function createMoveStage(root: string): MoveStage {
           throw mismatch("The batch ends before every item it asked for.");
       } catch (err) {
         closeCur();
-        for (const item of items) clearOutcome(item);
+        for (const item of items) clearOutcome(item, again);
         throw err;
       }
       for (const { item, outcome } of done) setOutcome(item, outcome);
       return results;
+    },
+
+    notAsListed(entry) {
+      const row = entry.t === "f" ? fileRow(entry.p) : null;
+      if (!row) return false;
+      if (entry.q !== 1) return !cleanRow(row, entry);
+      const o = row.whole;
+      return !o || "error" in o || o.changed === true;
     },
 
     async finish(entries) {
@@ -632,8 +666,10 @@ export function createMoveStage(root: string): MoveStage {
         const opened = openMade(e.p, row, READ_FLAGS);
         if ("error" in opened) continue;
         try {
+          const o = row.whole;
+          const m = o && !("error" in o) && o.again ? o.mtime : e.m;
           fchmodSync(opened.fd, keptMode(e.mode));
-          futimesSync(opened.fd, e.m / 1000, e.m / 1000);
+          futimesSync(opened.fd, m / 1000, m / 1000);
         } catch (err) {
           console.error(`[move-in] mode of ${e.p}:`, errMessage(err));
         } finally {
@@ -758,7 +794,8 @@ export function createMoveStage(root: string): MoveStage {
         result.files++;
         result.bytes += size ?? 0;
       }
-      result.complete = result.missing.length === 0;
+      result.complete =
+        result.missing.length === 0 && result.changed.length === 0;
       return result;
     },
 

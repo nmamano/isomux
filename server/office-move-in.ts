@@ -1316,7 +1316,8 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             reason: "The old office could not read it.",
           });
     });
-    result.complete = result.missing.length === 0;
+    result.complete =
+      result.missing.length === 0 && result.changed.length === 0;
     if (result.complete) {
       setFor(gen, {
         phase: "staged",
@@ -1664,13 +1665,35 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
       const stage = createMoveStage(t.stageDir);
       stages.push({ target: t, stage });
       try {
-        await pullBatches(pair, manifestId, t, stage, signal, gen, {
-          live: opts.live,
-          prev: again
-            ? { root: t.prevStageDir, ledger: t.prevLedgerFile }
-            : null,
-          prog,
-        });
+        const batches = await pullBatches(
+          pair,
+          manifestId,
+          t,
+          stage,
+          signal,
+          gen,
+          {
+            live: opts.live,
+            prev: again
+              ? { root: t.prevStageDir, ledger: t.prevLedgerFile }
+              : null,
+            prog,
+          },
+        );
+        // Something else still wrote there. One time only: a log that never
+        // rests must not keep the move here. After a live pass, the lock's
+        // pass fetches these files.
+        if (!opts.live) {
+          // Not in the progress: these files count already.
+          const uncounted = { ...prog };
+          await pullBatches(pair, manifestId, t, stage, signal, gen, {
+            live: false,
+            prev: null,
+            prog: uncounted,
+            againFrom: batches,
+          });
+          prog.retries = uncounted.retries;
+        }
       } finally {
         // What the batches wrote stays usable for the next pass, also after
         // a failure or a stop; never after a cancel (its folder is gone).
@@ -1694,7 +1717,9 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     return { stages, prog };
   };
 
-  /** Pass 1 over the manifest, and the batches it plans. */
+  /** Pass 1 over the manifest, and the batches it plans; or, with
+   *  `againFrom`, the second fetch of the files that did not come as listed.
+   *  Returns the next batch number. */
   const pullBatches = async (
     pair: MoveInPairing,
     manifestId: string,
@@ -1707,10 +1732,13 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
       live: boolean;
       prev: { root: string; ledger: string } | null;
       prog: MoveInProgress;
+      /** The first batch number of the second fetch. */
+      againFrom?: number;
     },
-  ): Promise<void> => {
+  ): Promise<number> => {
+    const again = opts.againFrom !== undefined;
     const { batchBytes, batchItemsJsonBytes, concurrency } = deps.limits;
-    let n = 0;
+    let n = opts.againFrom ?? 0;
     let active = 0;
     let firstError: unknown = null;
     const slots: (() => void)[] = [];
@@ -1738,7 +1766,11 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     let json = 2;
     const flush = async () => {
       if (items.length === 0) return;
-      const batch = { n: n++, items };
+      const batch: MoveStageBatch = {
+        n: n++,
+        items,
+        ...(again ? { again: true as const } : {}),
+      };
       items = [];
       bytes = 0;
       json = 2;
@@ -1778,13 +1810,16 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           }
           continue;
         }
-        stage.prepare(e);
+        if (again) {
+          if (!stage.notAsListed(e)) continue;
+        } else stage.prepare(e);
         if (e.t !== "f") continue;
         // The running office takes no snapshot: the final pass fetches every
         // SQLite file.
         if (opts.live && e.q === 1) continue;
-        if (e.q !== 1 && e.s > batchBytes) {
-          // A big file: one range per batch.
+        if (!again && e.q !== 1 && e.s > batchBytes) {
+          // A big file: one range per batch. The second fetch reads it whole:
+          // a write between two ranges would tear it again.
           await flush();
           for (let offset = 0; offset < e.s; offset += batchBytes) {
             items = [
@@ -1821,6 +1856,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     if (firstError instanceof MoveStageError)
       throw new MoveInFail("manifest_refused", firstError.message, true);
     if (firstError !== null) throw asFail(firstError);
+    return n;
   };
 
   /** One batch, run again on a failure up to batchAttempts. */
@@ -2305,8 +2341,11 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         return refuse(
           409,
           "copy_incomplete",
-          "Some files of the old office are not in the copy. Finish with acceptMissing: true to move without them.",
-          { missing: s.result.missing.length },
+          "Some files of the old office are missing in the copy, or changed while they were copied. Finish with acceptMissing: true to move anyway.",
+          {
+            missing: s.result.missing.length,
+            changed: s.result.changed.length,
+          },
         );
       busy = true;
       finishRunning = true;
@@ -2339,6 +2378,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             excluded: s.manifest.excluded,
             secretCount: s.manifest.secretCount,
             missing: s.phase === "incomplete" ? s.result.missing : [],
+            changed: s.phase === "incomplete" ? s.result.changed : [],
             outsideMoved: (pair.outside?.move ?? []).map((f) => f.path),
             outsideLeft: pair.outside?.left ?? [],
             ...(s.manifest.copy

@@ -24,6 +24,7 @@ import {
   rmSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -417,6 +418,8 @@ describe("home-files", () => {
       [1, true],
     ]);
     expect(on.items[0].header?.q).toBe(1);
+    // The snapshot is compared with itself, never with the live file.
+    expect(on.items[0].trailer).toEqual({ i: 0, end: true });
     const copy = join(dir, "copy.db");
     writeFileSync(copy, on.items[0].data!);
     const db = new Database(copy, { readonly: true });
@@ -449,39 +452,53 @@ describe("home-files", () => {
     ]);
   });
 
-  // Round 1: the header promised the size, so a file that shrinks while it
-  // is read cannot end clean. Padding it would land zeros on the new box as
-  // a whole file (the office's own batch reports such a file missing).
-  it("a file that shrinks after its header ends the call: no trailer for it, no padding", async () => {
+  // Task d1716e79: the header promised the size, so the bytes that are gone
+  // go as zeros, and the trailer says that the file changed. The new office
+  // is never of an older release (release_older), and it reads that flag.
+  it("a file that shrinks, or changes at the same size, after its header: the promised bytes and a trailer with changed, and the next file still goes", async () => {
     const b = bed();
-    const big = put(b, "docs/big.bin", Buffer.alloc(3 * 1024 * 1024, 0x41));
-    const parts: Buffer[] = [];
-    let error: string | null = null;
-    try {
-      await sendHomeFiles(
+    const size = 3 * 1024 * 1024;
+    const cut = put(b, "docs/cut.bin", Buffer.alloc(size, 0x41));
+    const same = put(b, "docs/same.bin", Buffer.alloc(1000, 0x41));
+    put(b, "docs/z.txt", "last");
+    const got = await collect((w) =>
+      sendHomeFiles(
         {
           home: b.home,
           nonce: NONCE,
           snapshot: true,
-          items: [{ i: 0, p: "docs/big.bin" }],
+          items: ["docs/cut.bin", "docs/same.bin", "docs/z.txt"].map(
+            (p, i) => ({ i, p }),
+          ),
         },
         async (chunk) => {
+          await w(chunk);
           const c = Buffer.from(chunk);
-          parts.push(c);
-          // The header frame: cut the file to 10 bytes before its bytes go.
-          if (c.includes(Buffer.from('"p":"docs/big.bin"')))
-            truncateSync(big, 10);
+          if (c.includes('"p":"docs/cut.bin"')) truncateSync(cut, 10);
+          if (c.includes('"p":"docs/same.bin"')) {
+            writeFileSync(same, Buffer.alloc(1000, 0x42));
+            utimesSync(same, new Date(), new Date(Date.now() + 5_000));
+          }
         },
-      );
-    } catch (err) {
-      error = (err as Error).message;
-    }
-    const all = Buffer.concat(parts);
-    // The condition: the header went.
-    expect(all.includes(Buffer.from('"p":"docs/big.bin"'))).toBe(true);
-    expect(error).not.toBeNull();
-    expect(all.includes(Buffer.from('"end":true'))).toBe(false);
-    expect(all.includes(Buffer.alloc(64, 0))).toBe(false);
+      ),
+    );
+    expect(got.error).toBeNull();
+    const sent = parseFiles(got.bytes);
+    expect(sent.ended).toBe(true);
+    expect(
+      sent.items.map((s) => [
+        s.header?.p,
+        s.data?.length,
+        s.trailer?.changed ?? false,
+      ]),
+    ).toEqual([
+      ["docs/cut.bin", size, true],
+      ["docs/same.bin", 1000, true],
+      ["docs/z.txt", 4, false],
+    ]);
+    const data = sent.items[0].data!;
+    expect(data.subarray(0, 10).equals(Buffer.alloc(10, 0x41))).toBe(true);
+    expect(data.subarray(10).every((x) => x === 0)).toBe(true);
   });
 
   it("C7: removes the snapshots a crashed call left in her .move-out", async () => {

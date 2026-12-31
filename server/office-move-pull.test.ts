@@ -19,6 +19,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -373,7 +374,9 @@ describe("a batch", () => {
     expect(error).not.toBe("");
   });
 
-  it("streams a big file: one that grows while it is read ends with changed, and its trailer matches the bytes sent", async () => {
+  // Task d1716e79: a log that grows faster than it is read must not keep the
+  // stream open.
+  it("streams a big file: one that grows while it is read ends at the size it had, with changed, and its trailer matches the bytes sent", async () => {
     const f = fixture();
     const p = put(
       f,
@@ -399,6 +402,29 @@ describe("a batch", () => {
     expect(end?.changed).toBe(true);
     const sent = Buffer.concat(parts);
     expect(end).toMatchObject({ bytes: sent.length, sha256: sha256(sent) });
+    expect(sent.length).toBe(8 * MOVE_SEAL_CHUNK_BYTES);
+  });
+
+  // The header can wait for a slow network before the first byte is read.
+  it("a write between a file's header and its bytes ends with changed, for a whole file and for a range", async () => {
+    const f = fixture();
+    const p = put(f, "docs/a.bin", Buffer.alloc(1000, 1));
+    const ends: (true | undefined)[] = [];
+    for (const [n, item] of [
+      { path: "docs/a.bin" },
+      { path: "docs/a.bin", offset: 500, length: 500 },
+    ].entries())
+      for await (const ev of readMoveRecords(
+        writeMoveBatch(source(f), [item]),
+      )) {
+        if (ev.type === "entry") {
+          // The same size: only the time tells.
+          writeFileSync(p, Buffer.alloc(1000, 2 + n));
+          utimesSync(p, new Date(), new Date(Date.now() + (n + 1) * 5_000));
+        }
+        if (ev.type === "end") ends.push(ev.changed);
+      }
+    expect(ends).toEqual([true, true]);
   });
 
   it("sends the exact bytes of a range, and refuses a range on a SQLite file or a bad range", async () => {

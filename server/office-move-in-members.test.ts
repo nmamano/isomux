@@ -11,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -90,7 +91,7 @@ describe("slice 5c-2: the homes of members with their own OS user", () => {
 
   function memberBed(
     over: Parameters<typeof newOffice>[1] = {},
-    opts: { live?: boolean; both?: boolean } = {},
+    opts: { live?: boolean; both?: boolean; source?: MemberHomeSource } = {},
   ): Bed {
     moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
     const homes = join(moveInBed.dir, "member-homes");
@@ -112,7 +113,7 @@ describe("slice 5c-2: the homes of members with their own OS user", () => {
     const list = { value: opts.both ? [mia, sam] : [mia] };
     const o = oldOffice("old", {
       memberList: list,
-      memberSource: realSource,
+      memberSource: opts.source ?? realSource,
       live: opts.live,
     });
     writeUsers(o.root, [{ id: "u-old", name: "Riley", role: "owner" }]);
@@ -358,6 +359,85 @@ describe("slice 5c-2: the homes of members with their own OS user", () => {
         m.path.includes(join(b.mia.home, "locked")),
       ),
     ).toBe(true);
+  });
+
+  // Task d1716e79. One call of her runner sends many files.
+  describe("a file of hers that cannot be read to its end", () => {
+    /** Her runner; `at` sees each frame of proj/log.bin's header go out. */
+    const watched =
+      (at: (home: string, k: number) => "stop" | void): MemberHomeSource =>
+      (...who) => {
+        const real = realSource(...who);
+        return {
+          ...real,
+          async *files(input) {
+            const out: Uint8Array[] = [];
+            try {
+              await sendHomeFiles(input, async (c) => {
+                out.push(c);
+                if (
+                  Buffer.from(c).includes('"p":"proj/log.bin"') &&
+                  at(input.home, ++headers.n) === "stop"
+                )
+                  throw new Error("her runner stopped");
+              });
+            } catch {
+              // What it sent stays sent.
+            }
+            yield* out;
+          },
+        };
+      };
+    const headers = { n: 0 };
+    const withLog = (source: MemberHomeSource) => {
+      headers.n = 0;
+      const b = memberBed({}, { source });
+      writeFileSync(join(b.mia.home, "proj", "log.bin"), Buffer.alloc(4000, 1));
+      return b;
+    };
+    const resultOf = (s: MoveInStatus) => {
+      const r = (
+        s as { result?: { missing: { path: string }[]; changed: string[] } }
+      ).result;
+      return {
+        phase: s.phase,
+        missing: r?.missing.map((m) => m.path),
+        changed: r?.changed,
+      };
+    };
+
+    it("it shrinks at both reads: only it is named, with its path in her old home, and the files after it come", async () => {
+      const b = withLog(
+        watched((home, k) =>
+          truncateSync(join(home, "proj", "log.bin"), 4000 - k * 1000),
+        ),
+      );
+      expect(resultOf(await toEnd(b.o, b.n))).toEqual({
+        phase: "incomplete",
+        missing: [],
+        changed: [join(b.mia.home, "proj", "log.bin")],
+      });
+      expect(headers.n).toBe(2);
+      expect(read(join(memberStage(b.n, "u-mia"), "proj", "own.txt"))).toBe(
+        "own of Mia",
+      );
+    });
+
+    // Her runner on an old office of an earlier release ends the call there.
+    it("the call ends in it: the files that did not come are asked again, and the copy is whole", async () => {
+      const b = withLog(watched((_, k) => (k === 1 ? "stop" : undefined)));
+      expect(resultOf(await toEnd(b.o, b.n))).toEqual({
+        phase: "staged",
+        missing: [],
+        changed: [],
+      });
+      expect(headers.n).toBe(2);
+      const st = join(memberStage(b.n, "u-mia"), "proj");
+      expect(
+        readFileSync(join(st, "log.bin")).equals(Buffer.alloc(4000, 1)),
+      ).toBe(true);
+      expect(read(join(st, "own.txt"))).toBe("own of Mia");
+    });
   });
 
   it("on one device, her home's bytes count with the office's: room for the office alone fails no_space before any batch", async () => {

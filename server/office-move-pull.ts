@@ -387,7 +387,7 @@ export type MoveRecordEvent =
     }
   | { type: "data"; bytes: Uint8Array }
   /** The end of an entry: what was read. `changed` when the file's size or
-   *  mtime moved while it was read. */
+   *  mtime moved after its header. */
   | { type: "end"; bytes: number; sha256: string; changed?: true }
   /** An item that failed. It can also end an entry whose content was cut. */
   | { type: "error"; path: string; error: string };
@@ -617,25 +617,23 @@ function checkRange(
 }
 
 /** The content of an open file as data records and a trailer, read in
- *  pieces (bounded memory). */
+ *  pieces (bounded memory). `before` is the stat its header came from: a
+ *  write after the header counts as a change, and the read ends at that
+ *  size, so a file that grows faster than it is read does not keep the
+ *  stream open. */
 function* fileContent(
   fd: number,
+  before: Stats,
   from: number,
   length: number | null,
 ): Generator<Buffer> {
-  const before = fstatSync(fd);
+  const left = Math.max(0, before.size - from);
+  const total = length === null ? left : Math.min(length, left);
   const hash = createHash("sha256");
   let sent = 0;
   let position = from;
-  for (;;) {
-    const cap =
-      length === null
-        ? DATA_RECORD_BYTES
-        : Math.min(DATA_RECORD_BYTES, length - sent);
-    if (cap <= 0) break;
-    // Sized to what the file holds, so a small file does not allocate a
-    // whole record; a file that grew is read on in later pieces.
-    const want = Math.min(cap, Math.max(4096, before.size - position));
+  while (sent < total) {
+    const want = Math.min(DATA_RECORD_BYTES, total - sent);
     const buf = Buffer.allocUnsafe(want);
     const bytesRead = readSync(fd, buf, 0, want, position);
     if (bytesRead === 0) break;
@@ -699,18 +697,18 @@ async function* oneItem(
     throw new ItemRefused(
       "A SQLite side file moves inside its database's snapshot.",
     );
-  const header = {
+  const headerOf = (s: Stats) => ({
     path,
-    mode: st.mode & 0o7777,
-    mtime: st.mtimeMs,
-  };
+    mode: s.mode & 0o7777,
+    mtime: s.mtimeMs,
+  });
   if (kind !== "file") {
     if (range) throw new ItemRefused("A range needs a regular file.");
     if (kind === "dir") {
-      yield jsonRecord(REC_ENTRY, { ...header, t: "d" });
+      yield jsonRecord(REC_ENTRY, { ...headerOf(st), t: "d" });
     } else {
       yield jsonRecord(REC_ENTRY, {
-        ...header,
+        ...headerOf(st),
         t: "l",
         link: readlinkSync(abs),
       });
@@ -744,16 +742,16 @@ async function* oneItem(
         throw new ItemRefused(`The SQLite snapshot failed: ${errMessage(err)}`);
       }
       fd = openSync(snapshot, OPEN_FLAGS);
-      yield jsonRecord(REC_ENTRY, { ...header, t: "f", q: 1 });
-      yield* fileContent(fd, 0, null);
+      yield jsonRecord(REC_ENTRY, { ...headerOf(fst), t: "f", q: 1 });
+      yield* fileContent(fd, fstatSync(fd), 0, null);
       return;
     }
     yield jsonRecord(REC_ENTRY, {
-      ...header,
+      ...headerOf(fst),
       t: "f",
       ...(range ? { offset: range.offset } : {}),
     });
-    yield* fileContent(fd, range?.offset ?? 0, range?.length ?? null);
+    yield* fileContent(fd, fst, range?.offset ?? 0, range?.length ?? null);
   } finally {
     if (fd !== null) closeSync(fd);
     if (snapshot) rmSync(snapshot, { force: true });

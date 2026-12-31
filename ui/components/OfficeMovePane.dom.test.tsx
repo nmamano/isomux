@@ -63,6 +63,7 @@ const {
 } = await import("../office-move.ts");
 const { MOVE_COPY_OUTDATED } = await import("../../shared/office-move.ts");
 const { absoluteTime } = await import("../../shared/i18n/time.ts");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { formatBytes } = await import("../../shared/i18n/number.ts");
 import type {
   MoveInFolderCheck,
@@ -1143,7 +1144,6 @@ it("the move-out card says when the new machine started copying, only while pair
 // and move-report-outside-left (report) are lists whose items carry
 // data-path; move-outside-blocked (the reason) and move-outside-command (the
 // root command) sit inside the blocked folder's item.
-const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { sizeText } = await import("./StoragePane.tsx");
 
 const OUT_P = "/srv/data";
@@ -1386,6 +1386,59 @@ it("slice 5b-2: a pass failed for a folder: the failed card shows the blocked fo
   const reads = inReads;
   await advance(MOVE_IN_POLL_MS * 3);
   expect(inReads).toBe(reads);
+});
+
+// Task d1716e79. The lists are move-changed (finish card) and
+// move-report-changed (report), with data-path on each item.
+it("a copy with files that changed: they are listed, with no line for missing files when none is missing; Finish needs the box ticked", async () => {
+  const { tn } = translatorFor("en");
+  const changed = ["nil/live.log", "/srv/p/b.db"];
+  const missing = [{ path: "nil/a.txt", reason: "unreadable" }];
+  const seen = async (result: Partial<MoveStageCheck>) => {
+    inAnswers = [
+      inPhase("incomplete", {
+        result: { ...RESULT, complete: false, ...result },
+        oldOfficeLocked: true,
+      }),
+    ];
+    const m = await mount();
+    const finish = () => (m.q("move-finish") as HTMLButtonElement).disabled;
+    const text = m.view.container.textContent ?? "";
+    const before = finish();
+    await click(m.q("move-accept-missing"));
+    const got = {
+      changed: pathsIn(m.q("move-changed")),
+      missing: [0, 1].filter((n) =>
+        text.includes(tn("officeMove.in.incomplete", n)),
+      ),
+      name: text.includes("nil/a.txt"),
+      waits: [before, finish()],
+    };
+    m.view.unmount();
+    return got;
+  };
+  expect({
+    changed: await seen({ changed }),
+    both: await seen({ changed, missing }),
+    missing: await seen({ missing }),
+  }).toEqual({
+    changed: { changed, missing: [], name: false, waits: [true, false] },
+    both: { changed, missing: [1], name: true, waits: [true, false] },
+    missing: { changed: null, missing: [1], name: true, waits: [true, false] },
+  });
+});
+
+it("the report lists the files that changed during the copy; a report with none, or of an earlier release, has no list", async () => {
+  const base = moved([]) as Extract<MoveInStatus, { phase: "moved" }>;
+  const lists = [];
+  for (const changed of [["nil/live.log"], [], undefined]) {
+    inAnswers = [{ ...base, report: { ...base.report, changed } }];
+    const m = await mount();
+    expect(m.inView()).toBe("report");
+    lists.push(pathsIn(m.q("move-report-changed")));
+    m.view.unmount();
+  }
+  expect(lists).toEqual([["nil/live.log"], null, null]);
 });
 
 it("slice 5b-2: the report lists the folders outside the home that moved and those that stayed; a report of an earlier release has neither list", async () => {

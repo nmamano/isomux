@@ -64,7 +64,7 @@ JobPhases ==
      p \in {q \in BOOT_PHASES : q[2] = "failed"}} \ {"preflight", "failed"}
 
 NoPairing == [ph |-> "none", pair |-> 0, lk |-> "no", err |-> "none", mid |-> 0]
-NoStage == [there |-> FALSE, ver |-> 0, miss |-> FALSE]
+NoStage == [there |-> FALSE, ver |-> 0, miss |-> FALSE, torn |-> FALSE]
 Pairs == 1..MaxPair
 ManifestMax == 4
 
@@ -73,7 +73,7 @@ Init ==
           lockd |-> FALSE, proc |-> "normal", run |-> 0, served |-> 0,
           data |-> 0, apps |-> TRUE, en |-> TRUE]
   /\ n = [m |-> NoPairing, d |-> NoPairing, stage |-> NoStage, swap |-> FALSE,
-          home |-> [st |-> "fresh", ver |-> 0, miss |-> FALSE, whole |-> TRUE],
+          home |-> [st |-> "fresh", ver |-> 0, miss |-> FALSE, torn |-> FALSE, whole |-> TRUE],
           lockd |-> FALSE, proc |-> "normal", wait |-> "none", ans |-> "none", pc |-> "none",
           taint |-> FALSE]
   /\ net = {}
@@ -357,13 +357,18 @@ PullEarly ==
         /\ g' = [g EXCEPT !.mids = id]
   /\ UNCHANGED net
 
+\* `torn`: something else on the old machine wrote in a file while it was read,
+\* also at its second fetch. The copy then names the file, as a missing one.
+\* code: server/office-move-in.ts pull
 PullEnd ==
   /\ NewIdle /\ n.m.ph = "pulling"
   /\ o.run = n.m.mid /\ o.proc \in {"movelocked", "stopping"}
-  /\ \E miss \in BOOLEAN :
-       /\ (g.calm => ~miss)
-       /\ n' = [Both([n.m EXCEPT !.ph = IF miss THEN "incomplete" ELSE "staged"])
-                  EXCEPT !.stage = [there |-> TRUE, ver |-> n.stage.ver, miss |-> miss]]
+  /\ \E miss, torn \in BOOLEAN :
+       /\ (g.calm => ~miss /\ ~torn)
+       /\ LET named == miss \/ (torn /\ On("namesChanged"))
+          IN n' = [Both([n.m EXCEPT !.ph = IF named THEN "incomplete" ELSE "staged"])
+                     EXCEPT !.stage = [there |-> TRUE, ver |-> n.stage.ver, miss |-> named,
+                                       torn |-> torn /\ ~On("namesChanged")]]
   /\ o' = [o EXCEPT !.served = o.run]
   /\ UNCHANGED <<net, g>>
 
@@ -539,7 +544,7 @@ Swap ==
         /\ n' = [n EXCEPT !.home.st = "half"]
      \/ /\ n.home.st = "half"
         /\ n' = [n EXCEPT !.home = [st |-> "moved", ver |-> n.stage.ver, miss |-> n.stage.miss,
-                                    whole |-> n.stage.there],
+                                    torn |-> n.stage.torn, whole |-> n.stage.there],
                           !.d = [NoPairing EXCEPT !.ph = "moved"], !.stage = NoStage,
                           !.swap = FALSE, !.proc = "down",
                           !.lockd = IF On("gateFirst") THEN @ ELSE FALSE]
@@ -578,7 +583,8 @@ FewSteps == g.steps <= MaxSteps
 \* After Calm, a ready copy ends in the new office.
 FinishLands == (g.calm /\ g.must /\ ~ENABLED Goes) => NewLive
 
-CopyWhole == n.home.st = "moved" => (n.home.miss \/ n.home.ver = g.doneVer)
+CopyWhole ==
+  n.home.st = "moved" => (n.home.miss \/ (n.home.ver = g.doneVer /\ ~n.home.torn))
 \* Only a whole stage goes live, and none after its owner cancelled.
 SwapWhole == n.home.st = "moved" => n.home.whole
 CancelHolds == ~(n.home.st # "fresh" /\ g.cancelled)

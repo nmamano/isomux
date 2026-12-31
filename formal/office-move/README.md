@@ -25,7 +25,7 @@ It needs Java 11 or newer and fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 - `OneLive`: the old office, or its apps, and the moved office never run together, unless a person opened the moved one again (the cancel with confirmMoved, or a hand restore on a MOVED machine).
 - `WayBack`, `FewSteps`: after `Calm` (no more faults, and the owner takes only steps that the page offers) one office runs with the data, in at most 8 owner steps.
 - `FinishLands`: after `Calm`, a ready copy ends in the new office. This also starts from an old office that is MOVED already, and from a swap that waits for a boot, also behind a lock.
-- `CopyWhole`: the moved office has the data of the old one at `done`, or the owner accepted a report of what is missing.
+- `CopyWhole`: the moved office has the data of the old one at `done`, or the owner accepted a report of what is missing or changed.
 - `NoHalfHome`: no normal start on a half-swapped home.
 - `SwapWhole`, `CancelHolds`: only a whole copy goes live, and none after its owner cancelled the move.
 - `StageAtRest`: while a pull or a cancel changes the stage, the disk says neither staged, incomplete nor finishing, and no swap.json is there.
@@ -56,7 +56,7 @@ A failed write stops the lock, `finishing`, swap.json, `swapping`, the cancel an
 ## Assumptions
 
 - The owner still has the move code. It is shown once and never stored; without it, only the operator can open a locked old office.
-- The stop of the lock ends every process of the office (`stopEnds`). The code only logs a failure there. Nothing else on the old machine writes in the home during the pull: no cron job, SSH shell or editor of the user.
+- The stop of the lock ends every process of the office (`stopEnds`). The code only logs a failure there. Something else there (a cron job, an SSH shell, an editor of the user) can write during the pull. The model has only its result, a torn file that the copy names (`namesChanged`), not the second fetch that comes first. A write that changes neither the size nor the time of a file, and a file that is new after the manifest, are left out.
 - The writes of the old office succeed. The cancel by code writes its record and then deletes the state: if that delete failed, the page would stay up and still accept a `done`, and the next boot would open the old office.
 - After `Calm`, the owner presses Lock, Finish and Retry only when the old office answers: the page says that it did not.
 - A lockdown's effects run before its unlock. After `Calm`, an operator unlocks a locked machine.

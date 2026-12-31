@@ -25,7 +25,7 @@ export const MOVE_OUT_POLL_MS = 5_000;
 /** After this long in finishing/swapping with no answer, the pane says the
  *  office has not come back and offers a reload. */
 export const MOVE_IN_RESTART_CAP_MS = 5 * 60_000;
-/** The most missing paths and aside entries the pane lists. */
+/** The most paths of one list the pane shows. */
 export const MOVE_LIST_MAX = 50;
 
 /** A part of the old office's preflight that this release could not read. */
@@ -609,7 +609,7 @@ export function phaseView(status: MoveInStatus): MoveInView {
 }
 
 /** Finish runs on a staged copy, or on an incomplete one when the owner
- *  ticked "finish without these files", never on an outdated one. */
+ *  ticked "Finish anyway", never on an outdated one. */
 export function finishAllowed(
   view: MoveInView,
   acceptMissing: boolean,

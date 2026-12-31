@@ -4874,6 +4874,10 @@ Coses que pots fer per ell:
     "L'oficina antiga s'ha reiniciat després de la còpia, i els seus fitxers poden haver canviat.",
   "officeMove.in.incomplete.one": "A la còpia li falta {count} fitxer:",
   "officeMove.in.incomplete.other": "A la còpia li falten {count} fitxers:",
+  "officeMove.in.changed.one":
+    "{count} fitxer ha canviat mentre es copiava, així que la seva còpia pot estar malmesa:",
+  "officeMove.in.changed.other":
+    "{count} fitxers han canviat mentre es copiaven, així que les seves còpies poden estar malmeses:",
   "officeMove.in.more": "i {count} més",
   "officeMove.in.outside.heading":
     "Carpetes fora de la carpeta personal de l'oficina, copiades al mateix camí aquí:",
@@ -4951,7 +4955,7 @@ Coses que pots fer per ell:
     "Consulta Configuració → Membres → el membre → Usuari del sistema.",
   "officeMove.report.membersSettings":
     "Configuració → Membres → el membre → Usuari del sistema mostra la mateixa ordre.",
-  "officeMove.in.acceptMissing": "Acabar sense aquests fitxers",
+  "officeMove.in.acceptMissing": "Acabar igualment",
   "officeMove.in.finishWarning":
     "Acabar substitueix aquesta oficina per la còpia i la reinicia. Després l'oficina antiga mostra que s'ha traslladat.",
   "officeMove.in.finish": "Acabar el trasllat",
@@ -4970,6 +4974,10 @@ Coses que pots fer per ell:
   "officeMove.report.from": "Traslladada des de {origin} el {time} per {name}.",
   "officeMove.report.missing.one": "{count} fitxer no s'ha traslladat:",
   "officeMove.report.missing.other": "{count} fitxers no s'han traslladat:",
+  "officeMove.report.changed.one":
+    "{count} fitxer ha canviat mentre es copiava. Compara'l amb el de la màquina antiga:",
+  "officeMove.report.changed.other":
+    "{count} fitxers han canviat mentre es copiaven. Compara'ls amb els de la màquina antiga:",
   "officeMove.report.excluded": "S'ha quedat enrere, per tornar a configurar:",
   "officeMove.report.excludedItem.one": "{unit} ({count} fitxer)",
   "officeMove.report.excludedItem.other": "{unit} ({count} fitxers)",
