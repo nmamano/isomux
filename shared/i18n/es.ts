@@ -697,7 +697,7 @@ Cosas que puedes hacer por él:
   "settings.removedMembers.row": "Miembros eliminados ({count})",
   "settings.removedMembers.title": "Miembros eliminados",
   "settings.removedMembers.intro":
-    "Un miembro eliminado se queda aquí 30 días; después, Isomux lo borra. Restaurar le devuelve su acceso a salas, sus ajustes y sus variables. Los secretos vuelven sin sus valores, y hay que volver a iniciar sesión en los servidores MCP. Después de restaurarlo, envíale un nuevo enlace de inicio de sesión.",
+    "Un miembro eliminado se queda aquí 30 días; después, Isomux lo borra. Restaurar le devuelve su acceso a salas, sus ajustes y sus variables. Los secretos vuelven sin sus valores. Las claves de API y los inicios de sesión en los servidores MCP no vuelven. Después de restaurarlo, envíale un nuevo enlace de inicio de sesión.",
   "settings.removedMembers.removedOn":
     "Eliminado el {date} por {name}. Isomux lo borra el {expires}.",
   "settings.removedMembers.moveBack":

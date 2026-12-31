@@ -699,7 +699,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.removedMembers.row": "Removed members ({count})",
   "settings.removedMembers.title": "Removed members",
   "settings.removedMembers.intro":
-    "A removed member stays here for 30 days, then Isomux deletes them. Restore brings back their room access, settings and variables. Secrets come back without their values, and MCP sign-ins must be done again. After a restore, send them a new sign-in link.",
+    "A removed member stays here for 30 days, then Isomux deletes them. Restore brings back their room access, settings and variables. Secrets come back without their values. API keys and MCP sign-ins do not come back. After a restore, send them a new sign-in link.",
   "settings.removedMembers.removedOn":
     "Removed {date} by {name}. Isomux deletes them on {expires}.",
   "settings.removedMembers.moveBack":

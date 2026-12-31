@@ -697,7 +697,7 @@ Coses que pots fer per ell:
   "settings.removedMembers.row": "Membres eliminats ({count})",
   "settings.removedMembers.title": "Membres eliminats",
   "settings.removedMembers.intro":
-    "Un membre eliminat es queda aquí 30 dies; després, Isomux l'esborra. Restaurar li torna l'accés a les sales, la configuració i les variables. Els secrets tornen sense els valors, i cal tornar a iniciar la sessió als servidors MCP. Després de restaurar-lo, envia-li un enllaç d'inici de sessió nou.",
+    "Un membre eliminat es queda aquí 30 dies; després, Isomux l'esborra. Restaurar li torna l'accés a les sales, la configuració i les variables. Els secrets tornen sense els valors. Les claus d'API i els inicis de sessió als servidors MCP no tornen. Després de restaurar-lo, envia-li un enllaç d'inici de sessió nou.",
   "settings.removedMembers.removedOn":
     "Eliminat el {date} per {name}. Isomux l'esborra el {expires}.",
   "settings.removedMembers.moveBack":

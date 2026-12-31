@@ -639,7 +639,7 @@ export const zh: Catalog = {
   "settings.removedMembers.row": "已移除的成员（{count}）",
   "settings.removedMembers.title": "已移除的成员",
   "settings.removedMembers.intro":
-    "已移除的成员会在这里保留 30 天，之后 Isomux 会将其删除。恢复后，其房间访问权限、设置和变量都会回来。密钥回来时没有值，MCP 服务器需要重新登录。恢复后，请给对方发送新的登录链接。",
+    "已移除的成员会在这里保留 30 天，之后 Isomux 会将其删除。恢复后，其房间访问权限、设置和变量都会回来。密钥回来时没有值。MCP 服务器的登录和 API 密钥不会恢复。恢复后，请给对方发送新的登录链接。",
   "settings.removedMembers.removedOn":
     "{date} 由 {name} 移除。Isomux 将于 {expires} 删除。",
   "settings.removedMembers.moveBack":
