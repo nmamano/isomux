@@ -12,7 +12,7 @@ import type {
   SkillInfo,
   SubscriptionUsageWire,
 } from "../shared/types.ts";
-import type { SignIn } from "../shared/contract-shapes.ts";
+import type { SignInNotice } from "./provider-fallback.ts";
 import type { SettingsNoticeArm } from "./settings-notice.ts";
 import type {
   BackendSession,
@@ -145,8 +145,9 @@ export interface TurnFlags {
   toolRan: boolean;
   // This turn wrote a text.
   wroteText: boolean;
-  // A usage limit stopped this turn (usage_limit_stop, any engine, with or
-  // without a reset time). A failed turn's recovery skips it.
+  // A usage limit, or a key that cannot pay, stopped this turn
+  // (usage_limit_stop, any engine, with or without a reset time). A failed
+  // turn's recovery skips it.
   limitStopped: boolean;
 }
 
@@ -334,7 +335,7 @@ export interface ManagedAgent {
   // account, not the transcript. A sign-in change outside the fallback (a
   // personal sign-in or sign-out, a key set or removed) is not announced;
   // GET /api/agents/:id/subscription still gives the right answer.
-  signInNotice: SignIn | null;
+  signInNotice: SignInNotice | null;
   // Set while an agent's abort waits to be explained on the next turn, else
   // null. Armed by abortByAgent with a fresh object each time, so runAgentTurn
   // can tell the arm it sent from a later one; consumed on the same
@@ -418,7 +419,7 @@ export interface ManagedAgent {
   // The OPENCODE_API_KEY the live OpenCode session started with.
   launchedOpenCodeKey?: string;
   // The agent's sessions run on the office sign-in because its member's own
-  // sign-in reached its usage limit (persisted as agents.json
+  // sign-in reached its usage limit or cannot pay (persisted as agents.json
   // officeFallback). Only the account check at turn start changes it, after
   // the conversation moved.
   officeFallback: boolean;

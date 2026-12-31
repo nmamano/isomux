@@ -294,6 +294,8 @@ export interface SafeOpenCodeError {
   isRetryable?: boolean;
   // A plan limit's reset (epoch ms), when OpenCode names one.
   resetsAtMs?: number;
+  // The refusal says that the key has no plan or no balance.
+  keyCannotPay?: true;
 }
 
 export type OpenCodeProviderFailure =

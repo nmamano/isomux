@@ -734,6 +734,38 @@ describe("a conversation kept in the office folder from before her own sign-in",
     });
   }
 
+  // Task b353f52a: she stays on the office sign-in, so nothing says that the
+  // agent is back on her own.
+  for (const engine of ["claude", "codex"] as const)
+    it(`${engine}: a sign-out during her fallback leaves the agent on the office sign-in, with no line and no notice`, async () => {
+      const h = makeHarness();
+      const info = await spawn(h, engine);
+      const { before, after } = await toOffice(
+        h,
+        info.id,
+        engine,
+        h.office.clock.now() + HOUR,
+      );
+      await endTurn(h, info.id, after);
+      expect(accountOf(after, engine)).toBe(officeDir(engine));
+
+      personal[engine] = false;
+      h.office.store.accountChanged(aliceId(), engine);
+      h.mgr.providerAccountChanged(engine, memberDir(engine));
+      for (const text of ["first", "second"]) {
+        const next = await turn(h, info.id, text);
+        expect(next.session.sessionId).toBe(before.sessionId);
+        expect(accountOf(next.session, engine)).toBe(officeDir(engine));
+        expect(blocksIn(next.sent)).toEqual([]);
+        await endTurn(h, info.id, next.session);
+      }
+      expect(lines(h, info.id, BACK)).toEqual([]);
+      expect(lines(h, info.id, TO_OWN)).toEqual([]);
+      expect(lines(h, info.id, TO_OFFICE)).toHaveLength(1);
+      expect(persisted(info.id)?.officeFallback).toBeFalsy();
+      expect(await signIn(h, info.id)).toBe("office");
+    });
+
   it("while her fallback lasts, the conversation stays on the office folder", async () => {
     const h = makeHarness();
     const { id, sid } = await strandedOnOffice(h, "claude", false);

@@ -208,8 +208,8 @@ export function safeJournalName(value: unknown): string {
 
 // A structured error {type, message, status, response, retryAfterMs}. The
 // response body is the provider's raw answer (T10). For a plan limit, one
-// date match is read from it, the reset; nothing else of it is kept or
-// logged.
+// date match is read from it, the reset, and for a refused key, a flag
+// (saysKeyCannotPay); nothing else of it is kept or logged.
 export function allowError(value: unknown): SafeOpenCodeError {
   const error = asRecord(value);
   const status = error.status;
@@ -226,6 +226,9 @@ export function allowError(value: unknown): SafeOpenCodeError {
       ? { statusCode: status }
       : {}),
     ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+    ...(resetsAtMs === undefined && saysKeyCannotPay(error)
+      ? { keyCannotPay: true as const }
+      : {}),
   };
 }
 
@@ -259,6 +262,53 @@ function planLimitReset(
   if (typeof retryAfterMs === "number" && inBounds(now + retryAfterMs))
     return now + retryAfterMs;
   return undefined;
+}
+
+// OpenCode's words for a workspace with no Go plan (GitHub #133, and the test
+// of its own classifier), for a 403 whose body has no standing to read.
+const NO_GO_PLAN =
+  /(doesn.t|does not) have OpenCode Go|An active OpenCode Go subscription is required/i;
+
+// Whether a refusal says that its key has no plan or no balance (OpenCode
+// 2.6.6): a 402 for the balance, or a 403 of OpenCode Go. A 402 for the
+// balance beside a Go plan ("go_balance") ends when the Go limit resets.
+function saysKeyCannotPay(error: Record<string, unknown>): boolean {
+  const body = responseBody(error);
+  if (error.type === "provider.quota")
+    return (
+      error.status === 402 && asRecord(body.metadata).source !== "go_balance"
+    );
+  if (error.status !== 403) return false;
+  if (error.type === "provider.go-access") return true;
+  return (
+    error.type === "provider.auth" &&
+    (asRecord(body.error).type === "EntitlementError" ||
+      (typeof error.message === "string" && NO_GO_PLAN.test(error.message)))
+  );
+}
+
+function responseBody(error: Record<string, unknown>): Record<string, unknown> {
+  const { body } = asRecord(error.response);
+  if (typeof body !== "string") return {};
+  try {
+    return asRecord(JSON.parse(body));
+  } catch {
+    return {};
+  }
+}
+
+// A refusal which says that the key behind OPENCODE_API_KEY has no plan or no
+// balance. It lasts until the member acts, so it has no reset. Go's refusals
+// count for a Go model only: for another they could be about that one model.
+export function openCodeKeyCannotPay(
+  error: Readonly<SafeOpenCodeError>,
+  model: string,
+): boolean {
+  if (!error.keyCannotPay) return false;
+  const provider = splitModel(model)[0];
+  return error.name === "provider.quota"
+    ? OPENCODE_KEY_PROVIDERS.has(provider)
+    : provider === "opencode-go";
 }
 
 // The providers OPENCODE_API_KEY signs in to: OpenCode Zen and OpenCode Go.

@@ -69,14 +69,17 @@ import {
 } from "./persistence.ts";
 import {
   FALLBACK_CONTINUE_TEXT,
+  keyFingerprint,
   OPENCODE_FALLBACK_RETRY_MS,
+  OPENCODE_KEY_RETRY_MS,
   providerFallback,
   type FallbackAccount,
   type FallbackEntry,
-  type FallbackFamily,
   type FallbackProvider,
+  type FallbackStop,
   type ProviderFallback,
   type ScheduleFallback,
+  type SignInNotice,
 } from "./provider-fallback.ts";
 import { personalProviderHome } from "./provider-homes.ts";
 import type { DormantReason } from "./session-manager.ts";
@@ -478,6 +481,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   }
 
   // The fallback the member's sessions on `modelFamily` run on now, or null.
+  // The one reader of an entry that decides an account: an entry about an
+  // OpenCode key counts only while the member has that key.
   function officeWanted(
     userId: string | null | undefined,
     provider: FallbackProvider,
@@ -489,8 +494,14 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     const entry = fallbackState().entry(userId, provider, modelFamily);
     if (!entry) return null;
     const pair = fallbackPair(userId, provider);
-    return pair ? { office: pair.office, entry } : null;
+    if (!pair) return null;
+    if (entry.key !== undefined && entry.key !== keyOf(pair.member))
+      return null;
+    return { office: pair.office, entry };
   }
+
+  const keyOf = (account: FallbackAccount): string | undefined =>
+    "apiKey" in account ? keyFingerprint(account.apiKey) : undefined;
 
   // Whether a Codex thread may be in either home.
   function fallbackInPlay(managed: ManagedAgent): boolean {
@@ -849,26 +860,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     }
     if (managed.officeFallback !== toOffice) {
       managed.officeFallback = toOffice;
-      // The next send tells the agent. A move back before that send
-      // withdraws the notice: the agent never learned it had moved.
-      const signIn: SignIn = toOffice ? "office" : "individual";
-      managed.signInNotice =
-        managed.signInNotice && managed.signInNotice !== signIn ? null : signIn;
+      // A member who removed their own sign-in meanwhile has none to go back
+      // to: the agent stays on the office's, with nothing to tell.
+      if (toOffice || ownAccount(managed.info.userId, provider)?.own)
+        noteAccountMove(agentId, managed, wanted?.entry ?? null);
       if (agents.get(agentId) === managed) persistAll();
-      const providerName = providerDisplayName(provider);
-      addLogEntry(
-        agentId,
-        "system",
-        wanted
-          ? msg("systemEntries.providerFallback.toOffice", {
-              provider: providerName,
-              at: { time: wanted.entry.until, shape: "weekdayDateTime" },
-              relative: { relative: wanted.entry.until },
-            })
-          : msg("systemEntries.providerFallback.backToOwn", {
-              provider: providerName,
-            }),
-      );
     } else if (stranded && moved) {
       managed.signInNotice = "individual";
       addLogEntry(
@@ -891,6 +887,46 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       reinstallAfterAccountCheck(managed);
     }
     return "switched";
+  }
+
+  // A move to the office sign-in (`entry`) or back (null): the chat gets one
+  // line, and the next send tells the agent.
+  function noteAccountMove(
+    agentId: string,
+    managed: ManagedAgent,
+    entry: FallbackEntry | null,
+  ): void {
+    // The reason is stored now: another stop can replace the entry before
+    // that send.
+    const notice: SignInNotice = !entry
+      ? "individual"
+      : entry.cannotPay
+        ? "office_key_cannot_pay"
+        : "office";
+    // A move back before the send withdraws the notice: the agent never
+    // learned it had moved.
+    const waiting = managed.signInNotice;
+    managed.signInNotice =
+      waiting && (waiting === "individual") !== (notice === "individual")
+        ? null
+        : notice;
+    const provider = providerDisplayName(managed.info.agentType);
+    addLogEntry(
+      agentId,
+      "system",
+      entry
+        ? msg(
+            entry.cannotPay
+              ? "systemEntries.providerFallback.toOfficeCannotPay"
+              : "systemEntries.providerFallback.toOffice",
+            {
+              provider,
+              at: { time: entry.until, shape: "weekdayDateTime" },
+              relative: { relative: entry.until },
+            },
+          )
+        : msg("systemEntries.providerFallback.backToOwn", { provider }),
+    );
   }
 
   async function awaitOpenCodeServer(managed: ManagedAgent): Promise<void> {
@@ -1039,10 +1075,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   // with a fallback to go to, the member's entry starts and the turn's end
   // queues the continue (turnFlags.limitStopFallback). On the office
   // sign-in, the resume waits for the earlier of the two resets. Returns the
-  // reset time the turn's end arms the resume at, or null.
+  // reset time the turn's end arms the resume at, or null. An OpenCode key
+  // that cannot pay is such a stop with no reset.
   function fallbackStop(
     managed: ManagedAgent,
-    stop: { resetsAtMs?: number; family?: FallbackFamily },
+    stop: FallbackStop,
   ): number | null {
     const today = stop.resetsAtMs ?? null;
     const provider = managed.info.agentType;
@@ -1051,35 +1088,56 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     const live = liveAccount(managed);
     if (!pair || !live || !userId) return today;
     if (sameAccount(live, pair.member)) {
-      startFallback(userId, provider, stop);
+      startFallback(userId, provider, live, stop);
       managed.turnFlags.limitStopFallback = true;
       return today;
     }
-    // A guessed time is no reset: a resume armed from it would meet the
-    // same limit every hour.
     if (managed.officeFallback && sameAccount(live, pair.office)) {
-      const entry = fallbackState().entry(
+      // No third key to go to. Without this line the member would look for
+      // the fault in their own key.
+      if (stop.keyCannotPay) {
+        addLogEntry(
+          managed.info.id,
+          "system",
+          msg("systemEntries.providerFallback.officeCannotPay", {
+            provider: providerDisplayName(provider),
+          }),
+        );
+        return today;
+      }
+      // A guessed time is no reset: a resume armed from it would meet the
+      // same limit every hour.
+      const entry = officeWanted(
         userId,
         provider,
         managed.info.modelFamily,
-      );
+      )?.entry;
       if (entry && !entry.guessed)
         return today === null ? entry.until : Math.min(today, entry.until);
     }
     return today;
   }
 
-  // The member's own sign-in is at its limit: their entry starts.
+  // The member's own sign-in, `account`, is at its limit or cannot pay: their
+  // entry starts.
   function startFallback(
     userId: string,
     provider: FallbackProvider,
-    stop: { resetsAtMs?: number; family?: FallbackFamily },
+    account: FallbackAccount,
+    stop: FallbackStop,
   ): void {
+    const cannotPay = stop.keyCannotPay !== undefined;
+    const resetsAtMs = cannotPay ? undefined : stop.resetsAtMs;
+    const retry = cannotPay
+      ? OPENCODE_KEY_RETRY_MS
+      : OPENCODE_FALLBACK_RETRY_MS;
+    const key = keyOf(account);
     fallbackState().start(userId, provider, {
-      until:
-        stop.resetsAtMs ?? limitResumeClock.now() + OPENCODE_FALLBACK_RETRY_MS,
+      until: resetsAtMs ?? limitResumeClock.now() + retry,
       ...(provider === "claude" && stop.family ? { family: stop.family } : {}),
-      ...(stop.resetsAtMs === undefined ? { guessed: true as const } : {}),
+      ...(resetsAtMs === undefined ? { guessed: true as const } : {}),
+      ...(cannotPay ? { cannotPay: true as const } : {}),
+      ...(key !== undefined ? { key } : {}),
     });
     // Her agents on this engine with no live session start their next turn on
     // the office sign-in from now on: their reading and label move together.
@@ -1095,8 +1153,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     signIn(userId, provider, modelFamily) {
       const pair = fallbackPair(userId, provider);
       if (!pair || !userId) return { kind: "none" };
-      const entry = fallbackState().entry(userId, provider, modelFamily);
-      return entry ? { kind: "office", entry } : { kind: "own" };
+      const wanted = officeWanted(userId, provider, modelFamily);
+      return wanted ? { kind: "office", entry: wanted.entry } : { kind: "own" };
     },
     officeDir: (userId, provider) => officeAccountDir(provider, userId),
     stopped(userId, provider, account, stop) {
@@ -1105,7 +1163,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       if (sameAccount(account, own.account)) {
         // Also with the switch off: the entry covers the member's work from
         // the moment the owner turns it on.
-        startFallback(userId, provider, stop);
+        startFallback(userId, provider, account, stop);
         return "member";
       }
       const office = officeAccount(userId, provider);

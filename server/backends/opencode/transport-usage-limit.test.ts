@@ -247,3 +247,221 @@ describe("OpenCode plan usage limits", () => {
     expect(sunk.join("")).not.toContain("BODY_SECRET_CANARY");
   });
 });
+
+// Task b353f52a (GitHub #133): a refusal which says that the key behind
+// OPENCODE_API_KEY has no plan or no balance is marked keyCannotPay on the
+// stop, so that the fallback does not try the key again after an hour. The
+// error shapes are those of OpenCode 2.6.6 (its own session-error.test.ts).
+describe("an OpenCode key with no plan or no balance", () => {
+  const GO = "opencode-go/kimi-k2";
+  const ZEN = "opencode/paid-model";
+  // The sentence of the report, and the one of OpenCode's own test. Isomux
+  // reads them when a 403 has no standing in its metadata, so here they are
+  // protocol values.
+  const NO_GO = "This workspace doesn't have OpenCode Go.";
+  const NO_GO_LONG = "This workspace does not have OpenCode Go";
+  const GO_REQUIRED =
+    "An active OpenCode Go subscription is required to use OpenCode Go models.";
+  const OTHER = "Request refused.";
+
+  const errorBody = (
+    type: string,
+    metadata?: Record<string, unknown>,
+    message = OTHER,
+  ) => ({
+    body: JSON.stringify({
+      type: "error",
+      error: { type, message },
+      ...(metadata ? { metadata } : {}),
+    }),
+  });
+  const goAccess = () => ({
+    type: "provider.go-access",
+    status: 403,
+    message: OTHER,
+    response: errorBody("permission_error", {
+      workspace: "wrk_go",
+      reason: "ended",
+    }),
+  });
+  const auth = (
+    message: string,
+    status = 403,
+    response = errorBody("permission_error"),
+  ) => ({ type: "provider.auth", status, message, response });
+  const quota = (
+    metadata?: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    type: "provider.quota",
+    status: 402,
+    message: OTHER,
+    response: errorBody("CreditLimitExceeded", metadata),
+    ...extra,
+  });
+
+  const marks = (stops: { keyCannotPay?: string }[]) =>
+    stops.map((s) => s.keyCannotPay ?? "a usage limit");
+
+  const cannotPay: [string, string, Record<string, unknown>][] = [
+    ["Go's own refusal type", GO, goAccess()],
+    [
+      "an EntitlementError",
+      GO,
+      auth(OTHER, 403, errorBody("EntitlementError")),
+    ],
+    ["the sentence of the report", GO, auth(NO_GO)],
+    ["that sentence in its long form", GO, auth(NO_GO_LONG)],
+    ["the sentence that asks for Go", GO, auth(GO_REQUIRED)],
+    ["a 402 on Zen", ZEN, quota()],
+    ["a 402 on Go", GO, quota()],
+    ["a 402 with no body", ZEN, quota(undefined, { response: undefined })],
+  ];
+  for (const [name, model, error] of cannotPay)
+    it(`marks the stop on ${name}, in the provider's words`, async () => {
+      const { events, end, stops } = await failedTurn(model, error, {
+        launchVariables: ["OPENCODE_API_KEY"],
+      });
+      expect(marks(stops)).toEqual(["refused"]);
+      // No reset: nothing may wait for one.
+      expect(stops[0]).not.toHaveProperty("resetsAtMs");
+      // The orchestrator reads the stop at the turn's end.
+      expect(events.map((e) => e.kind).slice(-2)).toEqual([
+        "usage_limit_stop",
+        "turn_completed",
+      ]);
+      expect(end?.status).toBe("failed");
+      expect(english(end!.error!)).toContain(
+        english(providerRefusal(model.split("/")[0], error.message as string)),
+      );
+    });
+
+  // The type and the status say it alone: with no words of the provider, the
+  // turn has a line of Isomux's own.
+  it("marks the stop on a refusal with no message", async () => {
+    for (const [model, error] of [
+      [GO, goAccess()],
+      [GO, quota()],
+      [ZEN, quota()],
+    ] as const) {
+      const { events, end, stops } = await failedTurn(model, {
+        ...error,
+        message: undefined,
+      });
+      const at = { model, type: error.type };
+      expect({ ...at, stops: marks(stops) }).toEqual({
+        ...at,
+        stops: ["refused"],
+      });
+      expect(events.at(-2)?.kind).toBe("usage_limit_stop");
+      expect(end?.status).toBe("failed");
+      expect(english(end!.error!)).toMatch(/\S/);
+    }
+  });
+
+  // [name, model, error, the stops]: a refusal that is a usage limit, or none.
+  const others: [string, string, Record<string, unknown>, string[]][] = [
+    // A wrong key: the member must put it right.
+    ["a 401 with the sentence", GO, auth(NO_GO, 401), []],
+    [
+      "a 401 with an EntitlementError",
+      GO,
+      auth(OTHER, 401, errorBody("EntitlementError")),
+      [],
+    ],
+    // On Zen these can speak of one model, and the fallback moves all of the
+    // member's agents.
+    ["Go's refusal type on a Zen model", ZEN, goAccess(), []],
+    [
+      "an EntitlementError on a Zen model",
+      ZEN,
+      auth(OTHER, 403, errorBody("EntitlementError")),
+      [],
+    ],
+    ["the sentence on a Zen model", ZEN, auth(NO_GO), []],
+    ["Go's refusal type of another provider", "gate/model", goAccess(), []],
+    ["another 403 on Go", GO, auth(OTHER), []],
+    [
+      "a 403 that names Go in another sentence",
+      GO,
+      auth("You have OpenCode Go, but this model is not in it."),
+      [],
+    ],
+    ["a 402 of another provider", "gate/model", quota(), []],
+    // The Go limit is used up and the extra balance is empty: the key works
+    // again when the limit resets.
+    [
+      "a 402 for the balance beside a Go plan",
+      GO,
+      quota({ workspace: "wrk_go", source: "go_balance" }),
+      ["a usage limit"],
+    ],
+    [
+      "a quota refusal with a 429",
+      ZEN,
+      quota({}, { status: 429 }),
+      ["a usage limit"],
+    ],
+    [
+      "a 402 that names its reset",
+      ZEN,
+      quota({}, { retryAfterMs: HOUR }),
+      ["a usage limit"],
+    ],
+    [
+      "a Go usage limit, whatever its body says",
+      GO,
+      {
+        ...goLimit(),
+        message: NO_GO,
+        response: errorBody("EntitlementError"),
+      },
+      ["a usage limit"],
+    ],
+    [
+      "a workspace budget",
+      ZEN,
+      { type: "provider.budget-limit", status: 402, message: OTHER },
+      ["a usage limit"],
+    ],
+    [
+      "the free usage limit",
+      ZEN,
+      { type: "provider.free-limit", status: 429, message: OTHER },
+      ["a usage limit"],
+    ],
+  ];
+  for (const [name, model, error, expected] of others)
+    it(`does not mark ${name}`, async () => {
+      const { end, stops } = await failedTurn(model, error, {
+        launchVariables: ["OPENCODE_API_KEY"],
+      });
+      expect(end?.status).toBe("failed");
+      expect(marks(stops)).toEqual(expected);
+    });
+
+  it("lets no text of the body out", async () => {
+    const CANARY = "BODY_SECRET_CANARY";
+    for (const [model, error] of [
+      [
+        GO,
+        auth(
+          OTHER,
+          403,
+          errorBody("EntitlementError", { workspace: CANARY }, CANARY),
+        ),
+      ],
+      [ZEN, quota({ workspace: CANARY })],
+    ] as const) {
+      const sunk: string[] = [];
+      const { events, stops } = await failedTurn(model, error, {
+        safeErrorSink: (e) => sunk.push(JSON.stringify(e)),
+      });
+      // The enabling condition: the refusal was classified.
+      expect(marks(stops)).toEqual(["refused"]);
+      expect(sunk.length).toBeGreaterThan(0);
+      expect(JSON.stringify(events)).not.toContain(CANARY);
+      expect(sunk.join("")).not.toContain(CANARY);
+    }
+  });
+});

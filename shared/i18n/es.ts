@@ -834,7 +834,7 @@ Cosas que puedes hacer por él:
   "settings.office.providerFallback":
     "Usar la sesión de toda la oficina como respaldo",
   "settings.office.providerFallbackHint":
-    "Cuando la sesión propia de un miembro llega a su límite de uso, sus agentes y programaciones siguen con la sesión de toda la oficina hasta que se restablece.",
+    "Cuando la sesión propia de un miembro llega a su límite de uso, o su clave de OpenCode no tiene plan o saldo, sus agentes y programaciones siguen con la sesión de toda la oficina hasta que la suya vuelve a funcionar.",
   "settings.office.memberUsageShare":
     "Parte de los miembros del límite semanal",
   "settings.office.memberUsageShareOption": "{share} %",
@@ -5552,6 +5552,10 @@ Cosas que puedes hacer por él:
     "El servidor se reinició durante el turno. Isomux reanudó el agente.",
   "systemEntries.providerFallback.toOffice":
     "El agente usa la sesión de {provider} de toda la oficina hasta el {at} ({relative}), mientras la sesión propia del responsable está en su límite de uso.",
+  "systemEntries.providerFallback.toOfficeCannotPay":
+    "El agente usa la sesión de {provider} de toda la oficina: puede que la clave propia del responsable ya no tenga plan o saldo. Isomux vuelve a probar esa clave el {at} ({relative}), o en cuanto cambie.",
+  "systemEntries.providerFallback.officeCannotPay":
+    "Puede que la clave de {provider} de la oficina ya no tenga plan o saldo. Un propietario de la oficina puede revisarla en opencode.ai.",
   "systemEntries.providerFallback.backToOwn":
     "El agente vuelve a la sesión propia de {provider} del responsable.",
   "systemEntries.providerFallback.toOwn":

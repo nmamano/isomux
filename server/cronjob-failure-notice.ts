@@ -87,7 +87,7 @@ export function failureNotice(
   const limitLine = (format: typeof formatZonedTime) => {
     if (afterLimit === null) return [];
     if (afterLimit === "office")
-      return ["The next runs use the office sign-in until the limit resets."];
+      return ["The next runs use the office sign-in."];
     return [
       `The next run waits for the usage limit to reset at ${format(afterLimit, timeZone)}.`,
     ];

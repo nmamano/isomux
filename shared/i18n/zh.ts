@@ -763,7 +763,7 @@ export const zh: Catalog = {
     "成员使用办公室通用登录的轮次会在每日上限处停止；该上限每天递增，最多到成员份额。",
   "settings.office.providerFallback": "回退到办公室通用登录",
   "settings.office.providerFallbackHint":
-    "成员自己的登录达到用量限制后，其智能体和定时任务改用办公室通用登录继续，直到限制重置。",
+    "成员自己的登录达到用量限制，或其 OpenCode 密钥没有套餐或余额时，其智能体和定时任务改用办公室通用登录继续，直到成员自己的登录恢复可用。",
   "settings.office.memberUsageShare": "成员可用的每周限额份额",
   "settings.office.memberUsageShareOption": "{share}%",
   "settings.office.memberUsageWeekly":
@@ -4954,6 +4954,10 @@ export const zh: Catalog = {
     "服务器在回合中重启。Isomux 已让智能体继续。",
   "systemEntries.providerFallback.toOffice":
     "在 {at}（{relative}）之前，智能体使用办公室通用的 {provider} 登录，因为负责人自己的登录已达到用量限制。",
+  "systemEntries.providerFallback.toOfficeCannotPay":
+    "智能体使用办公室通用的 {provider} 登录：负责人自己的密钥可能已没有套餐或余额。Isomux 会在 {at}（{relative}）再次尝试该密钥；如果该密钥更改，则立即使用新密钥。",
+  "systemEntries.providerFallback.officeCannotPay":
+    "办公室的 {provider} 密钥可能已没有套餐或余额。办公室所有者可以在 opencode.ai 检查它。",
   "systemEntries.providerFallback.backToOwn":
     "智能体已回到负责人自己的 {provider} 登录。",
   "systemEntries.providerFallback.toOwn":

@@ -833,7 +833,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Members' turns on the office sign-in stop at a line that rises each day of the week, up to the member share.",
   "settings.office.providerFallback": "Fall back to the office sign-in",
   "settings.office.providerFallbackHint":
-    "When a member's own sign-in reaches its usage limit, their agents and schedules continue on the office sign-in until it resets.",
+    "When a member's own sign-in reaches its usage limit, or their OpenCode key has no plan or balance, their agents and schedules continue on the office sign-in until their own works again.",
   "settings.office.memberUsageShare": "Member share of the weekly limit",
   "settings.office.memberUsageShareOption": "{share}%",
   "settings.office.memberUsageWeekly":
@@ -5397,6 +5397,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The server restarted during the turn. Isomux resumed the agent.",
   "systemEntries.providerFallback.toOffice":
     "The agent uses the office {provider} sign-in until {at} ({relative}), while the manager's own sign-in is at its usage limit.",
+  "systemEntries.providerFallback.toOfficeCannotPay":
+    "The agent uses the office {provider} sign-in: the manager's own key may have no plan or balance left. Isomux tries that key again on {at} ({relative}), or as soon as it changes.",
+  "systemEntries.providerFallback.officeCannotPay":
+    "The office's {provider} key may have no plan or balance left. An office owner can check it at opencode.ai.",
   "systemEntries.providerFallback.backToOwn":
     "The agent is back on the manager's own {provider} sign-in.",
   "systemEntries.providerFallback.toOwn":

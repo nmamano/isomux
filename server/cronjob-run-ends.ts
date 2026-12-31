@@ -84,7 +84,7 @@ export function createRunEnds(
 export interface RunNotice {
   run: CronjobRun;
   streak: number;
-  // A usage limit stopped the run.
+  // The next run waits for a reset or uses another sign-in (afterLimit).
   limited: boolean;
 }
 

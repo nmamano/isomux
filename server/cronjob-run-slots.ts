@@ -9,7 +9,7 @@ import type {
 } from "../shared/types.ts";
 import type { LogText } from "../shared/i18n/log-message.ts";
 import type { BackendSession } from "./backends/types.ts";
-import type { FallbackAccount, FallbackFamily } from "./provider-fallback.ts";
+import type { FallbackAccount, FallbackStop } from "./provider-fallback.ts";
 
 // A session turn that holds its run (a first turn, a follow-up or an edit).
 export interface SessionRun {
@@ -63,7 +63,7 @@ export interface SessionRun {
   usageLimitReason?: LogText;
   // That stop, also one with no reset time (the engine's own error is then
   // the run's reason): read at the run's end (recordLimitStop).
-  limitStop?: { resetsAtMs?: number; family?: FallbackFamily };
+  limitStop?: FallbackStop;
   // The account the session started on: whose limit stopped it.
   account: FallbackAccount | null;
 }

@@ -486,6 +486,30 @@ describe("a turn a usage limit stopped (Codex ends it failed)", () => {
     expect(queueOf(h, info.id)).toEqual(["queued-during-turn"]);
   });
 
+  // Task b353f52a: with no office key to go to, the queue would meet the same
+  // refusal.
+  for (const keyCannotPay of ["refused", "hidden"] as const)
+    it(`opencode, a key that cannot pay (${keyCannotPay}): no retry into the refusal`, async () => {
+      const h = makeHarness();
+      const info = await spawn(h, "opencode");
+      const session = await startTurn(h, info.id);
+      queue(h, info.id, "queued-during-turn");
+      session.push({ kind: "usage_limit_stop", keyCannotPay });
+      session.push({
+        kind: "turn_completed",
+        status: "failed",
+        error: "Refused.",
+      });
+      await waitUntil(() => stateOf(h, info.id) === "error", "refused");
+      await settle();
+      expect(limitResumeAtOnDisk(info.id) ?? null).toBeNull();
+
+      await pastRecoveryWait(h);
+      expect(stateOf(h, info.id)).toBe("error");
+      expect(sessionsOf(h, info.id)).toBe(1);
+      expect(queueOf(h, info.id)).toEqual(["queued-during-turn"]);
+    });
+
   // OpenCode keeps its refusal as the turn's error line (no limit notice),
   // but the stop is a usage limit all the same.
   for (const limitResumeOn of [true, false])

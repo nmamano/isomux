@@ -1,4 +1,5 @@
 // The end of a turn's busy period, mapped to the turn's end.
+import type { KeyCannotPay } from "../../provider-fallback.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { authSignal } from "../auth-signal.ts";
 import {
@@ -12,6 +13,7 @@ import {
   detectOpenCodeAuthError,
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
+  openCodeKeyCannotPay,
   openCodeModelUnlistedFailure,
   openCodePlanLimit,
   splitModel,
@@ -27,6 +29,7 @@ export interface TurnEndOptions {
   usageLimit?: boolean;
   resetsAtMs?: number;
   freeLimit?: boolean;
+  keyCannotPay?: KeyCannotPay;
 }
 
 // A turn that ends on a sign-in failure sends auth_needed first.
@@ -36,7 +39,7 @@ export function emitTurnEnd(
   event: NormalizedEvent,
   options: TurnEndOptions,
 ): void {
-  if (options.usageLimit)
+  if (options.usageLimit || options.keyCannotPay)
     sink({
       kind: "usage_limit_stop",
       ...(options.resetsAtMs !== undefined
@@ -51,6 +54,7 @@ export function emitTurnEnd(
             },
           }
         : {}),
+      ...(options.keyCannotPay ? { keyCannotPay: options.keyCannotPay } : {}),
     });
   if (options.authNeeded) {
     sink({ kind: "auth_needed" });
@@ -135,6 +139,9 @@ export async function endTurn(
     );
     return true;
   }
+  const refused = openCodeKeyCannotPay(error, model)
+    ? { keyCannotPay: "refused" as const }
+    : {};
   // The key or another model fixes this turn. No auth_needed: the agent stays
   // in error, and a seeded agent can move to another free model.
   if (
@@ -142,35 +149,41 @@ export async function endTurn(
     failure === "model_unlisted_with_key" ||
     failure === "model_unroutable"
   ) {
-    settle({
-      kind: "turn_completed",
-      status: "failed",
-      error:
-        failure === "model_unroutable"
-          ? openCodeModelUnavailableFailure(model, true)
-          : openCodeModelUnlistedFailure(
-              model,
-              failure === "model_unlisted_with_key",
-            ),
-      pickModel: true,
-      unlistedModel: model,
-      modelUnavailable: true,
-    });
+    settle(
+      {
+        kind: "turn_completed",
+        status: "failed",
+        error:
+          failure === "model_unroutable"
+            ? openCodeModelUnavailableFailure(model, true)
+            : openCodeModelUnlistedFailure(
+                model,
+                failure === "model_unlisted_with_key",
+              ),
+        pickModel: true,
+        unlistedModel: model,
+        modelUnavailable: true,
+      },
+      failure === "model_unlisted_with_key" ? { keyCannotPay: "hidden" } : {},
+    );
     return true;
   }
   // Another model fixes this turn: the line offers the picker.
   if (failure === "model_gone" || failure === "model_refused") {
-    settle({
-      kind: "turn_completed",
-      status: "failed",
-      error:
-        failure === "model_gone"
-          ? openCodeModelGoneFailure(model)
-          : openCodeModelUnavailableFailure(model),
-      pickModel: true,
-      ...(failure === "model_gone" ? { goneModel: model } : {}),
-      modelUnavailable: true,
-    });
+    settle(
+      {
+        kind: "turn_completed",
+        status: "failed",
+        error:
+          failure === "model_gone"
+            ? openCodeModelGoneFailure(model)
+            : openCodeModelUnavailableFailure(model),
+        pickModel: true,
+        ...(failure === "model_gone" ? { goneModel: model } : {}),
+        modelUnavailable: true,
+      },
+      refused,
+    );
     return true;
   }
   settle(
@@ -187,6 +200,7 @@ export async function endTurn(
       usageLimit: refusal !== null && openCodePlanLimit(error, model),
       resetsAtMs: error.resetsAtMs,
       freeLimit: error.name === "provider.free-limit",
+      ...refused,
     },
   );
   return true;

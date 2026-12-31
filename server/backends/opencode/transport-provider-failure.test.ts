@@ -319,6 +319,16 @@ describe("OpenCode 2 failures (T10)", () => {
         // Only a member who has a key goes to OpenCode's site, where its
         // balance and plan are.
         namesSite: error.includes("opencode.ai"),
+        // The stops before the turn's end (task b353f52a): a key whose list
+        // hides the paid models may have no balance or plan, and only that
+        // starts the office fallback.
+        stops: events
+          .slice(0, events.indexOf(end!))
+          .flatMap((e) =>
+            e.kind === "usage_limit_stop"
+              ? [e.keyCannotPay ?? "a usage limit"]
+              : [],
+          ),
       };
     }
 
@@ -328,6 +338,7 @@ describe("OpenCode 2 failures (T10)", () => {
       saysGone: true,
       namesKey: false,
       namesSite: false,
+      stops: [],
     });
     const unlistedEnd = (model: string) => ({
       gone: undefined,
@@ -385,6 +396,7 @@ describe("OpenCode 2 failures (T10)", () => {
           ...unlistedEnd(WANTED),
           namesKey: true,
           namesSite: false,
+          stops: [],
         });
       });
 
@@ -413,6 +425,7 @@ describe("OpenCode 2 failures (T10)", () => {
           ...unlistedEnd(row.model ?? WANTED),
           namesKey: true,
           namesSite: true,
+          stops: ["hidden"],
         });
       });
 
@@ -448,6 +461,7 @@ describe("OpenCode 2 failures (T10)", () => {
           ...unlistedEnd(WANTED),
           namesKey: false,
           namesSite: false,
+          stops: [],
         });
       });
   });

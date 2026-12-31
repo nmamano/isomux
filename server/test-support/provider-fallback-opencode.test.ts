@@ -108,7 +108,7 @@ describe("OpenCode", () => {
       stoppedAt + OPENCODE_FALLBACK_RETRY_MS,
     );
     const switched = lines(h, info.id, TO_OFFICE);
-    expect(switched.map(atOf)).toEqual([
+    expect(switched.map((e) => atOf(e))).toEqual([
       stoppedAt + OPENCODE_FALLBACK_RETRY_MS,
     ]);
     expect(lines(h, info.id, STOPPED)).toEqual([]);

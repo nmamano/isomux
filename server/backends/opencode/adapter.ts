@@ -1005,7 +1005,9 @@ export function createOpenCodeBackend(
             if (event.kind === "turn_completed") {
               if (event.status !== "completed") {
                 if (limitStop?.freeLimit) throw new OpenCodeFreeLimitError();
-                if (limitStop)
+                // A key that cannot pay has no reset to wait for: the error
+                // below, with OpenCode's words.
+                if (limitStop && !limitStop.keyCannotPay)
                   throw new OneShotUsageLimitError(
                     "OpenCode usage limit reached.",
                     limitStop.resetsAtMs,

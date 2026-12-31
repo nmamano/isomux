@@ -153,6 +153,47 @@ describe("fallback entries", () => {
     });
   });
 
+  // Task b353f52a: why the entry started, and which key it is about.
+  it("keep the refused OpenCode key's mark and fingerprint across a reload, until the next stop", () => {
+    const m = memoryStore();
+    const until = m.clock.now + HOUR;
+    const stop = {
+      until,
+      guessed: true,
+      cannotPay: true,
+      key: "0123456789abcdef",
+    } as const;
+    m.store.start("alice", "opencode", stop);
+    for (const store of [m.store, m.open()])
+      expect(store.entry("alice", "opencode")).toStrictEqual({
+        ...stop,
+        account: 0,
+      });
+    // A plain usage limit after it is no cannot-pay entry.
+    m.store.start("alice", "opencode", { until, key: "fedcba9876543210" });
+    for (const store of [m.store, m.open()])
+      expect(store.entry("alice", "opencode")).toStrictEqual({
+        until,
+        key: "fedcba9876543210",
+        account: 0,
+      });
+  });
+
+  it("count without a mark or a fingerprint that is malformed or, in an older file, absent", () => {
+    for (const fields of [{}, { cannotPay: "yes", key: 7 }]) {
+      const m = memoryStore();
+      const entry = {
+        until: m.clock.now + HOUR,
+        account: 0,
+        guessed: true as const,
+      };
+      m.disk.state = {
+        entries: { alice: { opencode: { ...entry, ...fields } } },
+      };
+      expect(m.open().entry("alice", "opencode")).toStrictEqual(entry);
+    }
+  });
+
   it("end when the member's own account changes, and a new stop counts again", () => {
     const { clock, store } = memoryStore();
     const until = clock.now + HOUR;

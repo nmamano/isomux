@@ -173,7 +173,7 @@ import {
   hasLimitWait,
   limitHold,
 } from "./cronjob-limit-wait.ts";
-import type { ScheduleSignIn } from "./provider-fallback.ts";
+import type { ScheduleFallback, ScheduleSignIn } from "./provider-fallback.ts";
 import { createRunFollowUps } from "./cronjob-run-follow-ups.ts";
 import {
   createRunLog,
@@ -470,12 +470,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // A usage limit stopped `run` of the job. On the member's own sign-in it
   // starts their fallback. The job's next scheduled fire waits for the reset
   // while it would meet the same limit (cronjob-limit-wait.ts). The wait is
-  // kept on the job, so a restart keeps it.
+  // kept on the job, so a restart keeps it. Returns whose limit it was.
   function recordLimitStop(
     job: Cronjob,
     run: Pick<SessionRun, "agentType" | "account">,
     stop: NonNullable<SessionRun["limitStop"]>,
-  ): void {
+  ): ReturnType<ScheduleFallback["stopped"]> | undefined {
     const whose = deps.signInFallback?.stopped(
       job.userId,
       run.agentType,
@@ -484,13 +484,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     );
     const now = clock.now();
     const resetsAt = stop.resetsAtMs;
-    if (resetsAt === undefined || resetsAt <= now) return;
-    if (job.schedule.type === "none") return;
+    if (resetsAt === undefined || resetsAt <= now) return whose;
+    if (job.schedule.type === "none") return whose;
     if (whose === "office") {
       // A run of the job's earlier engine, or a limit of one model family
       // that the job left.
-      if (run.agentType !== job.agentType) return;
-      if (stop.family && stop.family !== job.modelFamily) return;
+      if (run.agentType !== job.agentType) return whose;
+      if (stop.family && stop.family !== job.modelFamily) return whose;
       job.officeLimitWaitUntil = Math.max(
         job.officeLimitWaitUntil ?? 0,
         resetsAt,
@@ -499,6 +499,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     job.nextFireAt = alignedSlot(job, now);
     saveCronjobs(cronjobs);
     eventHandler({ type: "cronjob_updated", cronjob: job });
+    return whose;
   }
 
   // Moves the job's next slot when its wait began or ended without a run (the
@@ -516,7 +517,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // After the row of an ended run is saved: a cleared failure ask on a
   // completed run, and a failure notice when one is due
   // (cronjob-failure-notice.ts). firstEnd: the run's own end, not the end of
-  // a follow-up into it. limited: a usage limit stopped the run. A deleted
+  // a follow-up into it. limited: a usage limit, or a member's key that
+  // cannot pay, stopped the run. A deleted
   // job gets nothing. Never throws: run ends happen in stream consumers and
   // timers.
   function afterRunEnd(
@@ -1130,9 +1132,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // The wait counts from the end, also while the row waits for the disk.
     const limitStop = owner.kind === "session" ? owner.limitStop : undefined;
     const job = cronjobs.find((c) => c.id === owner.jobId);
+    let limited = limitStop !== undefined;
     if (job && owner.kind === "session" && limitStop) {
       try {
-        recordLimitStop(job, owner, limitStop);
+        const whose = recordLimitStop(job, owner, limitStop);
+        // The next runs stay on the office key, which cannot pay either: the
+        // notice does not offer it as the way out.
+        if (limitStop.keyCannotPay && whose === "office") limited = false;
       } catch (err) {
         console.error(
           `[cron] the usage-limit wait of ${job.id} failed: ${errMessage(err)}`,
@@ -1144,7 +1150,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       owner.jobId,
       owner.runId,
       { kind: "end", end },
-      (row) => afterRunEnd(row, firstEnd, limitStop !== undefined),
+      (row) => afterRunEnd(row, firstEnd, limited),
       {
         ...(owner.kind === "session"
           ? {

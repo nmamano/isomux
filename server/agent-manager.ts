@@ -5019,6 +5019,13 @@ export function createAgentManager(deps: ManagerDeps) {
         // Read at the turn's end (turn_completed above).
         const managed = agents.get(agentId);
         if (!managed) break;
+        // The office seeded the agent on this model as a free one, so the
+        // key is no cause: the turn's end moves it to another free model.
+        if (
+          ev.keyCannotPay === "hidden" &&
+          managed.info.officeFreeModel === managed.info.modelFamily
+        )
+          break;
         // Any limit stop, with or without a reset time, on every engine: a
         // failed turn's recovery would only meet the same limit.
         managed.turnFlags.limitStopped = true;

@@ -42,7 +42,10 @@ import {
 } from "../member-usage-cap.ts";
 import type { OfficeAuth, OfficeLoginSync } from "../office-login-sync.ts";
 import { WEEK_MS } from "../office-usage.ts";
-import { OPENCODE_FALLBACK_RETRY_MS } from "../provider-fallback.ts";
+import {
+  OPENCODE_FALLBACK_RETRY_MS,
+  OPENCODE_KEY_RETRY_MS,
+} from "../provider-fallback.ts";
 import { effectiveProviderDirectory } from "../provider-folders.ts";
 import { getUserByName } from "../users.ts";
 import { writeManagedUserEnv } from "../user-env.ts";
@@ -941,10 +944,15 @@ describe("the member usage cap", () => {
 // OpenCode names no reset with a refusal: the member's key is tried again
 // after an hour. Its sessions sign in with a key, on one server per member.
 describe("OpenCode", () => {
-  const refuse = (s: FakeSession, resetsAtMs?: number) => {
+  const refuse = (
+    s: FakeSession,
+    resetsAtMs?: number,
+    keyCannotPay?: "refused" | "hidden",
+  ) => {
     s.push({
       kind: "usage_limit_stop",
       ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+      ...(keyCannotPay ? { keyCannotPay } : {}),
     });
     s.push({
       kind: "turn_completed",
@@ -992,6 +1000,98 @@ describe("OpenCode", () => {
       h.office.clock.now() + 20 * MINUTE,
     );
     expect((await nextRun(c, id, "opencode")).account).toBe(MEMBER_KEY);
+  });
+
+  // Task b353f52a: her key has no plan or no balance. It is tried again after
+  // a day.
+  describe("a key that cannot pay", () => {
+    beforeEach(() =>
+      writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: MEMBER_KEY }),
+    );
+    const every = (minutes: number) => ({
+      agentType: "opencode" as const,
+      schedule: { type: "interval" as const, minutes },
+    });
+    // The lines of the last notice, and those of an ordinary failure's.
+    const lineCount = (n: FailureNotice) =>
+      [n.agentBody, n.memberBody].map((body) => body.split("\n").length);
+    async function ordinaryNotice(c: Schedules) {
+      const id = c.add(every(20));
+      const run = await nextRun(c, id, "opencode");
+      run.session.completeTurn({ status: "failed", error: "boom" });
+      await ended(c, id, run.id);
+      return lineCount(c.notices.at(-1)!);
+    }
+
+    for (const how of ["refused", "hidden"] as const)
+      it(`${how}: the run stays failed, and the next ones use the office key for a day`, async () => {
+        const h = makeHarness();
+        const c = schedules(h);
+        const id = c.add(every(10 * 60));
+        const run = await nextRun(c, id, "opencode");
+        expect(run.account).toBe(MEMBER_KEY);
+        refuse(run.session, undefined, how);
+        expect((await ended(c, id, run.id)).status).toBe("failed");
+        expect(c.notices).toHaveLength(1);
+        const notice = lineCount(c.notices[0]!);
+
+        for (let slot = 0; slot < 2; slot++) {
+          const office = await nextRun(c, id, "opencode");
+          expect(office.account).toBe(OFFICE_KEY);
+          await finish(c, id, office);
+        }
+        expect(c.mgr.findRun(id, run.id)?.status).toBe("failed");
+        const back = await nextRun(c, id, "opencode");
+        expect(back.firedAt).toBeGreaterThan(
+          run.firedAt + OPENCODE_KEY_RETRY_MS,
+        );
+        expect(back.account).toBe(MEMBER_KEY);
+
+        // The notice says one thing more than an ordinary failure's: that
+        // the next runs use the office sign-in.
+        const ordinary = await ordinaryNotice(c);
+        expect(notice).toEqual(ordinary.map((n) => n + 1));
+      });
+
+    it("the office key too: the notice promises nothing about it, and no slot is held", async () => {
+      const h = makeHarness();
+      const c = schedules(h);
+      const first = c.add(every(10 * 60));
+      const own = await nextRun(c, first, "opencode");
+      refuse(own.session, undefined, "refused");
+      await ended(c, first, own.id);
+      const entry = h.office.store.entry(aliceId(), "opencode");
+      expect(entry).not.toBeNull();
+
+      const id = c.add(every(20));
+      const office = await nextRun(c, id, "opencode");
+      expect(office.account).toBe(OFFICE_KEY);
+      const slot = c.job(id).nextFireAt;
+      const noticed = c.notices.length;
+      refuse(office.session, undefined, "refused");
+      expect((await ended(c, id, office.id)).status).toBe("failed");
+      expect(c.notices).toHaveLength(noticed + 1);
+      const notice = lineCount(c.notices.at(-1)!);
+      expect(c.job(id).nextFireAt).toBe(slot);
+      expect(h.office.store.entry(aliceId(), "opencode")).toEqual(entry);
+      expect(notice).toEqual(await ordinaryNotice(c));
+    });
+
+    it("a new key of hers is used from the next run", async () => {
+      const h = makeHarness();
+      const c = schedules(h);
+      const id = c.add(every(20));
+      const run = await nextRun(c, id, "opencode");
+      refuse(run.session, undefined, "refused");
+      await ended(c, id, run.id);
+      const office = await nextRun(c, id, "opencode");
+      expect(office.account).toBe(OFFICE_KEY);
+      await finish(c, id, office);
+
+      writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: "new-member-key" });
+      const next = await nextRun(c, id, "opencode");
+      expect(next.account).toBe("new-member-key");
+    });
   });
 });
 

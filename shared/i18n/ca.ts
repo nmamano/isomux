@@ -833,7 +833,7 @@ Coses que pots fer per ell:
   "settings.office.providerFallback":
     "Fer servir la sessió de tota l'oficina com a reserva",
   "settings.office.providerFallbackHint":
-    "Quan la sessió pròpia d'un membre arriba al límit d'ús, els seus agents i programacions continuen amb la sessió de tota l'oficina fins que es restableix.",
+    "Quan la sessió pròpia d'un membre arriba al límit d'ús, o la seva clau d'OpenCode no té pla o saldo, els seus agents i programacions continuen amb la sessió de tota l'oficina fins que la seva torna a funcionar.",
   "settings.office.memberUsageShare": "Part dels membres del límit setmanal",
   "settings.office.memberUsageShareOption": "{share} %",
   "settings.office.memberUsageWeekly":
@@ -5555,6 +5555,10 @@ Coses que pots fer per ell:
     "El servidor s'ha reiniciat durant el torn. Isomux ha reprès l'agent.",
   "systemEntries.providerFallback.toOffice":
     "L'agent fa servir la sessió de {provider} de tota l'oficina fins al {at} ({relative}), mentre la sessió pròpia del responsable és al seu límit d'ús.",
+  "systemEntries.providerFallback.toOfficeCannotPay":
+    "L'agent fa servir la sessió de {provider} de tota l'oficina: potser la clau pròpia del responsable ja no té pla o saldo. Isomux torna a provar aquesta clau el {at} ({relative}), o tan bon punt canviï.",
+  "systemEntries.providerFallback.officeCannotPay":
+    "Potser la clau de {provider} de l'oficina ja no té pla o saldo. Un propietari de l'oficina la pot revisar a opencode.ai.",
   "systemEntries.providerFallback.backToOwn":
     "L'agent torna a la sessió pròpia de {provider} del responsable.",
   "systemEntries.providerFallback.toOwn":

@@ -2,7 +2,9 @@
 //
 // When the owner turns it on, an agent that runs on its member's own sign-in
 // and stops on a usage limit continues on the office sign-in until the
-// member's limit resets. The state is per member and provider: all of the
+// member's limit resets. So does an agent whose member's OpenCode key has no
+// plan or no balance (keyCannotPay, task b353f52a): that key is tried again
+// after a day. The state is per member and provider: all of the
 // member's agents and schedules on that provider fall back, and a Claude stop
 // that only one model family's weekly limit caused covers only sessions on
 // that family. Each family's stop and the stop of every model count apart: a
@@ -18,7 +20,10 @@
 // sign-in, sign-out or personal-provider switch): a counter per member and
 // provider goes up at each change, and an entry counts only while it holds
 // the counter of its start. provider-account-state.json stores no account
-// identity, so the counter stands in for one.
+// identity, so the counter stands in for one. An OpenCode key has no such
+// event, since its file can also change by hand: its entry keeps a
+// fingerprint of the key, and counts only while the member has that key
+// (session-accounts.ts officeWanted).
 //
 // This module keeps the switch and the state. server/session-accounts.ts
 // does the rest: it starts an entry at a stop, and at each turn start it
@@ -27,6 +32,7 @@
 // follow it too (oneShotEnv): they run where the agent's turns run, or on
 // the office sign-in when the entry covers the one-shot's model.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SignIn } from "../shared/contract-shapes.ts";
@@ -44,11 +50,28 @@ export type FallbackProvider = AgentBackendType;
 // (SDKRateLimitInfo.rateLimitType seven_day_opus, seven_day_sonnet).
 export type FallbackFamily = "opus" | "sonnet";
 
+// How an OPENCODE_API_KEY showed that it cannot pay
+// (NormalizedEvent usage_limit_stop).
+export type KeyCannotPay = "refused" | "hidden";
+
+// What stopped a session, for the fallback.
+export type FallbackStop = {
+  resetsAtMs?: number;
+  family?: FallbackFamily;
+  keyCannotPay?: KeyCannotPay;
+};
+
 export type FallbackEntry = {
   // The member's reset time (epoch ms). For an OpenCode stop that named no
   // reset, the time of the next try on the member's key, and `guessed`.
   until: number;
   guessed?: true;
+  // The member's OpenCode key has no plan or no balance. Always `guessed`
+  // too: no resume may wait for `until`.
+  cannotPay?: true;
+  // The OpenCode key that the stop refused (keyFingerprint): the entry
+  // counts only while the member has that key.
+  key?: string;
   // Set for a model-scoped Claude stop: only sessions on this family fall
   // back.
   family?: FallbackFamily;
@@ -64,16 +87,29 @@ export type FallbackAccount = { dir: string } | { apiKey: string };
 // tried again this long after the stop.
 export const OPENCODE_FALLBACK_RETRY_MS = 60 * 60 * 1000;
 
+/** What an entry keeps of an OpenCode key, to see that it changed. */
+export function keyFingerprint(apiKey: string): string {
+  return createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
+
+// A key with no plan or no balance is tried again this long after the stop.
+export const OPENCODE_KEY_RETRY_MS = 24 * 60 * 60 * 1000;
+
 /** The agent-facing message of the turn that continues a stopped turn on
  *  the office sign-in. The flush sends it as it is, with no prefix. The
  *  move's sign-in notice in the same send says where it runs. */
 export const FALLBACK_CONTINUE_TEXT = "[Isomux: Continue where you stopped.]";
 
+// A move to a sign-in, with the reason when the text differs by it.
+export type SignInNotice = SignIn | "office_key_cannot_pay";
+
 /** The agent-facing notice of the turn after a move between the member's
  *  own sign-in and the office's (managed.signInNotice). */
-export const SIGN_IN_NOTICE_TEXT: Record<SignIn, string> = {
+export const SIGN_IN_NOTICE_TEXT: Record<SignInNotice, string> = {
   office:
     "This conversation now runs on the office sign-in: your member's own sign-in reached its usage limit.",
+  office_key_cannot_pay:
+    "This conversation now runs on the office sign-in: your member's own key may have no plan or balance left.",
   individual: "This conversation now runs on your member's own sign-in.",
 };
 
@@ -94,7 +130,7 @@ export interface ProviderFallback {
   start(
     userId: string,
     provider: FallbackProvider,
-    stop: { until: number; family?: FallbackFamily; guessed?: true },
+    stop: Omit<FallbackEntry, "account">,
   ): void;
   // A personal sign-in, sign-out or personal-provider switch: the counter
   // goes up, so an entry that is there no longer counts.
@@ -131,7 +167,7 @@ export interface ScheduleFallback {
     userId: string | null | undefined,
     provider: FallbackProvider,
     account: FallbackAccount | null,
-    stop: { resetsAtMs?: number; family?: FallbackFamily },
+    stop: FallbackStop,
   ): "member" | "office" | "other";
 }
 
@@ -182,6 +218,8 @@ function parseEntry(e: unknown): FallbackEntry | null {
     account: e.account,
     ...(family ? { family } : {}),
     ...(e.guessed === true ? { guessed: true as const } : {}),
+    ...(e.cannotPay === true ? { cannotPay: true as const } : {}),
+    ...(typeof e.key === "string" ? { key: e.key } : {}),
   };
 }
 
@@ -287,6 +325,8 @@ export function createProviderFallback(
         account: account(userId, provider),
         ...(stop.family ? { family: stop.family } : {}),
         ...(stop.guessed ? { guessed: true as const } : {}),
+        ...(stop.cannotPay ? { cannotPay: true as const } : {}),
+        ...(stop.key !== undefined ? { key: stop.key } : {}),
       };
       ((state.scopes[userId] ??= {})[provider] ??= {})[scopeOf(entry)] = entry;
       (state.entries[userId] ??= {})[provider] = entry;

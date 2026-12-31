@@ -801,6 +801,41 @@ describe("OpenCode pinned transport", () => {
     expect(model instanceof OneShotUsageLimitError).toBe(false);
     expect(model).toHaveProperty("message", expect.stringMatching(/\S/));
   });
+  // Task b353f52a: no reset ends it, so the topic and summary do not wait for
+  // one, and the error says what OpenCode said.
+  it("rejects a one-shot refused for a key with no plan or no balance with OpenCode's words, not as a usage limit", async () => {
+    for (const [provider, error] of [
+      [
+        "opencode",
+        { type: "provider.quota", status: 402, message: "Balance is empty." },
+      ],
+      [
+        "opencode-go",
+        { type: "provider.go-access", status: 403, message: "Go has ended." },
+      ],
+    ] as const) {
+      const harness = oneShotHarness(
+        [oneShotTurn([oneShot.failed(error)])],
+        2_000,
+        {
+          models: () => [
+            modelRow(provider, "paid", {
+              cost: [{ input: 1, output: 1, cache: { read: 0, write: 0 } }],
+            }),
+          ],
+        },
+      );
+      const failed = await rejected(
+        harness.backend.oneShotPrompt("label", {
+          cwd: "/tmp",
+          modelFamily: `${provider}/paid`,
+          systemPrompt: "label only",
+        }),
+      );
+      expect(failed.message).toContain(error.message);
+      expect(failed instanceof OneShotUsageLimitError).toBe(false);
+    }
+  });
   it("uses the shared attachment notice contract and fails empty input safe", async () => {
     const agentId = `opencode-attachment-${Date.now()}`;
     const files = join(STATE_ROOT, "logs", agentId, "files");

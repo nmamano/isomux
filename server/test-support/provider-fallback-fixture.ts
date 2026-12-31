@@ -313,6 +313,10 @@ export function lines(h: Harness, id: string, key: string): LogEntry[] {
   );
 }
 export const TO_OFFICE = "systemEntries.providerFallback.toOffice";
+export const TO_OFFICE_CANNOT_PAY =
+  "systemEntries.providerFallback.toOfficeCannotPay";
+export const OFFICE_CANNOT_PAY =
+  "systemEntries.providerFallback.officeCannotPay";
 export const BACK = "systemEntries.providerFallback.backToOwn";
 
 export const STOPPED = "systemEntries.usageLimit.stopped";
@@ -320,10 +324,10 @@ export const STOPPED = "systemEntries.usageLimit.stopped";
 const BLOCK =
   /--- begin isomux: sign-in ---\n([\s\S]*?)\n--- end isomux: sign-in ---/g;
 export const blocksIn = (t: string) => [...t.matchAll(BLOCK)].map((m) => m[1]);
-// The `at` of a toOffice line: the time the agent goes back.
-export function atOf(entry: LogEntry): number | undefined {
+// The `at` of a move's line: the time the agent goes back.
+export function atOf(entry: LogEntry, key = TO_OFFICE): number | undefined {
   for (const part of entry.message ?? []) {
-    if (typeof part !== "object" || part.key !== TO_OFFICE) continue;
+    if (typeof part !== "object" || part.key !== key) continue;
     const at = (part.params as { at?: { time?: number } } | undefined)?.at;
     return at?.time;
   }

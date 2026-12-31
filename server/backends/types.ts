@@ -4,7 +4,7 @@ import type { OfficeAuth } from "../office-login-sync.ts";
 import type { LogMessage, LogText } from "../../shared/i18n/log-message.ts";
 import type { AgentMcpServer } from "../mcp-servers.ts";
 import type { IsolationForm } from "../process-isolation.ts";
-import type { FallbackFamily } from "../provider-fallback.ts";
+import type { FallbackFamily, KeyCannotPay } from "../provider-fallback.ts";
 // Backend abstraction shared by Claude (claude-agent-sdk) and Codex (App Server).
 //
 // SessionManager holds the session lifecycle; agent-manager.ts holds queue / abort / fork / topic-gen
@@ -287,12 +287,15 @@ export type NormalizedEvent =
   // limit caused (server/provider-fallback.ts). `freeLimit`: an OpenCode
   // refusal named provider.free-limit, the free usage limit OpenCode keeps
   // per network; `keyless` when the session launched without
-  // OPENCODE_API_KEY.
+  // OPENCODE_API_KEY. `keyCannotPay`: no limit, but an OPENCODE_API_KEY with
+  // no plan or no balance: the provider refused it ("refused"), or OpenCode
+  // lists no paid model for it ("hidden", which names no cause).
   | {
       kind: "usage_limit_stop";
       resetsAtMs?: number;
       family?: FallbackFamily;
       freeLimit?: { keyless: boolean };
+      keyCannotPay?: KeyCannotPay;
     }
   // Backend requested interactive input that is not a tool permission. The
   // payload stays backend-owned and default-denied; callers only need the
