@@ -1865,6 +1865,7 @@ export const zh: Catalog = {
   "integrations.whatsapp.rows.save": "添加",
   "integrations.whatsapp.rows.chat": "聊天",
   "integrations.whatsapp.rows.chatPrompt": "选择聊天",
+  "integrations.whatsapp.rows.chatSearch": "按名称或号码搜索",
   "integrations.whatsapp.rows.chatHint":
     "你或对方发送消息后，对方会显示在这里。",
   "integrations.whatsapp.rows.byNumber": "按电话号码添加联系人",

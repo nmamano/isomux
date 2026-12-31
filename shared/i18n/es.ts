@@ -2093,6 +2093,7 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.rows.save": "Añadir",
   "integrations.whatsapp.rows.chat": "Chat",
   "integrations.whatsapp.rows.chatPrompt": "Elige un chat",
+  "integrations.whatsapp.rows.chatSearch": "Buscar por nombre o número",
   "integrations.whatsapp.rows.chatHint":
     "Una persona aparece aquí cuando uno de los dos envía un mensaje.",
   "integrations.whatsapp.rows.byNumber":

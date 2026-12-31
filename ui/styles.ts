@@ -304,6 +304,11 @@ ${emitThemesCss()}
   .app-share-row:active {
     background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   }
+  /* The rows of a searchable menu (ui/components/SearchPicker.tsx). A touch
+     screen keeps the hover after a tap. */
+  .search-picker-row { background: var(--bg-input); }
+  @media (hover: hover) { .search-picker-row:hover { background: var(--bg-hover); } }
+  .search-picker-row[data-picker-active] { background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--accent); }
   /* Tasks 5dac6b9b, c921308f, 4bf1571c. A row's actions (room header:
      sliders and "+"; agent and member row: sliders and pin; Office row: an
      owner's sliders): over the row's right end on

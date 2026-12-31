@@ -2039,6 +2039,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.rows.save": "Add",
   "integrations.whatsapp.rows.chat": "Chat",
   "integrations.whatsapp.rows.chatPrompt": "Choose a chat",
+  "integrations.whatsapp.rows.chatSearch": "Search by name or number",
   "integrations.whatsapp.rows.chatHint":
     "A person shows here after you or they send a message.",
   "integrations.whatsapp.rows.byNumber": "Add a person by phone number",

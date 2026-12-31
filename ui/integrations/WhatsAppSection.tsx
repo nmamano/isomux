@@ -4,7 +4,7 @@
 // While a read is out, the card holds the layout this device last saw, so it
 // does not grow when the answer arrives (task eeec205a).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useCan } from "../hooks/useCan.ts";
@@ -16,6 +16,8 @@ import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
 import {
   WHATSAPP_APP,
   WHATSAPP_PREFIX_MAX,
+  WHATSAPP_ROUTE_NAME_MAX,
+  normaliseWhatsAppPhone,
   type WhatsAppChatSeen,
   type WhatsAppLinkReq,
   type WhatsAppReason,
@@ -28,6 +30,8 @@ import {
 import { messagingRight, type MessagingRight } from "../../shared/messaging.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AgentOptions } from "../components/AgentOptions.tsx";
+import { SearchPicker } from "../components/SearchPicker.tsx";
+import type { PickerItem, PickerSection } from "../search-picker.ts";
 import {
   Btn,
   Choice,
@@ -374,6 +378,19 @@ function chatNumber(chat: string): string | null {
   return m ? `+${m[1]}` : null;
 }
 
+function chatItem({ chat, name }: WhatsAppChatSeen): PickerItem {
+  const number = chatNumber(chat);
+  const digits = number?.slice(1);
+  return {
+    value: chat,
+    label: name,
+    data: true,
+    digits,
+    // A person with no saved name is listed by the number already.
+    detail: number && name.replace(/\D/g, "") !== digits ? number : undefined,
+  };
+}
+
 // The chats that reach an agent. `ready` false: the card is held.
 function WhatsAppChats({
   routes,
@@ -516,6 +533,13 @@ const checkLabel = {
   marginTop: 12,
 } as const;
 
+// As tall as the form's selects, with the text where theirs starts.
+const chatMenuBox = {
+  ...input,
+  padding: "8px 11px 8px 15px",
+  lineHeight: "17px",
+} as const;
+
 // The Add form, or the Edit form of `editing`, whose chat is fixed. `selfPhone`:
 // the linked number, whose own chat the picker lists first.
 function ChatForm({
@@ -534,7 +558,9 @@ function ChatForm({
   const { t } = useI18n();
   const { rooms } = useAppState();
   const { mine, start } = useRouteAgents();
+  const chatLabelId = useId();
   const [chats, setChats] = useState<WhatsAppChatSeen[]>([]);
+  const [chatsRead, setChatsRead] = useState(false);
   const [chat, setChat] = useState(NO_CHAT);
   const [phone, setPhone] = useState("");
   const [name, setName] = useState(editing?.name ?? "");
@@ -552,7 +578,8 @@ function ChatForm({
     if (editing) return;
     apiFetch<WhatsAppChatSeen[]>("GET", "/api/whatsapp/chats")
       .then(setChats)
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setChatsRead(true));
     // Once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -565,12 +592,51 @@ function ChatForm({
     selfPhone && !routed.has(`${selfPhone}@s.whatsapp.net`)
       ? `${selfPhone}@s.whatsapp.net`
       : null;
-  const people = free.filter((c) => !c.group);
-  const groups = free.filter((c) => c.group);
+  const sections: PickerSection[] = [
+    {
+      id: "self",
+      items: selfChat
+        ? [
+            {
+              value: selfChat,
+              label: t("integrations.whatsapp.rows.myself", {
+                phone: `+${selfPhone}`,
+              }),
+              digits: selfPhone,
+            },
+          ]
+        : [],
+    },
+    {
+      id: "number",
+      items: [
+        { value: BY_NUMBER, label: t("integrations.whatsapp.rows.byNumber") },
+      ],
+      always: true,
+    },
+    {
+      id: "groups",
+      label: t("integrations.whatsapp.rows.groups"),
+      items: free.filter((c) => c.group).map(chatItem),
+    },
+    {
+      id: "people",
+      label: t("integrations.whatsapp.rows.people"),
+      items: free.filter((c) => !c.group).map(chatItem),
+    },
+  ];
   const agent = mine.find((a) => a.id === agentId) ?? null;
 
-  function pick(next: string) {
+  // `query`: what the member searched for before the pick.
+  function pick(next: string, query: string) {
     setChat(next);
+    // A searched number goes to the Number field when it is complete: one that
+    // starts with 0 has no country code.
+    if (
+      next === BY_NUMBER &&
+      /^[1-9]/.test(normaliseWhatsAppPhone(query) ?? "")
+    )
+      setPhone(query.trim());
     const ownName = `+${selfPhone}`;
     // Every message in the member's own chat is theirs.
     if (next === selfChat) {
@@ -585,7 +651,9 @@ function ChatForm({
       if (name === ownName) current = "";
     }
     const seen = chats.find((c) => c.chat === next);
-    if (seen && !current.trim()) current = seen.name;
+    // A group's name can be longer than the server takes.
+    if (seen && !current.trim())
+      current = [...seen.name].slice(0, WHATSAPP_ROUTE_NAME_MAX).join("");
     setName(current);
   }
 
@@ -665,45 +733,21 @@ function ChatForm({
       ) : (
         <Field
           label={t("integrations.whatsapp.rows.chat")}
+          labelId={chatLabelId}
           hint={t("integrations.whatsapp.rows.chatHint")}
         >
-          <select
+          <SearchPicker
             name="whatsappChat"
             value={chat}
-            onChange={(e) => pick(e.target.value)}
-            style={{ ...input, width: "100%" }}
-          >
-            <option value={NO_CHAT} disabled hidden>
-              {t("integrations.whatsapp.rows.chatPrompt")}
-            </option>
-            {selfChat && (
-              <option value={selfChat} data-whatsapp-myself="">
-                {t("integrations.whatsapp.rows.myself", {
-                  phone: `+${selfPhone}`,
-                })}
-              </option>
-            )}
-            <option value={BY_NUMBER} data-whatsapp-by-number="">
-              {t("integrations.whatsapp.rows.byNumber")}
-            </option>
-            {(
-              [
-                ["integrations.whatsapp.rows.people", people],
-                ["integrations.whatsapp.rows.groups", groups],
-              ] as const
-            ).map(
-              ([label, list]) =>
-                list.length > 0 && (
-                  <optgroup key={label} label={t(label)}>
-                    {list.map((c) => (
-                      <option key={c.chat} value={c.chat}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ),
-            )}
-          </select>
+            sections={sections}
+            prompt={t("integrations.whatsapp.rows.chatPrompt")}
+            searchLabel={t("integrations.whatsapp.rows.chatSearch")}
+            labelledBy={chatLabelId}
+            // Until the chats are here, so that the open list never grows.
+            disabled={!chatsRead}
+            onPick={pick}
+            style={chatMenuBox}
+          />
         </Field>
       )}
       {!editing && chat === BY_NUMBER && (
@@ -726,7 +770,7 @@ function ChatForm({
           name="whatsappRowName"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          maxLength={60}
+          maxLength={WHATSAPP_ROUTE_NAME_MAX}
           style={{ ...input, width: "100%" }}
         />
       </Field>

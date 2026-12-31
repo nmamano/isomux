@@ -341,18 +341,24 @@ export function NoteLine({ note }: { note: string | null | undefined }) {
   );
 }
 
+// `labelId`: the id of the label's text, for a control that names itself by it.
+// The field is then no <label>, whose click would press the control.
 export function Field({
   label,
+  labelId,
   hint,
   children,
 }: {
   label: string;
+  labelId?: string;
   hint?: ReactNode;
   children: ReactNode;
 }) {
+  const Box = labelId === undefined ? "label" : "div";
   return (
-    <label style={{ display: "block", marginTop: 12 }}>
+    <Box style={{ display: "block", marginTop: 12 }}>
       <span
+        id={labelId}
         style={{
           display: "block",
           fontSize: 12,
@@ -369,7 +375,7 @@ export function Field({
           {hint}
         </span>
       )}
-    </label>
+    </Box>
   );
 }
 

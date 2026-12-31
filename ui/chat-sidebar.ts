@@ -5,6 +5,7 @@
 import type { AgentInfo, RoomWire } from "../shared/types.ts";
 import { DESK_COUNT, isBackSeat } from "../shared/desks.ts";
 import { pinnedMemberId } from "../shared/sidebar-pins.ts";
+import { searchRank } from "./search-text.ts";
 
 export type ChatSidebarChoice = "open" | "closed";
 
@@ -146,9 +147,6 @@ export function sidebarSearch<M extends { id: string; name: string }>(
   agents: readonly AgentInfo[],
   members: readonly M[],
 ): SidebarSearchHit<M>[] {
-  const whole = searchText(query).trim().replace(/\s+/g, " ");
-  if (whole === "") return [];
-  const words = whole.split(" ");
   const ranked: {
     hit: SidebarSearchHit<M>;
     rank: number;
@@ -156,7 +154,7 @@ export function sidebarSearch<M extends { id: string; name: string }>(
     id: string;
   }[] = [];
   const add = (hit: SidebarSearchHit<M>, name: string, id: string) => {
-    const rank = searchRank(searchText(name), whole, words);
+    const rank = searchRank(name, query);
     if (rank !== null) ranked.push({ hit, rank, name, id });
   };
   for (const agent of agents)
@@ -171,29 +169,6 @@ export function sidebarSearch<M extends { id: string; name: string }>(
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
     .map((r) => r.hit);
-}
-
-// Lower case, accents stripped: "José" reads as "jose".
-function searchText(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
-// 0: the name starts with the query; 1: each word of the query starts a word
-// of the name; 2: each word is somewhere in it; null: a word is not in it.
-function searchRank(
-  name: string,
-  whole: string,
-  words: readonly string[],
-): number | null {
-  if (!words.every((w) => name.includes(w))) return null;
-  if (name.startsWith(whole)) return 0;
-  return words.every((w) => startsWord(name, w)) ? 1 : 2;
-}
-
-function startsWord(name: string, word: string): boolean {
-  for (let i = name.indexOf(word); i !== -1; i = name.indexOf(word, i + 1))
-    if (i === 0 || !/[\p{L}\p{N}]/u.test(name[i - 1])) return true;
-  return false;
 }
 
 // The back room lists the agents that need the member first.

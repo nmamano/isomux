@@ -17,6 +17,9 @@ const { getWhatsAppLayout, setWhatsAppLayout, WHATSAPP_HELD_ROWS_MAX } =
 const { StateCtx, DispatchCtx, reducer } = await import("../store.tsx");
 const { LanguageProvider } = await import("../i18n.tsx");
 const { ApiError, setApiShim } = await import("../api.ts");
+const { searchPicker } = await import("../test-support/search-picker.ts");
+const { WHATSAPP_ROUTE_NAME_MAX, normaliseWhatsAppRouteName } =
+  await import("../../shared/whatsapp.ts");
 
 type WhatsAppStatus = import("../../shared/whatsapp.ts").WhatsAppStatus;
 type Action = Parameters<typeof reducer>[1];
@@ -51,8 +54,13 @@ let statusGate: Promise<void> | null = null;
 let routesGate: Promise<void> | null = null;
 let statusFails = false;
 let routesFail = false;
+// The read of the seen chats: held open until its release, or refused.
+let chatsGate: Promise<void> | null = null;
+let chatsFail = false;
 
 beforeEach(() => {
+  chatsGate = null;
+  chatsFail = false;
   statusGate = null;
   routesGate = null;
   statusFails = false;
@@ -73,7 +81,11 @@ beforeEach(() => {
       if (routesFail) throw new ApiError(500, "internal", "Internal");
       return rows;
     }
-    if (method === "GET" && path === "/api/whatsapp/chats") return seenChats;
+    if (method === "GET" && path === "/api/whatsapp/chats") {
+      if (chatsGate) await chatsGate;
+      if (chatsFail) throw new ApiError(500, "internal", "Internal");
+      return seenChats;
+    }
     if (method === "POST" && path === "/api/whatsapp/routes")
       return rowAnswer(body);
     if (method === "PATCH" && path.startsWith("/api/whatsapp/routes/"))
@@ -305,6 +317,9 @@ const AGENTS = [
 ];
 const MOM = "447700900123@s.whatsapp.net";
 const FAMILY = "120363000000000001@g.us";
+const DAD = "447700900124@s.whatsapp.net";
+// The linked member's own chat.
+const OWN = "447700900111@s.whatsapp.net";
 
 async function openAdd(s: Awaited<ReturnType<typeof show>>) {
   await s.click("[data-integrations-add]");
@@ -325,33 +340,28 @@ async function change(el: HTMLInputElement | HTMLSelectElement, value: string) {
 }
 const posts = () =>
   calls.filter((c) => c.method === "POST" && c.path === "/api/whatsapp/routes");
-// The picker's "add a person by phone number" choice.
-const byNumber = (form: Element) => {
-  const el = form.querySelector("option[data-whatsapp-by-number]");
-  if (!(el instanceof HTMLOptionElement))
-    throw new Error("no by-number option");
-  return el;
+// The menu of the chats.
+const chatMenu = (form: Element) => searchPicker(form, "whatsappChat");
+// Its "add a person by phone number" choice.
+async function pickByNumber(form: Element) {
+  const menu = chatMenu(form);
+  await menu.open();
+  await menu.pick(byNumberOf(menu));
+}
+const byNumberOf = (menu: ReturnType<typeof chatMenu>) => {
+  const values = new Map(menu.sections()).get("number") ?? [];
+  if (values.length !== 1) throw new Error(`${values.length} by-number rows`);
+  return values[0];
 };
 const saveDisabled = (form: Element) =>
   (form.querySelector("[data-panel-save]") as HTMLButtonElement).disabled;
-// Where an option sits: the index of its optgroup in the select, or -1 at
-// the top level.
-const groupOf = (select: HTMLSelectElement, value: string) => {
-  const opt = [...select.options].find((o) => o.value === value);
-  if (!opt) throw new Error(`no option ${value}`);
-  const parent = opt.parentElement;
-  return parent instanceof HTMLOptGroupElement
-    ? [...select.querySelectorAll("optgroup")].indexOf(parent)
-    : -1;
-};
 const groupValues = (select: HTMLSelectElement) =>
   [...select.querySelectorAll("optgroup")].map((g) =>
     [...g.querySelectorAll("option")].map((o) => o.value),
   );
 
-it("the chat picker opens on a disabled prompt and Add waits for a pick; people and groups each have their own group in the server's order, by number above them", async () => {
+it("the chat menu opens on a prompt and Add waits for a pick; by number is above the groups, the groups above the people, each in the server's order", async () => {
   current = LINKED;
-  const DAD = "447700900124@s.whatsapp.net";
   const WORK = "120363000000000002@g.us";
   // Newest first, people and groups mixed, as the server sends them.
   seenChats = [
@@ -362,12 +372,11 @@ it("the chat picker opens on a disabled prompt and Add waits for a pick; people 
   ];
   const s = await show({ agents: AGENTS });
   const form = await openAdd(s);
-  const picker = field(form, "whatsappChat") as HTMLSelectElement;
+  const menu = chatMenu(form);
 
-  // Nothing picked: the selected option is a disabled prompt, no number
-  // field, and Add stays disabled even with a name and an agent.
-  expect(picker.selectedOptions[0]?.disabled).toBe(true);
-  expect(groupOf(picker, picker.value)).toBe(-1);
+  // Nothing picked: no number field, and Add stays disabled even with a name
+  // and an agent.
+  expect(menu.value()).toBe("");
   expect(form.querySelector('[name="whatsappRowPhone"]')).toBeNull();
   await change(field(form, "whatsappRowName"), "Someone");
   expect((field(form, "whatsappRowAgent") as HTMLSelectElement).value).not.toBe(
@@ -375,40 +384,41 @@ it("the chat picker opens on a disabled prompt and Add waits for a pick; people 
   );
   expect(saveDisabled(form)).toBe(true);
 
-  // By number: its own top-level option, after the prompt and the member's
-  // own number (task 610f7756) and before the groups; it shows the number
-  // field, and a number makes Add ready.
-  const top = [...picker.children].map((c) => c.tagName);
-  expect(top).toEqual(["OPTION", "OPTION", "OPTION", "OPTGROUP", "OPTGROUP"]);
-  expect(byNumber(form).disabled).toBe(false);
-  expect(byNumber(form).parentElement?.tagName).toBe("SELECT");
-  await change(picker, byNumber(form).value);
+  await menu.open();
+  expect(menu.sections()).toEqual([
+    ["self", [OWN]],
+    ["number", [byNumberOf(menu)]],
+    ["groups", [FAMILY, WORK]],
+    ["people", [MOM, DAD]],
+  ]);
+
+  // By number shows the number field, and a number makes Add ready.
+  await pickByNumber(form);
   expect(saveDisabled(form)).toBe(true);
   await change(field(form, "whatsappRowPhone"), "+44 7700 900125");
   expect(saveDisabled(form)).toBe(false);
 
-  // People first, then groups; each in the server's order.
-  expect(groupValues(picker)).toEqual([
-    [MOM, DAD],
-    [FAMILY, WORK],
-  ]);
   // A pick from the list needs no number.
-  await change(picker, WORK);
+  await menu.pick(WORK);
   expect(form.querySelector('[name="whatsappRowPhone"]')).toBeNull();
   expect(saveDisabled(form)).toBe(false);
 });
 
-it("the chat picker leaves out an empty group, and opens on the prompt again after a pick", async () => {
+it("the chat menu leaves out an empty group, and opens on the prompt again after a pick", async () => {
   current = LINKED;
   seenChats = [{ chat: FAMILY, name: "Family", group: true }];
   const s = await show({ agents: AGENTS });
   let form = await openAdd(s);
-  let picker = field(form, "whatsappChat") as HTMLSelectElement;
-  expect(groupValues(picker)).toEqual([[FAMILY]]);
-  expect(groupOf(picker, FAMILY)).toBe(0);
+  let menu = chatMenu(form);
+  await menu.open();
+  expect(menu.sections().map(([id]) => id)).toEqual([
+    "self",
+    "number",
+    "groups",
+  ]);
 
-  await change(picker, FAMILY);
-  expect(picker.value).toBe(FAMILY);
+  await menu.pick(FAMILY);
+  expect(menu.value()).toBe(FAMILY);
   // Cancel: the button before Save.
   const cancel =
     form.querySelector("[data-panel-save]")?.previousElementSibling;
@@ -418,9 +428,100 @@ it("the chat picker leaves out an empty group, and opens on the prompt again aft
   });
   expect(s.q("[data-whatsapp-add-form]")).toBeNull();
   form = await openAdd(s);
-  picker = field(form, "whatsappChat") as HTMLSelectElement;
-  expect(picker.selectedOptions[0]?.disabled).toBe(true);
+  menu = chatMenu(form);
+  expect(menu.value()).toBe("");
   expect(saveDisabled(form)).toBe(true);
+});
+
+// Task 92f2af37: with many contacts a chat is found by a search.
+it("a search finds a person by number, the member too; a person's number shows beside the name, once", async () => {
+  current = LINKED;
+  const UNNAMED = "447700900125@s.whatsapp.net";
+  const HIDDEN = "99887766554433@lid";
+  seenChats = [
+    { chat: FAMILY, name: "Family", group: true },
+    { chat: DAD, name: "Dad", group: false },
+    { chat: UNNAMED, name: "+447700900125", group: false },
+    { chat: HIDDEN, name: "Ana", group: false },
+  ];
+  const s = await show({ agents: AGENTS });
+  const menu = chatMenu(await openAdd(s));
+  await menu.open();
+  const digits = (chat: string) =>
+    (menu.row(chat).textContent ?? "").replace(/\D/g, "");
+  expect([DAD, UNNAMED, HIDDEN, FAMILY].map(digits)).toEqual([
+    "447700900124",
+    "447700900125",
+    // The id of a hidden number and of a group is no phone number.
+    "",
+    "",
+  ]);
+  await menu.search("07700 900124");
+  expect(menu.sections()).toEqual([
+    ["people", [DAD]],
+    ["number", [byNumberOf(menu)]],
+  ]);
+  await menu.search("+44 7700 900111");
+  expect(menu.sections()[0]).toEqual(["self", [OWN]]);
+  for (const id of ["99887766", "120363"]) {
+    await menu.search(id);
+    expect(menu.sections().map(([section]) => section)).toEqual(["number"]);
+  }
+});
+
+it("a pick of a chat with a name longer than a row's fills in as much of it as the server takes", async () => {
+  current = LINKED;
+  // One UTF-16 unit more than a character: a cut by units splits the emoji.
+  const taken = `${"n".repeat(WHATSAPP_ROUTE_NAME_MAX - 1)}\u{1f3b5}`;
+  seenChats = [{ chat: FAMILY, name: `${taken} choir`, group: true }];
+  const s = await show({ agents: AGENTS });
+  const form = await openAdd(s);
+  await chatMenu(form).pick(FAMILY);
+  const name = (field(form, "whatsappRowName") as HTMLInputElement).value;
+  expect(name).toBe(taken);
+  expect(normaliseWhatsAppRouteName(name)).toBe(name);
+});
+
+it("by number takes over a searched number that is complete, and nothing else", async () => {
+  current = LINKED;
+  const s = await show({ agents: AGENTS });
+  const form = await openAdd(s);
+  const menu = chatMenu(form);
+  const phone = () =>
+    (field(form, "whatsappRowPhone") as HTMLInputElement).value;
+  // With no country code it would go to another person's number.
+  for (const query of ["07700 900125", "0044 7700 900125", "7700", "Dad"]) {
+    await menu.search(query);
+    await pickByNumber(form);
+    expect(phone(), query).toBe("");
+  }
+  await menu.search("+44 7700 900125");
+  await pickByNumber(form);
+  expect(phone()).toBe("+44 7700 900125");
+  // A pick with no such search keeps the number that is there.
+  await pickByNumber(form);
+  expect(phone()).toBe("+44 7700 900125");
+});
+
+it("the chat menu cannot open until the seen chats are read; a read that fails still offers the own chat and by number", async () => {
+  current = LINKED;
+  seenChats = [{ chat: FAMILY, name: "Family", group: true }];
+  for (const fails of [false, true]) {
+    chatsFail = fails;
+    let release = () => {};
+    chatsGate = new Promise((resolve) => (release = resolve));
+    const s = await show({ agents: AGENTS });
+    const menu = chatMenu(await openAdd(s));
+    expect(menu.trigger().disabled).toBe(true);
+    release();
+    await settle();
+    expect(menu.trigger().disabled).toBe(false);
+    await menu.open();
+    expect(menu.sections().map(([id]) => id)).toEqual(
+      fails ? ["self", "number"] : ["self", "number", "groups"],
+    );
+    s.view.unmount();
+  }
 });
 
 it("the agent picker groups the member's agents by room, in the office's room order and desk order, and starts on the first", async () => {
@@ -542,16 +643,19 @@ it("adds a group from the picker: routed chats left out, the name prefilled, onl
   ];
   const s = await show({ ...asMember().state, agents: AGENTS });
   const form = await openAdd(s);
-  const picker = field(form, "whatsappChat") as HTMLSelectElement;
-  const values = [...picker.options].map((o) => o.value);
-  expect(values).not.toContain(MOM);
-  expect(values).toContain(FAMILY);
+  const menu = chatMenu(form);
+  await menu.open();
+  const listed = new Map(menu.sections());
+  expect([listed.get("groups"), listed.get("people")]).toEqual([
+    [FAMILY],
+    [DAD],
+  ]);
   const agents = [
     ...(field(form, "whatsappRowAgent") as HTMLSelectElement).options,
   ].map((o) => o.value);
   expect(agents.sort()).toEqual(["a-office", "a-std"]);
 
-  await change(picker, FAMILY);
+  await menu.pick(FAMILY);
   expect((field(form, "whatsappRowName") as HTMLInputElement).value).toBe(
     "Family chat",
   );
@@ -601,7 +705,7 @@ it("adds a contact by number: one POST with the number; a refused number and a t
   current = LINKED;
   const s = await show({ agents: AGENTS });
   const form = await openAdd(s);
-  await change(field(form, "whatsappChat"), byNumber(form).value);
+  await pickByNumber(form);
   await change(field(form, "whatsappRowPhone"), "+44 7700 900124");
   await change(field(form, "whatsappRowName"), "Dad");
   const lineFor = async (status: number, code: string) => {
@@ -931,7 +1035,7 @@ it("Add: a row that sends by itself says so in the form, and is added with its p
   const form = await openAdd(s);
   const text = () => s.q("[data-whatsapp-add-form]")!.textContent;
   expect((field(form, "whatsappRowPrefix") as HTMLInputElement).value).toBe("");
-  await change(field(form, "whatsappChat"), byNumber(form).value);
+  await pickByNumber(form);
   await change(field(form, "whatsappRowPhone"), "+44 7700 900125");
   await change(field(form, "whatsappRowName"), "Sis");
   await change(field(form, "whatsappRowPrefix"), "[Agent]:");
@@ -971,7 +1075,7 @@ it("Edit opens the form on the row as it is, with no chat picker and no right; S
   const form = s.q("[data-whatsapp-add-form]");
   if (!(form instanceof HTMLElement)) throw new Error("no edit form");
   // The chat cannot change: no picker, and the form names the row.
-  expect(form.querySelector('[name="whatsappChat"]')).toBeNull();
+  expect(form.querySelector("[data-search-picker]")).toBeNull();
   expect((field(form, "whatsappRowName") as HTMLInputElement).value).toBe(
     "Mom",
   );
@@ -1024,34 +1128,19 @@ it("a refused edit keeps the form open with its line", async () => {
 
 // The member's own chat first in the picker, and whether the member's own
 // messages reach the agent (task 610f7756).
-const myself = (form: Element) => {
-  const el = form.querySelector("option[data-whatsapp-myself]");
-  return el instanceof HTMLOptionElement ? el : null;
-};
-const OWN = "447700900111@s.whatsapp.net";
 
-it("the picker lists the member's own number first, at the top level, above the by-number choice and the seen chats", async () => {
+it("the menu lists the member's own chat first, with its number", async () => {
   current = LINKED;
-  seenChats = [
-    { chat: "447700900124@s.whatsapp.net", name: "Dad", group: false },
-    { chat: FAMILY, name: "Family chat", group: true },
-  ];
+  seenChats = [{ chat: DAD, name: "Dad", group: false }];
   const s = await show({ agents: AGENTS });
-  const form = await openAdd(s);
-  const picker = field(form, "whatsappChat") as HTMLSelectElement;
-  const own = myself(form);
-  expect(own?.value).toBe(OWN);
-  expect(own?.textContent).toContain("447700900111");
-  // The first choice after the disabled prompt.
-  const values = [...picker.options].map((o) => o.value);
-  expect(picker.options[0].disabled).toBe(true);
-  expect(values.indexOf(OWN)).toBe(1);
-  expect(groupOf(picker, OWN)).toBe(-1);
-  expect(values.indexOf(OWN)).toBeLessThan(
-    values.indexOf(byNumber(form).value),
-  );
-  // Listed once.
-  expect(values.filter((v) => v === OWN)).toHaveLength(1);
+  const menu = chatMenu(await openAdd(s));
+  await menu.open();
+  expect(menu.sections().map(([id]) => id)).toEqual([
+    "self",
+    "number",
+    "people",
+  ]);
+  expect(menu.row(OWN).textContent).toContain("447700900111");
 });
 
 it("the own number is left out once a row has that chat", async () => {
@@ -1068,11 +1157,9 @@ it("the own number is left out once a row has that chat", async () => {
   ];
   const s = await show({ agents: AGENTS });
   const form = await openAdd(s);
-  expect(myself(form)).toBeNull();
-  const values = [
-    ...(field(form, "whatsappChat") as HTMLSelectElement).options,
-  ].map((o) => o.value);
-  expect(values).not.toContain(OWN);
+  const menu = chatMenu(form);
+  await menu.open();
+  expect(menu.sections().map(([id]) => id)).toEqual(["number"]);
 });
 
 it("picking the own number fills the name with the number and turns own messages on; the add sends it", async () => {
@@ -1080,7 +1167,7 @@ it("picking the own number fills the name with the number and turns own messages
   const s = await show({ agents: AGENTS });
   const form = await openAdd(s);
   expect(checkbox(form, "whatsappRowOwnMessages").checked).toBe(false);
-  await change(field(form, "whatsappChat"), OWN);
+  await chatMenu(form).pick(OWN);
   expect((field(form, "whatsappRowName") as HTMLInputElement).value).toBe(
     "+447700900111",
   );
@@ -1116,9 +1203,9 @@ it("a pick of another chat after the own number undoes what the own pick filled 
   ];
   const s = await show({ agents: AGENTS });
   const form = await openAdd(s);
-  await change(field(form, "whatsappChat"), OWN);
+  await chatMenu(form).pick(OWN);
   expect(checkbox(form, "whatsappRowOwnMessages").checked).toBe(true);
-  await change(field(form, "whatsappChat"), "447700900124@s.whatsapp.net");
+  await chatMenu(form).pick(DAD);
   expect((field(form, "whatsappRowName") as HTMLInputElement).value).toBe(
     "Dad",
   );
@@ -1153,7 +1240,7 @@ it("own messages: off by default and not sent; ticked on another chat it is sent
   };
   const s = await show({ agents: AGENTS });
   let form = await openAdd(s);
-  await change(field(form, "whatsappChat"), byNumber(form).value);
+  await pickByNumber(form);
   await change(field(form, "whatsappRowPhone"), "+44 7700 900124");
   await change(field(form, "whatsappRowName"), "Dad");
   await toggle(checkbox(form, "whatsappRowOwnMessages"));

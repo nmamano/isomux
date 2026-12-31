@@ -2094,6 +2094,7 @@ Coses que pots fer per ell:
   "integrations.whatsapp.rows.save": "Afegeix",
   "integrations.whatsapp.rows.chat": "Xat",
   "integrations.whatsapp.rows.chatPrompt": "Tria un xat",
+  "integrations.whatsapp.rows.chatSearch": "Cerca per nom o número",
   "integrations.whatsapp.rows.chatHint":
     "Una persona apareix aquí quan un dels dos envia un missatge.",
   "integrations.whatsapp.rows.byNumber":

@@ -9,6 +9,7 @@ setUpDomTestFile();
 
 const { act } = await import("@testing-library/react");
 const { setApiShim } = await import("../api.ts");
+const { searchPicker } = await import("../test-support/search-picker.ts");
 const {
   DC_ID,
   LINKED,
@@ -392,8 +393,7 @@ describe("messages: a new chat", () => {
         ],
       },
       pick: (s: ShownMessages) =>
-        s.change(
-          '[data-whatsapp-add-form] [name="whatsappChat"]',
+        searchPicker(s.at("[data-whatsapp-add-form]"), "whatsappChat").pick(
           "447700900124@s.whatsapp.net",
         ),
       sent: { readOnly: false, sendDirect: false } as object,
