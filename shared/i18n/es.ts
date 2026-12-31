@@ -3208,8 +3208,6 @@ Cosas que puedes hacer por él:
   "asks.action.gone": "Ya no puedes acceder a este agente.",
   "asks.action.whatsappNoMatch":
     "Ningún chat de WhatsApp coincide con {name}. Dile al agente el número de teléfono del contacto.",
-  "asks.action.whatsappMoves":
-    "Ahora este chat va a {agent}. Aplicar lo mueve.",
   "asks.action.whatsappManager":
     "{member} gestiona este agente. Los miembros que pueden abrirlo pueden leer este chat.",
   "asks.action.whatsappOtherMember":
@@ -3217,8 +3215,6 @@ Cosas que puedes hacer por él:
   "asks.action.discordNoMatch":
     "Ninguno de tus bots de Discord ve un lugar que coincida con {name}.",
   "asks.action.discordPlacePrompt": "Elige un lugar",
-  "asks.action.discordMoves":
-    "Ahora este lugar va a {agent}. Aplicar lo mueve.",
   "asks.action.discordManager":
     "{member} gestiona este agente. Los miembros que pueden abrirlo pueden leer los mensajes de este lugar.",
   "asks.action.discordOtherMember":
@@ -3226,8 +3222,6 @@ Cosas que puedes hacer por él:
   "asks.action.telegramNoMatch":
     "Tu bot de Telegram no ha visto ningún chat que coincida con {name}. Primero escribe al bot en ese chat.",
   "asks.action.telegramChatPrompt": "Elige un chat",
-  "asks.action.telegramMoves":
-    "Ahora este chat va a {agent}. Aplicar lo mueve.",
   "asks.action.telegramManager":
     "{member} gestiona este agente. Los miembros que pueden abrirlo pueden leer los mensajes de este chat.",
   "asks.action.telegramOtherMember":

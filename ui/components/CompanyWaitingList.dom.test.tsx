@@ -2,7 +2,8 @@
 //
 // What this freezes: each button sends what the line showed; one that gives a
 // member away or brings one back asks first, and Connect says before it whom it
-// pauses; a click that failed says so on its line, and an old line is replaced.
+// pauses; a click that failed says so on its line, and an old line is replaced;
+// until the list is here, the place has its lines, as high as they will be.
 //
 // The routes are in server/test-support/company-sign-in-{list,decide}.test.ts.
 
@@ -24,7 +25,7 @@ const { createElement } = await import("react");
 const { ApiError, setApiShim } = await import("../api.ts");
 const { CompanyWaitingList } = await import("./CompanyWaitingList.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { _testSetCompanySignInReady } =
+const { COMPANY_LINES_MAX, _testSetCompanySignInReady } =
   await import("../../shared/company-sign-in.ts");
 const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
@@ -361,4 +362,43 @@ describe("the list", () => {
       view.unmount();
     }
   });
+});
+
+// Connect and Restore are there for some only, and on a phone the buttons then
+// take a line more.
+it("holds a line for each person until the list is here, with as many buttons as come", async () => {
+  let arrive: (value: unknown) => void = () => {};
+  setRoute(() => new Promise((resolve) => (arrive = resolve)));
+  const view = render(page({ held: [true, false], loading: true }));
+  await settle();
+  const held = (of: View) => [
+    ...of.baseElement.querySelectorAll<HTMLElement>("[data-company-held-line]"),
+  ];
+  const buttons = (el: HTMLElement) => el.querySelectorAll("button").length;
+  const before = held(view);
+  expect(
+    before.map((el) => [
+      el.dataset.companyHeldLine,
+      el.getAttribute("aria-hidden"),
+      [...el.querySelectorAll("button")].every((b) => b.disabled),
+    ]),
+  ).toEqual([
+    ["button", "true", true],
+    ["plain", "true", true],
+  ]);
+  expect(lines(view)).toEqual([]);
+  const counts = before.map(buttons);
+  arrive({ people: [alike("a", "Anna Kim"), person("b")], more: false });
+  await settle();
+  expect(held(view)).toHaveLength(0);
+  expect(lines(view)).toEqual(["a", "b"]);
+  expect([line(view, "a")!, line(view, "b")!].map(buttons)).toEqual(counts);
+  view.unmount();
+
+  // The list scrolls: more lines than fill it hold nothing.
+  const many = render(
+    page({ wait: true, held: Array(COMPANY_LINES_MAX + 5).fill(true) }),
+  );
+  expect(held(many)).toHaveLength(COMPANY_LINES_MAX);
+  many.unmount();
 });

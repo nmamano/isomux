@@ -24,7 +24,7 @@ import { runAtServerStop } from "../server-stop.ts";
 import { getUser, listUsers } from "../users.ts";
 import { webhookRegistry } from "../webhooks/registry.ts";
 import type { CompanyPausedMemberWire } from "../../shared/contract-shapes.ts";
-import type { SessionContext } from "../../shared/types.ts";
+import type { AskEntry, SessionContext } from "../../shared/types.ts";
 import type { CompanySignInDeps } from "../routes/handlers/company-sign-in.ts";
 import { recordAudit } from "../audit-store.ts";
 import {
@@ -33,6 +33,7 @@ import {
   notePausesTold,
 } from "./accounts.ts";
 import { COMPANY_SIGN_IN_ACTOR, COMPANY_SIGN_IN_OFFICE } from "./card-keys.ts";
+import { companyCardLines, createCardLinesSender } from "./card-lines.ts";
 import {
   checksNow,
   failingChecks,
@@ -184,6 +185,11 @@ function officeOwnerCards() {
 
 export function startOfficeCompanyChecks(): void {
   const cards = officeOwnerCards();
+  const lines = createCardLinesSender({
+    lines: companyCardLines,
+    openAsks: () => askStore?.listAll() ?? [],
+    send: (entry) => sendCard(entry),
+  });
   startCompanyChecks({
     standingChanged: (userId, now, before) => {
       auditStanding(userId, now, before);
@@ -191,6 +197,7 @@ export function startOfficeCompanyChecks(): void {
     },
     settled: () => {
       cards.settle();
+      lines.settle();
       tellPages();
     },
   });
@@ -204,6 +211,7 @@ interface OpenPage {
 // The notice that each open page has.
 const shown = new WeakMap<OpenPage, string>();
 let tellPages: () => void = () => {};
+let sendCard: (entry: AskEntry) => void = () => {};
 
 // For the session context that the office sends to this page now.
 export function companyNoticeOn(page: OpenPage): Partial<SessionContext> {
@@ -213,11 +221,14 @@ export function companyNoticeOn(page: OpenPage): Partial<SessionContext> {
 }
 
 // What the handlers of company sign-in need from the office. `send`: the
-// session context of an open page, again.
+// session context of an open page, again. `sendAsk`: an ask as it is, again to
+// the pages that show it.
 export function companySignInDeps<P extends OpenPage>(
   pages: ReadonlySet<P>,
   send: (page: P) => void,
+  sendAsk: (entry: AskEntry) => void,
 ): CompanySignInDeps {
+  sendCard = sendAsk;
   // Only to a page whose notice is another one by now.
   tellPages = () => {
     for (const page of pages) {

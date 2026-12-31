@@ -26,6 +26,7 @@ export const KEPT_OWNER_CARD_KEY = "company-sign-in:kept-owner";
 // The cards that list people: the paused members, and who waits for an owner.
 // The list is not in the ask: the ask history keeps texts for good, and agents
 // read asks.
+export type CompanyListCard = "paused" | "waiting";
 type Entry = Pick<AskEntry, "office" | "page">;
 const hasKey = (entry: Entry, key: string) =>
   entry.office?.feature === COMPANY_SIGN_IN_OFFICE.feature &&

@@ -2856,24 +2856,18 @@ export const zh: Catalog = {
   "asks.action.gone": "你已无法访问这个智能体。",
   "asks.action.whatsappNoMatch":
     "没有与 {name} 匹配的 WhatsApp 聊天。请把联系人的电话号码告诉智能体。",
-  "asks.action.whatsappMoves":
-    "此聊天现在发给 {agent}。点击应用后将改为发给此智能体。",
   "asks.action.whatsappManager":
     "{member} 管理着此智能体。能打开它的成员可以读取此聊天。",
   "asks.action.whatsappOtherMember": "只有 {member} 可以选择聊天并应用。",
   "asks.action.discordNoMatch":
     "你的 Discord 机器人都看不到与 {name} 匹配的位置。",
   "asks.action.discordPlacePrompt": "选择一个位置",
-  "asks.action.discordMoves":
-    "此位置现在发给 {agent}。点击应用后将改为发给此智能体。",
   "asks.action.discordManager":
     "{member} 管理着此智能体。能打开它的成员可以读取来自此位置的消息。",
   "asks.action.discordOtherMember": "只有 {member} 可以选择位置并应用。",
   "asks.action.telegramNoMatch":
     "你的 Telegram 机器人没有见过与 {name} 匹配的聊天。请先在那个聊天中给机器人发消息。",
   "asks.action.telegramChatPrompt": "选择一个聊天",
-  "asks.action.telegramMoves":
-    "此聊天现在发给 {agent}。点击应用后将改为发给此智能体。",
   "asks.action.telegramManager":
     "{member} 管理着此智能体。能打开它的成员可以读取来自此聊天的消息。",
   "asks.action.telegramOtherMember": "只有 {member} 可以选择聊天并应用。",

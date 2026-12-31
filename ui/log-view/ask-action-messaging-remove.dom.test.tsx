@@ -13,6 +13,7 @@ const { act, fireEvent, waitFor } = await import("@testing-library/react");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { resetRouteAskData } = await import("../route-ask-data.ts");
+const { shows } = await import("../test-support/ask-pick.ts");
 const { memberAsk, mount, seeded } =
   await import("../test-support/ask-action-fixture.tsx");
 
@@ -152,7 +153,9 @@ it("a route that the list no longer has shows as gone, with no button", async ()
   await waitFor(() =>
     expect(block().hasAttribute("data-ask-action-gone")).toBe(true),
   );
-  expect(apply() === null).toBe(true);
+  // Only the read told it: the unseen button keeps the height of the foot.
+  expect(apply()!.disabled).toBe(true);
+  expect(shows(apply())).toBe(false);
   view.unmount();
 });
 
@@ -220,6 +223,49 @@ it.each([...APPS.map((app) => del(app)), ...APPS.map(disconnect)])(
     expect(block() === null).toBe(false);
     expect(messagingReads().length).toBe(0);
     expect(apply() === null).toBe(true);
+    view.unmount();
+  },
+);
+
+// Task 557ce78d: the line with the dots is the one that says what goes, so the
+// button does not move up when there is nothing to say.
+it.each([
+  { what: "no route goes", step: disconnect("telegram"), after: [], says: "" },
+  {
+    what: "routes go",
+    step: disconnect("telegram"),
+    after: TWO,
+    says: "Family",
+  },
+  {
+    what: "the route stopped before",
+    step: del("telegram"),
+    after: [route("x_1", "Family chat", { dead: "chat" })],
+    says: "",
+  },
+  {
+    what: "its agent is not found",
+    step: del("telegram"),
+    after: [route("x_1", "Family chat", { agentId: "ghost" })],
+    says: "",
+  },
+  { what: "its agent", step: del("telegram"), after: TWO, says: "Curator" },
+])(
+  "one line holds its place from the read on: $step.kind, $what",
+  async ({ step, after, says }) => {
+    let arrive: (value: unknown) => void = () => {};
+    routes = () => new Promise((resolve) => (arrive = resolve));
+    const { view, block, apply } = await card(step);
+    const line = () => block().querySelector("[data-ask-action-lost-line]");
+    await waitFor(() => expect(gets).toContain("/api/telegram/routes"));
+    const held = line();
+    expect(held?.querySelector("[data-loading-dots]") ?? null).not.toBe(null);
+    await act(async () => arrive(after));
+    await waitFor(() => expect(apply()!.disabled).toBe(false));
+    expect(line() === held).toBe(true);
+    expect(line()!.querySelector("[data-loading-dots]") === null).toBe(true);
+    const text = line()!.textContent!.trim();
+    expect(says === "" ? text === "" : text.includes(says)).toBe(true);
     view.unmount();
   },
 );

@@ -7,13 +7,14 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { render, fireEvent, waitFor } = await import("@testing-library/react");
+const { render, waitFor } = await import("@testing-library/react");
 const { useEffect } = await import("react");
 const { StoreProvider, useDispatch } = await import("../store.tsx");
 const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { resetRouteAskData } = await import("../route-ask-data.ts");
+const { pick, pickValues } = await import("../test-support/ask-pick.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -120,7 +121,10 @@ async function card(step: object, memberUserId = "u1") {
   };
   const shows = (want: [string | null, string, boolean]) =>
     waitFor(() => expect(rights()).toEqual(want));
-  return { view, q, rights, shows };
+  // A dash for a right that waits for the pick, which must not take two lines.
+  const dash = () =>
+    q('[data-ask-action-key="rights"]')?.textContent?.endsWith("—");
+  return { view, q, rights, shows, dash };
 }
 
 type Right = "read" | "draft" | "auto";
@@ -275,26 +279,25 @@ for (const { app, office, step, right } of APPS)
       await c.shows([null, "read", false]);
     });
 
-    it("none named and no chat picked yet: it says that the right stays, until the pick", async () => {
+    it("none named and no chat picked yet: a dash, until the pick", async () => {
       answers = office(2, "auto");
       const c = await card({ ...step, keepRight: true });
-      await waitFor(() =>
-        expect(
-          c.view.container.querySelectorAll('input[type="radio"]').length,
-        ).toBe(2),
-      );
+      await waitFor(() => expect(pickValues(c.view.container)).toHaveLength(2));
       expect(c.rights()).toEqual([null, "keep", false]);
-      const radios = c.view.container.querySelectorAll('input[type="radio"]');
-      fireEvent.click(radios[1]);
+      expect(c.dash()).toBe(true);
+      const [first, second] = pickValues(c.view.container);
+      pick(c.view.container, second);
       await c.shows([null, "read", false]);
-      fireEvent.click(radios[0]);
+      expect(c.dash()).toBe(false);
+      pick(c.view.container, first);
       await c.shows(["auto", "auto", true]);
     });
 
-    it("none named, for a viewer who is not its member: the same, and no read of the member's chats", async () => {
+    it("none named, for a viewer who is not its member: it says that the right stays, and no read of the member's chats", async () => {
       answers = office(1, "auto");
       const c = await card({ ...step, keepRight: true }, "u2");
       await c.shows([null, "keep", false]);
+      expect(c.dash()).toBe(false);
       expect(gets.filter((path) => path.startsWith(`/api/${app}`))).toEqual([]);
     });
   });

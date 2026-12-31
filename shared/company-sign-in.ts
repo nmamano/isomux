@@ -20,3 +20,7 @@ export function companySignInReady(): boolean {
 export function _testSetCompanySignInReady(ready: boolean | null): void {
   override = ready;
 }
+
+// The most lines that a list card of the owners holds while it reads: they
+// fill the scrolling list.
+export const COMPANY_LINES_MAX = 10;

@@ -67,6 +67,7 @@ export function askMemberWire(
     ...(isWaitingCard({ office: entry.office, page })
       ? { companyWaitingCard: true as const }
       : {}),
+    ...companyLinesWire({ office: entry.office, page }, audience, readerId),
     ...mcpSignInsWire(entry, audience),
     ...automateRuleWire(entry, memberName, audience),
     ...appOsUserWire(entry, audience, readerId),
@@ -78,6 +79,23 @@ function withoutSendTry({
   ...messaging
 }: NonNullable<AskEntry["messaging"]>) {
   return messaging;
+}
+
+// The lines of the list on an owners' card of company sign-in. Only an office
+// owner reads them: they say how many members are paused.
+function companyLinesWire(
+  entry: Pick<AskEntry, "office" | "page">,
+  audience: AskAudienceDeps,
+  readerId: string | null | undefined,
+): { companyLines?: boolean[] } {
+  const card = isPausedCard(entry)
+    ? "paused"
+    : isWaitingCard(entry)
+      ? "waiting"
+      : null;
+  if (!card || !readerId || !audience.isOfficeOwner(readerId)) return {};
+  const companyLines = audience.companyLines?.(card);
+  return companyLines?.length ? { companyLines } : {};
 }
 
 // The servers of a card for lost MCP sign-ins.

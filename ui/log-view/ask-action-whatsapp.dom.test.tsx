@@ -3,8 +3,10 @@
 // chats their WhatsApp saw and the chats that have a row - as one choice
 // each. One match is picked already; several wait for the member's pick;
 // none leaves no Apply. Only the member the ask is for gets the choice and
-// Apply: another viewer's chats are not the member's. A pick that has a row to another agent names that
-// agent before Apply moves it. Apply sends the picked chat id.
+// Apply: another viewer's chats are not the member's. A pick that has a row to
+// another agent shows that agent as the one of now. Apply sends the picked chat
+// id. How the card holds its shape while it reads is in
+// ask-action-pick.dom.test.tsx.
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import { dataChips } from "../test-support/data-values.ts";
@@ -16,8 +18,11 @@ const { useEffect } = await import("react");
 const { StoreProvider, useDispatch } = await import("../store.tsx");
 const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { resetRouteAskData } = await import("../route-ask-data.ts");
+const { pick, pickChoices, pickValues, shows } =
+  await import("../test-support/ask-pick.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -138,16 +143,22 @@ async function mount(step: Record<string, unknown>, memberUserId = "u1") {
     view.container.querySelector<HTMLElement>(
       `[data-ask="wa000001"] [data-ask-action]`,
     );
-  const radios = () => [
-    ...(block()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ??
-      []),
-  ];
+  const choices = () => pickValues(block());
   const apply = () =>
     block()?.querySelector<HTMLButtonElement>("[data-ask-action-apply]") ??
     null;
   const picked = () =>
     block()?.getAttribute("data-ask-action-chat-picked") ?? null;
-  return { view, block, radios, apply, picked };
+  const agentRow = () => {
+    const row = block()?.querySelector<HTMLElement>(
+      '[data-ask-action-key="agent"]',
+    );
+    return [
+      row?.dataset.askActionCurrent ?? null,
+      row?.dataset.askActionRequested ?? null,
+    ];
+  };
+  return { view, block, choices, apply, picked, agentRow };
 }
 
 const step = (extra: Record<string, unknown> = {}) => ({
@@ -179,7 +190,8 @@ it("names the agent; one matching chat is picked already, and Apply sends its id
 it("several matches wait for the member's pick, matched without case; a chat with a row is a choice even when the bridge did not see it", async () => {
   chats = [
     { chat: GROUP, name: "Akido Legal Team", group: true },
-    { chat: CONTACT, name: "Mom", group: false },
+    { chat: CONTACT, name: "Akido coach", group: false },
+    { chat: BOOK, name: "Book club", group: true },
   ];
   routes = [
     {
@@ -193,10 +205,22 @@ it("several matches wait for the member's pick, matched without case; a chat wit
     },
   ];
   const m = await mount(step());
-  await waitFor(() => expect(m.radios().length).toBe(2));
-  expect(m.radios().map((r) => [r.value, r.checked])).toEqual([
-    [GROUP, false],
-    [OTHER_GROUP, false],
+  await waitFor(() =>
+    expect(m.choices()).toEqual([GROUP, CONTACT, OTHER_GROUP]),
+  );
+  // Each choice has its name, and a group says that it is one.
+  const groupWord = translatorFor("en").t("integrations.whatsapp.rows.group");
+  expect(
+    pickChoices(m.block()).map(([, text]) => [
+      ["Akido Legal Team", "Akido coach", "AKIDO board"].find((name) =>
+        text.includes(name),
+      ),
+      text.includes(groupWord),
+    ]),
+  ).toEqual([
+    ["Akido Legal Team", true],
+    ["Akido coach", false],
+    ["AKIDO board", true],
   ]);
   // No pick, no run.
   const before = m.apply();
@@ -205,14 +229,14 @@ it("several matches wait for the member's pick, matched without case; a chat wit
     await new Promise((r) => setTimeout(r, 20));
   }
   expect(posts.length).toBe(0);
-  fireEvent.click(m.radios()[0]);
-  await waitFor(() => expect(m.radios()[0].checked).toBe(true));
+  pick(m.block(), GROUP);
+  await waitFor(() => expect(m.picked()).toBe(GROUP));
   fireEvent.click(m.apply()!);
   await waitFor(() => expect(posts.length).toBe(1));
   expect(postBodies[0]).toEqual({ chat: GROUP });
 });
 
-it("a pick with a row to another agent names that agent before Apply", async () => {
+it("a pick with a row to another agent shows that agent as the one of now", async () => {
   chats = [{ chat: GROUP, name: "Akido Legal Team", group: true }];
   routes = [
     {
@@ -227,31 +251,9 @@ it("a pick with a row to another agent names that agent before Apply", async () 
   ];
   const m = await mount(step());
   await waitFor(() => expect(m.picked()).toBe(GROUP));
-  expect(m.block()!.querySelectorAll("[data-ask-action-wa-moves]").length).toBe(
-    1,
-  );
+  expect(m.agentRow()).toEqual(["a3", "a2"]);
   expect((m.block()!.textContent ?? "").includes("Inbox Helper")).toBe(true);
   expect(posts.length).toBe(0);
-});
-
-it("a pick with a row to the same agent says nothing of a move", async () => {
-  chats = [{ chat: GROUP, name: "Akido Legal Team", group: true }];
-  routes = [
-    {
-      id: "r1",
-      chat: GROUP,
-      group: true,
-      name: "Akido",
-      agentId: "a2",
-      trigger: "all",
-      createdAt: 1,
-    },
-  ];
-  const m = await mount(step());
-  await waitFor(() => expect(m.picked()).toBe(GROUP));
-  expect(m.block()!.querySelectorAll("[data-ask-action-wa-moves]").length).toBe(
-    0,
-  );
 });
 
 it("a viewer who is not the ask's member reads no chats and gets no choice and no Apply", async () => {
@@ -264,7 +266,7 @@ it("a viewer who is not the ask's member reads no chats and gets no choice and n
   );
   await new Promise((r) => setTimeout(r, 20));
   expect(gets.filter((p) => p.startsWith("/api/whatsapp/")).length).toBe(0);
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   expect(m.picked()).toBe(null);
   expect(m.apply()).toBe(null);
 });
@@ -286,10 +288,10 @@ it("no matching chat: no choice and no Apply that runs", async () => {
     ).toBe(true),
   );
   await new Promise((r) => setTimeout(r, 20));
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   const button = m.apply();
+  expect(shows(button)).toBe(false);
   if (button) {
-    expect(button.disabled).toBe(true);
     fireEvent.click(button);
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -298,26 +300,13 @@ it("no matching chat: no choice and no Apply that runs", async () => {
 
 // Task 7075171e: the card's sentences show the names in them as data
 // (AGENTS.md "UI rules"), one chip per value, the words around it plain.
-it("the moves, manager, other-member and no-match lines show their names as data", async () => {
+it("the manager, other-member and no-match lines show their names as data", async () => {
   chats = [{ chat: GROUP, name: "Akido Legal Team", group: true }];
-  routes = [
-    {
-      id: "r1",
-      chat: GROUP,
-      group: true,
-      name: "Akido",
-      agentId: "a3",
-      trigger: "mention",
-      createdAt: 1,
-    },
-  ];
   const line = (m: Awaited<ReturnType<typeof mount>>, kind: string) =>
     m.block()?.querySelector(`[data-ask-action-wa-${kind}]`);
   const moved = await mount(step());
-  await waitFor(() => expect(line(moved, "moves")).toBeTruthy());
-  // The target agent (Project Lead) is Casey's; the route's agent is Inbox
-  // Helper.
-  expect(dataChips(line(moved, "moves"))).toEqual(["Inbox Helper"]);
+  // The target agent (Project Lead) is Casey's.
+  await waitFor(() => expect(line(moved, "manager")).toBeTruthy());
   expect(dataChips(line(moved, "manager"))).toEqual(["Casey"]);
   moved.view.unmount();
 
@@ -327,7 +316,6 @@ it("the moves, manager, other-member and no-match lines show their names as data
   expect(dataChips(line(other, "other"))).toEqual(["Riley"]);
   other.view.unmount();
 
-  routes = [];
   const none = await mount(step({ chatName: "book club" }));
   await waitFor(() => expect(line(none, "none")).toBeTruthy());
   expect(dataChips(line(none, "none"))).toEqual(["book club"]);
@@ -364,20 +352,17 @@ it("a chat seen under another name matches by its number and shows it, with no s
     { chat: BOOK, name: "Book club", group: true },
   ];
   const m = await mount(lauraStep());
-  await waitFor(() => expect(m.radios().length).toBe(2));
-  expect(
-    m
-      .radios()
-      .map((r) => r.value)
-      .sort(),
-  ).toEqual([LAURA, OTHER_LAURA].sort());
-  const text = m.block()!.textContent ?? "";
-  expect(text.includes("Lolo")).toBe(true);
-  expect(text.includes(LAURA_PHONE)).toBe(true);
+  await waitFor(() => expect(m.choices()).toHaveLength(2));
+  expect(m.choices().sort()).toEqual([LAURA, OTHER_LAURA].sort());
+  const [, seen] = pickChoices(m.block()).find(([chat]) => chat === LAURA)!;
+  expect([seen.includes("Lolo"), seen.includes(LAURA_PHONE)]).toEqual([
+    true,
+    true,
+  ]);
   expect(posts.length).toBe(0);
 });
 
-it("a row on the number's chat under another name is the choice, and the card names the agent it moves from", async () => {
+it("a row on the number's chat under another name is the choice, and the card shows the agent it goes to now", async () => {
   routes = [
     {
       id: "r1",
@@ -390,8 +375,6 @@ it("a row on the number's chat under another name is the choice, and the card na
   ];
   const m = await mount(lauraStep());
   await waitFor(() => expect(m.picked()).toBe(LAURA));
-  expect(m.radios().length).toBeLessThan(2);
-  expect(m.block()!.querySelectorAll("[data-ask-action-wa-moves]").length).toBe(
-    1,
-  );
+  expect(m.choices()).toEqual([]);
+  expect(m.agentRow()).toEqual(["a3", "a2"]);
 });

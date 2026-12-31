@@ -3210,7 +3210,6 @@ Coses que pots fer per ell:
   "asks.action.gone": "Ja no pots accedir a aquest agent.",
   "asks.action.whatsappNoMatch":
     "Cap xat de WhatsApp no coincideix amb {name}. Digues a l'agent el número de telèfon del contacte.",
-  "asks.action.whatsappMoves": "Ara aquest xat va a {agent}. Aplica el mou.",
   "asks.action.whatsappManager":
     "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir aquest xat.",
   "asks.action.whatsappOtherMember":
@@ -3218,7 +3217,6 @@ Coses que pots fer per ell:
   "asks.action.discordNoMatch":
     "Cap dels teus bots de Discord no veu un lloc que coincideixi amb {name}.",
   "asks.action.discordPlacePrompt": "Tria un lloc",
-  "asks.action.discordMoves": "Ara aquest lloc va a {agent}. Aplica el mou.",
   "asks.action.discordManager":
     "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir els missatges d'aquest lloc.",
   "asks.action.discordOtherMember":
@@ -3226,7 +3224,6 @@ Coses que pots fer per ell:
   "asks.action.telegramNoMatch":
     "El teu bot de Telegram no ha vist cap xat que coincideixi amb {name}. Primer escriu al bot en aquest xat.",
   "asks.action.telegramChatPrompt": "Tria un xat",
-  "asks.action.telegramMoves": "Ara aquest xat va a {agent}. Aplica el mou.",
   "asks.action.telegramManager":
     "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir els missatges d'aquest xat.",
   "asks.action.telegramOtherMember":

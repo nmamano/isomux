@@ -39,7 +39,10 @@ export interface Row {
 // 54cd111b). `loading`: the value now is still being read, so a placeholder
 // holds its place.
 export interface ActionView {
-  name: string;
+  // A menu in it (PickMenu) stands in the place of the target's name.
+  name: ReactNode;
+  // The name line has the menu's height from the start: a read can bring one.
+  menuLine?: boolean;
   current?: Value;
   loading?: boolean;
   requested?: Value;
@@ -47,6 +50,12 @@ export interface ActionView {
   lines: ReactNode[];
   marks: Record<string, string>;
   gone: string | null;
+  // Only the read can tell that the target is gone: the line keeps the height
+  // of the Apply that it replaces.
+  goneFromRead?: true;
+  // Why there is nothing to apply, found by the read (no match, not read): in
+  // the place of `beforeApply` and Apply, whose height it keeps.
+  refusal?: ReactNode;
   // The gone line says the asked end state already holds (the member is
   // removed, the sessions ended): a note, not a blocker.
   goneDone?: boolean;
@@ -125,11 +134,9 @@ export interface ActionContext
   // Whether the viewer is the member the ask is for. A step on the viewer's
   // own accounts or devices is read and run only by them.
   isMember: boolean;
-  // A push-device-off step: the device the member picked, and the group name
-  // of its choices.
+  // A push-device-off step: the device the member picked.
   pushPick: string | null;
   setPushPick: (deviceId: string) => void;
-  pickName: string;
 }
 
 // The card's text sizes, and the muted and blocker line styles.

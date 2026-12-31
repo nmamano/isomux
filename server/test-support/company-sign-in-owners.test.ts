@@ -367,6 +367,27 @@ describe("the owners' cards", () => {
     expect(await since(srv)).toBe(before);
   });
 
+  // Remove member is for the refused only (task 557ce78d).
+  it("the list of the paused tells its lines: who has a button, in the order of the list", async () => {
+    const o = await officeWith([], ["Anna", "Bea"]);
+    await refuse(o, "Bea");
+    const told = async () =>
+      (await lists(o.srv, o.morgan)).map((card) => card.companyLines);
+    expect(await told()).toEqual([[true]]);
+    await holdAll(o);
+    const r = await api(o.srv, "/api/company-sign-in/paused", {
+      session: o.morgan,
+    });
+    const { members } = r.body as {
+      members: { username: string; refused: boolean }[];
+    };
+    expect(members.map((m) => [m.username, m.refused])).toEqual([
+      ["Bea", true],
+      ["Anna", false],
+    ]);
+    expect(await told()).toEqual([[true, false]]);
+  });
+
   it("go at once with a removal and with the owner's role", async () => {
     const o = await officeWith(["Olga"], ["Anna"]);
     await refuse(o, "Anna");

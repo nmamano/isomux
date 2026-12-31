@@ -3,7 +3,8 @@
 // chats the member's bot has seen whose title holds the step's name, as one
 // choice each: one match is picked already, several wait for the member's
 // pick, none blocks Apply. A pick that has a route shows that route's values
-// now and names the agent it moves from. Apply sends the picked chat id.
+// now, its agent among them. Apply sends the picked chat id. How the card
+// holds its shape while it reads is in ask-action-pick.dom.test.tsx.
 // Only the member the ask is for reads their chats and routes and gets
 // Apply. A messaging-route card on a Telegram route compares the route's
 // values now with the ones asked for, and Apply posts no body.
@@ -22,6 +23,7 @@ const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { resetRouteAskData } = await import("../route-ask-data.ts");
+const { pick, pickValues, shows } = await import("../test-support/ask-pick.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -145,10 +147,7 @@ async function mount(step: Record<string, unknown>, memberUserId = "u1") {
     view.container.querySelector<HTMLElement>(
       `[data-ask="tg000001"] [data-ask-action]`,
     );
-  const radios = () => [
-    ...(block()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ??
-      []),
-  ];
+  const choices = () => pickValues(block());
   const apply = () =>
     block()?.querySelector<HTMLButtonElement>("[data-ask-action-apply]") ??
     null;
@@ -169,7 +168,7 @@ async function mount(step: Record<string, unknown>, memberUserId = "u1") {
         },
       ]),
     );
-  return { view, block, radios, apply, picked, has, rows };
+  return { view, block, choices, apply, picked, has, rows };
 }
 
 const step = (extra: Record<string, unknown> = {}) => ({
@@ -189,7 +188,7 @@ async function tryApply(m: Awaited<ReturnType<typeof mount>>) {
   }
 }
 
-it("one matching chat is picked; its route's values are the values now, the card names the agent it moves from, and Apply sends the chat id", async () => {
+it("one matching chat is picked; its route's values are the values now, and Apply sends the chat id", async () => {
   chats = [chat(LEGAL, "Akido Legal Team"), chat(BOOK, "Book club")];
   routes = [
     {
@@ -204,13 +203,12 @@ it("one matching chat is picked; its route's values are the values now, the card
   ];
   const m = await mount(step({ replyMode: "bot" }));
   await waitFor(() => expect(m.picked()).toBe(LEGAL));
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   expect(m.rows()).toEqual({
     agent: { current: "a3", requested: "a2" },
     rights: { current: "read", requested: "auto" },
     prefix: { current: "[legal]", requested: "" },
   });
-  expect(m.has("data-ask-action-tg-moves")).toBe(true);
   expect(m.has("data-ask-action-tg-none")).toBe(false);
   fireEvent.click(m.apply()!);
   await waitFor(() => expect(posts.length).toBe(1));
@@ -227,19 +225,14 @@ it("several matches, matched without case, wait for the member's pick; Apply sen
     chat(BOOK, "Book club"),
   ];
   const m = await mount(step());
-  await waitFor(() => expect(m.radios().length).toBe(2));
-  expect(m.radios().map((r) => [r.value, r.checked])).toEqual([
-    [LEGAL, false],
-    [BOARD, false],
-  ]);
+  await waitFor(() => expect(m.choices()).toEqual([LEGAL, BOARD]));
   expect(m.picked()).toBe(null);
   // No route on either chat: no value now.
   expect(m.rows().agent).toEqual({ current: undefined, requested: "a2" });
   await tryApply(m);
   expect(posts.length).toBe(0);
-  fireEvent.click(m.radios()[1]);
+  pick(m.block(), BOARD);
   await waitFor(() => expect(m.picked()).toBe(BOARD));
-  expect(m.has("data-ask-action-tg-moves")).toBe(false);
   fireEvent.click(m.apply()!);
   await waitFor(() => expect(posts.length).toBe(1));
   expect(postBodies[0]).toEqual({ chat: BOARD });
@@ -249,10 +242,12 @@ it("no matching chat: the blocker line, no choice and no run", async () => {
   chats = [chat(BOOK, "Book club")];
   const m = await mount(step());
   await waitFor(() => expect(m.has("data-ask-action-tg-none")).toBe(true));
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   expect(m.picked()).toBe(null);
   // The blocker replaces the shell warning.
-  expect(m.has("data-ask-action-tg-shell")).toBe(false);
+  expect(shows(m.block()!.querySelector("[data-ask-action-tg-shell]"))).toBe(
+    false,
+  );
   await tryApply(m);
   expect(posts.length).toBe(0);
 });
@@ -263,7 +258,7 @@ it("a viewer who is not the ask's member reads no Telegram lists and gets no cho
   await waitFor(() => expect(m.has("data-ask-action-tg-other")).toBe(true));
   await tick();
   expect(gets.filter((p) => p.startsWith("/api/telegram/")).length).toBe(0);
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   expect(m.picked()).toBe(null);
   expect(m.apply()).toBe(null);
 });

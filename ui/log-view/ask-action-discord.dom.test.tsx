@@ -3,12 +3,13 @@
 // it - the channels, categories and servers their bots see - as one choice
 // each. One match is picked already; several wait for the member's pick;
 // none leaves no Apply. Only the member the ask is for reads their bots and
-// gets the choice and Apply. A pick that has a route to another agent names
-// that agent before Apply moves it. Apply sends the picked place.
+// gets the choice and Apply. A pick that has a route to another agent shows
+// that agent as the one of now. Apply sends the picked place. How the card
+// holds its shape while it reads is in ask-action-pick.dom.test.tsx.
 //
-// Hooks: each choice is a radio whose value is "<botId>:<scope>:<targetId>";
+// Hooks: each choice is an option whose value is "<botId>:<scope>:<targetId>";
 // the block carries the picked place, in the same form, as
-// data-ask-action-place-picked; a move is data-ask-action-dc-moves.
+// data-ask-action-place-picked.
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import { dataChips } from "../test-support/data-values.ts";
@@ -22,6 +23,8 @@ const { ApiError, setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { resetRouteAskData } = await import("../route-ask-data.ts");
+const { pick, pickChoices, pickValues, shows } =
+  await import("../test-support/ask-pick.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -181,17 +184,23 @@ async function mount(step: Record<string, unknown>, memberUserId = "u1") {
     view.container.querySelector<HTMLElement>(
       `[data-ask="dc000001"] [data-ask-action]`,
     );
-  const radios = () => [
-    ...(block()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ??
-      []),
-  ];
+  const choices = () => pickValues(block());
   const apply = () =>
     block()?.querySelector<HTMLButtonElement>("[data-ask-action-apply]") ??
     null;
   const picked = () =>
     block()?.getAttribute("data-ask-action-place-picked") ?? null;
   const text = () => block()?.textContent ?? "";
-  return { view, block, radios, apply, picked, text };
+  const agentRow = () => {
+    const row = block()?.querySelector<HTMLElement>(
+      '[data-ask-action-key="agent"]',
+    );
+    return [
+      row?.dataset.askActionCurrent ?? null,
+      row?.dataset.askActionRequested ?? null,
+    ];
+  };
+  return { view, block, choices, apply, picked, text, agentRow };
 }
 
 const step = (extra: Record<string, unknown> = {}) => ({
@@ -241,15 +250,9 @@ it("several matches across kinds, servers and bots wait for the member's pick, e
   bots = [bot(BOT, "First bot"), bot(BOT2, "Second bot")];
   guilds = { [BOT]: [AKIDO], [BOT2]: [ELSEWHERE] };
   const m = await mount(step());
-  await waitFor(() => expect(m.radios().length).toBe(4));
-  expect(m.radios().filter((r) => r.checked).length).toBe(0);
+  await waitFor(() => expect(m.choices()).toHaveLength(4));
   expect(m.picked()).toBe(null);
-  expect(
-    m
-      .radios()
-      .map((r) => r.value)
-      .sort(),
-  ).toEqual(
+  expect(m.choices().sort()).toEqual(
     [
       key(BOT, "server", GUILD),
       key(BOT, "category", CAT),
@@ -259,10 +262,7 @@ it("several matches across kinds, servers and bots wait for the member's pick, e
   );
   // Each choice names its bot, since the member has two.
   const labelOf = (value: string) =>
-    m
-      .radios()
-      .find((r) => r.value === value)
-      ?.closest("label")?.textContent ?? "";
+    pickChoices(m.block()).find(([v]) => v === value)?.[1] ?? "";
   expect(labelOf(key(BOT2, "channel", G2_CHAN)).includes("Second bot")).toBe(
     true,
   );
@@ -275,10 +275,7 @@ it("several matches across kinds, servers and bots wait for the member's pick, e
     await tick();
   }
   expect(posts.length).toBe(0);
-  const second = m
-    .radios()
-    .find((r) => r.value === key(BOT2, "channel", G2_CHAN))!;
-  fireEvent.click(second);
+  pick(m.block(), key(BOT2, "channel", G2_CHAN));
   await waitFor(() => expect(m.picked()).toBe(key(BOT2, "channel", G2_CHAN)));
   fireEvent.click(m.apply()!);
   await waitFor(() => expect(posts.length).toBe(1));
@@ -294,7 +291,10 @@ it("one bot: the choices do not name it", async () => {
   bots = [bot(BOT, "Only bot")];
   guilds = { [BOT]: [AKIDO] };
   const m = await mount(step());
-  await waitFor(() => expect(m.radios().length).toBe(3));
+  await waitFor(() => expect(m.choices()).toHaveLength(3));
+  // But the server, in each of them.
+  for (const [, text] of pickChoices(m.block()))
+    expect(text).toContain("Akido HQ");
   expect(m.text().includes("Only bot")).toBe(false);
 });
 
@@ -303,7 +303,7 @@ it("the step's scope narrows the choices", async () => {
   guilds = { [BOT]: [AKIDO] };
   const m = await mount(step({ scope: "category" }));
   await waitFor(() => expect(m.picked()).toBe(key(BOT, "category", CAT)));
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
 });
 
 it("a bot that is not connected yet adds no places; the other bot's still show", async () => {
@@ -312,10 +312,10 @@ it("a bot that is not connected yet adds no places; the other bot's still show",
   const m = await mount(step());
   await readAll([BOT, BOT2]);
   await waitFor(() => expect(m.picked()).toBe(key(BOT2, "channel", G2_CHAN)));
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
 });
 
-it("a pick with a route to another agent names that agent before Apply; a route to the same agent says nothing of a move", async () => {
+it("a pick with a route to another agent shows that agent as the one of now", async () => {
   bots = [bot(BOT, "Morgan's bot")];
   guilds = { [BOT]: [AKIDO] };
   routes = [
@@ -334,19 +334,9 @@ it("a pick with a route to another agent names that agent before Apply; a route 
   ];
   const m = await mount(step({ placeName: "legal" }));
   await waitFor(() => expect(m.picked()).toBe(key(BOT, "channel", LEGAL)));
-  expect(m.block()!.querySelectorAll("[data-ask-action-dc-moves]").length).toBe(
-    1,
-  );
+  expect(m.agentRow()).toEqual(["a3", "a2"]);
   expect(m.text().includes("Inbox Helper")).toBe(true);
   expect(posts.length).toBe(0);
-  m.view.unmount();
-
-  routes = [{ ...(routes[0] as object), agentId: "a2" }];
-  const same = await mount(step({ placeName: "legal" }));
-  await waitFor(() => expect(same.picked()).toBe(key(BOT, "channel", LEGAL)));
-  expect(
-    same.block()!.querySelectorAll("[data-ask-action-dc-moves]").length,
-  ).toBe(0);
 });
 
 it("a route of another bot at the same server and channel id is no route of the pick", async () => {
@@ -369,9 +359,7 @@ it("a route of another bot at the same server and channel id is no route of the 
   const m = await mount(step({ placeName: "legal" }));
   await waitFor(() => expect(m.picked()).toBe(key(BOT, "channel", LEGAL)));
   await tick();
-  expect(m.block()!.querySelectorAll("[data-ask-action-dc-moves]").length).toBe(
-    0,
-  );
+  expect(m.agentRow()).toEqual([null, "a2"]);
 });
 
 it("a viewer who is not the ask's member reads no Discord lists and gets no choice and no Apply", async () => {
@@ -381,7 +369,7 @@ it("a viewer who is not the ask's member reads no Discord lists and gets no choi
   await waitFor(() => expect(m.text().includes("Project Lead")).toBe(true));
   await tick();
   expect(gets.filter((p) => p.startsWith("/api/discord")).length).toBe(0);
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   expect(m.picked()).toBe(null);
   expect(m.apply()).toBe(null);
 });
@@ -393,11 +381,11 @@ it("no matching place: no choice and no Apply that runs", async () => {
   await waitFor(() => expect(m.text().includes("Project Lead")).toBe(true));
   await readAll([BOT]);
   await tick();
-  expect(m.radios().length).toBe(0);
+  expect(m.choices()).toEqual([]);
   expect(m.picked()).toBe(null);
   const button = m.apply();
+  expect(shows(button)).toBe(false);
   if (button) {
-    expect(button.disabled).toBe(true);
     fireEvent.click(button);
     await tick();
   }
@@ -406,30 +394,14 @@ it("no matching place: no choice and no Apply that runs", async () => {
 
 // Task 7075171e: the card's sentences show the names in them as data
 // (AGENTS.md "UI rules"), one chip per value, the words around it plain.
-it("the moves, manager, other-member and no-match lines show their names as data", async () => {
+it("the manager, other-member and no-match lines show their names as data", async () => {
   bots = [bot(BOT, "Morgan's bot")];
   guilds = { [BOT]: [AKIDO] };
-  routes = [
-    {
-      id: "d_1",
-      botId: BOT,
-      guildId: GUILD,
-      scope: "channel",
-      targetId: LEGAL,
-      name: "Legal",
-      agentId: "a3",
-      trigger: "mention",
-      replyMode: "ask",
-      createdAt: 1,
-    },
-  ];
   const line = (m: Awaited<ReturnType<typeof mount>>, kind: string) =>
     m.block()?.querySelector(`[data-ask-action-dc-${kind}]`);
   const moved = await mount(step({ placeName: "legal" }));
-  await waitFor(() => expect(line(moved, "moves")).toBeTruthy());
-  // The target agent (Project Lead) is Casey's; the route's agent is Inbox
-  // Helper.
-  expect(dataChips(line(moved, "moves"))).toEqual(["Inbox Helper"]);
+  // The target agent (Project Lead) is Casey's.
+  await waitFor(() => expect(line(moved, "manager")).toBeTruthy());
   expect(dataChips(line(moved, "manager"))).toEqual(["Casey"]);
   moved.view.unmount();
 

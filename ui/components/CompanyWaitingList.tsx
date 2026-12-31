@@ -14,6 +14,7 @@
 // [data-company-waiting-more]: the list is full.
 
 import { useEffect, useRef, useState } from "react";
+import { COMPANY_LINES_MAX } from "../../shared/company-sign-in.ts";
 import type {
   CompanyWaitingPersonWire,
   CompanyWaitingReq,
@@ -38,6 +39,7 @@ import { LoadingDots } from "./LoadingDots.tsx";
 
 const LIST = "/api/company-sign-in/waiting";
 const GROUPS_SHOWN = 8;
+const NO_LINES: readonly boolean[] = [];
 const NOBODY: CompanyWaitingRes = { people: [], more: false };
 const without = <T,>(of: Record<string, T>, id: string): Record<string, T> => {
   const { [id]: _old, ...rest } = of;
@@ -50,7 +52,7 @@ export function CompanyWaitingList({
   titled = false,
   after,
   wait = false,
-  held = 0,
+  held = NO_LINES,
   onCount,
 }: {
   isMobile: boolean;
@@ -62,8 +64,9 @@ export function CompanyWaitingList({
   after?: unknown;
   // What it waits for is not here yet: it asks nothing.
   wait?: boolean;
-  // How many lines the place has until the list is here.
-  held?: number;
+  // The lines that the place has until the list is here: whether each has the
+  // button for a member (AskMemberWire.companyLines).
+  held?: readonly boolean[];
   // How many it has now.
   onCount?: (count: number) => void;
 }) {
@@ -133,7 +136,8 @@ export function CompanyWaitingList({
     }
   }
 
-  if (list === null && held === 0) return loading ? <LoadingDots /> : null;
+  if (list === null && held.length === 0)
+    return loading ? <LoadingDots /> : null;
   if (list?.people.length === 0) return null;
   const title = t("settings.companySignIn.waiting.title");
   const button = {
@@ -286,12 +290,23 @@ export function CompanyWaitingList({
       >
         {list
           ? list.people.map(line)
-          : Array.from({ length: held }, (_, i) => (
-              <li key={i} aria-hidden style={lineStyle}>
+          : held.slice(0, COMPANY_LINES_MAX).map((forMember, i) => (
+              <li
+                key={i}
+                aria-hidden
+                data-company-held-line={forMember ? "button" : "plain"}
+                style={lineStyle}
+              >
                 <div style={{ visibility: "hidden" }}>
-                  <Who person={USUAL} />
+                  <Who person={forMember ? ALIKE : NEW} />
                   <div style={buttonsStyle}>
-                    {(["connect", "create", "dismiss"] as const).map((what) => (
+                    {(
+                      [
+                        ...(forMember ? (["connect"] as const) : []),
+                        "create",
+                        "dismiss",
+                      ] as const
+                    ).map((what) => (
                       <button key={what} type="button" disabled style={button}>
                         {t(`settings.companySignIn.waiting.${what}`, {
                           member: BLANK,
@@ -323,10 +338,9 @@ const buttonsStyle = {
   marginTop: 8,
 } as const;
 
-// Most people who wait are like a member: the others become members by
-// themselves. A longer name or more groups can add a line.
+// What a held line draws. A longer name or more groups can add a line.
 const BLANK = "\u00a0".repeat(10);
-const USUAL: CompanyWaitingPersonWire = {
+const ALIKE: CompanyWaitingPersonWire = {
   id: "",
   name: BLANK,
   email: BLANK + BLANK,
@@ -337,6 +351,12 @@ const USUAL: CompanyWaitingPersonWire = {
   connect: true,
   restore: false,
   newName: "",
+};
+const NEW: CompanyWaitingPersonWire = {
+  ...ALIKE,
+  why: "new",
+  member: null,
+  connect: false,
 };
 
 function Who({ person }: { person: CompanyWaitingPersonWire }) {

@@ -112,6 +112,9 @@ export interface AsksDeps {
   appOsUser?: AskAudienceDeps["appOsUser"];
   // The servers of the card for lost MCP sign-ins, for the member wire.
   mcpSignInsOf?: AskAudienceDeps["mcpSignInsOf"];
+  // The lines of the owners' two list cards of company sign-in, for the member
+  // wire.
+  companyLines?: AskAudienceDeps["companyLines"];
   // Every member who reaches a room.
   roomMemberIds(roomId: string): string[];
   isOfficeOwner(userId: string): boolean;

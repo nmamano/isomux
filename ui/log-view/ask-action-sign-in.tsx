@@ -20,6 +20,7 @@ import { formatSince } from "../components/access-shared.tsx";
 import { LoadingDots } from "../components/LoadingDots.tsx";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
+import { pickName } from "./ask-action-menu.tsx";
 import type {
   ActionContext,
   ActionView,
@@ -568,8 +569,7 @@ export function pushDeviceOffView(
   const {
     fetched,
     isMember,
-    muted,
-    pickName,
+    isMobile,
     pushPick,
     read,
     readEnded,
@@ -581,55 +581,35 @@ export function pushDeviceOffView(
   const chosen = pushChosen(choices, pushPick);
   const label = (d: { label: string }) => d.label || t("push.settings.unnamed");
   const name = t("push.settings.switch");
+  const reading = isMember && !choices && readEnded !== read;
   const only = choices?.length === 1 ? label(choices[0]) : null;
   return {
-    name: only ? t("asks.action.routeName", { app: name, name: only }) : name,
-    lines: [
-      // While it reads, the button is dimmed and no line comes: with one
-      // match, the most common case, only the name changes.
-      isMember && !choices && readEnded === read && (
-        <div key="unread" data-ask-action-blocker="" style={ctx.blocker}>
-          {t("asks.action.pushUnread")}
-        </div>
-      ),
-      choices?.length === 0 && s.device !== undefined && (
-        <div
-          key="none"
-          data-ask-action-push-none=""
-          data-ask-action-blocker=""
-          style={ctx.blocker}
-        >
-          {rich("asks.action.pushNoMatch", { name: <Data>{s.device}</Data> })}
-        </div>
-      ),
-      choices && choices.length > 1 && (
-        <fieldset
-          key="pick"
-          data-ask-action-push-pick=""
-          style={{ border: "none", margin: "4px 0 0", padding: 0 }}
-        >
-          <legend style={muted}>{t("asks.action.pushPrompt")}</legend>
-          {choices.map((d) => (
-            <label
-              key={d.id}
-              style={{ display: "flex", gap: 6, alignItems: "baseline" }}
-            >
-              <input
-                type="radio"
-                name={pickName}
-                value={d.id}
-                checked={chosen?.id === d.id}
-                onChange={() => setPushPick(d.id)}
-              />
-              <span {...noTranslate()}>{label(d)}</span>
-            </label>
-          ))}
-        </fieldset>
-      ),
-      !isMember && otherMemberLine(ctx),
-    ],
+    name: reading
+      ? rich("asks.action.routeName", { app: name, name: <LoadingDots /> })
+      : choices && choices.length > 0
+        ? pickName({ t, rich }, name, only ?? "", {
+            prompt: t("asks.action.pushPrompt"),
+            value: pushPick,
+            options: choices.map((d) => ({ value: d.id, label: label(d) })),
+            isMobile,
+            onPick: setPushPick,
+          })
+        : name,
+    menuLine: isMember,
+    lines: [!isMember && otherMemberLine(ctx)],
     marks: {},
     gone: null,
+    refusal:
+      isMember && !choices && !reading
+        ? t("asks.action.pushUnread")
+        : choices?.length === 0 &&
+          s.device !== undefined && (
+            <span data-ask-action-push-none="">
+              {rich("asks.action.pushNoMatch", {
+                name: <Data>{s.device}</Data>,
+              })}
+            </span>
+          ),
     noApply: !isMember,
     waiting: chosen === null,
   };

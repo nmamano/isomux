@@ -2,7 +2,8 @@
 //
 // What this freezes: an owner can remove a refused member from the list, by
 // two clicks, and never a member on hold, which is an outage and not a person
-// who left; the list follows the office's members.
+// who left; the list follows the office's members; until it is here, the place
+// has its lines, as high as they will be.
 //
 // The route is in server/test-support/company-sign-in-failing.test.ts.
 
@@ -16,7 +17,7 @@ const { render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { ApiError, setApiShim } = await import("../api.ts");
 const { CompanyPausedList } = await import("./CompanyPausedList.tsx");
-const { _testSetCompanySignInReady } =
+const { COMPANY_LINES_MAX, _testSetCompanySignInReady } =
   await import("../../shared/company-sign-in.ts");
 const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
@@ -169,4 +170,64 @@ it("draws no list when nobody is paused", async () => {
     true,
   );
   view.unmount();
+});
+
+// Only a refused member's line has the button, which on a phone is a line of
+// its own.
+it("holds a line for each member until the list is here, with the button's place where one comes", async () => {
+  let arrive: (value: unknown) => void = () => {};
+  const held = [true, false];
+  const list = (over: object) =>
+    onLanguage(
+      "en",
+      createElement(CompanyPausedList, {
+        isMobile: true,
+        held,
+        loading: true,
+        ...over,
+      }),
+      { users: new Map([["tester", selfUserRecord(null)]]) },
+    );
+  setRoute(() => new Promise((resolve) => (arrive = resolve)));
+  const view = render(list({}));
+  await settle();
+  const heldLines = () => [
+    ...view.baseElement.querySelectorAll<HTMLElement>(
+      "[data-company-held-line]",
+    ),
+  ];
+  const real = () =>
+    lines(view).map((name) => removeButton(view, name!) !== null);
+  expect(
+    heldLines().map((el) => [
+      el.dataset.companyHeldLine,
+      el.getAttribute("aria-hidden"),
+      [...el.querySelectorAll("button")].map((b) => b.disabled),
+    ]),
+  ).toEqual([
+    ["button", "true", [true]],
+    ["plain", "true", []],
+  ]);
+  expect(real()).toEqual([]);
+  // On a phone the button is higher, in both.
+  const { padding } = heldLines()[0].querySelector("button")!.style;
+  arrive({
+    members: [
+      member("Anna"),
+      member("Olga", { refused: false, cause: "not_checked" }),
+    ],
+  });
+  await settle();
+  expect([heldLines().length, real()]).toEqual([0, held]);
+  expect(removeButton(view, "Anna")!.style.padding).toBe(padding);
+  view.unmount();
+
+  // The list scrolls: more lines than fill it hold nothing.
+  const many = render(
+    list({ wait: true, held: Array(COMPANY_LINES_MAX + 5).fill(true) }),
+  );
+  expect(
+    many.baseElement.querySelectorAll("[data-company-held-line]").length,
+  ).toBe(COMPANY_LINES_MAX);
+  many.unmount();
 });

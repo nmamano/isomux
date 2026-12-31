@@ -1,6 +1,6 @@
 // The data of the WhatsApp and Discord route ask cards (task 33210f25): read
 // at boot for the viewer's own open route asks, so a card draws its real
-// shape (a chat picker, a "moves" line) at its first render instead of
+// shape (a menu of chats, the values now) at its first render instead of
 // growing when its lists land. A card mount refreshes the held data without
 // clearing it; a failed part keeps what is held; one viewer's data never
 // shows to another.
@@ -15,6 +15,7 @@ const { StoreProvider, useDispatch } = await import("./store.tsx");
 const { ApiError, setApiShim } = await import("./api.ts");
 const { setShim, connect } = await import("./ws.ts");
 const { AsksStack } = await import("./log-view/AsksStack.tsx");
+const { pickMenu, pickValues } = await import("./test-support/ask-pick.ts");
 const {
   loadWhatsAppRouteData,
   resetRouteAskData,
@@ -212,14 +213,15 @@ function Office({
 
 const card = (root: HTMLElement, askId: string) =>
   root.querySelector<HTMLElement>(`[data-ask="${askId}"] [data-ask-action]`);
-const radios = (root: HTMLElement) =>
-  card(root, "wa000001")?.querySelectorAll('input[type="radio"]').length ?? 0;
-const waMoves = (root: HTMLElement) =>
-  card(root, "wa000001")?.querySelectorAll("[data-ask-action-wa-moves]")
-    .length ?? 0;
-const dcMoves = (root: HTMLElement) =>
-  card(root, "dc000001")?.querySelectorAll("[data-ask-action-dc-moves]")
-    .length ?? 0;
+const waChoices = (root: HTMLElement) =>
+  pickValues(card(root, "wa000001")).length;
+// The agent that the picked chat or place goes to now.
+const agentNow = (root: HTMLElement, askId: string) =>
+  card(root, askId)
+    ?.querySelector('[data-ask-action-key="agent"]')
+    ?.getAttribute("data-ask-action-current") ?? null;
+const waAgent = (root: HTMLElement) => agentNow(root, "wa000001");
+const dcAgent = (root: HTMLElement) => agentNow(root, "dc000001");
 const loading = (root: HTMLElement, askId: string) =>
   card(root, askId)?.querySelectorAll("[data-ask-action-loading]").length ?? 0;
 
@@ -239,7 +241,7 @@ async function bootThenOpen(entries: AskEntry[]) {
   return { view, root: view.container };
 }
 
-it("with the boot read landed, the cards draw the chat picker and the moves line at their first render, with no loading placeholder", async () => {
+it("with the boot read landed, the cards draw the menu of chats and the agent of now at their first render, with no loading placeholder", async () => {
   goodData();
   const view = render(<Office entries={[waAsk(), dcAsk()]} showAsks={false} />);
   await settle();
@@ -252,12 +254,9 @@ it("with the boot read landed, the cards draw the chat picker and the moves line
   const root = view.container;
   expect(card(root, "wa000001")).not.toBe(null);
   expect(card(root, "dc000001")).not.toBe(null);
-  expect(
-    card(root, "wa000001")!.querySelectorAll("[data-ask-action-wa-pick]")
-      .length,
-  ).toBe(1);
-  expect(radios(root)).toBe(2);
-  expect(dcMoves(root)).toBe(1);
+  expect(pickMenu(card(root, "wa000001")) === null).toBe(false);
+  expect(waChoices(root)).toBe(2);
+  expect(dcAgent(root)).toBe("a3");
   expect(loading(root, "wa000001")).toBe(0);
   expect(loading(root, "dc000001")).toBe(0);
   expect(held.length).toBeGreaterThan(0);
@@ -399,11 +398,11 @@ it("a card mount refreshes the held data, and the card shows what changed", asyn
   replies[DC_ROUTES] = [dcRouteToHelper];
   view.rerender(<Office entries={[waAsk(), dcAsk()]} showAsks />);
   const root = view.container;
-  // First render: the held data, one chat and no move.
-  expect(radios(root)).toBe(0);
-  expect(dcMoves(root)).toBe(0);
-  await waitFor(() => expect(radios(root)).toBe(2));
-  await waitFor(() => expect(dcMoves(root)).toBe(1));
+  // First render: the held data, one chat and no route.
+  expect(waChoices(root)).toBe(0);
+  expect(dcAgent(root)).toBe(null);
+  await waitFor(() => expect(waChoices(root)).toBe(2));
+  await waitFor(() => expect(dcAgent(root)).toBe("a3"));
   expect(count(WA_CHATS)).toBe(2);
   expect(count(DC_ROUTES)).toBe(2);
 });
@@ -480,21 +479,21 @@ it("one viewer's data is never shown to another, in either order of their reads"
 const PARTS: {
   part: string;
   path: string;
-  shows: (root: HTMLElement) => number;
-  expected: number;
+  shows: (root: HTMLElement) => number | string | null;
+  expected: number | string;
 }[] = [
-  { part: "WhatsApp chats", path: WA_CHATS, shows: radios, expected: 2 },
-  { part: "WhatsApp rows", path: WA_ROWS, shows: waMoves, expected: 1 },
-  { part: "Discord bot list", path: DC_BOTS, shows: dcMoves, expected: 1 },
-  { part: "one bot's guilds", path: DC_GUILDS, shows: dcMoves, expected: 1 },
-  { part: "Discord routes", path: DC_ROUTES, shows: dcMoves, expected: 1 },
+  { part: "WhatsApp chats", path: WA_CHATS, shows: waChoices, expected: 2 },
+  { part: "WhatsApp rows", path: WA_ROWS, shows: waAgent, expected: "a3" },
+  { part: "Discord bot list", path: DC_BOTS, shows: dcAgent, expected: "a3" },
+  { part: "one bot's guilds", path: DC_GUILDS, shows: dcAgent, expected: "a3" },
+  { part: "Discord routes", path: DC_ROUTES, shows: dcAgent, expected: "a3" },
 ];
 
 for (const { part, path, shows, expected } of PARTS)
   it(`a refresh whose ${part} fails keeps the held ${part}`, async () => {
     goodData();
-    // Two chats with a row on one: picker, and the move once picked. One
-    // chat for the rows case, so it is picked and the move shows.
+    // Two chats: a menu. One chat for the rows case, so it is picked and its
+    // agent shows.
     if (path === WA_ROWS) replies[WA_CHATS] = [chatLegal];
     const { view, root } = await bootThenOpen([waAsk(), dcAsk()]);
     await settle();

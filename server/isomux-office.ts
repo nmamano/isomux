@@ -342,6 +342,7 @@ import { deniedCommandRunHandlers } from "./routes/handlers/denied-command-runs.
 import { officeAskHistory } from "./ask-history.ts";
 import { pagerSettingsHandlers } from "./routes/handlers/pager-settings.ts";
 import { memberEmailHandlers } from "./routes/handlers/member-email.ts";
+import { companyCardLines } from "./company-sign-in/card-lines.ts";
 import { setCompanySeats } from "./company-sign-in/seats.ts";
 import { companySignInHandlers } from "./routes/handlers/company-sign-in.ts";
 import { setOnMailFailureStreak } from "./mail/mail-send.ts";
@@ -1179,6 +1180,7 @@ const askAudience: AskAudienceDeps = {
   },
   appOsUser: registeredAppReach,
   mcpSignInsOf: (userId) => mcpSignInLost?.serversOf(userId) ?? [],
+  companyLines: companyCardLines,
 };
 // Also the rule for computer use (office-managers.ts runComputerAction).
 export function mayUseExtension(member: string, agentId: string): boolean {
@@ -3996,6 +3998,7 @@ function buildExecutorDeps(
       canWriteInstructions: askAudience.canWriteInstructions,
       appOsUser: askAudience.appOsUser,
       mcpSignInsOf: askAudience.mcpSignInsOf,
+      companyLines: askAudience.companyLines,
       memberRoomHidden: askAudience.roomHidden,
       roomMemberIds: askAudience.roomMemberIds,
       // The terminal panel's gate (terminalAllowed), then the agent's access.
@@ -4128,7 +4131,11 @@ function buildExecutorDeps(
   );
 
   register(
-    companySignInHandlers(companySignInDeps(browsers, sendSessionContext)),
+    companySignInHandlers(
+      companySignInDeps(browsers, sendSessionContext, (entry) =>
+        pushAskChange({ kind: "upserted", entry }),
+      ),
+    ),
   );
 
   register(

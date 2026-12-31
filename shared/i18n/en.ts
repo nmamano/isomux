@@ -3121,7 +3121,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.gone": "You can no longer reach this agent.",
   "asks.action.whatsappNoMatch":
     "No WhatsApp chat matches {name}. Tell the agent the contact's phone number.",
-  "asks.action.whatsappMoves": "This chat goes to {agent} now. Apply moves it.",
   "asks.action.whatsappManager":
     "{member} manages this agent. Members who can open it can read this chat.",
   "asks.action.whatsappOtherMember":
@@ -3129,7 +3128,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.discordNoMatch":
     "None of your Discord bots sees a place that matches {name}.",
   "asks.action.discordPlacePrompt": "Choose a place",
-  "asks.action.discordMoves": "This place goes to {agent} now. Apply moves it.",
   "asks.action.discordManager":
     "{member} manages this agent. Members who can open it can read the messages from this place.",
   "asks.action.discordOtherMember":
@@ -3137,7 +3135,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.telegramNoMatch":
     "Your Telegram bot has seen no chat that matches {name}. Write to the bot in that chat first.",
   "asks.action.telegramChatPrompt": "Choose a chat",
-  "asks.action.telegramMoves": "This chat goes to {agent} now. Apply moves it.",
   "asks.action.telegramManager":
     "{member} manages this agent. Members who can open it can read the messages from this chat.",
   "asks.action.telegramOtherMember":

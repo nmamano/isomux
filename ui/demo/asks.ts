@@ -82,6 +82,7 @@ function demoCompanyCard(member: string, now: number): AskMemberWire[] {
       members: [sessionContext.username],
       office: { feature: "company-sign-in", name: "Company sign-in" },
       companyWaitingCard: true,
+      companyLines: [true],
     },
   ];
 }

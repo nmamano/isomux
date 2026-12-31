@@ -1928,10 +1928,18 @@ function ReplyAskCard({
           />
         )}
         {entry.companyPausedCard && (
-          <CompanyPausedList isMobile={isMobile} loading />
+          <CompanyPausedList
+            isMobile={isMobile}
+            loading
+            held={entry.companyLines}
+          />
         )}
         {entry.companyWaitingCard && (
-          <CompanyWaitingList isMobile={isMobile} loading />
+          <CompanyWaitingList
+            isMobile={isMobile}
+            loading
+            held={entry.companyLines}
+          />
         )}
         {entry.unknownEmailCard && (
           <UnknownEmailAddressLine

@@ -38,9 +38,12 @@ import {
   staff,
   storedFiles,
   turnAfter,
+  until,
   warmUp,
 } from "./company-sign-in-fixture.ts";
 import { createMember, getUserByName } from "../users.ts";
+import { COMPANY_LINES_MAX } from "../../shared/company-sign-in.ts";
+import type { AskMemberWire } from "../../shared/types.ts";
 import { confirmedMember } from "./email-sign-in-fixture.ts";
 import {
   block,
@@ -622,6 +625,58 @@ describe("the owners' card", () => {
     expect(await listed(now)).toEqual(["Nora"]);
     await comes(now, person("Pia"));
     expect(await ids(now)).toHaveLength(1);
+  });
+
+  // The card holds the place of its list while it reads it (task 557ce78d).
+  it("tells an owner's page the lines of its list, and again when they change, as the same card", async () => {
+    const o = await asking();
+    await o.srv.seedMember("Anna Kim");
+    await comes(o, person("Nora"));
+    const [card] = await cards(o.srv, o.session);
+    expect(card.companyLines).toEqual([false]);
+
+    const page = await o.srv.connectWs(o.session);
+    await page.waitFor("full_state");
+    const pushed = () =>
+      (page.messages as { type: string; entry: AskMemberWire }[])
+        .filter((m) => m.type === "ask_upserted")
+        .map((m) => m.entry);
+    expect(pushed()).toEqual([]);
+    // In the same 15 minutes, so no new card tells of her.
+    await comes(o, person("ANNA KIM", { sub: "id-kim" }));
+    await until(() => pushed().length > 0);
+    expect(pushed().at(-1)).toEqual({ ...card, companyLines: [true, false] });
+    // As the list: she is first, and can be connected.
+    const { people } = await waiting(o);
+    expect(people.map((p) => p.connect || p.restore)).toEqual([true, false]);
+    expect(await cards(o.srv, o.session)).toEqual([pushed().at(-1)!]);
+
+    // Nothing changed, so no page hears of it; then something did.
+    const heard = pushed().length;
+    await companyCheckTurn();
+    await companyCheckTurn();
+    expect((await click(o, people[0], "dismiss"))[0]).toBe(200);
+    await until(() => pushed().length > heard);
+    expect(
+      pushed()
+        .slice(heard)
+        .map((entry) => entry.companyLines),
+    ).toEqual([[false]]);
+    page.close();
+  });
+
+  it("tells no more lines than fill the list", async () => {
+    const o = await asking();
+    await comes(o, person("Nora"));
+    const [nora] = waitingEntries();
+    saveWaiting(
+      Array.from({ length: COMPANY_LINES_MAX + 3 }, (_, i) =>
+        i === 0 ? nora : { ...nora, id: `id-${i}`, accountId: `crowd-${i}` },
+      ),
+    );
+    expect(await listed(o)).toHaveLength(COMPANY_LINES_MAX + 3);
+    const [card] = await cards(o.srv, o.session);
+    expect(card.companyLines).toEqual(Array(COMPANY_LINES_MAX).fill(false));
   });
 
   it("goes with company sign-in, and does not come back with it", async () => {

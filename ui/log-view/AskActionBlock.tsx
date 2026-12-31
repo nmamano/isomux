@@ -71,6 +71,7 @@ import {
   type Step,
   type Value,
 } from "./ask-action-view.ts";
+import { menuHeight } from "./ask-action-menu.tsx";
 import { useRouteAsk } from "./ask-action-routes.tsx";
 import type { MemberBrowserStatus } from "../../shared/browser-extension-protocol.ts";
 import { memberOsUserView } from "./ask-action-member-os-user.tsx";
@@ -325,7 +326,7 @@ export function AskActionBlock({
   // A refused Apply of a browser-access step: the value shown may be old, so
   // Apply waits for the next read.
   const [stale, setStale] = useState(false);
-  const route = useRouteAsk({ step, askId, memberUserId, isMobile });
+  const route = useRouteAsk({ step, memberUserId, isMobile });
   const [pushPick, setPushPick] = useState<string | null>(null);
   const pushDevice =
     step.kind === "push-device-off"
@@ -813,7 +814,6 @@ export function AskActionBlock({
     osView,
     osWarned,
     phase,
-    pickName: `ask-${askId}-device`,
     preview,
     pushPick,
     read,
@@ -944,8 +944,14 @@ export function AskActionBlock({
     fontWeight: 600,
   };
 
+  // What only the read of the card tells, over the foot that Apply is in: the
+  // foot keeps its height, unseen.
+  const refusal = view.gone === null && !view.noApply && view.refusal;
+  const covered = !!refusal || (view.gone !== null && !!view.goneFromRead);
+
   const canApply =
     (phase === "idle" || phase === "confirming") &&
+    !covered &&
     !view.waiting &&
     !view.blocked;
   const applyControl = (
@@ -987,6 +993,49 @@ export function AskActionBlock({
     </button>
   );
 
+  const goneLine = view.goneDone ? (
+    <div style={muted}>{view.gone}</div>
+  ) : (
+    <div data-ask-action-blocker="" style={blocker}>
+      {view.gone}
+    </div>
+  );
+  const foot =
+    view.closeAt !== undefined && view.gone === null ? (
+      <button
+        type="button"
+        data-ask-action-seen=""
+        disabled={closing}
+        onClick={() => void closeSeen(view.closeAt!)}
+        style={{
+          ...applyStyle,
+          cursor: closing ? "default" : "pointer",
+          opacity: closing ? 0.6 : 1,
+        }}
+      >
+        {t("common.close")}
+      </button>
+    ) : view.blocked !== undefined ? (
+      // The line goes beside the dimmed Apply, so the card keeps its shape
+      // when the browser goes offline or comes back.
+      <div style={{ display: "flex", alignItems: "center", columnGap: 10 }}>
+        {applyControl}
+        {view.blocked && (
+          <div
+            data-ask-action-blocker=""
+            style={{ ...blocker, marginTop: 6, minWidth: 0 }}
+          >
+            {view.blocked}
+          </div>
+        )}
+      </div>
+    ) : view.gone !== null && !covered ? (
+      goneLine
+    ) : view.noApply ||
+      (step.kind === "office-update" && phase === "ran") ? null : (
+      applyControl
+    );
+
   return (
     <div
       data-ask-action=""
@@ -1009,14 +1058,31 @@ export function AskActionBlock({
       }}
     >
       <div
+        data-ask-action-name=""
+        {...(view.menuLine ? { "data-ask-action-menu-line": "" } : {})}
         style={{
           display: "flex",
           flexWrap: "wrap",
           columnGap: 8,
-          alignItems: "baseline",
+          alignItems: view.menuLine ? "center" : "baseline",
+          minHeight: view.menuLine ? menuHeight(isMobile) : undefined,
         }}
       >
-        <span {...noTranslate()} style={{ fontWeight: 600 }}>
+        <span
+          {...noTranslate()}
+          style={{
+            fontWeight: 600,
+            ...(typeof view.name === "string"
+              ? {}
+              : // One line with the menu, whose label is what gets cut.
+                {
+                  display: "flex",
+                  alignItems: "center",
+                  minWidth: 0,
+                  whiteSpace: "pre",
+                }),
+          }}
+        >
           {view.name}
         </span>
         {!view.current && view.requested && view.loading ? (
@@ -1094,47 +1160,36 @@ export function AskActionBlock({
         </div>
       ))}
       {view.lines}
-      {view.beforeApply}
-      {view.closeAt !== undefined && view.gone === null ? (
-        <button
-          type="button"
-          data-ask-action-seen=""
-          disabled={closing}
-          onClick={() => void closeSeen(view.closeAt!)}
-          style={{
-            ...applyStyle,
-            cursor: closing ? "default" : "pointer",
-            opacity: closing ? 0.6 : 1,
-          }}
+      <div style={covered ? { display: "grid" } : undefined}>
+        <div
+          {...(covered
+            ? { "data-ask-action-held-foot": "", "aria-hidden": true }
+            : {})}
+          style={
+            covered
+              ? { gridArea: "1 / 1", minWidth: 0, visibility: "hidden" }
+              : undefined
+          }
         >
-          {t("common.close")}
-        </button>
-      ) : view.blocked !== undefined ? (
-        // The line goes beside the dimmed Apply, so the card keeps its shape
-        // when the browser goes offline or comes back.
-        <div style={{ display: "flex", alignItems: "center", columnGap: 10 }}>
-          {applyControl}
-          {view.blocked && (
-            <div
-              data-ask-action-blocker=""
-              style={{ ...blocker, marginTop: 6, minWidth: 0 }}
-            >
-              {view.blocked}
-            </div>
-          )}
+          {view.beforeApply}
+          {foot}
         </div>
-      ) : view.gone !== null ? (
-        view.goneDone ? (
-          <div style={muted}>{view.gone}</div>
-        ) : (
-          <div data-ask-action-blocker="" style={blocker}>
-            {view.gone}
+        {covered && (
+          <div style={{ gridArea: "1 / 1", minWidth: 0 }}>
+            {refusal ? (
+              <div
+                data-ask-action-refusal=""
+                data-ask-action-blocker=""
+                style={blocker}
+              >
+                {refusal}
+              </div>
+            ) : (
+              goneLine
+            )}
           </div>
-        )
-      ) : view.noApply ||
-        (step.kind === "office-update" && phase === "ran") ? null : (
-        applyControl
-      )}
+        )}
+      </div>
       {error && (
         <div
           role="alert"

@@ -4,7 +4,7 @@
 // viewer's WhatsApp chats and rows, their Discord bots, the
 // servers each bot sees and their routes, and the chats their Telegram bot
 // has seen and their Telegram routes. A card cannot know its shape
-// before this lands (a chat picker, a "moves" line, the current values), so
+// before this lands (a menu of chats, the current values), so
 // the reads happen once per viewer, at boot when the viewer has an open ask of
 // that kind (useRouteAskPrefetch), and the cards draw what is held at once.
 //

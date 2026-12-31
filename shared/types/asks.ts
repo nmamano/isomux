@@ -485,6 +485,12 @@ export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   // The owners' card about people who wait for an owner: the card reads the list
   // from GET /api/company-sign-in/waiting.
   companyWaitingCard?: true;
+  // On these two cards, for an office owner only: the lines of the list now,
+  // in its order and at most COMPANY_LINES_MAX, so the card holds their place
+  // while it reads the list. True: the line has a button for a member (Remove,
+  // Connect, Restore). Absent while the records cannot be read. Derived, never
+  // stored.
+  companyLines?: boolean[];
   // The office's card for lost MCP sign-ins (task f4c08421): the servers that
   // wait for one. Derived, never stored.
   mcpSignIns?: McpSignInWire[];

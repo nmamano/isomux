@@ -86,3 +86,38 @@ it("shows each list on its own card alone, above one Dismiss", async () => {
   expect(on('[data-company-waiting-person="w1"]')).toEqual([0, 0, 1]);
   expect(on("button[data-ask-dismiss]")).toEqual([1, 1, 1]);
 });
+
+// The office says with the ask which lines the list has (task 557ce78d), so the
+// cards below do not move when it arrives.
+it("each card holds the lines that its ask tells, and one that tells none shows the dots", async () => {
+  setAsks([
+    officeAsk("q1", { companyPausedCard: true, companyLines: [true, false] }),
+    officeAsk("q2", { companyWaitingCard: true, companyLines: [false] }),
+    officeAsk("q3", { companyWaitingCard: true }),
+  ]);
+  setExtraApi((_method, path) =>
+    path.startsWith("/api/company-sign-in/")
+      ? new Promise(() => {})
+      : undefined,
+  );
+  setRole("owner");
+  const view = await boot();
+  await act(async () => fireEvent.click(inboxButton(view)!));
+  await act(async () => {});
+  expect(
+    ["q1", "q2", "q3"].map((id) => {
+      const card = view.container.querySelector(`[data-ask="${id}"]`)!;
+      const held = card.querySelectorAll<HTMLElement>(
+        "[data-company-held-line]",
+      );
+      return [
+        [...held].map((el) => el.dataset.companyHeldLine),
+        card.querySelectorAll("[data-loading-dots]").length,
+      ];
+    }),
+  ).toEqual([
+    [["button", "plain"], 0],
+    [["plain"], 0],
+    [[], 1],
+  ]);
+});

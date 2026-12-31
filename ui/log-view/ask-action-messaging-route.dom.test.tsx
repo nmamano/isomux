@@ -23,6 +23,7 @@ const { ApiError, setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { resetRouteAskData } = await import("../route-ask-data.ts");
+const { shows } = await import("../test-support/ask-pick.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -274,7 +275,9 @@ it("a route the member's list no longer has shows as gone, with no Apply", async
   await waitFor(() =>
     expect(m.block()!.hasAttribute("data-ask-action-gone")).toBe(true),
   );
-  expect(m.apply()).toBe(null);
+  // Only the read told it: the unseen Apply keeps the height of the foot.
+  expect(m.apply()!.disabled).toBe(true);
+  expect(shows(m.apply())).toBe(false);
   // The route that is gone has no value now.
   expect(m.rows().rights).toEqual({ requested: "draft" });
 });

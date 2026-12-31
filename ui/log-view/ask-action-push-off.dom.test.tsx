@@ -12,6 +12,8 @@ const { setApiShim, ApiError } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { memberAsk, mount, seeded } =
   await import("../test-support/ask-action-fixture.tsx");
+const { pick: pickOne, pickValues } =
+  await import("../test-support/ask-pick.ts");
 const { pushDeviceId, base64UrlDecode } =
   await import("../../shared/web-push.ts");
 
@@ -113,20 +115,8 @@ async function card(step: Record<string, unknown>, memberUserId = "u1") {
     view: m.view,
     block,
     apply: () => m.apply(ID),
-    choices: () =>
-      [
-        ...block().querySelectorAll<HTMLInputElement>(
-          '[data-ask-action-push-pick] input[type="radio"]',
-        ),
-      ].map((r) => r.value),
-    pick: (id: string) =>
-      act(async () => {
-        fireEvent.click(
-          block().querySelector(
-            `[data-ask-action-push-pick] input[value="${id}"]`,
-          )!,
-        );
-      }),
+    choices: () => pickValues(block()),
+    pick: (id: string) => act(async () => pickOne(block(), id)),
     none: () => block().querySelector("[data-ask-action-push-none]"),
   };
 }

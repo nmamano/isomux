@@ -11,6 +11,7 @@
 // [data-company-remove-error].
 
 import { useEffect, useState } from "react";
+import { COMPANY_LINES_MAX } from "../../shared/company-sign-in.ts";
 import type {
   CompanyPauseCause,
   CompanyPausedMemberWire,
@@ -27,6 +28,7 @@ import { Data } from "./Data.tsx";
 import { armedConfirmLook, filledSecondaryBtn } from "./dialog-styles.ts";
 import { LoadingDots } from "./LoadingDots.tsx";
 
+const NO_LINES: readonly boolean[] = [];
 const CAUSE_KEYS = {
   provider: "settings.companySignIn.paused.provider",
   groups: "settings.companySignIn.paused.groups",
@@ -40,7 +42,7 @@ export function CompanyPausedList({
   titled = false,
   after,
   wait = false,
-  held = 0,
+  held = NO_LINES,
   onCount,
 }: {
   isMobile: boolean;
@@ -52,8 +54,9 @@ export function CompanyPausedList({
   after?: unknown;
   // What it waits for is not here yet: it asks nothing.
   wait?: boolean;
-  // How many lines the place has until the list is here.
-  held?: number;
+  // The lines that the place has until the list is here: whether each has the
+  // button for a member (AskMemberWire.companyLines).
+  held?: readonly boolean[];
   // How many it has now.
   onCount?: (count: number) => void;
 }) {
@@ -106,9 +109,14 @@ export function CompanyPausedList({
     }
   }
 
-  if (members === null && held === 0) return loading ? <LoadingDots /> : null;
+  if (members === null && held.length === 0)
+    return loading ? <LoadingDots /> : null;
   if (members?.length === 0) return null;
   const title = t("settings.companySignIn.paused.title");
+  const removeStyle = {
+    ...filledSecondaryBtn,
+    ...(isMobile ? { padding: "8px 14px" } : {}),
+  };
   const list = (
     <ul
       {...(members ? { "data-company-paused": "" } : { "aria-busy": true })}
@@ -122,13 +130,20 @@ export function CompanyPausedList({
       }}
     >
       {!members &&
-        Array.from({ length: held }, (_, i) => (
-          <li key={i} aria-hidden style={{ ...lineStyle, display: "block" }}>
+        held.slice(0, COMPANY_LINES_MAX).map((button, i) => (
+          <li
+            key={i}
+            aria-hidden
+            data-company-held-line={button ? "button" : "plain"}
+            style={{ ...lineStyle, display: "block" }}
+          >
             <div style={{ ...inLine, visibility: "hidden" }}>
-              <Line member={USUAL} />
-              <button type="button" disabled style={filledSecondaryBtn}>
-                {t("asks.action.button.memberRemove")}
-              </button>
+              <Line member={button ? REFUSED : ON_HOLD} />
+              {button && (
+                <button type="button" disabled style={removeStyle}>
+                  {t("asks.action.button.memberRemove")}
+                </button>
+              )}
             </div>
           </li>
         ))}
@@ -153,9 +168,8 @@ export function CompanyPausedList({
                   step.confirm(username, () => void remove(username))
                 }
                 style={{
-                  ...filledSecondaryBtn,
+                  ...removeStyle,
                   ...(armed ? armedConfirmLook : {}),
-                  ...(isMobile ? { padding: "8px 14px" } : {}),
                 }}
               >
                 {t(
@@ -211,9 +225,9 @@ const lineStyle = {
   padding: "8px 0",
 } as const;
 
-// Most of them are refused. What is off or waits until the end of the pause, and
+// What a held line draws. What is off or waits until the end of the pause, and
 // the words of the provider, add lines.
-const USUAL: CompanyPausedMemberWire = {
+const REFUSED: CompanyPausedMemberWire = {
   username: "\u00a0",
   owner: false,
   refused: true,
@@ -221,6 +235,11 @@ const USUAL: CompanyPausedMemberWire = {
   cause: "groups",
   detail: null,
   waits: { schedules: 0, webhooks: 0, scheduledMessages: 0 },
+};
+const ON_HOLD: CompanyPausedMemberWire = {
+  ...REFUSED,
+  refused: false,
+  cause: "not_checked",
 };
 
 function Line({ member }: { member: CompanyPausedMemberWire }) {
