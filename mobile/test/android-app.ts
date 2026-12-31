@@ -15,6 +15,10 @@ export const closeApp = () => device.shell(`am force-stop ${APP_ID}`);
 // The state of a fresh install.
 export const clearApp = () => device.shell(`pm clear ${APP_ID}`);
 
+// As the person's yes to Android's own question.
+export const allow = (permission: string) =>
+  device.shell(`pm grant ${APP_ID} android.permission.${permission}`);
+
 export async function startApp() {
   await closeApp();
   await device.shell(`am start -W -n ${APP_ID}/.MainActivity`);
@@ -74,18 +78,23 @@ export async function browserInFront(): Promise<string | null> {
   );
 }
 
+// What the phone itself shows, as XML. "" when it gives none.
+export async function nativeScreen(): Promise<string> {
+  return String(
+    await device.shell(
+      // A dump that fails must not leave the one before it.
+      "f=/sdcard/screen.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f",
+    ),
+  );
+}
+
 // Taps what the phone itself shows, such as a button of a dialog, by its text or
 // by the end of its id. The text can come in capital letters.
 export async function tapNative(wanted: string): Promise<void> {
   const deadline = Date.now() + 30_000;
   let seen = "";
   while (Date.now() < deadline) {
-    seen = String(
-      await device.shell(
-        // A dump that fails must not leave the one before it.
-        "f=/sdcard/screen.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f",
-      ),
-    );
+    seen = await nativeScreen();
     for (const [node] of seen.matchAll(/<node [^>]*>/g)) {
       const value = (name: string) =>
         new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
@@ -105,6 +114,27 @@ export async function tapNative(wanted: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`the phone does not show "${wanted}": ${seen}`);
+}
+
+// The list of notifications, over whatever is in front.
+export const openNotifications = () =>
+  device.shell("cmd statusbar expand-notifications");
+export const closeNotifications = () => device.shell("cmd statusbar collapse");
+
+export const lockScreen = () => device.shell("input keyevent KEYCODE_SLEEP");
+export const unlockScreen = () =>
+  device.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+
+// The app's service: what Android lets it use while the app is out of sight.
+export async function service(): Promise<"none" | "microphone" | "other"> {
+  const services = String(
+    await device.shell(`dumpsys activity services ${APP_ID}/.CallService`),
+  );
+  if (!services.includes("ServiceRecord{")) return "none";
+  // FOREGROUND_SERVICE_TYPE_MICROPHONE is 0x80.
+  return /isForeground=true .*\btypes=(0x)?0*80\b/.test(services)
+    ? "microphone"
+    : "other";
 }
 
 // The phone's own picture as a PNG, status bar included.

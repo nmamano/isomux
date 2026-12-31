@@ -8,22 +8,30 @@
 import { strict as assert } from "node:assert";
 import type { Page } from "playwright-core";
 import {
+  allow,
   browserInFront,
   clearApp,
+  closeNotifications,
   disconnect,
   goBack,
   goHome,
   inFront,
+  lockScreen,
+  nativeScreen,
+  openNotifications,
   picture,
   screenshot,
+  service,
   startApp,
   tapIcon,
   tapNative,
+  unlockScreen,
 } from "./android-app.ts";
 
 const OFFICE = "http://localhost:4170";
 const DOOR = "http://localhost:4171";
 const MICROPHONE_OFFICE = "http://localhost:4174";
+const CALL_OFFICE = "http://localhost:4175";
 // Nothing listens there.
 const NOBODY = "http://localhost:4172";
 
@@ -78,6 +86,37 @@ async function colours(page: Page): Promise<number[]> {
     const { data } = canvas.getImageData(0, 0, 40, 40);
     return [...new Uint32Array(data.buffer)];
   }, png);
+}
+
+// "#rrggbb" of the phone's picture above and below the page.
+async function bars(page: Page): Promise<string[]> {
+  const png = (await picture()).toString("base64");
+  return page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes]));
+    const canvas = new OffscreenCanvas(1, 1).getContext("2d")!;
+    return [0.002, 0.998].map((y) => {
+      const [x, top] = [image.width / 2, Math.floor(image.height * y)];
+      canvas.drawImage(image, x, top, 1, 1, 0, 0, 1, 1);
+      const [red, green, blue] = canvas.getImageData(0, 0, 1, 1).data;
+      return (
+        "#" +
+        [red, green, blue]
+          .map((part) => part.toString(16).padStart(2, "0"))
+          .join("")
+      );
+    });
+  }, png);
+}
+
+async function barsAre(page: Page, color: string) {
+  let seen: string[] = [];
+  await until(`bars of ${color}`, async () => {
+    seen = await bars(page);
+    return seen.every((bar) => bar === color);
+  }).catch((error: Error) => {
+    throw new Error(`${error.message}; they are ${seen.join(" and ")}`);
+  });
 }
 
 // `enter` brings the signed-in office. The phone draws it some time after the
@@ -180,7 +219,12 @@ async function signInByCode() {
   await entersOffice(office, "2-office", () =>
     office.locator('form[action="/auth/email-code"] button').click(),
   );
-  // The office's page gets nothing of the app; the app's own page does.
+  // The office tells the app its color.
+  const color = await office
+    .locator('meta[name="theme-color"]')
+    .getAttribute("content");
+  await barsAre(office, color!);
+  // The office's page gets nothing of Capacitor; the app's own page does.
   const bridge = (page: Page) =>
     page.evaluate(() =>
       ["Capacitor", "androidBridge"].filter((name) => name in window),
@@ -381,12 +425,136 @@ async function asksForTheMicrophone() {
   assert.equal(await answer(again, 1), "NotAllowedError");
 }
 
+// The page tells the app of a call: Android then keeps the microphone while the
+// app is out of sight, shows a notification, and asks before Back ends the call.
+async function tellsTheAppOfACall() {
+  await clearApp();
+  await allow("RECORD_AUDIO");
+  await allow("POST_NOTIFICATIONS");
+  const app = await startApp();
+  const first = await app.firstScreen();
+  const end = await ask("/text/mobile.call.end");
+  const stay = await ask("/text/mobile.cancel");
+  const question = await ask("/text/mobile.call.leave");
+  const before = Number(await ask("/last-words"));
+  let page = await openOffice(app, CALL_OFFICE, {
+    consent: true,
+    name: "Call office",
+    origin: CALL_OFFICE,
+  });
+  const says = (text: string) =>
+    page.getByText(text, { exact: true }).last().waitFor();
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click({
+      noWaitAfter: true,
+    });
+  const serviceIs = (wanted: string) =>
+    until(`the service: ${wanted}`, async () => (await service()) === wanted);
+  const questionIsGone = () =>
+    until("no question any more", async () => {
+      const screen = await nativeScreen();
+      return screen !== "" && !screen.includes(question);
+    });
+  const pickAgain = async () => {
+    await atStep(first, "offices");
+    await until("the end of the old page", async () => page.isClosed());
+    await press(first, "pick");
+    page = await app.office(CALL_OFFICE);
+    await says("heard hello android");
+  };
+
+  await says("heard hello android");
+  assert.equal(await service(), "none");
+  await tap("Call");
+  await serviceIs("microphone");
+  await barsAre(page, "#336699");
+  await lockScreen();
+  await wait(5_000);
+  assert.equal(await service(), "microphone");
+  await unlockScreen();
+  await goHome();
+  await until("the home screen", async () => !(await inFront()));
+  await openNotifications();
+  await until("the notification", async () =>
+    (await nativeScreen()).includes("Call with Ana"),
+  );
+  await shot("5-notification");
+  await tapNative("Call with Ana");
+  await until("the office in front", async () => {
+    return (await inFront()) === ".OfficeActivity";
+  });
+  // The same page, with the same call.
+  assert.equal(await page.getByText("load 1", { exact: true }).count(), 1);
+  assert.equal(await service(), "microphone");
+  await openNotifications();
+  await tapNative(end);
+  await says("call off");
+  await serviceIs("none");
+  await closeNotifications();
+  assert.equal(await inFront(), ".OfficeActivity");
+
+  await tap("Call");
+  await serviceIs("microphone");
+  await goBack();
+  await shot("5-leave");
+  await tapNative(stay);
+  // A Back while the question closes reaches nothing.
+  await questionIsGone();
+  assert.equal(await inFront(), ".OfficeActivity");
+  assert.equal(await service(), "microphone");
+  await goBack();
+  await tapNative(end);
+  await atStep(first, "offices");
+  await serviceIs("none");
+  // The page still sent what waited: from the notification, and from here.
+  assert.equal(Number(await ask("/last-words")), before + 2);
+
+  await pickAgain();
+  await tap("Call with no end");
+  await serviceIs("microphone");
+  await goBack();
+  await tapNative(end);
+  await until("the first screen", async () => {
+    return (await inFront()) === ".MainActivity";
+  });
+  await serviceIs("none");
+
+  // The call ends while the app asks: the person stays.
+  await pickAgain();
+  await tap("Short call");
+  await serviceIs("microphone");
+  await goBack();
+  await until("the question", async () => {
+    return (await nativeScreen()).includes(question);
+  });
+  await says("call off");
+  await questionIsGone();
+  assert.equal(await inFront(), ".OfficeActivity");
+
+  // A new page has no call, and nothing to ask.
+  await tap("Call");
+  await serviceIs("microphone");
+  await tap("Load again");
+  await says("load 2");
+  await serviceIs("none");
+  await barsAre(page, "#0a0e16");
+  await goBack();
+
+  await pickAgain();
+  await tap("Call");
+  await serviceIs("microphone");
+  await tap("Agent file");
+  await says("file: isomuxApp undefined, heard 0");
+  assert.equal(await service(), "none");
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
   signInByCode,
   signInByLink,
   asksForTheMicrophone,
+  tellsTheAppOfACall,
 ]) {
   try {
     await scenario();

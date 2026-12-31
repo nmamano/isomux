@@ -22,6 +22,9 @@ export interface CallDevicesDeps {
   micGranted(): Promise<boolean>;
   micProblem(errorName: string): Promise<MicProblem>;
   sleep(ms: number): Promise<void>;
+  // The call has a microphone from now on, or none any more. A new one in place
+  // of the old says nothing.
+  onMic?(on: boolean): void;
 }
 
 export interface CallDevices {
@@ -51,6 +54,13 @@ export function createCallDevices(deps: CallDevicesDeps): CallDevices {
   // Only the newest wake() may change anything, and none after stopMic(),
   // open() or release().
   let newest: object | null = null;
+  let told = false;
+
+  function tell(on: boolean) {
+    if (told === on) return;
+    told = on;
+    deps.onMic?.(on);
+  }
 
   function stopStream() {
     for (const track of stream?.getTracks() ?? []) track.stop();
@@ -65,7 +75,9 @@ export function createCallDevices(deps: CallDevicesDeps): CallDevices {
           throw new CallStartError({ kind: "hungUp" });
         }
         stopStream();
-        return (stream = next);
+        stream = next;
+        tell(true);
+        return next;
       },
       async (error: Error) => {
         throw new CallStartError({
@@ -86,6 +98,7 @@ export function createCallDevices(deps: CallDevicesDeps): CallDevices {
   function stopMic() {
     newest = asked = null;
     stopStream();
+    tell(false);
   }
 
   const track = () => stream?.getAudioTracks()[0];

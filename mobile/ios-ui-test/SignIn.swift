@@ -269,6 +269,90 @@ final class MicrophoneQuestion: PhoneTest {
   }
 }
 
+/// The app asks before it leaves an office with a call. The call then ends in its
+/// page, which still sends what waits.
+final class CallInAnOffice: PhoneTest {
+  private let calls = "http://localhost:4175"
+
+  func testCallInAnOffice() {
+    startApp()
+    let before = Int(ask("/last-words"))!
+    look(calls)
+    see("Call office")
+    press("mobile.open")
+    consent()
+    see("heard hello ios")
+
+    tap("Call")
+    see("call on")
+    leaveAsks()
+    screenshot("6-leave")
+    question.buttons[words("mobile.cancel")].tap()
+    see("call on")
+    leaveAsks()
+    end()
+    XCTAssertEqual(Int(ask("/last-words")), before + 1)
+
+    // From the icon's menu, with a page that does not answer.
+    pickAgain()
+    tap("Call with no end")
+    see("call on")
+    pressIcon()
+    XCTAssertTrue(question.waitForExistence(timeout: 30), "the icon's menu does not ask")
+    end()
+
+    // The call ends while the app asks: the person stays.
+    pickAgain()
+    tap("Short call")
+    leaveAsks()
+    XCTAssertTrue(question.waitForNonExistence(timeout: 60), "it asks about a call that is over")
+    see("call off")
+
+    // A new page has no call, and nothing to ask.
+    tap("Call")
+    see("call on")
+    tap("Load again")
+    see("load 2")
+    leaveByButton()
+
+    pickAgain()
+    tap("Call")
+    see("call on")
+    tap("Agent file")
+    see("file: isomuxApp undefined, heard 0")
+    leaveByButton()
+  }
+
+  private var question: XCUIElement { app.alerts[words("mobile.call.leave")].firstMatch }
+
+  private func tap(_ name: String) {
+    let button = app.webViews.buttons[name].firstMatch
+    XCTAssertTrue(button.waitForExistence(timeout: 60), "no button \(name)")
+    waitUntilStill(button)
+    button.tap()
+  }
+
+  private func leaveAsks() {
+    officesButton.tap()
+    // The phone can keep a tap at its lower edge for a gesture of its own.
+    if !question.waitForExistence(timeout: 20) {
+      print("TAP AGAIN the offices button")
+      officesButton.tap()
+    }
+    XCTAssertTrue(question.waitForExistence(timeout: 20), "the app does not ask")
+  }
+
+  private func end() {
+    question.buttons[words("mobile.call.end")].tap()
+    see(words("mobile.addOffice"))
+  }
+
+  private func pickAgain() {
+    pick(calls)
+    see("heard hello ios")
+  }
+}
+
 class PhoneTest: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "com.isomux.app")
   let office = "http://localhost:4170"

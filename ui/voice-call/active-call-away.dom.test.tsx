@@ -1,6 +1,7 @@
-// An iPhone's call in the page when its screen locks (task daf8a779): the
-// page's events, the microphone, and the press on Continue. What the call makes
-// of them is call-away.test.ts.
+// A call in the page on a phone. When the screen of an iPhone locks (task
+// daf8a779): the page's events, the microphone, and the press on Continue; what
+// the call makes of them is call-away.test.ts. And what our phone app knows of
+// the call (task 49e075ad).
 
 import { afterAll, afterEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -9,6 +10,7 @@ import { ANDROID_ISOMUX_APP, IOS_UA } from "../test-support/ios-browsers.ts";
 setUpDomTestFile();
 
 const {
+  AGENT_NAME,
   answer,
   bar,
   barButton,
@@ -24,6 +26,9 @@ const {
   world,
 } = await import("../test-support/call-fixture.tsx");
 const { AUTO_BACK_MS } = await import("./call.ts");
+const { openAppChannel } = await import("../app-channel.ts");
+const { appShell } = await import("../test-support/app-shell.ts");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { act, fireEvent, renderHook } = await import("@testing-library/react");
 const { useStreamedSpeech } = await import("../hooks/useStreamedSpeech.ts");
 
@@ -88,6 +93,7 @@ function audioSession() {
 }
 afterEach(() => {
   hidden = false;
+  delete window.isomuxApp;
   for (const name of [
     "userAgent",
     "platform",
@@ -257,4 +263,37 @@ it("a call that was away for long waits with its microphone off, and Continue ta
   await stops();
   await click(barButton(container, "hang-up"));
   expect(bar(container)).toBeNull();
+});
+
+// The app asks the person before it closes the page, and closes it at "off".
+it("our phone app knows of a call while it has the microphone, and an end from there still sends the last words", async () => {
+  // How many messages the office had at each "off".
+  const sentAtOff: number[] = [];
+  const shell = appShell(undefined, ({ type, on }) => {
+    if (type === "call" && on === false) sentAtOff.push(world.sent.length);
+  });
+  openAppChannel();
+  const { container } = await openChat();
+  const allow = Promise.withResolvers<void>();
+  world.micAsks = allow.promise;
+  await click(callButton(container));
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("connecting");
+  expect(shell.call).toBeNull();
+  allow.resolve();
+  await pass(500);
+  expect(shell.call).toBe(
+    translatorFor("en").t("call.withAgent", { agent: AGENT_NAME }),
+  );
+
+  // The office refused these words once, and they wait for the next try.
+  world.refuse = 1;
+  await say("Buy milk");
+  expect(world.sent).toHaveLength(1);
+  shell.say({ type: "call-end" });
+  await pass(100);
+  expect(bar(container)).toBeNull();
+  expect(shell.call).toBeNull();
+  expect(world.sent.map(({ text }) => text)).toEqual(["Buy milk", "Buy milk"]);
+  expect(sentAtOff).toEqual([2]);
+  expect(world.tracks.every(({ stopped }) => stopped)).toBe(true);
 });

@@ -3,6 +3,7 @@
 // a pick to the member's preferences, and keeps the theme in localStorage for
 // the first paint (ui/index.html reads it before any code runs).
 
+import { tellTheme } from "./app-channel.ts";
 import {
   createContext,
   useCallback,
@@ -112,6 +113,7 @@ export function ThemeProvider({
       document.head.appendChild(meta);
     }
     meta.content = color;
+    tellTheme(color);
   }, [resolved, picked, embedded]);
 
   // One PATCH per seq. The state holds a second pick until this one lands.

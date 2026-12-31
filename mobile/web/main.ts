@@ -73,6 +73,14 @@ mountFirstScreen(document.getElementById("screen")!, {
         origin,
         // The words of the ways back to the list, on the iPhone.
         offices: t("mobile.offices"),
+        // The question before the person leaves an office with a call, and the
+        // call's notification on Android.
+        call: {
+          leave: t("mobile.call.leave"),
+          end: t("mobile.call.end"),
+          stay: t("mobile.cancel"),
+          channel: t("mobile.call.channel"),
+        },
         // The phone's own dialog before an office first uses the microphone.
         voice: {
           title: t("mobile.consent.voice.title"),

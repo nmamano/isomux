@@ -7,6 +7,7 @@ import { App } from "./App.tsx";
 import { AppWidgetPage } from "./AppWidgetPage.tsx";
 import type { AppWidgetBoot } from "./app-widget-state.ts";
 import { LanguageProvider } from "./i18n.tsx";
+import { openAppChannel } from "./app-channel.ts";
 import { captureInstallPrompt } from "./app-install.ts";
 import { trackOfficePage } from "./home-screen-office.ts";
 import { holdArrivingPanel } from "./elevator-panel-store.ts";
@@ -29,6 +30,8 @@ const widgetBoot = widgetMeta
 captureInstallPrompt();
 // The office page tells an app page in the same window where to go back to.
 if (!widgetBoot) trackOfficePage(window);
+
+openAppChannel();
 
 const root = createRoot(document.getElementById("root")!);
 root.render(

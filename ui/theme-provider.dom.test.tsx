@@ -16,6 +16,8 @@ const { ApiError, setApiShim } = await import("./api.ts");
 const { ThemeProvider, useFollowMemberTheme, useTheme } =
   await import("./theme-provider.tsx");
 const { getThemeById } = await import("./themes.ts");
+const { openAppChannel } = await import("./app-channel.ts");
+const { appShell } = await import("./test-support/app-shell.ts");
 type ThemeId = import("../shared/theme-ids.ts").ThemeId;
 
 const KEY = "isomux-theme";
@@ -42,7 +44,10 @@ beforeEach(() => {
     );
   });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  delete window.isomuxApp;
+});
 afterAll(() => setApiShim(null));
 
 let theme: ReturnType<typeof useTheme>;
@@ -82,6 +87,17 @@ it("a pick shows at once and sends the member's preference; quick picks send one
   await act(async () => answers[1].ok());
   expect([shown(), kept(), theme.saveError]).toEqual(["light", "light", null]);
   expect(sent).toHaveLength(2);
+});
+
+it("our phone app gets the color of the page, and each new one", async () => {
+  const shell = appShell();
+  openAppChannel();
+  const color = (id: ThemeId) => getThemeById(id).vars["--bg-base"];
+  // No pick: the phone's own look, which is dark here.
+  render(page({}));
+  expect(shell.theme).toBe(color("dark"));
+  await pick("nord");
+  expect(shell.theme).toBe(color("nord"));
 });
 
 it("the wall window's step goes through the same save", async () => {

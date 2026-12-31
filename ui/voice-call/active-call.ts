@@ -19,6 +19,7 @@ import { apiFetch } from "../api.ts";
 import { getDevice } from "../device-settings.ts";
 import { stopReadAloud } from "../hooks/useStreamedSpeech.ts";
 import { claimMic, releaseMic } from "../mic-claim.ts";
+import { onCallEnd, tellCall } from "../app-channel.ts";
 import { isIsomuxApp } from "../../shared/in-app-view.ts";
 import { holdCallAudioSession } from "../audio-session.ts";
 import { isIos } from "../push-subscription.ts";
@@ -52,6 +53,8 @@ export interface ActiveCall {
 // What the call needs from the page's React side. CallBar keeps it current.
 export interface CallPage {
   line(kind: OfficeLine): string;
+  // "Call with Ana's agent", for our phone app's notification.
+  withAgent(agentName: string): string;
   // The member's voice at Google, and the language for the browser's voice.
   voice(): VoiceName;
   locale(): string;
@@ -220,7 +223,10 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     },
     micProblem: micProblemOf,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    onMic: (on) =>
+      tellCall(on ? (page?.withAgent(agent.name) ?? agent.name) : null),
   });
+  onCallEnd(leave);
   devices.open();
   const speaker = createSpeaker({
     get audio() {
@@ -354,6 +360,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
       report.close();
       screen.release();
       session?.release();
+      onCallEnd(null);
       releaseMic(leave);
       speaker.close();
       devices.release();

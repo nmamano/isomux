@@ -2,11 +2,13 @@ package com.isomux.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,7 +35,10 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.Lifecycle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -62,6 +67,12 @@ public class OfficeActivity extends AppCompatActivity {
         Manifest.permission.CAMERA
     );
 
+    /** The words of a call, by CALL_WORDS: the question before the person leaves it, and its notification. */
+    static final String CALL = "call";
+    static final List<String> CALL_WORDS = List.of("leave", "end", "stay", "channel");
+
+    /** How long the page may take to end its call before the office goes. */
+    private static final long LAST_WORDS_MS = 1_000;
     private static final long FIRST_PAGE_MS = 20_000;
     private static final long MINUTE_MS = 60_000;
 
@@ -90,6 +101,20 @@ public class OfficeActivity extends AppCompatActivity {
         }
     );
 
+    private AppChannel channel;
+    /** The line of the notification while a call of the page has the microphone. */
+    private String call;
+    private AlertDialog leaveDialog;
+    /** The person hung up to leave: the office goes when the page has ended its call. */
+    private boolean leaving;
+    private final ActivityResultLauncher<String> askForNotifications = registerForActivityResult(
+        new ActivityResultContracts.RequestPermission(),
+        (allowed) -> {
+            // The one from before the yes does not show.
+            if (allowed && call != null) startCallService();
+        }
+    );
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -100,6 +125,20 @@ public class OfficeActivity extends AppCompatActivity {
             finish();
             return;
         }
+        channel = new AppChannel(
+            origin,
+            new AppChannel.Shell() {
+                @Override
+                public void onTheme(int color) {
+                    fill(color);
+                }
+
+                @Override
+                public void onCall(String text) {
+                    showCall(text);
+                }
+            }
+        );
         frame = new FrameLayout(this);
         frame.setBackgroundColor(getColor(R.color.office_background));
         setContentView(frame);
@@ -119,7 +158,7 @@ public class OfficeActivity extends AppCompatActivity {
                 @Override
                 public void handleOnBackPressed() {
                     if (webView != null && webView.canGoBack()) webView.goBack();
-                    else finish();
+                    else leaveOffice();
                 }
             }
         );
@@ -134,6 +173,7 @@ public class OfficeActivity extends AppCompatActivity {
         webView = new WebView(this);
         webView.setBackgroundColor(Color.TRANSPARENT);
         setUp(webView);
+        channel.listen(webView);
         frame.addView(webView);
         load(address);
         // A server can take the call and never answer.
@@ -159,6 +199,13 @@ public class OfficeActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        // Android takes the service only from an app that shows.
+        if (call != null) startCallService();
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         // An office can set a cookie with no new page.
@@ -169,6 +216,7 @@ public class OfficeActivity extends AppCompatActivity {
     protected void onDestroy() {
         clock.removeCallbacksAndMessages(null);
         refuse();
+        showCall(null);
         if (webView != null) webView.destroy();
         for (WebView window : windows) window.destroy();
         super.onDestroy();
@@ -224,6 +272,10 @@ public class OfficeActivity extends AppCompatActivity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap icon) {
             refuse();
+            showCall(null);
+            fill(getColor(R.color.office_background));
+            // This comes late: the new page can have said its color already.
+            channel.greet();
         }
 
         @Override
@@ -262,6 +314,8 @@ public class OfficeActivity extends AppCompatActivity {
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Android can end the page's process, for example for its memory.
             refuse();
+            channel.close();
+            showCall(null);
             frame.removeView(view);
             view.destroy();
             webView = null;
@@ -349,6 +403,62 @@ public class OfficeActivity extends AppCompatActivity {
             result.sendToTarget();
             return true;
         }
+    }
+
+    /** The space beside the page takes the page's color, and the signs in the bars stand on it. */
+    private void fill(int color) {
+        frame.setBackgroundColor(color);
+        double light = 0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color);
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), frame);
+        bars.setAppearanceLightStatusBars(light > 127);
+        bars.setAppearanceLightNavigationBars(light > 127);
+    }
+
+    private void showCall(String text) {
+        if (text == null) {
+            if (call == null) return;
+            call = null;
+            CallService.stop(this);
+            if (leaveDialog != null) leaveDialog.dismiss();
+            leaveDialog = null;
+            if (leaving) finish();
+            return;
+        }
+        call = text;
+        if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) return;
+        startCallService();
+        SharedPreferences kept = getSharedPreferences("office", MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)) return;
+        if (kept.getBoolean("askedNotifications", false)) return;
+        kept.edit().putBoolean("askedNotifications", true).apply();
+        askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS);
+    }
+
+    private void startCallService() {
+        Bundle words = getIntent().getBundleExtra(CALL);
+        String end = channel.canEndCall() ? words.getString("end") : null;
+        CallService.start(this, call, words.getString("channel"), end, channel::endCall);
+    }
+
+    private void leaveOffice() {
+        if (call == null) {
+            finish();
+            return;
+        }
+        Bundle words = getIntent().getBundleExtra(CALL);
+        leaveDialog = new AlertDialog.Builder(this)
+            .setTitle(words.getString("leave"))
+            .setPositiveButton(words.getString("end"), (shown, button) -> hangUpAndLeave())
+            .setNegativeButton(words.getString("stay"), null)
+            .show();
+    }
+
+    /** The page first sends what the person said last. */
+    private void hangUpAndLeave() {
+        if (call == null) return;
+        leaving = true;
+        if (channel.endCall()) new Handler(Looper.getMainLooper()).postDelayed(this::finish, LAST_WORDS_MS);
+        else finish();
     }
 
     /** Who gets the person's voice in this office. */

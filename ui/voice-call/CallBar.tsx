@@ -103,6 +103,7 @@ export function CallBar({
   useLayoutEffect(() => {
     bindCallPage({
       line: (kind) => t(SAY[kind]),
+      withAgent: (agent) => t("call.withAgent", { agent }),
       voice: () => voice,
       locale: () => locale,
       appendDraft(agentId, text) {

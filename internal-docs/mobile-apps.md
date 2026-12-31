@@ -78,12 +78,12 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 
 1. (Built.) The first app: starts on both phones, takes an address, opens an office, signs in by email code or pasted link. Tested against a scratch office. It needs no start picture: on a real iPhone the first screen was there 0.3 to 0.7 s after the start (four starts, 2026-12-29).
 2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; a call whose connection drops while the phone is locked (Wi-Fi to mobile data) comes back only at the unlock, so let it come back by itself; behind the lock, the call does not notice a voice session that hears nothing, because the page looks for sound only once a second; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
-3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) The first store version also waits for a question before the button ends a call (task 4). Still to do: QR scanner, demo inside, files up and down on Android.
-4. The channel, in the shell and in the office. With it the bars on Android take the page's color, as on the iPhone; until then they stay dark.
+3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Still to do: QR scanner, demo inside, files up and down on Android.
+4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) The other messages come with tasks 5 and 7. An office without the channel has dark bars on Android. Still to do: in the first visit after a sign-in, Back (on the iPhone the swipe from the edge) loads the sign-in page again and ends a call with no question.
 5. Notifications: relay, office, both phones.
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
 7. Share to an agent.
-8. (Built: consent, Report.) Still to do: store pages, test groups, review, and the iPhone's privacy manifest, which must give a reason for UserDefaults.
+8. (Built: consent, Report.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review, and the iPhone's privacy manifest, which must give a reason for UserDefaults.
 
 ## 7. The messages
 
@@ -97,22 +97,21 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 
 | From the page | What the shell does |
 | --- | --- |
-| `{type:"hello", signedIn, takes:[...]}` | Answers `hello`. The page sends it at each load, once it can take messages, also at the sign-in, and again when `signedIn` changes with no load. `takes` holds the types that the page understands. |
-| `{type:"theme", color:"#rrggbb"}` | Colors the bars on Android. The iPhone reads the page's theme color itself. |
-| `{type:"call", on:true, text}`, `{type:"call", on:false}` | Sent once the page has the microphone. Android starts and ends the microphone service; `text` stands in its notification ("Call with Ana's agent"). A new load, the end of the page's process and leaving the office end it too. Both phones ask the person before they leave an office with a call. |
+| `{type:"hello", signedIn, takes:[...]}` | Answers `hello`. The page sends it at each load, once it can take messages, also at the sign-in, again when `signedIn` changes with no load, and when Back brings the page out of the browser's memory. `takes` holds the types that the page understands. Each `hello` starts from zero, with no call. |
+| `{type:"theme", color:"#rrggbb"}` | Colors the bars on Android, until the next load. The iPhone reads the page's theme color itself, and has no "theme" in its `takes`. |
+| `{type:"call", on:true, text}`, `{type:"call", on:false}` | Whether the call has the microphone: "off" also when it stops and waits for Continue. Android starts and ends the microphone service; `text` stands in its notification ("Call with Ana's agent"). A new load, the end of the page's process and leaving the office end it too. Both phones ask the person before they leave an office with a call. |
 | `{type:"badge", count}` | Remembers the count for this office. The icon shows the sum of all offices; the count of an office that is not open is the last one it sent. |
 | `{type:"recording", on}` | While it is on, a notification of this office shows only "Isomux", as in the browser (`ui/sw.js`). |
 | `{type:"notifications", want:"on"\|"off"\|"state"\|"saved", key}` | See "Notifications on and off". |
 | `{type:"share-read", id, file, offset}` | Answers one `share-part`. |
 | `{type:"share-end", id}` | Forgets the shared files. |
-| `{type:"offices"}` | Shows the list of offices. |
 
 | From the shell | What it says |
 | --- | --- |
-| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. |
+| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. The shell can say it again: the page then sends its color and its call again, and no `hello`. Android does so at the start of each load, because it hears of the load late, when the new page can have spoken already. |
 | `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, save?, replaces?}` | One answer for each question, in their order, but none for "saved"; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. "failed": the relay did not answer. |
 | `{type:"open", path}` | The person tapped a notification of this office. The page goes there. |
-| `{type:"call-end"}` | The person ended the call in Android's notification. |
+| `{type:"call-end"}` | The person ended the call in Android's notification, or by leaving the office. The page sends what still waits and then `{type:"call", on:false}`. The shell leaves then, or after 1 second. |
 | `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true` until `share-end`. |
 | `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
 
@@ -120,7 +119,7 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 - `open`: the page resolves `path` against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. Neither one joins texts. When another office is open, the app changes to the office of the notification.
 - A share belongs to one office. Its id is random, and for another office it is an unknown id.
 - An office that is signed in and whose `takes` has no "share" cannot take a file: the app says that the office needs an update. The same holds for a page that has loaded and sends no `hello` for 20 seconds.
-- The way back to the list of offices does not depend on `offices`: the shell has its own (task 3).
+- The way back to the list of offices needs no message: the shell has its own (task 3).
 - Company sign-in (task 6) adds its messages with its own review.
 
 ### Notifications on and off
@@ -170,9 +169,8 @@ Its log never has an endpoint, a token or an IP address. It uses Apple's product
 What the office does with an answer of the relay's host. Offices out there cannot be repaired later, so these rules hold from the first office that knows the relay:
 
 - **410 with the header `X-Isomux-Relay`, whatever its value:** it sends nothing more to this phone, and keeps the device in the member's list, marked as ended, for 90 days, so that a new address can replace it. Then it goes.
-- **401, 403, 404, or 410 without the header:** nothing is removed. A wrong route or a proxy can answer these too. Browsers' services keep today's rule.
 - **400, 413:** nothing is removed, and no second try.
-- **429, 502, 503, a timeout or no connection:** it tries again for 10 minutes, with growing pauses, and `Retry-After` counts. So a restart of the relay loses nothing. A newer message with the same `tag` ends the tries of the older one. The test notification has one try: the member waits for its answer.
+- **401, 403, 404, 410 without the header, 429, every 5xx, a timeout or no connection:** nothing is removed. The relay never gives the first four for a sealed address, but a proxy in front of it can, for example while the relay starts again. Browsers' services keep today's rule. The office tries again for 10 minutes, with growing pauses, and `Retry-After` counts. So a restart of the relay loses nothing. A newer message with the same `tag` ends the tries of the older one. The test notification has one try: the member waits for its answer.
 
 **Sealing keys.** Two are valid at a time. The relay seals with the newer one, and an old one stays valid for at least 180 days after the change. A phone whose app is not opened in that time gets no more notifications until it is.
 

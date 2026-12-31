@@ -18,12 +18,14 @@
 //   GET /iphone/look[/<light|dark>]   sets it; the look that the iPhone has
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
+//   GET /last-words   how many calls of the call office below ended in peace
 //
 // Any other path of the door answers as a website that is no office. Three ports
 // after the office is one that never gives its page: it stands for a slow
 // network. The next port is an office whose page has one button, "Ask": it asks
 // for the microphone, and the page then says "answer <n>: <ok, or the name of
-// the error>".
+// the error>". The one after it is an office whose page tells the app of a call,
+// with no microphone; it says what it heard of the app and what it told it.
 
 import {
   mkdirSync,
@@ -286,6 +288,7 @@ try {
   await stop(1);
 }
 
+let lastWords = 0;
 Bun.serve({
   hostname: "127.0.0.1",
   port: PORT + 1,
@@ -301,6 +304,7 @@ Bun.serve({
       const made = await ask("POST", "/api/invites", { userId: anaId });
       return new Response((made as { url: string }).url);
     }
+    if (pathname === "/last-words") return new Response(String(lastWords));
     if (pathname === "/ana") return new Response(anaId);
     if (pathname === "/online")
       return new Response(online && `ids: ${online.join(" ")}`, {
@@ -360,6 +364,112 @@ Bun.serve({
       return Response.json({ isomux: 1, name: "Microphone office" });
     return new Response(MICROPHONE_PAGE, {
       headers: { "Content-Type": "text/html" },
+    });
+  },
+});
+// "Call" ends as the office does: at call-end the page still sends something, and
+// only then says "off". "Call with no end" never does.
+const CALL_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Call</title>
+<button>Call</button>
+<button>Call with no end</button>
+<button>Short call</button>
+<button>Load again</button>
+<button>Agent file</button>
+<script>
+  const say = (text) => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    document.body.append(line);
+  };
+  const tell = (message) => window.isomuxApp?.postMessage(JSON.stringify(message));
+  const off = () => {
+    tell({ type: "call", on: false });
+    say("call off");
+  };
+  let ends = true;
+  const start = () => {
+    tell({ type: "theme", color: "#336699" });
+    tell({ type: "call", on: true, text: "Call with Ana" });
+    say("call on");
+  };
+  if (window.isomuxApp)
+    window.isomuxApp.onmessage = ({ data }) => {
+      const { type, phone } = JSON.parse(data);
+      say("heard " + type + (phone ? " " + phone : ""));
+      if (type === "call-end" && ends)
+        setTimeout(async () => {
+          await fetch("/last-words", { method: "POST", keepalive: true });
+          off();
+        }, 400);
+    };
+  const click = {
+    "Call": () => {
+      ends = true;
+      start();
+    },
+    "Call with no end": () => {
+      ends = false;
+      start();
+    },
+    "Short call": () => {
+      start();
+      setTimeout(off, 20_000);
+    },
+    "Load again": () => location.reload(),
+    "Agent file": () => (location.href = "/file"),
+  };
+  for (const button of document.querySelectorAll("button"))
+    button.onclick = click[button.textContent];
+  sessionStorage.loads = Number(sessionStorage.loads ?? 0) + 1;
+  say("load " + sessionStorage.loads);
+  tell({ type: "hello", signedIn: true, takes: ["call-end"] });
+</script>`;
+// A file of an agent, with the office's address and no origin
+// (untrustedFileHeaders in server/auth-middleware.ts). It tries each way to the
+// app.
+const AGENT_FILE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<p></p>
+<script>
+  const found = typeof window.isomuxApp;
+  let heard = 0;
+  window.isomuxApp ??= { postMessage() {}, onmessage: null };
+  window.isomuxApp.onmessage = () => heard++;
+  for (const message of [
+    { type: "hello", signedIn: true, takes: ["call-end"] },
+    { type: "call", on: true, text: "Not a call" },
+  ])
+    for (const way of [
+      () => window.isomuxApp,
+      () => window.webkit.messageHandlers.isomuxApp,
+    ])
+      try {
+        way().postMessage(JSON.stringify(message));
+      } catch {}
+  setTimeout(() => {
+    document.querySelector("p").textContent =
+      "file: isomuxApp " + found + ", heard " + heard;
+  }, 3_000);
+</script>`;
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 5,
+  fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Call office" });
+    if (pathname === "/last-words") {
+      lastWords++;
+      return new Response();
+    }
+    const file = pathname === "/file";
+    return new Response(file ? AGENT_FILE : CALL_PAGE, {
+      headers: {
+        "Content-Type": "text/html",
+        ...(file && { "Content-Security-Policy": "sandbox allow-scripts" }),
+      },
     });
   },
 });

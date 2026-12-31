@@ -51,6 +51,12 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// wants one answer to each.
   private var asked: ((WKPermissionDecision) -> Void)?
   private weak var dialog: UIAlertController?
+  private let channel: AppChannel
+  private let callWords: CallQuestion
+  private var isInCall = false
+  private weak var leaveDialog: UIAlertController?
+  /// The person hung up to leave: this runs when the page has ended its call.
+  private var leaving: (() -> Void)?
   private let webView: WKWebView
   /// The way out that a person sees, also in an office that is not signed in. The
   /// page does not reach it.
@@ -59,17 +65,25 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private var isLight = false
 
   /// offices: the word on the button.
-  init(origin: Origin, offices word: String, voice: VoiceQuestion) {
+  /// written: the origin as a page writes it.
+  init(
+    origin: Origin, written: String, offices word: String, voice: VoiceQuestion, call: CallQuestion
+  ) {
     self.origin = origin
     self.voice = voice
+    callWords = call
+    channel = AppChannel(office: origin, written: written)
     let settings = WKWebViewConfiguration()
     settings.allowsInlineMediaPlayback = true
     settings.mediaTypesRequiringUserActionForPlayback = []
     // A sign-in at a provider opens its window after a request, not in the tap.
     settings.preferences.javaScriptCanOpenWindowsAutomatically = true
     settings.applicationNameForUserAgent = Self.userAgentEnd
+    channel.join(settings.userContentController)
     webView = WKWebView(frame: .zero, configuration: settings)
     super.init(nibName: nil, bundle: nil)
+    channel.speak(to: webView)
+    channel.onCall = { [weak self] in self?.call(isOn: $0) }
     modalPresentationStyle = .fullScreen
     webView.navigationDelegate = self
     webView.uiDelegate = self
@@ -195,6 +209,9 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   func close() {
     stage = .ended
     answer(.deny)
+    isInCall = false
+    leaving = nil
+    channel.onCall = { _ in }
     webView.stopLoading()
     // The first closure holds this controller: without it the controller ends,
     // with its page.
@@ -260,8 +277,9 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     isBlank = false
-    // A question of the page before.
+    // A question and a call of the page before.
     refuse()
+    channel.forgetPage()
     guard stage == .opening else { return }
     stage = .open
     onFirstPage()
@@ -286,8 +304,50 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     deaths = deaths.filter { $0.timeIntervalSinceNow > -60 } + [Date()]
     if stage == .opening || deaths.count > 3 { return fail() }
     refuse()
+    channel.forgetPage()
     webView.reload()
     failUnlessPageComes()
+  }
+
+  // MARK: Leaving with a call
+
+  /// Runs `leave`, at once without a call. With one, it asks the person first, and
+  /// nothing outside this controller knows of it before their yes.
+  func askToLeave(_ leave: @escaping () -> Void) {
+    guard isInCall else { return leave() }
+    guard leaveDialog == nil, leaving == nil else { return }
+    let question = UIAlertController(
+      title: callWords.leave, message: nil, preferredStyle: .alert)
+    question.addAction(
+      UIAlertAction(title: callWords.end, style: .destructive) { [weak self] _ in
+        self?.hangUp(then: leave)
+      })
+    question.addAction(UIAlertAction(title: callWords.stay, style: .cancel))
+    leaveDialog = question
+    // A file picker can stand over the office.
+    var top: UIViewController = self
+    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    top.present(question, animated: true)
+  }
+
+  /// The page first sends what the person said last.
+  private func hangUp(then leave: @escaping () -> Void) {
+    guard isInCall, channel.endCall() else { return leave() }
+    leaving = leave
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.leaveNow() }
+  }
+
+  private func leaveNow() {
+    let leave = leaving
+    leaving = nil
+    leave?()
+  }
+
+  private func call(isOn: Bool) {
+    isInCall = isOn
+    if isOn { return }
+    if leaving != nil { return leaveNow() }
+    leaveDialog?.dismiss(animated: false)
   }
 
   // MARK: Microphone and camera

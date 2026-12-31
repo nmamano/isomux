@@ -30,9 +30,9 @@ public class OfficeViewPlugin extends Plugin {
     }
 
     /**
-     * open({url, origin, voice}) resolves with {ended: "closed"} when the person
+     * open({url, origin, voice, call}) resolves with {ended: "closed"} when the person
      * went back from the office, or "failed" when a page of it did not load.
-     * voice has the words of OfficeActivity.VOICE_WORDS.
+     * voice and call have the words of OfficeActivity.VOICE_WORDS and CALL_WORDS.
      */
     @PluginMethod
     public void open(PluginCall call) {
@@ -42,14 +42,19 @@ public class OfficeViewPlugin extends Plugin {
             call.reject("bad address");
             return;
         }
-        JSObject voice = call.getObject("voice", new JSObject());
-        Bundle words = new Bundle();
-        for (String word : OfficeActivity.VOICE_WORDS) words.putString(word, voice.getString(word));
         Intent intent = new Intent(getContext(), OfficeActivity.class);
         intent.putExtra(OfficeActivity.URL, url);
         intent.putExtra(OfficeActivity.ORIGIN, call.getString("origin"));
-        intent.putExtra(OfficeActivity.VOICE, words);
+        intent.putExtra(OfficeActivity.VOICE, words(call, "voice", OfficeActivity.VOICE_WORDS));
+        intent.putExtra(OfficeActivity.CALL, words(call, "call", OfficeActivity.CALL_WORDS));
         startActivityForResult(call, intent, "officeEnded");
+    }
+
+    private static Bundle words(PluginCall call, String name, List<String> keys) {
+        JSObject given = call.getObject(name, new JSObject());
+        Bundle words = new Bundle();
+        for (String key : keys) words.putString(key, given.getString(key));
+        return words;
     }
 
     /**

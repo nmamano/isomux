@@ -29,8 +29,14 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   public override func load() { Self.current = self }
 
   /// The person took "Offices", in the menu of the app's icon or beside the
-  /// home bar. The page gets the event "leave", or the answer of its next start().
+  /// home bar.
   @MainActor static func leave() {
+    guard let office = current?.office else { return showOffices() }
+    office.askToLeave { showOffices() }
+  }
+
+  /// The page gets the event "leave", or the answer of its next start().
+  @MainActor private static func showOffices() {
     // Capacitor drops the listeners when the page's process ends.
     if let current, current.hasListeners("leave") {
       current.notifyListeners("leave", data: [:])
@@ -51,21 +57,25 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
   }
 
-  /// open({url, origin, offices, voice}) resolves with {ended: "closed"} when the
-  /// person left the office, or "failed" when a page of it does not load.
-  /// offices is the text of both ways to the list of offices; voice has the
-  /// words of VoiceQuestion.
+  /// open({url, origin, offices, voice, call}) resolves with {ended: "closed"} when
+  /// the person left the office, or "failed" when a page of it does not load.
+  /// offices is the text of both ways to the list of offices; voice and call have
+  /// the words of VoiceQuestion and CallQuestion.
   @objc func open(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)),
-      let origin = call.getString("origin").flatMap(URL.init(string:)).flatMap(Origin.init),
+      let written = call.getString("origin"),
+      let origin = URL(string: written).flatMap(Origin.init),
       Origin(url) == origin, let name = url.host?.lowercased()
     else { return call.reject("bad address") }
-    guard let voice = VoiceQuestion(call.getObject("voice")) else { return call.reject("no words") }
+    guard let voice = VoiceQuestion(call.getObject("voice")),
+      let question = CallQuestion(call.getObject("call"))
+    else { return call.reject("no words") }
     let word = call.getString("offices", "")
     DispatchQueue.main.async { [weak self] in
       guard let self, let host = self.bridge?.viewController, self.office == nil
       else { return call.reject("an office is open") }
-      let office = OfficeViewController(origin: origin, offices: word, voice: voice)
+      let office = OfficeViewController(
+        origin: origin, written: written, offices: word, voice: voice, call: question)
       self.office = office
       self.opening = call
       self.isNewStart = false

@@ -42,6 +42,8 @@ function browser(
   const b = {
     audios,
     questions,
+    // What the call heard of its microphone.
+    told: [] as string[],
     newSoundRuns: true,
     // As a phone gives it back when it is asked.
     resumeWorks: false,
@@ -129,6 +131,7 @@ function browser(
       name === "NotAllowedError" ? "refused" : "failed",
     sleep: (ms) =>
       new Promise((resolve) => void timers.push({ at: now + ms, resolve })),
+    onMic: (on) => void b.told.push(on ? "on" : "off"),
   });
   return b;
 }
@@ -361,5 +364,48 @@ describe("the microphone goes off", () => {
     expect(live(byItself)).toEqual([false, false]);
     await byItself.run(ANSWER_MS);
     await woke.catch(() => {});
+  });
+});
+
+// Our phone app keeps Android's microphone service while the call has one. Behind
+// the lock, a service that ends does not start again.
+describe("the call hears whether it has a microphone", () => {
+  it("from the member's yes until it goes off, once each, and again after the press on Continue", async () => {
+    const b = browser({ answers: false });
+    b.devices.open();
+    await b.run(100);
+    expect(b.told).toEqual([]);
+    await b.questions[0].allow();
+    expect(b.told).toEqual(["on"]);
+    b.devices.stopMic();
+    expect(b.told).toEqual(["on", "off"]);
+    b.devices.open();
+    expect(b.told).toEqual(["on", "off"]);
+    await b.questions[1].allow();
+    b.devices.release();
+    b.devices.release();
+    expect(b.told).toEqual(["on", "off", "on", "off"]);
+  });
+
+  it("nothing when the member says no, or says yes too late", async () => {
+    const refused = browser({ answers: false });
+    refused.devices.open();
+    await refused.questions[0].refuse();
+    refused.devices.release();
+    const late = browser({ answers: false });
+    late.devices.open();
+    late.devices.stopMic();
+    await late.questions[0].allow();
+    late.devices.release();
+    expect([refused.told, late.told]).toEqual([[], []]);
+  });
+
+  it("nothing when a new microphone takes the place of the old one", async () => {
+    const b = await running();
+    b.track().readyState = "ended";
+    expect(await b.wake(SHORT)).toBe("newMic");
+    expect(b.told).toEqual(["on"]);
+    b.devices.release();
+    expect(b.told).toEqual(["on", "off"]);
   });
 });
