@@ -5924,9 +5924,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.scheduleRun.serverRestarted":
     "Run stopped: the Isomux server restarted.",
   "systemEntries.scheduleRun.commandCut":
-    "Run stopped: the Isomux server restarted while the command ran. Isomux does not run it again.",
+    "Run stopped: the Isomux server restarted while the command ran. Isomux did not run it again: it may have done part of its work.",
   "systemEntries.scheduleRun.deliveryCut":
-    "Run stopped: the Isomux server restarted during the send. The agent may or may not have the message.",
+    "Run stopped: the Isomux server restarted while it sent the message. The agent may not have it.",
   "systemEntries.scheduleRun.cutTwice":
     "Run stopped: the Isomux server restarted a second time during the run.",
   "systemEntries.scheduleRun.noTimeLeft":

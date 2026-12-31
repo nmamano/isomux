@@ -6097,9 +6097,9 @@ Cosas que puedes hacer por él:
   "systemEntries.scheduleRun.serverRestarted":
     "Ejecución detenida: el servidor de Isomux se reinició.",
   "systemEntries.scheduleRun.commandCut":
-    "Ejecución detenida: el servidor de Isomux se reinició durante el comando. Isomux no lo vuelve a ejecutar.",
+    "Ejecución detenida: el servidor de Isomux se reinició durante el comando. Isomux no lo volvió a ejecutar: puede que hiciera parte de su trabajo.",
   "systemEntries.scheduleRun.deliveryCut":
-    "Ejecución detenida: el servidor de Isomux se reinició durante el envío. Puede que el agente tenga el mensaje o no.",
+    "Ejecución detenida: el servidor de Isomux se reinició mientras enviaba el mensaje. Puede que el agente no lo tenga.",
   "systemEntries.scheduleRun.cutTwice":
     "Ejecución detenida: el servidor de Isomux se reinició por segunda vez durante la ejecución.",
   "systemEntries.scheduleRun.noTimeLeft":

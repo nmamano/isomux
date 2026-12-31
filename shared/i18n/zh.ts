@@ -5432,9 +5432,9 @@ export const zh: Catalog = {
   "systemEntries.scheduleRun.serverRestarted":
     "运行已停止：Isomux 服务器已重启。",
   "systemEntries.scheduleRun.commandCut":
-    "运行已停止：Isomux 服务器在命令运行期间重启。Isomux 不会再次运行该命令。",
+    "运行已停止：Isomux 服务器在命令运行期间重启。Isomux 没有再次运行该命令：它可能已完成部分工作。",
   "systemEntries.scheduleRun.deliveryCut":
-    "运行已停止：Isomux 服务器在发送期间重启。智能体可能收到了消息，也可能没有。",
+    "运行已停止：Isomux 服务器在发送消息期间重启。智能体可能没有收到该消息。",
   "systemEntries.scheduleRun.cutTwice":
     "运行已停止：Isomux 服务器在运行期间第二次重启。",
   "systemEntries.scheduleRun.noTimeLeft":

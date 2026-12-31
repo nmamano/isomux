@@ -6101,9 +6101,9 @@ Coses que pots fer per ell:
   "systemEntries.scheduleRun.serverRestarted":
     "Execució aturada: el servidor d'Isomux s'ha reiniciat.",
   "systemEntries.scheduleRun.commandCut":
-    "Execució aturada: el servidor d'Isomux s'ha reiniciat durant l'ordre. Isomux no la torna a executar.",
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat durant l'ordre. Isomux no l'ha tornat a executar: pot ser que hagi fet part de la seva feina.",
   "systemEntries.scheduleRun.deliveryCut":
-    "Execució aturada: el servidor d'Isomux s'ha reiniciat durant l'enviament. Pot ser que l'agent tingui el missatge o no.",
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat mentre enviava el missatge. Pot ser que l'agent no el tingui.",
   "systemEntries.scheduleRun.cutTwice":
     "Execució aturada: el servidor d'Isomux s'ha reiniciat per segona vegada durant l'execució.",
   "systemEntries.scheduleRun.noTimeLeft":
