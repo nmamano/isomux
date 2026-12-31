@@ -179,10 +179,23 @@ HTTPS_WAIT_SECONDS=240
 # it to report the operator's files it kept, and the tests point that scan at a
 # temp tree instead.
 CONFFILE_ROOT=/etc
-# apt(8) waits 120 seconds for dpkg locks by default, but apt-get does not
-# inherit apt's binary-scoped default. Match that upstream bound explicitly.
-APT_LOCK_TIMEOUT_SECONDS=120
+# How long the installer waits for the package lock, and apt-get for a lock
+# taken after that (its own default is not to wait). The first-boot update of a
+# new server held it for about 12 minutes behind a slow mirror.
+APT_LOCK_TIMEOUT_SECONDS=1800
 APT_LOCK_POLL_SECONDS=2
+# How often the wait says on the screen that it still waits.
+APT_WAIT_REPORT_SECONDS=60
+# While cloud-init still runs, the lock can be free for a moment: before its
+# update, and between its update and its upgrade. A lock that stays free this
+# long ends the wait. That is the way out for user data that runs long without
+# apt, and for user data that starts this installer through su or systemd-run
+# and waits for it, which first_boot_unfinished cannot see.
+FIRST_BOOT_FREE_SECONDS=120
+# Set once a wait has ended: later apt calls look at the lock alone.
+FIRST_BOOT_SETTLED=""
+# A constant so the tests can point it at a temp file.
+SELF_CGROUP_FILE=/proc/self/cgroup
 # How long apt waits on a host that sends nothing, per try (apt's own default,
 # set here so box config cannot change it).
 APT_HOST_TIMEOUT_SECONDS=30
@@ -204,6 +217,8 @@ APT_PACKAGES=(curl ca-certificates gnupg git jq unzip ufw unattended-upgrades po
 APT_LISTS_FRESH=""
 
 CURRENT_STEP=preflight
+# What to do about a failure of this step, for report_failure's last line.
+FAILURE_HINT=""
 UPDATE_OUTCOME_MESSAGES=()
 # The outcome lines about an action this sync took (outcome_note).
 UPDATE_OUTCOME_NOTES=()
@@ -233,6 +248,7 @@ output_is_watched() { [[ -t 1 ]]; }
 
 step() {
   CURRENT_STEP=$1
+  FAILURE_HINT=""
   log "--- step: $1"
 }
 
@@ -426,7 +442,7 @@ report_failure() {
   fi
   trap - ERR
   log "INSTALL FAILED at step: $CURRENT_STEP"
-  log "Re-running the installer with the same parameters is safe; it skips what is already done."
+  log "${FAILURE_HINT:-Re-running the installer with the same parameters is safe; it skips what is already done.}"
   # Never leave caddy masked behind: a lingering mask would make a later
   # re-run's configure_caddy silently unable to start the proxy.
   if [[ -n $CADDY_MASKED && -z $DRY_RUN ]]; then
@@ -475,6 +491,17 @@ run() {
   fi
 }
 
+# True while cloud-init of this boot has not ended: its last unit has a start
+# job, queued or running. `cloud-init status` is no use: it says "error" during
+# the update when an earlier step failed. False when this installer runs inside
+# cloud-init, as user data: a wait for its end would never end.
+first_boot_unfinished() {
+  local job
+  ! grep -qE '/cloud-[^/]*\.service(/|$)' "$SELF_CGROUP_FILE" 2>/dev/null || return 1
+  job=$(systemctl show -p Job --value cloud-final.service 2>/dev/null || true)
+  [[ -n $job && $job != 0 ]]
+}
+
 package_manager_locked() {
   local path
   while IFS= read -r path; do
@@ -487,17 +514,54 @@ package_manager_locked() {
   return 1
 }
 
+# Name each process that holds a package lock, once: "apt-get (process 812)".
+package_lock_holders() {
+  local pid path command seen=" " holders=""
+  while read -r pid path command; do
+    case $path in
+      /var/lib/dpkg/lock | /var/lib/dpkg/lock-frontend | /var/lib/apt/lists/lock | /var/cache/apt/archives/lock) ;;
+      *) continue ;;
+    esac
+    [[ $seen != *" $pid "* ]] || continue
+    seen+="$pid "
+    holders+="${holders:+, }$command (process $pid)"
+  done < <(lslocks --noheadings --output PID,PATH,COMMAND 2>/dev/null)
+  printf '%s\n' "${holders:-another program}"
+}
+
+# Wait until the package lock is free and the first-boot update is over.
+# Returns 100 when the lock is still held at the limit.
 wait_for_package_manager() {
-  local remaining=$APT_LOCK_TIMEOUT_SECONDS announced=""
-  while package_manager_locked; do
-    if [[ -z $announced ]]; then
-      log "Ubuntu's package manager is busy; waiting up to ${APT_LOCK_TIMEOUT_SECONDS} seconds for it to finish"
-      announced=1
+  [[ -z $DRY_RUN ]] || return 0
+  local waited=0 free=0 reported=0 limit=$((APT_LOCK_TIMEOUT_SECONDS / 60))
+  while :; do
+    if package_manager_locked; then
+      free=0
+      if ((waited >= APT_LOCK_TIMEOUT_SECONDS)); then
+        FAILURE_HINT="Ubuntu's package manager was still busy after $limit minutes, in use by $(package_lock_holders). When that has finished, run the same command again; it skips what is already done."
+        return 100
+      fi
+    elif [[ -n $FIRST_BOOT_SETTLED ]] ||
+      ((free >= FIRST_BOOT_FREE_SECONDS || waited >= APT_LOCK_TIMEOUT_SECONDS)) ||
+      ! first_boot_unfinished; then
+      break
+    else
+      free=$((free + APT_LOCK_POLL_SECONDS))
     fi
-    ((remaining > 0)) || return 100
+    if ((waited == 0)); then
+      if first_boot_unfinished; then
+        log "This server has not finished its first-boot setup; waiting up to $limit minutes for it"
+      else
+        log "Ubuntu's package manager is busy; waiting up to $limit minutes for it to finish"
+      fi
+    elif ((waited - reported >= APT_WAIT_REPORT_SECONDS)); then
+      log "Still waiting ($((waited / 60)) min so far)"
+      reported=$waited
+    fi
     sleep "$APT_LOCK_POLL_SECONDS"
-    remaining=$((remaining - APT_LOCK_POLL_SECONDS))
+    waited=$((waited + APT_LOCK_POLL_SECONDS))
   done
+  FIRST_BOOT_SETTLED=1
 }
 
 # apt-get with no overall limit, for the calls that run dpkg. A call that

@@ -112,9 +112,8 @@ function runAptInstall(
   const script = `
 set -Eeuo pipefail
 eval "$(grep -m1 '^APT_LOCK_TIMEOUT_SECONDS=' "$INSTALL_SH")"
-eval "$(grep -m1 '^APT_LOCK_POLL_SECONDS=' "$INSTALL_SH")"
-eval "$(sed -n '/^package_manager_locked()/,/^}/p' "$INSTALL_SH")"
-eval "$(sed -n '/^wait_for_package_manager()/,/^}/p' "$INSTALL_SH")"
+# The wait for the lock is install-apt-lock.test.ts's subject.
+wait_for_package_manager() { :; }
 eval "$(grep -m1 '^APT_HOST_TIMEOUT_SECONDS=' "$INSTALL_SH")"
 eval "$(grep -m1 '^APT_MAX_SECONDS=' "$INSTALL_SH")"
 eval "$(grep -m1 '^APT_KILL_GRACE_SECONDS=' "$INSTALL_SH")"
