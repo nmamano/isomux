@@ -5600,7 +5600,7 @@ Coses que pots fer per ell:
   "systemEntries.providerFallback.toOffice":
     "L'agent fa servir la sessió de {provider} de tota l'oficina fins al {at} ({relative}), mentre la sessió pròpia del responsable és al seu límit d'ús.",
   "systemEntries.providerFallback.toOfficeCannotPay":
-    "L'agent fa servir la sessió de {provider} de tota l'oficina: potser la clau pròpia del responsable ja no té pla o saldo. Isomux torna a provar aquesta clau el {at} ({relative}), o tan bon punt canviï.",
+    "L'agent fa servir la sessió de {provider} de tota l'oficina: potser la clau pròpia del responsable ja no té pla o saldo. El responsable ho pot comprovar a opencode.ai. Isomux torna a provar aquesta clau el {at} ({relative}), o tan bon punt s'afegeixi una clau nova.",
   "systemEntries.providerFallback.officeCannotPay":
     "Potser la clau de {provider} de l'oficina ja no té pla o saldo. Un propietari de l'oficina la pot revisar a opencode.ai.",
   "systemEntries.providerFallback.backToOwn":

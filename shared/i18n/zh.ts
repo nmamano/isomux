@@ -4992,7 +4992,7 @@ export const zh: Catalog = {
   "systemEntries.providerFallback.toOffice":
     "在 {at}（{relative}）之前，智能体使用办公室通用的 {provider} 登录，因为负责人自己的登录已达到用量限制。",
   "systemEntries.providerFallback.toOfficeCannotPay":
-    "智能体使用办公室通用的 {provider} 登录：负责人自己的密钥可能已没有套餐或余额。Isomux 会在 {at}（{relative}）再次尝试该密钥；如果该密钥更改，则立即使用新密钥。",
+    "智能体使用办公室通用的 {provider} 登录：负责人自己的密钥可能已没有套餐或余额。负责人可以在 opencode.ai 查看。Isomux 会在 {at}（{relative}）再次尝试该密钥；如果添加了新密钥，则立即尝试。",
   "systemEntries.providerFallback.officeCannotPay":
     "办公室的 {provider} 密钥可能已没有套餐或余额。办公室所有者可以在 opencode.ai 检查它。",
   "systemEntries.providerFallback.backToOwn":

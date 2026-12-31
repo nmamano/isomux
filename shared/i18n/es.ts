@@ -5597,7 +5597,7 @@ Cosas que puedes hacer por él:
   "systemEntries.providerFallback.toOffice":
     "El agente usa la sesión de {provider} de toda la oficina hasta el {at} ({relative}), mientras la sesión propia del responsable está en su límite de uso.",
   "systemEntries.providerFallback.toOfficeCannotPay":
-    "El agente usa la sesión de {provider} de toda la oficina: puede que la clave propia del responsable ya no tenga plan o saldo. Isomux vuelve a probar esa clave el {at} ({relative}), o en cuanto cambie.",
+    "El agente usa la sesión de {provider} de toda la oficina: puede que la clave propia del responsable ya no tenga plan o saldo. El responsable puede comprobarlo en opencode.ai. Isomux vuelve a probar esa clave el {at} ({relative}), o en cuanto se añada una clave nueva.",
   "systemEntries.providerFallback.officeCannotPay":
     "Puede que la clave de {provider} de la oficina ya no tenga plan o saldo. Un propietario de la oficina puede revisarla en opencode.ai.",
   "systemEntries.providerFallback.backToOwn":

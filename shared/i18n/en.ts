@@ -5439,7 +5439,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.providerFallback.toOffice":
     "The agent uses the office {provider} sign-in until {at} ({relative}), while the manager's own sign-in is at its usage limit.",
   "systemEntries.providerFallback.toOfficeCannotPay":
-    "The agent uses the office {provider} sign-in: the manager's own key may have no plan or balance left. Isomux tries that key again on {at} ({relative}), or as soon as it changes.",
+    "The agent uses the office {provider} sign-in: the manager's own key may have no plan or balance left. The manager can check it at opencode.ai. Isomux tries that key again on {at} ({relative}), or at once after a new key is added.",
   "systemEntries.providerFallback.officeCannotPay":
     "The office's {provider} key may have no plan or balance left. An office owner can check it at opencode.ai.",
   "systemEntries.providerFallback.backToOwn":
