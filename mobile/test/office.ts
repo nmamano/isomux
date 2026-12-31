@@ -21,7 +21,9 @@
 //
 // Any other path of the door answers as a website that is no office. Three ports
 // after the office is one that never gives its page: it stands for a slow
-// network.
+// network. The next port is an office whose page has one button, "Ask": it asks
+// for the microphone, and the page then says "answer <n>: <ok, or the name of
+// the error>".
 
 import {
   mkdirSync,
@@ -330,6 +332,35 @@ Bun.serve({
     if (new URL(req.url).pathname === OFFICE_CARD_PATH)
       return Response.json({ isomux: 1, name: "Slow office" });
     return new Promise<Response>(() => {});
+  },
+});
+const MICROPHONE_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Microphone</title>
+<button>Ask</button>
+<p role="status"></p>
+<script>
+  let count = 0;
+  document.querySelector("button").onclick = async () => {
+    let answer = "ok";
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      for (const track of stream.getTracks()) track.stop();
+    } catch (error) {
+      answer = error.name;
+    }
+    document.querySelector("p").textContent = "answer " + ++count + ": " + answer;
+  };
+</script>`;
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 4,
+  fetch(req) {
+    if (new URL(req.url).pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Microphone office" });
+    return new Response(MICROPHONE_PAGE, {
+      headers: { "Content-Type": "text/html" },
+    });
   },
 });
 console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

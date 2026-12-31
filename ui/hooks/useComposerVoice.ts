@@ -39,6 +39,7 @@ import {
 import { claimMic, micIsHeld, releaseMic, useMicIsHeld } from "../mic-claim.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
 import { useI18n } from "../i18n.tsx";
+import { isIsomuxApp } from "../../shared/in-app-view.ts";
 import { recordingProvider } from "../../shared/voice.ts";
 import {
   useRecordedDictation,
@@ -107,8 +108,11 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // The draft text before voice started + every finalized speech segment since.
   const dictationRef = useRef(startDictationSession(""));
 
-  const SpeechRecognition =
-    window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  // Our iPhone app has the browser's recognizer, but it cannot listen there, and
+  // the app says before the first use who gets the sound: not Apple.
+  const SpeechRecognition = isIsomuxApp(navigator.userAgent)
+    ? undefined
+    : (window.SpeechRecognition ?? window.webkitSpeechRecognition);
   // A recorded engine never falls back to the browser's recognizer, which would
   // send the audio to the browser vendor. Until the member's own record arrives
   // the choice is unknown, so there is no mic.

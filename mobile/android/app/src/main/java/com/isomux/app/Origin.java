@@ -19,4 +19,9 @@ record Origin(String scheme, String host, int port) {
         if (port == -1) port = scheme.equals("https") ? 443 : 80;
         return new Origin(scheme, address.getHost().toLowerCase(Locale.ROOT), port);
     }
+
+    /** The one written form, for what the app stores. */
+    String text() {
+        return scheme + "://" + host + ":" + port;
+    }
 }

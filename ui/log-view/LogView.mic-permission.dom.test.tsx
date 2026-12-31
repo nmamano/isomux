@@ -22,6 +22,7 @@ const {
 } = await import("../test-support/openai-voice-fixture.tsx");
 const { micProblemMessage } = await import("../mic-permission.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { IOS_UA } = await import("../test-support/ios-browsers.ts");
 const { runTestFileResets } = await import("../test-file-resets.ts");
 
 type MicProblem = import("../mic-permission.ts").MicProblem;
@@ -116,6 +117,7 @@ function getUserMedia(): Promise<unknown> {
 }
 
 const realMatchMedia = window.matchMedia;
+const realUserAgent = navigator.userAgent;
 
 interface Browser {
   vendor: string;
@@ -124,6 +126,7 @@ interface Browser {
   displayMode?: "browser" | "standalone";
   framed?: boolean;
   mediaDevices?: boolean;
+  userAgent?: string;
   query?: () => Promise<{ state: string }>;
 }
 
@@ -139,6 +142,7 @@ function openIn(browser: Browser) {
   const onNavigator = (name: string, value: unknown) =>
     Object.defineProperty(navigator, name, { configurable: true, value });
   onNavigator("vendor", browser.vendor);
+  onNavigator("userAgent", browser.userAgent ?? realUserAgent);
   onNavigator("mediaDevices", mediaDevices ? { getUserMedia } : undefined);
   onNavigator("permissions", {
     query:
@@ -172,7 +176,7 @@ beforeEach(() => {
   steps = [];
 });
 afterAll(() => {
-  for (const name of ["vendor", "mediaDevices", "permissions"])
+  for (const name of ["vendor", "userAgent", "mediaDevices", "permissions"])
     delete (navigator as unknown as Record<string, unknown>)[name];
 });
 
@@ -479,5 +483,19 @@ it("a missing key wins over a refusal whose line is still on its way", async () 
   answer({ state: "denied" });
   await settle();
   expect(problemOn(view)).toBe(aboutTheKey);
+  view.unmount();
+});
+
+// --- our phone app ----------------------------------------------------------
+
+it("our iPhone app has no mic of the browser's own: the app names who gets the sound, and that recognizer is Apple's", async () => {
+  openIn({ vendor: APPLE, userAgent: IOS_UA.isomuxApp });
+  const view = render(page("browser"));
+  await settle();
+  expect(micButton(view.container)).toBeNull();
+  key("keyDown");
+  key("keyUp");
+  await settle();
+  expect([questions.length, Recognizer.all.length]).toEqual([0, 0]);
   view.unmount();
 });

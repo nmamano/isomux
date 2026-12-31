@@ -3860,6 +3860,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Voice input is blocked. Check this site's microphone permission in your browser.",
   "logView.voice.refused":
     "The microphone was not allowed. Press the mic to ask again, or allow it in your browser's settings for this site.",
+  "logView.voice.refusedInApp":
+    "The microphone was not allowed. Press the mic to ask again, or allow it for Isomux in your phone's settings.",
   "logView.voice.blockedInTab":
     "Voice input is blocked. Select the icon left of the address and allow the microphone.",
   "logView.voice.noMicrophone": "No microphone was found.",

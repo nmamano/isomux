@@ -9,11 +9,13 @@ import {
   type SupportedLanguageCode,
 } from "../../shared/languages.ts";
 import type { OfficeAnswer } from "../../shared/office-answer.ts";
-import type { OfficeViewEnd, PageStart } from "./native.ts";
+import type { HttpResult, OfficeViewEnd, PageStart } from "./native.ts";
+import type { ReportRequest } from "./report.ts";
 
 setUpDomTestFile();
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { mountFirstScreen, OFFICES_KEY } = await import("./first-screen.ts");
+const { CONSENT_KEY, CONSENT_VERSION } = await import("./consent.ts");
 
 const OFFICE = "https://office.example.com";
 const OTHER = "https://other.example.com";
@@ -47,10 +49,13 @@ afterEach(() => document.body.replaceChildren());
 
 function start({
   stored,
+  consent = "given",
   allowHttp = false,
   language = "en",
 }: {
   stored?: unknown;
+  // notKept: the phone keeps no yes.
+  consent?: "given" | "none" | "notKept";
   allowHttp?: boolean;
   language?: SupportedLanguageCode;
 } = {}) {
@@ -60,6 +65,7 @@ function start({
       OFFICES_KEY,
       typeof stored === "string" ? stored : JSON.stringify(stored),
     );
+  if (consent === "given") kept.set(CONSENT_KEY, CONSENT_VERSION);
   // Everything the app ever wrote, also what it took back.
   const written: string[] = [];
   const looks: Held<string, OfficeAnswer | null>[] = [];
@@ -67,6 +73,7 @@ function start({
   const starts: Held<null, PageStart>[] = [];
   const closes: Held<null, void>[] = [];
   const forgets: Held<{ origin: string; signOut: boolean }, void>[] = [];
+  const requests: Held<ReportRequest, HttpResult>[] = [];
   let leave: (() => void) | null = null;
   const outside: string[] = [];
   const root = document.createElement("div");
@@ -81,6 +88,7 @@ function start({
       onLeave: (listener) => void (leave = listener),
       closeOffice: () => held(closes, null),
       readCard: (origin) => held(looks, origin),
+      request: (options) => held(requests, options),
       openOffice: (office) => held(opens, { ...office }),
       forget: (office) => held(forgets, { ...office }),
       openOutside: (url) => void outside.push(url),
@@ -88,6 +96,8 @@ function start({
     storage: {
       getItem: (key) => kept.get(key) ?? null,
       setItem: (key, value) => {
+        if (consent === "notKept" && key === CONSENT_KEY)
+          throw new Error("no space");
         written.push(key, value);
         kept.set(key, value);
       },
@@ -122,6 +132,7 @@ function start({
     starts,
     closes,
     forgets,
+    requests,
     outside,
     written,
     field,
@@ -822,4 +833,158 @@ it("opens the guide for a person without an office in the phone's browser", () =
   const guide = new URL(app.outside[0]!);
   expect([guide.protocol, guide.hostname]).toEqual(["https:", "isomux.com"]);
   expect(app.step()).toBe("type");
+});
+
+// ----- consent: before an office opens for the first time -----
+
+// Each way to an office. again: the way to it from where a "Not now" leads.
+const ways: {
+  label: string;
+  stored?: { origin: string; name: string | null }[];
+  reach: (app: ReturnType<typeof start>) => Promise<void>;
+  again: (app: ReturnType<typeof start>) => void;
+  url: string;
+  after: { origin: string; name: string | null }[];
+}[] = [
+  {
+    label: "a link that the person typed",
+    async reach(app) {
+      await app.find(LINK);
+      app.press("open");
+    },
+    again: (app) => app.press("open"),
+    url: LINK,
+    after: [ANAS],
+  },
+  {
+    label: "a row of the list",
+    stored: [ANAS, SECOND],
+    async reach(app) {
+      await app.begin("stay");
+      app.pick(OTHER);
+    },
+    again: (app) => app.pick(OTHER),
+    url: `${OTHER}/`,
+    after: [SECOND, ANAS],
+  },
+  {
+    label: "the start of the app",
+    stored: [ANAS, SECOND],
+    reach: (app) => app.begin("open"),
+    again: (app) => app.pick(OFFICE),
+    url: `${OFFICE}/`,
+    after: [ANAS, SECOND],
+  },
+];
+
+for (const { label, stored, reach, again, url, after } of ways) {
+  it(`asks for the consent before it opens or keeps the office of ${label}, and goes on with that office`, async () => {
+    const app = start({ stored, consent: "none" });
+    await reach(app);
+    expect(app.step()).toBe("consent");
+    expect([app.opens.length, app.written]).toEqual([0, []]);
+    app.press("agree");
+    expect(app.step()).toBe("open");
+    expect(app.opens.map((open) => new URL(open.asked.url).href)).toEqual([
+      url,
+    ]);
+    expect(app.offices()).toEqual(after);
+    await app.end("closed");
+    app.expectList(...after);
+    // Once.
+    app.pick(after[0]!.origin);
+    expect([app.step(), app.opens.length]).toEqual(["open", 2]);
+    expect(app.written.join("\n")).not.toContain(TOKEN);
+  });
+
+  it(`opens and keeps nothing after "Not now" for the office of ${label}, and asks again`, async () => {
+    const app = start({ stored, consent: "none" });
+    await reach(app);
+    app.press("decline");
+    if (stored) {
+      app.expectList(...stored);
+      for (const { origin } of stored) expect(app.problem(origin)).toBeNull();
+    } else
+      expect([app.step(), app.name(), app.origin()]).toEqual([
+        "found",
+        ANAS.name,
+        OFFICE,
+      ]);
+    expect([app.opens.length, app.written]).toEqual([0, []]);
+    again(app);
+    expect(app.step()).toBe("consent");
+    app.press("agree");
+    expect(app.opens.map((open) => new URL(open.asked.url).href)).toEqual([
+      url,
+    ]);
+  });
+
+  it(`says where the person came from when the office of ${label} does not load after the consent`, async () => {
+    const app = start({ stored, consent: "none" });
+    await reach(app);
+    app.press("agree");
+    await app.end("failed");
+    if (stored)
+      expect([app.step(), app.problem(after[0]!.origin)]).toEqual([
+        "offices",
+        "unreachable",
+      ]);
+    else
+      expect([app.step(), app.refusal(), app.field().value]).toEqual([
+        "type",
+        "unreachable",
+        LINK,
+      ]);
+  });
+
+  it(`opens no office of ${label} when the long press comes at the consent`, async () => {
+    const app = start({ stored, consent: "none" });
+    await reach(app);
+    await app.leave();
+    if (stored) app.expectList(...stored);
+    else app.expectEmptyField();
+    expect([app.opens.length, app.written]).toEqual([0, []]);
+  });
+}
+
+it("opens the office after the consent also when the phone cannot keep the yes", async () => {
+  const app = start({ stored: [ANAS, SECOND], consent: "notKept" });
+  await app.begin("open");
+  app.press("agree");
+  expect([app.step(), app.opens.length]).toEqual(["open", 1]);
+  // The second one waits for the end of the first, also after the consent.
+  app.press("offices");
+  app.pick(OTHER);
+  app.press("agree");
+  await settled();
+  expect([app.step(), app.opens.length]).toEqual(["open", 1]);
+  app.closes[0]!.resolve();
+  await settled();
+  expect(app.opens.at(-1)!.asked.origin).toBe(OTHER);
+});
+
+// ----- Report -----
+
+it("sends a report from the list of offices, and comes back to it", async () => {
+  const fresh = start();
+  expect(fresh.control("report")).toBeNull();
+  const app = start({ stored: [ANAS, SECOND] });
+  await app.begin("stay");
+  app.press("report");
+  expect(app.rows()).toEqual([]);
+  const text = () => app.root.querySelector("textarea")!;
+  text().value = "It wrote something bad.";
+  // The text would be gone: it is the only thing that the person can lose here.
+  await app.leave();
+  expect(text().value).toBe("It wrote something bad.");
+  app.press("send");
+  expect(app.requests.map(({ asked }) => asked.data.message)).toEqual([
+    "It wrote something bad.",
+  ]);
+  await app.leave();
+  app.requests[0]!.resolve({ status: 200, headers: {}, data: { ok: true } });
+  await settled();
+  expect(app.root.querySelector("textarea")).toBeNull();
+  app.press("close");
+  app.expectList(ANAS, SECOND);
 });

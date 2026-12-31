@@ -24,6 +24,9 @@ struct Origin: Equatable {
     guard let standard = ["https": 443, "http": 80][self.scheme] else { return nil }
     self.port = port == 0 ? standard : port
   }
+
+  /// The one written form, for what the app stores.
+  var text: String { "\(scheme)://\(host):\(port)" }
 }
 
 /// An office, full screen, in a web view without Capacitor's bridge: the pages
@@ -43,6 +46,11 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private var isBlank = false
   private var deaths: [Date] = []
   private let origin: Origin
+  private let voice: VoiceQuestion
+  /// The page's question for the microphone that waits for the person. WebKit
+  /// wants one answer to each.
+  private var asked: ((WKPermissionDecision) -> Void)?
+  private weak var dialog: UIAlertController?
   private let webView: WKWebView
   /// The way out that a person sees, also in an office that is not signed in. The
   /// page does not reach it.
@@ -51,8 +59,9 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private var isLight = false
 
   /// offices: the word on the button.
-  init(origin: Origin, offices word: String) {
+  init(origin: Origin, offices word: String, voice: VoiceQuestion) {
     self.origin = origin
+    self.voice = voice
     let settings = WKWebViewConfiguration()
     settings.allowsInlineMediaPlayback = true
     settings.mediaTypesRequiringUserActionForPlayback = []
@@ -185,6 +194,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// Nothing comes from this controller after it.
   func close() {
     stage = .ended
+    answer(.deny)
     webView.stopLoading()
     // The first closure holds this controller: without it the controller ends,
     // with its page.
@@ -250,6 +260,8 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     isBlank = false
+    // A question of the page before.
+    refuse()
     guard stage == .opening else { return }
     stage = .open
     onFirstPage()
@@ -273,19 +285,62 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     isBlank = true
     deaths = deaths.filter { $0.timeIntervalSinceNow > -60 } + [Date()]
     if stage == .opening || deaths.count > 3 { return fail() }
+    refuse()
     webView.reload()
     failUnlessPageComes()
   }
 
   // MARK: Microphone and camera
 
-  /// For the office's own page only, never a page inside it. The phone asks
-  /// the person before the first use.
+  /// For the office's own page only, never a page inside it. We ask the person
+  /// before the first use in each office, and then the phone asks for the app.
   func webView(
     _ webView: WKWebView, requestMediaCapturePermissionFor asker: WKSecurityOrigin,
     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
     decisionHandler: @escaping (WKPermissionDecision) -> Void
   ) {
-    decisionHandler(frame.isMainFrame && Origin(asker) == origin ? .grant : .deny)
+    guard frame.isMainFrame, Origin(asker) == origin else { return decisionHandler(.deny) }
+    if VoiceConsent.has(origin) { return decisionHandler(.grant) }
+    // A dialog that iOS does not show would leave the page without an answer.
+    guard stage == .open, asked == nil, view.window != nil, presentedViewController == nil
+    else { return decisionHandler(.deny) }
+    asked = decisionHandler
+    askPerson()
+  }
+
+  private func askPerson() {
+    let dialog = UIAlertController(
+      title: voice.title, message: voice.text, preferredStyle: .alert)
+    dialog.addAction(
+      UIAlertAction(title: voice.agree, style: .default) { [weak self] _ in
+        guard let self else { return }
+        VoiceConsent.give(origin)
+        answer(.grant)
+      })
+    dialog.addAction(
+      UIAlertAction(title: voice.privacy, style: .default) { [weak self] _ in
+        guard let self else { return }
+        UIApplication.shared.open(voice.privacyPage)
+        // Each button closes it: this one is no answer, so it comes again.
+        if asked != nil { askPerson() }
+      })
+    dialog.addAction(
+      UIAlertAction(title: voice.decline, style: .cancel) { [weak self] _ in self?.answer(.deny) })
+    self.dialog = dialog
+    present(dialog, animated: true)
+  }
+
+  /// The dialog stays: a tap closes it, and close() leaves it to whoever takes
+  /// this controller away.
+  private func answer(_ decision: WKPermissionDecision) {
+    let waiting = asked
+    asked = nil
+    waiting?(decision)
+  }
+
+  /// No, without the person: the page that asked is gone.
+  private func refuse() {
+    if asked != nil { dialog?.dismiss(animated: false) }
+    answer(.deny)
   }
 }

@@ -29,6 +29,9 @@ Wall Game carries its pages because it has one server and one version. We have n
 - **Offices behind Tailscale:** work when Tailscale is on, because its VPN covers the whole phone. When the office does not answer, the app says to check it. The address must be https; without it a page gets no microphone. Agent-made apps of such an office are on ports without https, so they open in the browser.
 - **The next start** opens the last office by itself. When it does not answer, the list of offices says so at its row.
 - **The list of offices** has the last opened one first, each with its whole address. Back leads to it on Android. On the iPhone a small button beside the home bar does, in every office, also in an old one or one that is not signed in: the page does not reach that space and knows nothing of it. An entry in the menu of the app's icon (long press) leads there too.
+- **Consent, two times:** before the first office opens, the app says who gets what the person sends. Before an office first uses the microphone, a dialog of the phone says who gets the voice. That yes is for one office, and goes when the office goes from the list.
+- **Dictation in the app** needs a voice key of the office. The browser's own recognizer is not offered: on the iPhone its sound goes to Apple, and it needs one more question of iOS.
+- **Report** is on the list of offices. The person writes to us about AI content, and only that text goes out.
 - **"Remove"** also signs the person out on this phone, for a phone that is given on: the app deletes the cookies of the office's host. Cookies know no port, so they stay while another office of the list has the same host. iOS writes the deletion to disk a little later, so the next opening of that host deletes them again.
 - **Outside links** open in the phone's default browser. Today's Safari or Chrome question is not needed in the app.
 
@@ -80,7 +83,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 5. Notifications: relay, office, both phones.
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
 7. Share to an agent.
-8. Report, consent, privacy page, store pages, test groups, review.
+8. (Built: consent, Report.) Still to do: store pages, test groups, review, and the iPhone's privacy manifest, which must give a reason for UserDefaults.
 
 ## 7. The messages
 

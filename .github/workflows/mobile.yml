@@ -77,6 +77,7 @@ jobs:
           # The office and its door, at the same address on the phone.
           "$adb" reverse tcp:4170 tcp:4170
           "$adb" reverse tcp:4171 tcp:4171
+          "$adb" reverse tcp:4174 tcp:4174
           "$adb" install mobile/android/app/build/outputs/apk/debug/app-debug.apk
           "$adb" logcat -v time > phone.log &
           mkdir -p screenshots
@@ -136,7 +137,7 @@ jobs:
           xcrun simctl launch "$phone" com.isomux.app
           for _ in $(seq 1 90); do pgrep -f com.apple.WebKit.WebContent && break; sleep 2; done
       - name: Sign in to an office
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           bun mobile/test/office.ts > office.log 2>&1 &
           for _ in $(seq 1 120); do grep -q ^ready office.log && break; sleep 1; done

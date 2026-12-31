@@ -2,6 +2,7 @@ package com.isomux.app;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.webkit.CookieManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
@@ -29,8 +30,9 @@ public class OfficeViewPlugin extends Plugin {
     }
 
     /**
-     * open({url, origin}) resolves with {ended: "closed"} when the person went
-     * back from the office, or "failed" when a page of it did not load.
+     * open({url, origin, voice}) resolves with {ended: "closed"} when the person
+     * went back from the office, or "failed" when a page of it did not load.
+     * voice has the words of OfficeActivity.VOICE_WORDS.
      */
     @PluginMethod
     public void open(PluginCall call) {
@@ -40,9 +42,13 @@ public class OfficeViewPlugin extends Plugin {
             call.reject("bad address");
             return;
         }
+        JSObject voice = call.getObject("voice", new JSObject());
+        Bundle words = new Bundle();
+        for (String word : OfficeActivity.VOICE_WORDS) words.putString(word, voice.getString(word));
         Intent intent = new Intent(getContext(), OfficeActivity.class);
         intent.putExtra(OfficeActivity.URL, url);
         intent.putExtra(OfficeActivity.ORIGIN, call.getString("origin"));
+        intent.putExtra(OfficeActivity.VOICE, words);
         startActivityForResult(call, intent, "officeEnded");
     }
 
@@ -65,7 +71,10 @@ public class OfficeViewPlugin extends Plugin {
         call.resolve(answer);
     }
 
-    /** forget({origin, signOut}) with signOut deletes the office's cookies. */
+    /**
+     * forget({origin, signOut}) deletes the person's yes for the microphone in
+     * that office, and with signOut the office's cookies.
+     */
     @PluginMethod
     public void forget(PluginCall call) {
         String address = call.getString("origin");
@@ -74,6 +83,7 @@ public class OfficeViewPlugin extends Plugin {
             call.reject("bad address");
             return;
         }
+        VoiceConsent.forget(getContext(), origin);
         if (!call.getBoolean("signOut", false)) {
             call.resolve();
             return;

@@ -3559,6 +3559,8 @@ export const zh: Catalog = {
     "语音输入被阻止。请在浏览器中检查此网站的麦克风权限。",
   "logView.voice.refused":
     "麦克风未获允许。请再次按麦克风按钮重新请求，或在浏览器的此网站设置中允许麦克风。",
+  "logView.voice.refusedInApp":
+    "麦克风未获允许。请再次按麦克风按钮重新请求，或在手机设置中允许 Isomux 使用麦克风。",
   "logView.voice.blockedInTab":
     "语音输入被阻止。请选择地址左侧的图标，然后允许使用麦克风。",
   "logView.voice.noMicrophone": "未找到麦克风。",

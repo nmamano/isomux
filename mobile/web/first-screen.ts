@@ -1,14 +1,16 @@
 // The app's first screen: the person names an office, sees which one it is,
 // and opens it. The next start of the app opens that office by itself.
 
-import type { MessageKey, ParamsFor } from "../../shared/i18n/translate.ts";
 import { readOfficeAnswer } from "../../shared/office-answer.ts";
 import {
   readOfficeAddress,
   type AddressRefusal,
   type OfficeAddress,
 } from "./address.ts";
+import { hasConsent, mountConsent } from "./consent.ts";
 import type { Native } from "./native.ts";
+import { button, element, line, type MobileT } from "./parts.ts";
+import { mountReport } from "./report.ts";
 
 export type Refusal = AddressRefusal | "notOffice" | "unreachable";
 
@@ -34,6 +36,10 @@ export type Step =
     }
   // name: null when the office gives none.
   | { at: "found"; address: Address; name: string | null }
+  // Before the first office opens. typed: the person gave its address just now.
+  | { at: "consent"; address: Address; name: string | null; typed: boolean }
+  // mountReport draws it, and sets data-step itself.
+  | { at: "report" }
   | { at: "open"; address: Address; name: string | null };
 
 // The offices of this phone, as [{origin, name}], the last opened one first.
@@ -47,13 +53,11 @@ export interface FirstScreenOptions {
   native: Native;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   allowHttp: boolean;
-  t: <K extends MobileKey>(key: K, ...params: ParamsFor<K>) => string;
+  t: MobileT;
 }
 
 type OfficesStep = Extract<Step, { at: "offices" }>;
-
-// The build ships no other key (mobile/build.ts).
-type MobileKey = Extract<MessageKey, `mobile.${string}`>;
+type ConsentStep = Extract<Step, { at: "consent" }>;
 
 // The part of a refusal that is not a word of the sentence. Each catalog has
 // it as it stands here.
@@ -64,8 +68,8 @@ const REFUSAL_DATA: Partial<Record<Refusal, string>> = {
 
 // Draws the screen in `root`, which carries data-step (the step's name). The
 // controls carry data-action: "look", "open", "change" (another address),
-// "guide", "offices" (to the list), "add", and in the row of an office "pick",
-// "remove", "remove-yes" and "remove-no". The field is the only input. The
+// "guide", "offices" (to the list), "add", "report", and in the row of an office
+// "pick", "remove", "remove-yes" and "remove-no". The field is the only input. The
 // refusal carries data-refusal, a row data-office and its line data-problem, and
 // each office that shows data-name and data-origin. With an office from last
 // time, the screen stays empty until the phone says why it starts.
@@ -80,6 +84,8 @@ export function mountFirstScreen(
 
   function show(next: Step): void {
     step = next;
+    if (next.at === "consent") return drawConsent(next);
+    if (next.at === "report") return drawReport();
     root.dataset.step = next.at;
     root.replaceChildren(...draw(next));
   }
@@ -142,7 +148,32 @@ export function mountFirstScreen(
   }
 
   // typed: the person gave this address or link just now.
-  async function open(
+  function open(address: Address, name: string | null, typed: boolean): void {
+    if (hasConsent(storage)) void openAgreed(address, name, typed);
+    else show({ at: "consent", address, name, typed });
+  }
+
+  // Not open() again after the yes: a phone that keeps nothing would ask for ever.
+  function drawConsent({ address, name, typed }: ConsentStep): void {
+    mountConsent(root, {
+      storage,
+      openOutside: (url) => native.openOutside(url),
+      t,
+      agreed: () => void openAgreed(address, name, typed),
+      declined: () => show(typed ? { at: "found", address, name } : list()),
+    });
+  }
+
+  function drawReport(): void {
+    mountReport(root, {
+      request: (options) => native.request(options),
+      openOutside: (url) => native.openOutside(url),
+      close: () => show(list()),
+      t,
+    });
+  }
+
+  async function openAgreed(
     address: Address,
     name: string | null,
     typed: boolean,
@@ -164,7 +195,7 @@ export function mountFirstScreen(
   }
 
   function openStored({ origin, name }: StoredOffice): void {
-    void open({ ok: true, origin, url: `${origin}/` }, name, false);
+    open({ ok: true, origin, url: `${origin}/` }, name, false);
   }
 
   // Cookies know no port, so another office on the same host keeps them.
@@ -186,7 +217,7 @@ export function mountFirstScreen(
     show(list(forgotten ? null : { origin, why: "notRemoved" }));
   }
 
-  function draw(now: Step): Node[] {
+  function draw(now: Exclude<Step, ConsentStep | { at: "report" }>): Node[] {
     switch (now.at) {
       case "type":
         return drawType(now.text, now.refusal);
@@ -203,10 +234,8 @@ export function mountFirstScreen(
       case "found":
         return [
           drawOffice(now.name, now.address.origin),
-          button(
-            "open",
-            t("mobile.open"),
-            () => void open(now.address, now.name, true),
+          button("open", t("mobile.open"), () =>
+            open(now.address, now.name, true),
           ),
           button("change", t("mobile.otherOffice"), () => show(type())),
         ];
@@ -291,7 +320,11 @@ export function mountFirstScreen(
       }
       return row;
     });
-    return [...rows, button("add", t("mobile.addOffice"), () => show(type()))];
+    return [
+      ...rows,
+      button("add", t("mobile.addOffice"), () => show(type())),
+      button("report", t("mobile.report.title"), () => show({ at: "report" })),
+    ];
   }
 
   function drawRemoval({ origin, name }: StoredOffice): Node[] {
@@ -333,7 +366,11 @@ export function mountFirstScreen(
 
   async function begin(): Promise<void> {
     // Before start(): a long press between the two would be lost.
-    native.onLeave(() => show(list()));
+    native.onLeave(() => {
+      // Report opens from the list only. The person's text would go, and its
+      // answer would come over the list.
+      if (step?.at !== "report") show(list());
+    });
     const started = native.start().catch(() => "stay" as const);
     const [last] = stored();
     if (!last) return show(type());
@@ -347,34 +384,10 @@ export function mountFirstScreen(
   void begin();
 }
 
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]>,
-): HTMLElementTagNameMap[K] {
-  return Object.assign(document.createElement(tag), props);
-}
-
-function line(text: string, role?: "status" | "alert"): HTMLElement {
-  const p = element("p", { textContent: text });
-  if (role) p.setAttribute("role", role);
-  return p;
-}
-
 // Puts the first `data` of the line in a span.data.
 function markData(line: HTMLElement, data: string | undefined): void {
   const [before, ...after] = data ? line.textContent.split(data) : [];
   if (!data || after.length === 0) return;
   const span = element("span", { className: "data", textContent: data });
   line.replaceChildren(before, span, after.join(data));
-}
-
-function button(
-  action: string,
-  text: string,
-  press: () => void,
-): HTMLButtonElement {
-  const made = element("button", { type: "button", textContent: text });
-  made.dataset.action = action;
-  made.addEventListener("click", press);
-  return made;
 }

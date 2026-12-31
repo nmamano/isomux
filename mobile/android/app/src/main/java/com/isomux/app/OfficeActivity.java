@@ -29,6 +29,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -48,6 +49,9 @@ public class OfficeActivity extends AppCompatActivity {
 
     static final String URL = "url";
     static final String ORIGIN = "origin";
+    /** The words of our own question for the microphone, by VOICE_WORDS. */
+    static final String VOICE = "voice";
+    static final List<String> VOICE_WORDS = List.of("title", "text", "agree", "decline", "privacy", "privacyUrl");
     static final int RESULT_FAILED = RESULT_FIRST_USER;
 
     /** What the page may ask for, and Android's name for it. */
@@ -75,9 +79,10 @@ public class OfficeActivity extends AppCompatActivity {
     private final List<Long> deaths = new ArrayList<>();
     /** New windows that wait for their address. */
     private final List<WebView> windows = new ArrayList<>();
-    /** The page's question that waits for the person's answer to Android's. */
+    /** The page's question that waits for the person: first our dialog, then Android's. */
     private PermissionRequest asked;
-    private final ActivityResultLauncher<String[]> askPerson = registerForActivityResult(
+    private AlertDialog dialog;
+    private final ActivityResultLauncher<String[]> askForPhone = registerForActivityResult(
         new ActivityResultContracts.RequestMultiplePermissions(),
         (answers) -> {
             if (asked != null) answer(asked);
@@ -163,6 +168,7 @@ public class OfficeActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         clock.removeCallbacksAndMessages(null);
+        refuse();
         if (webView != null) webView.destroy();
         for (WebView window : windows) window.destroy();
         super.onDestroy();
@@ -214,6 +220,12 @@ public class OfficeActivity extends AppCompatActivity {
             return true;
         }
 
+        /** Comes when the new page takes the place of the old one. */
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap icon) {
+            refuse();
+        }
+
         @Override
         public void onPageCommitVisible(WebView view, String url) {
             opened = true;
@@ -249,10 +261,10 @@ public class OfficeActivity extends AppCompatActivity {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Android can end the page's process, for example for its memory.
+            refuse();
             frame.removeView(view);
             view.destroy();
             webView = null;
-            asked = null;
             long now = SystemClock.elapsedRealtime();
             deaths.removeIf((death) -> now - death > MINUTE_MS);
             deaths.add(now);
@@ -267,26 +279,21 @@ public class OfficeActivity extends AppCompatActivity {
         /** For the office's own page only, never a page of another site inside it. */
         @Override
         public void onPermissionRequest(PermissionRequest request) {
-            if (!origin.equals(Origin.of(request.getOrigin())) || asked != null) {
+            if (!origin.equals(Origin.of(request.getOrigin())) || asked != null || isFinishing()) {
                 request.deny();
                 return;
             }
-            List<String> missing = new ArrayList<>();
-            for (String resource : request.getResources()) {
-                String permission = PERMISSIONS.get(resource);
-                if (permission != null && !has(permission)) missing.add(permission);
-            }
-            if (missing.isEmpty()) {
-                answer(request);
-                return;
-            }
             asked = request;
-            askPerson.launch(missing.toArray(new String[0]));
+            if (VoiceConsent.has(OfficeActivity.this, origin)) askPhone();
+            else askPerson();
         }
 
         @Override
         public void onPermissionRequestCanceled(PermissionRequest request) {
-            if (request == asked) asked = null;
+            if (request != asked) return;
+            // It takes no answer any more.
+            asked = null;
+            closeDialog();
         }
 
         /** A new window: Android gives its address only to a web view. */
@@ -342,6 +349,54 @@ public class OfficeActivity extends AppCompatActivity {
             result.sendToTarget();
             return true;
         }
+    }
+
+    /** Who gets the person's voice in this office. */
+    private void askPerson() {
+        Bundle words = getIntent().getBundleExtra(VOICE);
+        dialog = new AlertDialog.Builder(this)
+            .setTitle(words.getString("title"))
+            .setMessage(words.getString("text"))
+            .setPositiveButton(words.getString("agree"), (shown, button) -> {
+                VoiceConsent.give(this, origin);
+                askPhone();
+            })
+            .setNegativeButton(words.getString("decline"), (shown, button) -> refuse())
+            .setNeutralButton(words.getString("privacy"), null)
+            .setOnCancelListener((shown) -> refuse())
+            .create();
+        // A tap beside it is no answer.
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.show();
+        // Set here, so that the dialog stays behind the phone's browser.
+        dialog
+            .getButton(AlertDialog.BUTTON_NEUTRAL)
+            .setOnClickListener((button) -> Outside.open(this, Uri.parse(words.getString("privacyUrl"))));
+    }
+
+    /** Android's own question, for what the person did not allow the app yet. */
+    private void askPhone() {
+        if (asked == null) return;
+        List<String> missing = new ArrayList<>();
+        for (String resource : asked.getResources()) {
+            String permission = PERMISSIONS.get(resource);
+            if (permission != null && !has(permission)) missing.add(permission);
+        }
+        if (missing.isEmpty()) {
+            answer(asked);
+            asked = null;
+        } else askForPhone.launch(missing.toArray(new String[0]));
+    }
+
+    private void refuse() {
+        if (asked != null) asked.deny();
+        asked = null;
+        closeDialog();
+    }
+
+    private void closeDialog() {
+        if (dialog != null) dialog.dismiss();
+        dialog = null;
     }
 
     private boolean has(String permission) {

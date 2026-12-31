@@ -31,6 +31,7 @@ final class SignInByCode: PhoneTest {
     look(slow)
     see("Slow office")
     press("mobile.open")
+    consent()
     see(words("mobile.opening"))
     screenshot("1-opening")
     press("mobile.offices")
@@ -167,20 +168,6 @@ final class SignInByCode: PhoneTest {
     XCTAssertFalse(officeTab.exists)
   }
 
-  /// The app's own button under the page of an office.
-  private var officesButton: XCUIElement { app.buttons[words("mobile.offices")].firstMatch }
-
-  private func leaveByButton() {
-    XCTAssertTrue(officesButton.waitForExistence(timeout: 30), "no button to the offices")
-    officesButton.tap()
-    // The phone can keep a tap at its lower edge for a gesture of its own.
-    if !app.webViews.buttons[words("mobile.addOffice")].firstMatch.waitForExistence(timeout: 20) {
-      print("TAP AGAIN the offices button")
-      officesButton.tap()
-    }
-    see(words("mobile.addOffice"))
-  }
-
   /// It covers nothing of the page, all of it is on the screen, and a finger
   /// hits it.
   private func isUnderThePage(_ button: XCUIElement) {
@@ -192,36 +179,6 @@ final class SignInByCode: PhoneTest {
     XCTAssertGreaterThanOrEqual(place.height, 28)
   }
 
-  /// The buttons of one office in the list. The page's order is that of the
-  /// screen: the first one under the address is the office's own.
-  private func inRow(_ address: String, _ label: String) -> XCUIElement {
-    see(address)
-    let top = app.webViews.descendants(matching: .any)
-      .matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch.frame.minY
-    let all = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", label))
-      .allElementsBoundByIndex
-    return all.first { $0.frame.maxY > top } ?? all[0]
-  }
-
-  /// The button that opens an office reads its whole address aloud.
-  private func pick(_ address: String) {
-    see(address)
-    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", address))
-      .firstMatch.tap()
-  }
-
-  private func remove(_ address: String) {
-    inRow(address, words("mobile.remove")).tap()
-    see(words("mobile.removeAsk"))
-    screenshot("4-remove")
-    inRow(address, words("mobile.remove")).tap()
-    let gone = NSPredicate(format: "exists == 0")
-    let row = app.webViews.descendants(matching: .any)
-      .matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch
-    let ends = expectation(for: gone, evaluatedWith: row)
-    wait(for: [ends], timeout: 30)
-  }
-
   private func isOnline(_ expected: Bool) {
     let ana = ask("/ana")
     for _ in 1...30 {
@@ -230,37 +187,6 @@ final class SignInByCode: PhoneTest {
     }
     XCTFail("the office's page is \(expected ? "not open" : "still open")")
   }
-
-  /// Taps "Offices" in the menu of the app's icon.
-  private func pressIcon() {
-    let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    XCUIDevice.shared.press(.home)
-    let icon = phone.icons["Isomux"].firstMatch
-    let label = NSPredicate(format: "label CONTAINS %@", words("mobile.offices"))
-    let entry = phone.buttons.matching(label).firstMatch
-    for attempt in 1...3 where !entry.exists {
-      if attempt > 1 {
-        // Held too long, the icons move and have no menu until Home ends that.
-        // A slow simulator holds longer than it is told.
-        print("PRESS AGAIN")
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 3)
-      }
-      XCTAssertTrue(icon.waitForExistence(timeout: 30), "no icon of the app")
-      for _ in 1...4 where !icon.isHittable {
-        phone.swipeLeft()
-        Thread.sleep(forTimeInterval: 2)
-      }
-      icon.press(forDuration: 1)
-      _ = entry.waitForExistence(timeout: 20)
-    }
-    if !entry.exists {
-      print(phone.debugDescription)
-      XCTFail("the icon does not offer the offices")
-    }
-    entry.tap()
-    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "the app does not come")
-  }
 }
 
 /// A pasted sign-in link, on a fresh install.
@@ -268,6 +194,7 @@ final class SignInByLink: PhoneTest {
   func testSignInByLink() {
     startApp()
     openOffice(ask("/link"))
+    consent()
     let accept = control("preAuth.invite.accept")
     XCTAssertTrue(accept.waitForExistence(timeout: 60))
     waitUntilStill(accept)
@@ -278,6 +205,67 @@ final class SignInByLink: PhoneTest {
     XCTAssertFalse(control("preAuth.inApp.copy").exists)
     XCTAssertFalse(control("preAuth.inApp.anyway").exists)
     entersOffice("3-office", by: "preAuth.invite.accept")
+  }
+}
+
+/// The app asks before an office first uses the microphone. Removed, the office
+/// has no yes any more.
+final class MicrophoneQuestion: PhoneTest {
+  private let microphone = "http://localhost:4174"
+
+  func testMicrophoneQuestion() {
+    startApp()
+    look(microphone)
+    see("Microphone office")
+    press("mobile.open")
+    consent()
+
+    askNow()
+    XCTAssertTrue(dialog.waitForExistence(timeout: 60), "the app does not ask")
+    screenshot("5-microphone")
+    dialog.buttons[words("mobile.consent.decline")].tap()
+    XCTAssertEqual(answer(1), "NotAllowedError")
+    // A no holds for this one time.
+    askNow()
+    XCTAssertTrue(dialog.waitForExistence(timeout: 60), "the app does not ask again")
+    dialog.buttons[words("mobile.consent.agree")].tap()
+    // WebKit has a pretend microphone in the simulator, and for that one the
+    // phone does not ask. On a real iPhone its own question comes here.
+    XCTAssertEqual(answer(2), "ok")
+    askNow()
+    XCTAssertEqual(answer(3), "ok")
+
+    leaveByButton()
+    remove(microphone)
+    look(microphone)
+    see("Microphone office")
+    press("mobile.open")
+    askNow()
+    XCTAssertTrue(dialog.waitForExistence(timeout: 60), "the yes outlived the office")
+    // The question goes with its office.
+    pressIcon()
+    see(words("mobile.addOffice"))
+    XCTAssertFalse(dialog.exists)
+    screenshot("5-left-the-question")
+  }
+
+  private var dialog: XCUIElement { app.alerts[words("mobile.consent.voice.title")].firstMatch }
+
+  private func askNow() {
+    let button = app.webViews.buttons["Ask"].firstMatch
+    XCTAssertTrue(button.waitForExistence(timeout: 60), "no page of the office")
+    waitUntilStill(button)
+    button.tap()
+  }
+
+  /// What the page got for its question number `count`: "ok" or an error's name.
+  private func answer(_ count: Int) -> String {
+    let start = "answer \(count): "
+    let line = app.webViews.staticTexts
+      .matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 60), "no \(start)")
+    print("MICROPHONE \(line.label)")
+    return String(line.label.dropFirst(start.count))
   }
 }
 
@@ -335,6 +323,88 @@ class PhoneTest: XCTestCase {
   func look(_ address: String) {
     write(address, in: field)
     press("mobile.continue")
+  }
+
+  /// The app's own button under the page of an office.
+  var officesButton: XCUIElement { app.buttons[words("mobile.offices")].firstMatch }
+
+  func leaveByButton() {
+    XCTAssertTrue(officesButton.waitForExistence(timeout: 30), "no button to the offices")
+    officesButton.tap()
+    // The phone can keep a tap at its lower edge for a gesture of its own.
+    if !app.webViews.buttons[words("mobile.addOffice")].firstMatch.waitForExistence(timeout: 20) {
+      print("TAP AGAIN the offices button")
+      officesButton.tap()
+    }
+    see(words("mobile.addOffice"))
+  }
+
+  /// Taps "Offices" in the menu of the app's icon.
+  func pressIcon() {
+    let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    XCUIDevice.shared.press(.home)
+    let icon = phone.icons["Isomux"].firstMatch
+    let label = NSPredicate(format: "label CONTAINS %@", words("mobile.offices"))
+    let entry = phone.buttons.matching(label).firstMatch
+    for attempt in 1...3 where !entry.exists {
+      if attempt > 1 {
+        // Held too long, the icons move and have no menu until Home ends that.
+        // A slow simulator holds longer than it is told.
+        print("PRESS AGAIN")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 3)
+      }
+      XCTAssertTrue(icon.waitForExistence(timeout: 30), "no icon of the app")
+      for _ in 1...4 where !icon.isHittable {
+        phone.swipeLeft()
+        Thread.sleep(forTimeInterval: 2)
+      }
+      icon.press(forDuration: 1)
+      _ = entry.waitForExistence(timeout: 20)
+    }
+    if !entry.exists {
+      print(phone.debugDescription)
+      XCTFail("the icon does not offer the offices")
+    }
+    entry.tap()
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "the app does not come")
+  }
+
+  /// The buttons of one office in the list. The page's order is that of the
+  /// screen: the first one under the address is the office's own.
+  private func inRow(_ address: String, _ label: String) -> XCUIElement {
+    see(address)
+    let top = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch.frame.minY
+    let all = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", label))
+      .allElementsBoundByIndex
+    return all.first { $0.frame.maxY > top } ?? all[0]
+  }
+
+  /// The button that opens an office reads its whole address aloud.
+  func pick(_ address: String) {
+    see(address)
+    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", address))
+      .firstMatch.tap()
+  }
+
+  func remove(_ address: String) {
+    inRow(address, words("mobile.remove")).tap()
+    see(words("mobile.removeAsk"))
+    screenshot("4-remove")
+    inRow(address, words("mobile.remove")).tap()
+    let gone = NSPredicate(format: "exists == 0")
+    let row = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch
+    let ends = expectation(for: gone, evaluatedWith: row)
+    wait(for: [ends], timeout: 30)
+  }
+
+  /// The app asks before the first office of an install.
+  func consent() {
+    see(words("mobile.consent.office.title"))
+    screenshot("1-consent")
+    press("mobile.consent.agree")
   }
 
   func openOffice(_ address: String) {

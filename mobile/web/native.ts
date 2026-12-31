@@ -2,6 +2,7 @@
 
 import { LOCKED_HEADER } from "../../shared/errors.ts";
 import type { OfficeAnswer } from "../../shared/office-answer.ts";
+import type { ReportRequest } from "./report.ts";
 
 // How an office view ended: the person left it, or the office did not load.
 export type OfficeViewEnd = "closed" | "failed";
@@ -46,11 +47,14 @@ export interface Native {
   // The answer at the office card's address, read outside the page: an office
   // allows no other site to read it. Null when nothing answers in 8 s.
   readCard(origin: string): Promise<OfficeAnswer | null>;
+  // CapacitorHttp's request, for Report.
+  request(options: ReportRequest): Promise<HttpResult>;
   // Opens the office over this screen, and resolves when that view ends.
   openOffice(office: { url: string; origin: string }): Promise<OfficeViewEnd>;
   // Ends the office that opens or is open. Resolves when another can open.
   closeOffice(): Promise<void>;
-  // Forgets what the app keeps for an office that goes from the list. signOut:
+  // Forgets what the app keeps for an office that goes from the list, also the
+  // person's yes for the microphone there. signOut:
   // also deletes the cookies of its host. Cookies know no port, so false when
   // another office of the list has the same host.
   forget(office: { origin: string; signOut: boolean }): Promise<void>;

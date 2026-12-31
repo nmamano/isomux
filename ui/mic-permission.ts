@@ -2,16 +2,24 @@
 // browsers keep a refusal (task 609977b1).
 
 import type { PlainMessageKey } from "../shared/i18n/translate.ts";
+import { isIsomuxApp } from "../shared/in-app-view.ts";
 import { resetBetweenTestFiles } from "./test-file-resets.ts";
 
 // refused: the next press asks again. blocked and blockedInTab: only the
 // site's setting brings the mic back; in a tab, the way there is beside the
-// address.
+// address. refusedInApp: refused in our phone app, by its own dialog or by the
+// phone; the page cannot tell which.
 export type MicProblem =
-  "refused" | "blocked" | "blockedInTab" | "noMicrophone" | "failed";
+  | "refused"
+  | "refusedInApp"
+  | "blocked"
+  | "blockedInTab"
+  | "noMicrophone"
+  | "failed";
 
 const MIC_PROBLEM_KEYS: Record<MicProblem, PlainMessageKey> = {
   refused: "logView.voice.refused",
+  refusedInApp: "logView.voice.refusedInApp",
   blocked: "logView.voice.blocked",
   blockedInTab: "logView.voice.blockedInTab",
   noMicrophone: "logView.voice.noMicrophone",
@@ -54,6 +62,7 @@ export async function micProblemOf(errorName: string): Promise<MicProblem> {
   if (errorName === "NotFoundError") return "noMicrophone";
   if (errorName !== "NotAllowedError" && errorName !== "SecurityError")
     return "failed";
+  if (isIsomuxApp(navigator.userAgent)) return "refusedInApp";
   // Safari can report "denied" where a press asks again.
   if (isWebKit(navigator.vendor) || !(await deniedForSite())) return "refused";
   const inTab =

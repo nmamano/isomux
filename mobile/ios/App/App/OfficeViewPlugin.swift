@@ -51,19 +51,21 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
   }
 
-  /// open({url, origin, offices}) resolves with {ended: "closed"} when the
+  /// open({url, origin, offices, voice}) resolves with {ended: "closed"} when the
   /// person left the office, or "failed" when a page of it does not load.
-  /// offices is the text of both ways to the list of offices.
+  /// offices is the text of both ways to the list of offices; voice has the
+  /// words of VoiceQuestion.
   @objc func open(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)),
       let origin = call.getString("origin").flatMap(URL.init(string:)).flatMap(Origin.init),
       Origin(url) == origin, let name = url.host?.lowercased()
     else { return call.reject("bad address") }
+    guard let voice = VoiceQuestion(call.getObject("voice")) else { return call.reject("no words") }
     let word = call.getString("offices", "")
     DispatchQueue.main.async { [weak self] in
       guard let self, let host = self.bridge?.viewController, self.office == nil
       else { return call.reject("an office is open") }
-      let office = OfficeViewController(origin: origin, offices: word)
+      let office = OfficeViewController(origin: origin, offices: word, voice: voice)
       self.office = office
       self.opening = call
       self.isNewStart = false
@@ -100,12 +102,14 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     host.dismiss(animated: false, completion: done)
   }
 
-  /// forget({origin, signOut}) with signOut deletes the cookies of the office's
-  /// host. An iPhone's other website data goes only for a whole site, and that can
-  /// hold a second office.
+  /// forget({origin, signOut}) deletes the person's yes for the microphone in that
+  /// office, and with signOut the cookies of its host. An iPhone's other website
+  /// data goes only for a whole site, and that can hold a second office.
   @objc func forget(_ call: CAPPluginCall) {
-    guard let host = call.getString("origin").flatMap(URL.init(string:))?.host?.lowercased()
+    guard let url = call.getString("origin").flatMap(URL.init(string:)),
+      let origin = Origin(url), let host = url.host?.lowercased()
     else { return call.reject("bad address") }
+    VoiceConsent.forget(origin)
     guard call.getBool("signOut", false) else { return call.resolve() }
     DispatchQueue.main.async {
       if !Self.forgottenHosts.contains(host) { Self.forgottenHosts.append(host) }

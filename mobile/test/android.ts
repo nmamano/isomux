@@ -18,10 +18,12 @@ import {
   screenshot,
   startApp,
   tapIcon,
+  tapNative,
 } from "./android-app.ts";
 
 const OFFICE = "http://localhost:4170";
 const DOOR = "http://localhost:4171";
+const MICROPHONE_OFFICE = "http://localhost:4174";
 // Nothing listens there.
 const NOBODY = "http://localhost:4172";
 
@@ -124,18 +126,29 @@ async function look(first: Page, address: string) {
   await press(first, "look");
 }
 
-// Finds the office, checks what the screen says of it, and opens it.
+// Finds the office, checks what the screen says of it, and opens it. consent:
+// the app asks before the first office of an install, and only then.
 async function openOffice(
   app: Awaited<ReturnType<typeof startApp>>,
   address: string,
+  {
+    consent,
+    name = "Test office",
+    origin = OFFICE,
+  }: { consent: boolean; name?: string; origin?: string },
 ): Promise<Page> {
   const first = await app.firstScreen();
   await look(first, address);
   await atStep(first, "found");
-  assert.equal(await first.locator("[data-name]").textContent(), "Test office");
-  assert.equal(await first.locator("[data-origin]").textContent(), OFFICE);
+  assert.equal(await first.locator("[data-name]").textContent(), name);
+  assert.equal(await first.locator("[data-origin]").textContent(), origin);
   await press(first, "open");
-  return app.office(OFFICE);
+  if (consent) {
+    await atStep(first, "consent");
+    await shot("1-consent");
+    await press(first, "agree");
+  }
+  return app.office(origin);
 }
 
 async function wrongAddresses() {
@@ -157,7 +170,7 @@ async function wrongAddresses() {
 
 async function signInByCode() {
   await clearApp();
-  const office = await openOffice(await startApp(), OFFICE);
+  const office = await openOffice(await startApp(), OFFICE, { consent: true });
   await office.locator('input[name="email"]').fill("ana@example.com");
   await shot("2-sign-in");
   await office.locator('form[action="/auth/email-link"] button').click();
@@ -219,7 +232,7 @@ async function removesTheOffice(app: Awaited<ReturnType<typeof startApp>>) {
   await shot("2-remove");
   await press(first, "remove-yes");
   await atStep(first, "type");
-  const office = await openOffice(app, OFFICE);
+  const office = await openOffice(app, OFFICE, { consent: false });
   await office.locator('input[name="email"]').waitFor();
   assert.equal(await office.locator("[data-overview-tab]").count(), 0);
 }
@@ -310,7 +323,7 @@ async function staysInTheOffice(office: Page) {
 async function signInByLink() {
   await clearApp();
   const app = await startApp();
-  const office = await openOffice(app, await ask("/link"));
+  const office = await openOffice(app, await ask("/link"), { consent: true });
   const accept = office.locator('form[action="/auth/accept"] button');
   await accept.waitFor();
   await shot("3-link");
@@ -319,8 +332,62 @@ async function signInByLink() {
   await entersOffice(office, "3-office", () => accept.click());
 }
 
+// The app asks before an office first uses the microphone, and after a yes the
+// phone asks once more by itself. Removed, the office has no yes any more.
+async function asksForTheMicrophone() {
+  await clearApp();
+  const app = await startApp();
+  const open = (consent: boolean) =>
+    openOffice(app, MICROPHONE_OFFICE, {
+      consent,
+      name: "Microphone office",
+      origin: MICROPHONE_OFFICE,
+    });
+  const agree = await ask("/text/mobile.consent.agree");
+  const decline = await ask("/text/mobile.consent.decline");
+  const page = await open(true);
+  const askNow = (page: Page) =>
+    page.locator("button").click({ noWaitAfter: true });
+  const answer = async (page: Page, count: number) => {
+    const line = page.getByText(`answer ${count}:`);
+    await line.waitFor();
+    const text = (await line.textContent())!;
+    console.log("MICROPHONE", text);
+    return text.replace(/^answer \d+: /, "");
+  };
+
+  await askNow(page);
+  await shot("4-microphone");
+  await tapNative(decline);
+  assert.equal(await answer(page, 1), "NotAllowedError");
+  // A no holds for this one time.
+  await askNow(page);
+  await tapNative(agree);
+  await tapNative("permission_allow_foreground_only_button");
+  // The emulator can have no microphone: that is another error.
+  assert.notEqual(await answer(page, 2), "NotAllowedError");
+  await askNow(page);
+  assert.notEqual(await answer(page, 3), "NotAllowedError");
+
+  await goBack();
+  const first = await app.firstScreen();
+  await atStep(first, "offices");
+  await press(first, "remove");
+  await press(first, "remove-yes");
+  await atStep(first, "type");
+  const again = await open(false);
+  await askNow(again);
+  await tapNative(decline);
+  assert.equal(await answer(again, 1), "NotAllowedError");
+}
+
 // Each one starts from a fresh install, also after a red one.
-for (const scenario of [wrongAddresses, signInByCode, signInByLink]) {
+for (const scenario of [
+  wrongAddresses,
+  signInByCode,
+  signInByLink,
+  asksForTheMicrophone,
+]) {
   try {
     await scenario();
     console.log(`PASSED ${scenario.name}`);

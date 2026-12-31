@@ -5,6 +5,7 @@
 import { OFFICE_CARD_PATH } from "../../shared/floors.ts";
 import { CATALOGS, translatorFor } from "../../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
+import { PRIVACY_URL } from "./consent.ts";
 import { mountFirstScreen } from "./first-screen.ts";
 import {
   toOfficeAnswer,
@@ -59,12 +60,28 @@ mountFirstScreen(document.getElementById("screen")!, {
       );
       return Promise.race([read, late]);
     },
+    async request(options) {
+      return (await Capacitor.nativePromise(
+        "CapacitorHttp",
+        "request",
+        options,
+      )) as HttpResult;
+    },
     async openOffice({ url, origin }) {
       const { ended } = (await Capacitor.nativePromise("OfficeView", "open", {
         url,
         origin,
         // The words of the ways back to the list, on the iPhone.
         offices: t("mobile.offices"),
+        // The phone's own dialog before an office first uses the microphone.
+        voice: {
+          title: t("mobile.consent.voice.title"),
+          text: t("mobile.consent.voice.text"),
+          agree: t("mobile.consent.agree"),
+          decline: t("mobile.consent.decline"),
+          privacy: t("mobile.privacy"),
+          privacyUrl: PRIVACY_URL,
+        },
       })) as { ended: OfficeViewEnd };
       return ended;
     },

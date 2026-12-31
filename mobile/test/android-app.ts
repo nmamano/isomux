@@ -74,6 +74,39 @@ export async function browserInFront(): Promise<string | null> {
   );
 }
 
+// Taps what the phone itself shows, such as a button of a dialog, by its text or
+// by the end of its id. The text can come in capital letters.
+export async function tapNative(wanted: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let seen = "";
+  while (Date.now() < deadline) {
+    seen = String(
+      await device.shell(
+        // A dump that fails must not leave the one before it.
+        "f=/sdcard/screen.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f",
+      ),
+    );
+    for (const [node] of seen.matchAll(/<node [^>]*>/g)) {
+      const value = (name: string) =>
+        new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
+      if (
+        value("text").toLowerCase() !== wanted.toLowerCase() &&
+        !value("resource-id").endsWith(`:id/${wanted}`)
+      )
+        continue;
+      const [left, top, right, bottom] = value("bounds")
+        .match(/\d+/g)!
+        .map(Number) as [number, number, number, number];
+      await device.shell(
+        `input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`,
+      );
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`the phone does not show "${wanted}": ${seen}`);
+}
+
 // The phone's own picture as a PNG, status bar included.
 export const picture = () => device.screenshot();
 

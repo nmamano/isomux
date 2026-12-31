@@ -3994,6 +3994,8 @@ Coses que pots fer per ell:
     "L'entrada de veu està bloquejada. Revisa el permís del micròfon per a aquest lloc al teu navegador.",
   "logView.voice.refused":
     "No s'ha permès el micròfon. Prem el micròfon perquè es torni a demanar, o permet-lo a la configuració d'aquest lloc al teu navegador.",
+  "logView.voice.refusedInApp":
+    "No s'ha permès el micròfon. Prem el micròfon perquè es torni a demanar, o permet-lo per a Isomux a la configuració del telèfon.",
   "logView.voice.blockedInTab":
     "L'entrada de veu està bloquejada. Selecciona la icona a l'esquerra de l'adreça i permet el micròfon.",
   "logView.voice.noMicrophone": "No s'ha trobat cap micròfon.",
