@@ -71,11 +71,32 @@ import {
   type ScrollDirection,
   type ScrollRow,
 } from "./scroll-check";
+import {
+  CLICK_IGNORED,
+  DRAG_DETAIL,
+  FIELD_DETAIL,
+  KEYS_SENT,
+  NO_PAGE_DETAIL,
+  NO_POSITION,
+  OUT_OF_VIEW,
+  pagesDetail,
+  POINTER_OVER_LIST,
+  POPUP_DETAIL,
+  REPLACE_WITH_KEYS,
+  SELECT_UNCHECKED,
+} from "./details";
+import {
+  isMacChromium,
+  isWebField,
+  PRESS_INSTEAD,
+  showsAlone,
+} from "./mac-field";
 import { centreShows, SCROLL_TIME, type Frame } from "./scroll-target";
 import {
   isListRow,
   meetsImage,
   outerRow,
+  pictureCentre,
   parseKinds,
   parseRows,
   rowAt,
@@ -157,37 +178,6 @@ const pictureSize = (result: ToolResult | undefined) => {
   return png ? pngSize(png) : undefined;
 };
 
-const pagesDetail = (count: number) =>
-  count === 1
-    ? "1 web page in a tab behind the shown one is left out."
-    : `${count} web pages in tabs behind the shown one are left out.`;
-
-const NO_PAGE_DETAIL =
-  "The shown web page could not be read. Take a screenshot and use x and y.";
-
-const DRAG_DETAIL = {
-  changed:
-    "The window changed. Read it to check that the drag did what you wanted.",
-  unchanged:
-    "Nothing in the window changed: the app may not take a drag there.",
-};
-
-// After a click in a Mac popup that the driver sent.
-const POPUP_DETAIL = {
-  closed:
-    "The popup closed. Check the app's window: if you picked a login, check that it is in its field.",
-  changed: "The popup is still open and changed. Read it again.",
-  open: "The popup is still open and looks the same. Check the app's window to see what the click did.",
-  picture:
-    "The list is still open and only its picture changed: the click may have done nothing. Check the app's window.",
-  unchecked:
-    "The popup could not be checked after the click. Check the app's window to see what the click did.",
-};
-const CLICK_IGNORED =
-  "The list is still open and nothing in it changed: the click did nothing. Read the list again and try once more.";
-const POINTER_OVER_LIST =
-  "The member's mouse pointer is over the list, so the app may ignore the click: ask the member to move it away.";
-
 // Windows. Chrome ignores a click on a popup that is younger than this.
 export const POPUP_READY_MS = 500;
 // How long raise looks for its effect.
@@ -216,17 +206,6 @@ export const REAL_KEYS = {
 // the check on a real Mac the field had the focus 200 ms after each click
 // (scripts/driver-check.ts).
 export const CLICK_FOCUS_MS = 200;
-// The words that Cua Driver knows a Chromium browser by on the Mac
-// (type_text.rs, is_chromium_identity), as in the names of their apps.
-const MAC_CHROMIUM = new Set([
-  "chrome",
-  "chromium",
-  "brave",
-  "edge",
-  "vivaldi",
-  "opera",
-  "thorium",
-]);
 
 export interface CoreDeps {
   // The computer's platform: key rules and how an app starts differ on the
@@ -408,30 +387,6 @@ const OPTION_MAX = 1000;
 // eslint-disable-next-line no-control-regex -- control characters are what it finds
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
-const SELECT_UNCHECKED =
-  "The option was sent, but the dropdown could not be read back. Read the window to check it.";
-
-// Where a click or a drag by element cannot go.
-const OUT_OF_VIEW =
-  "The middle of that element is out of view. Scroll it into view, then read the window again. If a screenshot shows it, use its x and y.";
-const NO_POSITION =
-  "That element has no position. If a screenshot shows it, use its x and y.";
-
-// A click on a field out of view is refused, and the keys would then empty
-// another field. Type at x,y clicks there first, which takes a selection
-// away: so delete.
-const REPLACE_WITH_KEYS =
-  "scroll the field into view, click in it, press ctrl+a, press delete, then type at its x and y.";
-const FIELD_DETAIL = {
-  shows: "The field shows the text.",
-  replaced: "The field shows the text. It replaced the old text.",
-  unchecked:
-    "The text was sent and replaces what the field had, but the field could not be read back. Check it with a screenshot.",
-  editor: `The text is in, but this is a rich editor and the page may not have noticed it. Check that the page reacted. If not, raise the window, ${REPLACE_WITH_KEYS}`,
-};
-const KEYS_SENT =
-  "The keys were sent, but nothing checked them. Read the window to see what they did.";
-
 // The web pages a check read found, and whether it read the whole window.
 type PagesNow = { shown: ShownPage[]; complete: boolean };
 
@@ -444,6 +399,8 @@ type View = {
   pages?: PagesNow;
   snapshot?: string;
   window?: Frame;
+  // The driver stopped the read before the end of the tree.
+  cut?: true;
 };
 
 // The same rows and the same screenshot bytes (or no screenshot in both).
@@ -466,9 +423,6 @@ const isCoord = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 100_000;
 const isSize = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
-
-const isMacChromium = ({ exeName }: AppIdentity) =>
-  exeName.split(/[^a-z0-9]+/).some((word) => MAC_CHROMIUM.has(word));
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -991,22 +945,59 @@ export function createCore(given: CoreDeps): Core {
         "element_unknown",
         "That element is not from the last state of this window. Read the window again.",
       );
-    const read = snapshots.get(snapshot)!;
-    const frame = read.screenshot ? read.rows.get(Number(row)) : undefined;
-    if (!frame)
+    const kept = images.get(window)?.get(snapshot);
+    const at = pictureCentre(snapshots.get(snapshot), Number(row), kept);
+    if (!at)
       refuse(
         "element_unplaced",
         "That element has no position in the window's screenshot.",
       );
-    const x = frame!.x + frame!.w / 2;
-    const y = frame!.y + frame!.h / 2;
-    // The image of that read, when it is still kept, tells whether the
-    // centre is inside it.
-    const kept = images.get(window)?.get(snapshot);
-    const size = kept ? pngSize(kept) : undefined;
-    if (x < 0 || y < 0 || (size && (x >= size.width || y >= size.height)))
-      refuse("element_unplaced", OUT_OF_VIEW);
-    return { x, y };
+    if (at!.inside === false) refuse("element_unplaced", OUT_OF_VIEW);
+    return { x: at!.x, y: at!.y };
+  }
+
+  // Mac, a Chromium browser: a click by element on a text field of a web page,
+  // as a mouse click at its middle. A press on the element can open no list of
+  // saved logins, a mouse click does (task ad8d5ce2). A press cannot reach the
+  // wrong element and a mouse click can, so the companion reads the window
+  // again first. The press goes out when the field is not proven to be alone
+  // at that place, or when the driver refused the point and sent nothing.
+  async function clickField(
+    base: Base,
+    token: string,
+    press: () => Promise<ComputerResult>,
+  ): Promise<ComputerResult> {
+    const p = await fieldPoint(base, token);
+    if (!p) return press();
+    const result = await send("click", { ...base, ...p });
+    return result.isError &&
+      PRESS_INSTEAD.has(result.structured?.code as string)
+      ? press()
+      : driverAnswer(result, base.pid);
+  }
+
+  const kindOf = (token: string) => {
+    const [snapshot, row] = token.split(":");
+    return snapshots.get(snapshot)?.kinds?.get(Number(row));
+  };
+
+  // Where to click a field, in pixels of the window's last screenshot;
+  // undefined when a new read does not show it alone at that place.
+  async function fieldPoint(
+    base: Base,
+    token: string,
+  ): Promise<{ x: number; y: number } | undefined> {
+    const [snapshot, row] = token.split(":");
+    if (!isCurrent(base.window_id, snapshot)) return undefined;
+    const kept = images.get(base.window_id)?.get(snapshot);
+    const p = pictureCentre(snapshots.get(snapshot), Number(row), kept);
+    const read = kindOf(token);
+    if (!p?.inside || !read) return undefined;
+    const now = await checkState(base, false, undefined, true);
+    const field = now && !now.cut ? fieldAt(now, read) : undefined;
+    return field?.web && showsAlone(now!.kinds, field)
+      ? { x: p.x, y: p.y }
+      : undefined;
   }
 
   // One end of a drag: an element or both pixel coordinates.
@@ -1592,6 +1583,8 @@ export function createCore(given: CoreDeps): Core {
     base: Base,
     screenshot: boolean,
     scroll?: string,
+    // As much of a long page as the driver gives in 4 s.
+    whole = false,
   ): Promise<View | undefined> {
     let web = shownPages(base.window_id) !== undefined;
     try {
@@ -1601,7 +1594,7 @@ export function createCore(given: CoreDeps): Core {
           tree_format: "elements",
           include_screenshot: screenshot,
           session: scroll ?? CHECK_SESSION,
-          ...(web || scroll ? PAST_PAGES : {}),
+          ...(web || scroll || whole ? PAST_PAGES : {}),
         },
         CHECK_READ_MS,
       );
@@ -1622,6 +1615,7 @@ export function createCore(given: CoreDeps): Core {
         rows: scrollRows(result) ?? [],
         kinds: parseKinds(result),
         ...(snapshot ? { snapshot } : {}),
+        ...(result.structured?.truncated === true ? { cut: true } : {}),
         ...(at
           ? { window: { x: at.x, y: at.y, w: at.width, h: at.height } }
           : {}),
@@ -1739,13 +1733,12 @@ export function createCore(given: CoreDeps): Core {
       await sleep(POPUP_POLL_MS);
       popup = (await popupNow(base)) ?? popup;
     }
-    if (popup === "gone") return tell(POPUP_DETAIL.closed);
+    const closed = list ? POPUP_DETAIL.picked : POPUP_DETAIL.closed;
+    if (popup === "gone") return tell(closed);
     const after = await viewRead(base);
     if (!after || !popup)
       return tell(
-        (await popupNow(base)) === "gone"
-          ? POPUP_DETAIL.closed
-          : POPUP_DETAIL.unchecked,
+        (await popupNow(base)) === "gone" ? closed : POPUP_DETAIL.unchecked,
       );
     const changed = before && viewChanged(before, after);
     if (changed === undefined) return tell(POPUP_DETAIL.unchecked);
@@ -2630,7 +2623,15 @@ export function createCore(given: CoreDeps): Core {
         // that text to this field.
         if (mac)
           return alone(t.window, started, () =>
-            inPopup ? popupClick(base, row !== undefined, send) : send(),
+            inPopup
+              ? popupClick(base, row !== undefined, send)
+              : token !== undefined &&
+                  (args.button ?? "left") === "left" &&
+                  args.double !== true &&
+                  isMacChromium(t.identity) &&
+                  isWebField(kindOf(token))
+                ? clickField(base, token, send)
+                : send(),
           );
         if (inPopup) return popupClick(base, row !== undefined, send);
         const result = await send();

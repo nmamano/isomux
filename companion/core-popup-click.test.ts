@@ -416,6 +416,20 @@ test("a list that closes while the companion reads it again counts as closed", a
   expect(okDetail(result)).toBe(await closedDetail());
 });
 
+// After a pick the browser can wait for the member to confirm, so an empty
+// field is no failed click. That is so for a login only.
+test("a closed list says more after a click on a login than after any other click", async () => {
+  const other = async (options: Parameters<typeof setup>[0]) =>
+    okDetail((await clickRow(6, options)).result);
+  const closed = await other({ looks: ["gone"] });
+  const late = await other({
+    looks: ["open", "gone"],
+    reads: [shown(), shown(), { error: true }],
+  });
+  expect(late).toBe(closed);
+  expect((await closedDetail()).length).toBeGreaterThan(closed.length);
+});
+
 test("a refused click in a popup passes through, with no look after it", async () => {
   const { t, result } = await clickRow(5, { refuse: "Stale element token." });
   expect(failed(result)).toEqual({

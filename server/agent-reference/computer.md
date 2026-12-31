@@ -32,7 +32,7 @@ Chrome fills some saved logins when the page loads: look at a screenshot of the 
 2. `click` the login's row in that window, check the username field with a screenshot, then `click` the page's sign-in button. `click_ignored` means the click did nothing: do what the `error` says.
 3. No page in the tree, no list, or it closed? Ask whether the member is using that computer now. If not, `raise` Chrome's window and start again. If it still closes, ask the member to pick the login.
 
-Chrome can ask the member to confirm with Windows Hello or Touch ID: the list closes and the field stays empty until they do. Never click Manage Passwords or Show password, and screenshot only the element you need.
+Chrome can ask the member to confirm with Windows Hello or Touch ID: the list closes and the field stays empty until they do, and a new pick cancels the prompt. Never click Manage Passwords or Show password, and screenshot only the element you need.
 
 Safe example: `POST /api/agents/:id/computer` with `{"action":"apps"}`.
 

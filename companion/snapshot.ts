@@ -29,6 +29,8 @@ export type Snapshot = {
       scrolls?: boolean;
       // The row it is in.
       parent?: number;
+      // Mac: it is in a web page.
+      web?: boolean;
       // A field's text, and whether it is a password field (the driver gives
       // no text for those).
       value?: string;
@@ -55,7 +57,7 @@ export type Snapshot = {
 // Mac: Chrome makes two rows for each entry of its saved-login list, one in
 // the other, with the same place and maybe other text. Only the outer one
 // takes a click; the inner one ignores it and answers ok.
-const LIST_ROW_ROLE = "AXStaticText";
+export const LIST_ROW_ROLE = "AXStaticText";
 
 // The outermost row of a text row that is in other text rows.
 export function outerRow(
@@ -94,6 +96,24 @@ export function rowAt(
   return found;
 }
 
+// The centre of a row's frame, in pixels of its read's screenshot. inside:
+// whether it is in that image (kept); undefined when the image is no longer
+// kept.
+export function pictureCentre(
+  read: Snapshot | undefined,
+  row: number,
+  kept: string | undefined,
+): { x: number; y: number; inside: boolean | undefined } | undefined {
+  const frame = read?.screenshot ? read.rows.get(row) : undefined;
+  if (!frame) return undefined;
+  const x = frame.x + frame.w / 2;
+  const y = frame.y + frame.h / 2;
+  const size = kept ? pngSize(kept) : undefined;
+  const inside =
+    x < 0 || y < 0 ? false : size && x < size.width && y < size.height;
+  return { x, y, inside };
+}
+
 // The rows of a get_window_state read: the indexes of its markdown tree
 // ("[N] Role ..." lines), and each one's `screenshot_frame` from the
 // structured elements (tree_format "both"). That frame is in pixels of the
@@ -125,6 +145,7 @@ export function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
         ? { scrolls: true }
         : {}),
       ...(typeof e.parent_index === "number" ? { parent: e.parent_index } : {}),
+      ...(e.in_web_content === true ? { web: true } : {}),
       ...(typeof e.value === "string" ? { value: e.value } : {}),
       ...(e.is_password === true ? { password: true } : {}),
     });

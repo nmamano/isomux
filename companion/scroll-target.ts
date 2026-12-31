@@ -35,7 +35,7 @@ const vertical = (d: ScrollDirection) => d === "up" || d === "down";
 
 // The rows around a row, from the inside out. A row comes after the one it is
 // in.
-function around(kinds: Kinds, row: number): number[] {
+export function around(kinds: Kinds, row: number): number[] {
   const rows: number[] = [];
   let parent = kinds.get(row)?.parent;
   while (parent !== undefined && parent < (rows.at(-1) ?? row)) {

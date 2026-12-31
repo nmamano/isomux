@@ -5,20 +5,23 @@ import { join } from "node:path";
 export const USERS = ["probe-user-one", "probe-user-two"];
 export const PASSWORDS = ["made-up-1", "made-up-2"];
 export const PAGE_TITLE = "Isomux login check";
+const SEND_MS = 10_000;
 
-// formTop: how far down the page the two fields are.
+// formTop: how far down the page the two fields are. With FOCUSED as its path
+// the page gives the password field the focus itself, as many sign-in pages do.
+export const FOCUSED = "/focused";
 export const servePage = (formTop = () => 60) =>
   Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: () =>
+    fetch: (request) =>
       new Response(
         `<!doctype html><title>${PAGE_TITLE}</title>
 <body style="font:20px sans-serif">
 <form onsubmit="return false" style="margin:${formTop()}px 60px 60px">
 <p><input id="u" type="text" autocomplete="username" aria-label="User" style="width:300px;font-size:20px"></p>
 <p><input id="p" type="password" autocomplete="current-password" aria-label="Pass" style="width:300px;font-size:20px"></p>
-</form><p style="position:fixed;right:40px;bottom:40px;width:360px;margin:0;padding:20px;border:3px solid;font-size:28px">The Isomux check uses this window. It closes by itself.</p>`,
+</form><p style="position:fixed;right:40px;bottom:40px;width:360px;margin:0;padding:20px;border:3px solid;font-size:28px">The Isomux check uses this window. It closes by itself.</p>${new URL(request.url).pathname === FOCUSED ? `<script>document.querySelector("#p").focus()</script>` : ""}`,
         { headers: { "content-type": "text/html" } },
       ),
   });
@@ -46,7 +49,9 @@ export async function chromeVersion(port: number): Promise<string> {
 // Asks the Chrome on this debugging port to quit.
 export async function quitChrome(port: number) {
   const { webSocketDebuggerUrl } = (await (
-    await fetch(`http://127.0.0.1:${port}/json/version`)
+    await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(5000),
+    })
   ).json()) as { webSocketDebuggerUrl: string };
   const socket = new WebSocket(webSocketDebuggerUrl);
   await new Promise<void>((resolve) => {
@@ -83,11 +88,20 @@ export async function connectPage(port: number) {
     const m = JSON.parse(String(event.data)) as { id?: number };
     if (m.id !== undefined) waits.get(m.id)?.(m);
   };
+  // {} when no answer comes in SEND_MS: a page that hangs must not stop the
+  // check before its cleanup.
   const send = (method: string, params: Record<string, unknown> = {}) =>
     new Promise<Record<string, unknown>>((resolve) => {
       if (socket.readyState !== WebSocket.OPEN) return resolve({});
-      waits.set(++id, resolve);
-      socket.send(JSON.stringify({ id, method, params }));
+      const call = ++id;
+      const done = (value: Record<string, unknown>) => {
+        clearTimeout(limit);
+        waits.delete(call);
+        resolve(value);
+      };
+      const limit = setTimeout(done, SEND_MS, {});
+      waits.set(call, done);
+      socket.send(JSON.stringify({ id: call, method, params }));
     });
   return {
     close: () => socket.close(),
@@ -110,7 +124,7 @@ export async function saveLogins(
   origin: string,
 ): Promise<unknown[]> {
   await page.go("chrome://password-manager/passwords");
-  for (let i = 0; i < 50; i++) {
+  for (const end = Date.now() + 5000; Date.now() < end;) {
     await Bun.sleep(100);
     if (
       (await page.evaluate(`typeof chrome.passwordsPrivate?.addPassword`)) ===
@@ -135,10 +149,15 @@ export async function saveLogins(
 }
 
 // Loads the page. True once Chrome filled the first login by itself, false
-// when it did not in 3 s.
-export async function loadPage(page: Page, origin: string): Promise<boolean> {
-  await page.go(`${origin}/`);
-  for (let i = 0; i < 30; i++) {
+// when it did not in waitMs.
+export async function loadPage(
+  page: Page,
+  origin: string,
+  path = "/",
+  waitMs = 3000,
+): Promise<boolean> {
+  await page.go(origin + path);
+  for (const end = Date.now() + waitMs; Date.now() < end;) {
     await Bun.sleep(100);
     if (
       (await page.evaluate(
