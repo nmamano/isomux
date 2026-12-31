@@ -116,7 +116,8 @@ import {
 } from "./app-supervisor-router.ts";
 import { appRunRefusal } from "./app-may-run.ts";
 import { appRegistry, setMemberAppData } from "./app-registry.ts";
-import { hostFor, memberAppRunner } from "./member-hosts.ts";
+import { hostFor, memberAppRunner, memberNeverOnHere } from "./member-hosts.ts";
+import { retireMovedApp } from "./office-move-members-in.ts";
 import { memberRuntimeBinDir } from "./member-runtime.ts";
 import {
   anyMemberOsUser,
@@ -526,6 +527,7 @@ export function createManagers(
     anyIsolated: anyMemberOsUser,
     target: (userId) => {
       if (memberOsUserState(userId).kind === "none") return { kind: "office" };
+      if (memberNeverOnHere(userId)) return { kind: "never_on" };
       const runner = memberAppRunner(userId);
       if (!runner) return { kind: "not_ready" };
       return {
@@ -568,7 +570,15 @@ export function createManagers(
         : null,
     make: (userId, path) => appSupervisor.makeDataDir(userId, path),
     retire: (userId, root, name, at) =>
-      appSupervisor.retireDataDir(userId, root, name, at),
+      memberNeverOnHere(userId)
+        ? retireMovedApp(
+            STATE_ROOT,
+            userId,
+            name,
+            appSupervisor.unitName(name),
+            at,
+          )
+        : appSupervisor.retireDataDir(userId, root, name, at),
   });
   // Containers only: learn at boot whether Codex's sandbox can run here.
   void codexSandboxProbe();

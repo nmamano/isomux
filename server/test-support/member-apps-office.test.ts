@@ -19,10 +19,18 @@
 //   no other app starts (task 0e1af477);
 // - they run again also when her runner stops and comes back with no new
 //   connect, after the switch-off or the agent move has failed or while the
-//   next one runs (task e0c9869b).
+//   next one runs (task e0c9869b);
+// - after an office move, one enable turns her on with her app, and before it
+//   an owner can stop or delete the app (task 4b58a914).
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { isolationPrecheck } from "../app-isolation.ts";
@@ -36,9 +44,15 @@ import { STATE_ROOT } from "../config.ts";
 import { LOCKDOWN_WAITING_APPS_FILE } from "../lockdown.ts";
 import { APP_STILL_STOPPING, AppSupervisorError } from "../app-supervisor.ts";
 import { connectMemberHost, forgetMemberHost } from "../member-hosts.ts";
-import { memberOsUserState } from "../member-os-users.ts";
+import {
+  memberOsUsersPath,
+  memberOsUserState,
+  reloadMemberOsUsers,
+} from "../member-os-users.ts";
+import { movedHomeDir, removeMovedHome } from "../office-move-members-in.ts";
 import {
   handleMemberUserAdmin,
+  memberPlaceRunning,
   setMemberUserAdminDeps,
 } from "../member-user-admin.ts";
 import { setAgentHostMoveDeps } from "../agent-host-move.ts";
@@ -62,6 +76,7 @@ let iso: IsolatedMember | null = null;
 afterEach(async () => {
   resetOfficeLockGate();
   setAgentHostMoveDeps(null);
+  setMemberUserAdminDeps(null);
   await server?.stop();
   server = null;
   iso?.dispose();
@@ -573,10 +588,11 @@ describe("at her runner's connect", () => {
       cwd: "~",
     });
     expect(reg.status).toBe(201);
-    await o.call("POST", "/api/apps/alice-wait/stop");
     const waiting = join(STATE_ROOT, LOCKDOWN_WAITING_APPS_FILE);
     writeFileSync(waiting, JSON.stringify(["alice-wait"]));
     const supervisor = o.hers.supervisor!;
+    // By the lock, which leaves the run intent.
+    supervisor.stop("alice-wait");
     const before = supervisor.calls.length;
     expect(await connectMemberHost(o.alice)).toBe(true);
     expect([
@@ -597,10 +613,10 @@ describe("at her runner's connect", () => {
       cwd: "~",
     });
     expect(reg.status).toBe(201);
-    await o.call("POST", "/api/apps/alice-locked/stop");
     const waiting = join(STATE_ROOT, LOCKDOWN_WAITING_APPS_FILE);
     writeFileSync(waiting, JSON.stringify(["alice-locked"]));
     const supervisor = o.hers.supervisor!;
+    supervisor.stop("alice-locked");
     const before = supervisor.calls.length;
     lockOfficeNow();
     await connectMemberHost(o.alice);
@@ -696,6 +712,214 @@ describe("at her runner's connect", () => {
   });
 });
 
+const startsOf = (sup: FakeAppSupervisor, name: string) =>
+  sup.calls.filter((c) =>
+    ["install", "reinstall", "start", "restart"].some(
+      (verb) => c === `${verb}:${name}`,
+    ),
+  );
+
+// Task 4b58a914. The office came to this machine with an office move, or as a
+// copy. Her record names her OS user of the old machine, her home waits in the
+// state, and nothing of hers ever ran here.
+describe("a member who came with an office move", () => {
+  const OLD_UID = process.getuid!() + 1;
+  async function came(
+    names: string[],
+    over: { copied?: true; app?: Partial<AppRecord> } = {},
+  ) {
+    const o = await office();
+    for (const name of names) {
+      const reg = await o.call("POST", "/api/apps", {
+        name,
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: "~",
+      });
+      expect(reg.status).toBe(201);
+    }
+    const file = join(STATE_ROOT, "apps", "apps.json");
+    const raw = JSON.parse(readFileSync(file, "utf8")) as {
+      apps: Partial<AppRecord>[];
+    };
+    for (const app of raw.apps) Object.assign(app, over.app);
+    writeFileSync(file, JSON.stringify(raw));
+    // A new machine: her manager here has no unit of hers.
+    o.hers.supervisor = undefined;
+    const osUser = iso!.member.host.username();
+    forgetMemberHost(o.alice);
+    writeFileSync(
+      memberOsUsersPath(),
+      JSON.stringify({
+        [o.alice]: {
+          name: osUser,
+          uid: OLD_UID,
+          movedIn: over.copied ? { home: "", copied: true } : { home: o.home },
+        },
+      }),
+    );
+    reloadMemberOsUsers();
+    const stage = movedHomeDir(STATE_ROOT, o.alice);
+    const data = join(stage, ".isomux-agent", "apps", "data");
+    const units = join(stage, ".config", "systemd", "user");
+    if (!over.copied) {
+      mkdirSync(units, { recursive: true });
+      for (const name of names) {
+        mkdirSync(join(data, name), { recursive: true });
+        writeFileSync(join(data, name, "db"), name);
+        writeFileSync(join(units, o.srv.appSupervisor.unitName(name)), "");
+      }
+    }
+    // What the place of her moved home does.
+    let placing: () => Promise<void> = async () => {};
+    setMemberUserAdminDeps({
+      support: { ok: true, shape: "installer" },
+      officeUid: -1,
+      lookupUser: () => ({ uid: process.getuid!(), gid: 4242, groups: [4242] }),
+      movedIn: {
+        stageDir: () => stage,
+        passwdHome: () => o.home,
+        place: () => placing(),
+        removeStage: (userId) => removeMovedHome(STATE_ROOT, userId),
+        restoreUnits: async () => [],
+      },
+    });
+    const goOn = async () => {
+      const res = await handleMemberUserAdmin("/admin/member-user/go-on", {
+        member: o.alice,
+        osUser,
+        uid: process.getuid!(),
+      });
+      return (await res.json()) as Record<string, unknown>;
+    };
+    // As the root command: it asks again until the job has ended.
+    const enable = async (during: () => Promise<void> = async () => {}) => {
+      placing = during;
+      const first = await goOn();
+      if (first.running !== true) return first;
+      for (let i = 0; i < 400 && memberPlaceRunning(o.alice); i++)
+        await Bun.sleep(5);
+      return goOn();
+    };
+    const diskFull = () =>
+      enable(async () => {
+        throw new Error("the disk is full");
+      });
+    const state = (name: string) =>
+      o.hers.supervisor?.states([name]).get(name)?.state;
+    return { ...o, data, units, enable, diskFull, state };
+  }
+
+  // The reported fault. MUTANTS: the teardown needs her runner (dies on
+  // ready); no note for an app whose state nobody knows (dies on running); a
+  // delete works while her files are placed (dies on during).
+  it("is turned on by one enable, and her app that ran before the move runs", async () => {
+    const o = await came(["shop"]);
+    let during = 0;
+    const answer = await o.enable(async () => {
+      during = (await o.callAsOwner("DELETE", "/api/apps/shop")).status;
+    });
+    expect(answer).toMatchObject({ ok: true, ready: true });
+    expect(during).toBe(409);
+    expect(memberOsUserState(o.alice)).toEqual({
+      kind: "isolated",
+      osUser: { name: iso!.member.host.username(), uid: process.getuid!() },
+    });
+    expect(o.state("shop")).toBe("running");
+    expect(
+      appTokens.matches(
+        "shop",
+        o.hers.supervisor!.tokenFiles.get("shop") ?? "",
+      ),
+    ).toBe(true);
+    expect(o.srv.appSupervisor.installed.has("shop")).toBe(false);
+  });
+
+  // The old office's lock stopped both apps, and its list came with the move.
+  // MUTANTS: after a failed enable the stop waits for a runner that cannot
+  // connect (dies on the stop); the lock's list starts an app that a person
+  // stopped (dies on the last line).
+  it("after an enable that failed, an owner stops one app, and the next enable starts only the other", async () => {
+    const o = await came(["shop", "blog"]);
+    const waiting = join(STATE_ROOT, LOCKDOWN_WAITING_APPS_FILE);
+    writeFileSync(waiting, JSON.stringify(["shop", "blog"]));
+    expect(await o.diskFull()).toMatchObject({ ok: false, kept: true });
+    expect(startsOf(o.srv.appSupervisor, "shop")).toEqual([]);
+    const stop = await o.callAsOwner("POST", "/api/apps/blog/stop");
+    expect([
+      stop.status,
+      ((await stop.json()) as { state?: string }).state,
+    ]).toEqual([200, "stopped"]);
+    expect(await o.enable()).toMatchObject({ ok: true, ready: true });
+    expect(o.state("shop")).toBe("running");
+    expect(startsOf(o.hers.supervisor!, "blog")).toEqual([]);
+    // Her runner connects again: the pass that takes the lock's list.
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect([
+      existsSync(waiting),
+      o.state("shop"),
+      startsOf(o.hers.supervisor!, "blog"),
+    ]).toEqual([false, "running", []]);
+  });
+
+  // MUTANTS: the data set aside through her runner (dies on 204); nothing set
+  // aside (dies on the folders: a new app of that name gets the old data).
+  it("an owner deletes her app before the enable: its data is kept aside in her home, and the enable works", async () => {
+    const o = await came(["shop", "blog"]);
+    expect((await o.callAsOwner("DELETE", "/api/apps/shop")).status).toBe(204);
+    expect(appRegistry.get("shop")).toBeNull();
+    expect(readdirSync(o.data).sort()).toEqual([".retired", "blog"]);
+    const retired = readdirSync(join(o.data, ".retired"));
+    expect(retired).toEqual([expect.stringMatching(/^shop-\d+$/)]);
+    expect(
+      readFileSync(join(o.data, ".retired", retired[0]!, "db"), "utf8"),
+    ).toBe("shop");
+    expect(readdirSync(o.units)).toEqual([
+      o.srv.appSupervisor.unitName("blog"),
+    ]);
+    expect(await o.enable()).toMatchObject({ ok: true, ready: true });
+    expect([o.state("blog"), o.hers.supervisor!.installed.has("shop")]).toEqual(
+      ["running", false],
+    );
+  });
+
+  // The owner of a copy turned every app off (office-copy-pause.ts).
+  it("in a copy of an office, the enable works too, and her app gets its files and stays stopped", async () => {
+    const o = await came(["shop"], { copied: true, app: { shouldRun: false } });
+    expect(await o.enable()).toMatchObject({ ok: true, ready: true });
+    expect(startsOf(o.hers.supervisor!, "shop")).toEqual([]);
+    expect(o.hers.supervisor!.unitFiles.has("shop")).toBe(true);
+    const start = await o.callAsOwner("POST", "/api/apps/shop/start");
+    expect([start.status, o.state("shop")]).toEqual([200, "running"]);
+  });
+
+  // After it she runs as the office user, and her data is gone with her home.
+  // MUTANT: the note of the failed enable stays (dies on the office's calls:
+  // her app starts at once as the office user).
+  it("an owner gives up her moved home after an enable that failed: her app stays stopped, now and after a restart", async () => {
+    const o = await came(["shop"]);
+    expect(await o.diskFull()).toMatchObject({ ok: false, kept: true });
+    // The enabling condition: the next enable starts it.
+    expect(appRegistry.get("shop")).toMatchObject({ ranBeforeMove: true });
+    const res = await handleMemberUserAdmin("/admin/member-user/disable", {
+      member: o.alice,
+      deleteMovedHome: true,
+    });
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      movedHomeRemoved: true,
+    });
+    expect(memberOsUserState(o.alice).kind).toBe("none");
+    server = await o.srv.restart();
+    expect([
+      appRegistry.get("shop")?.shouldRun,
+      startsOf(o.srv.appSupervisor, "shop"),
+      startsOf(server.appSupervisor, "shop"),
+    ]).toEqual([false, [], []]);
+  });
+});
+
 // Task 0e1af477. The stop of an app fails, so the switch fails and she keeps her
 // OS user.
 describe("a switch-off or an agent move that fails on an app's stop", () => {
@@ -747,12 +971,6 @@ describe("a switch-off or an agent move that fails on an app's stop", () => {
     sup.setRuntime(name, { state: "stopped", restartCount: 0 });
   const stateOf = (sup: FakeAppSupervisor, name: string) =>
     sup.states([name]).get(name)?.state;
-  const startsOf = (sup: FakeAppSupervisor, name: string) =>
-    sup.calls.filter((c) =>
-      ["install", "reinstall", "start", "restart"].some(
-        (verb) => c === `${verb}:${name}`,
-      ),
-    );
   // Her runner stops while systemd has the stop of `on`.
   const runnerDies = (o: Awaited<ReturnType<typeof withApps>>, on: string) =>
     o.failOn(on, () => {

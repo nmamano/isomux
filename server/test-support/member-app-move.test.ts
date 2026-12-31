@@ -17,7 +17,9 @@
 //   only after its own (task b7fb422c);
 // - a disable that keeps the files gives the apps up: each one is stopped, by
 //   her runner or by root, or the answer names those that may still run (task
-//   0b07e33e).
+//   0b07e33e);
+// - the first enable after an office move needs no runner to tear them down,
+//   and runs each app that is meant to run (task 4b58a914).
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,7 +79,7 @@ function setup(start: "office" | "member") {
     home: HOME,
     agentRoot: AGENT_ROOT,
   });
-  let where: "office" | "member" | "away" = start;
+  let where: "office" | "member" | "away" | "never" = start;
   let key: object = {};
   const barred = new Set<string>();
   // The folder rules made no choice for these.
@@ -97,15 +99,17 @@ function setup(start: "office" | "member") {
         ? { kind: "office" }
         : where === "away"
           ? { kind: "not_ready" }
-          : {
-              kind: "member",
-              key,
-              uid: 4711,
-              socketPath: "/run/alice.sock",
-              home: HOME,
-              agentRoot: AGENT_ROOT,
-              runtimeBinDir: "/share/alice/runtime/current",
-            },
+          : where === "never"
+            ? { kind: "never_on" }
+            : {
+                kind: "member",
+                key,
+                uid: 4711,
+                socketPath: "/run/alice.sock",
+                home: HOME,
+                agentRoot: AGENT_ROOT,
+                runtimeBinDir: "/share/alice/runtime/current",
+              },
     memberName: () => "Alice",
     startRefusal: (name) =>
       barred.has(name)
@@ -186,8 +190,9 @@ function setup(start: "office" | "member") {
     flag,
     barred,
     unchecked,
-    // "away": her runner is not connected.
-    moveTo: (next: "office" | "member" | "away") => {
+    // "away": her runner is not connected. "never": she came with an office
+    // move, and her OS user was never set up here.
+    moveTo: (next: "office" | "member" | "away" | "never") => {
       where = next;
       key = {};
     },
@@ -750,6 +755,105 @@ describe("a public app that moves", () => {
       ["hello", false, true],
       ["idle", false, true],
     ]);
+  });
+});
+
+// Task 4b58a914. She came with an office move: no app of hers ever ran on this
+// machine, so its state says nothing about what ran before.
+describe("the first enable after an office move", () => {
+  const RUNS = { shouldRun: true } as const;
+  function came(apps: Record<string, Partial<AppRecord>>) {
+    const s = setup("office");
+    s.apps.splice(0);
+    for (const [name, over] of Object.entries(apps))
+      s.apps.push({ ...record(name), ...over });
+    s.moveTo("never");
+    return s;
+  }
+  const running = (s: ReturnType<typeof setup>) =>
+    s.apps
+      .map((app) => app.name)
+      .filter((name) => s.router.states([name]).get(name)?.state === "running");
+
+  // MUTANTS: the note from the state (dies: wanted stays down); every app
+  // noted as one that ran (dies on halted); the archive not looked at; the
+  // note of an earlier move written over (dies on ended).
+  it("runs each app that is meant to run, and leaves the others stopped with their files", async () => {
+    const s = came({
+      wanted: RUNS,
+      halted: { shouldRun: false },
+      filed: { ...RUNS, archived: true },
+      // An earlier move on the old machine found it stopped.
+      ended: { ...RUNS, ranBeforeMove: false },
+    });
+    const left = await appsLeave(ALICE);
+    expect(s.runner.requests).toEqual([]);
+    s.moveTo("member");
+    appsArrive(ALICE, left);
+    expect(running(s)).toEqual(["wanted"]);
+    for (const { name, ranBeforeMove } of s.apps) {
+      expect(s.runner.appFiles(name).length).toBeGreaterThan(0);
+      expect([name, ranBeforeMove]).toEqual([name, undefined]);
+    }
+    expect(s.hashes.get("wanted")).toBeDefined();
+  });
+
+  // MUTANT: the note dropped when nothing could be installed (dies on the
+  // last line: the second enable starts nothing).
+  it("an enable that fails starts nothing, and the next one starts them, but not one that a person stopped meanwhile", async () => {
+    const s = came({ wanted: RUNS, halted: RUNS });
+    const first = await appsLeave(ALICE);
+    appsArrive(ALICE, first);
+    expect([
+      s.runner.requests,
+      s.office.calls.filter((c) => c.startsWith("install:")),
+      noteOf(s, "wanted"),
+      noteOf(s, "halted"),
+    ]).toEqual([[], [], true, true]);
+    // What the Stop route writes.
+    s.flag("halted", { shouldRun: false, ranBeforeMove: undefined });
+    const second = await appsLeave(ALICE);
+    s.moveTo("member");
+    appsArrive(ALICE, second);
+    expect(running(s)).toEqual(["wanted"]);
+  });
+
+  // MUTANT: the skip of the teardown skips the sandbox too.
+  it("a public app is private and out of its sandbox before it runs", async () => {
+    const s = came({ hello: { ...RUNS, public: true, isolated: true } });
+    const left = await appsLeave(ALICE);
+    expect(left).toEqual([{ name: "hello", running: true, madePrivate: true }]);
+    expect(s.order).toEqual(["close:hello", "left:hello"]);
+    s.moveTo("member");
+    appsArrive(ALICE, left);
+    expect(running(s)).toEqual(["hello"]);
+    expect([s.apps[0]!.public, s.apps[0]!.isolated]).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  // An owner gives up her moved home. MUTANTS: it asks root to stop them (dies
+  // on left); the run intent stays (dies on notWanted: the next boot starts
+  // them as the office user, with no data).
+  it("a give-up needs nobody to stop them, and leaves them private, with no token and not meant to run", async () => {
+    const s = came({
+      hello: { ...RUNS, public: true, isolated: true },
+      idle: RUNS,
+    });
+    s.hashes.set("hello", "old-hello");
+    const answer = await appsGiveUp(ALICE, []);
+    expect("left" in answer && answer.left).toEqual([
+      { name: "hello", running: false, madePrivate: true },
+      { name: "idle", running: false },
+    ]);
+    expect([
+      s.notWanted.toSorted(),
+      [...s.hashes.keys()],
+      s.apps[0]!.public,
+      s.apps[0]!.isolated,
+      s.office.calls.filter((c) => c.startsWith("install:")),
+    ]).toEqual([["hello", "idle"], [], undefined, undefined, []]);
   });
 });
 

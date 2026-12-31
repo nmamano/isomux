@@ -6,7 +6,9 @@
 //   records it;
 // - a runner that does not answer: the lock goes on without her app, and a
 //   pass every 60 s stops it once her runner answers, then the passes end;
-// - those later stops are not recorded.
+// - those later stops are not recorded;
+// - a member who came with an office move and was never set up here has nothing
+//   to stop (task 4b58a914).
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +27,7 @@ import {
 import {
   LOCKDOWN_APPS_FILE,
   stopAppsForLock,
+  stopAppsForLockWithFailures,
   type LockdownApps,
 } from "../lockdown.ts";
 import { MEMBER_AGENT_DIR } from "../agent-host.ts";
@@ -63,7 +66,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function setup() {
+function setup(over: { movedIn?: { home: string } } = {}) {
   const apps = [record("hers", ALICE), record("board", null)];
   const office = createFakeAppSupervisor();
   office.install(apps[1]!);
@@ -101,7 +104,7 @@ function setup() {
     anyIsolated: () => true,
     memberState: (userId) =>
       userId === ALICE
-        ? { kind: "isolated", osUser: { name: USER, uid: UID } }
+        ? { kind: "isolated", osUser: { name: USER, uid: UID }, ...over }
         : { kind: "none" },
     socketPath: (name) => `/run/isomux/${name}.sock`,
     // passwd's answer, never the runner's.
@@ -213,6 +216,27 @@ describe("a locked boot", () => {
       expect([code, stops(s.runner)]).toEqual(["member_os_user", 0]);
     });
   }
+});
+
+describe("a member who was never set up on this machine", () => {
+  // MUTANT: her apps wait for a runner that cannot connect (dies on the
+  // timer: the office asks every 60 s, for good).
+  it("has nothing to stop: no call, no failed stop and no later pass", () => {
+    const s = setup({ movedIn: { home: HOME } });
+    expect(stopAppsForLockWithFailures(s.stateRoot, s.lockApps)).toEqual({
+      stopped: ["board"],
+      failed: [],
+    });
+    let timers = 0;
+    keepStoppingMemberApps({
+      apps: s.lockApps,
+      isMemberApp: (name) => name === "hers",
+      setInterval: () => ++timers,
+      clearInterval: () => {},
+      log: () => {},
+    });
+    expect([timers, s.transport.calls]).toEqual([0, 0]);
+  });
 });
 
 describe("a runner that answers later", () => {

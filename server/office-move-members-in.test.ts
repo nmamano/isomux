@@ -4,14 +4,19 @@
 // properties: each member gets the one block that stops the enable command
 // here (E1, D3), with the home that command would make; her moved home is
 // removed whole even when it holds read-only folders (D4); the boot sweep
-// removes only the homes of members who are no longer movedIn.
+// removes only the homes of members who are no longer movedIn; the delete of an
+// app of hers sets its data aside there and takes its unit, never through a
+// link, and nothing in her home can make it fail (task 4b58a914).
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -24,6 +29,7 @@ import {
   movedHomeDir,
   predictedMemberHome,
   removeMovedHome,
+  retireMovedApp,
   sweepMovedHomes,
   useraddHomeBase,
   type MembersHereDeps,
@@ -235,5 +241,142 @@ describe("her moved home in the state", () => {
 
   it("at boot, does nothing with no move-members folder", () => {
     expect(sweepMovedHomes(root, () => false)).toEqual([]);
+  });
+
+  describe("the delete of an app of hers", () => {
+    const UNIT = "isomux-app-shop.service";
+    const OTHER = "isomux-app-board.service";
+    // Two apps, as her home has them after the move.
+    function moved() {
+      const home = movedHomeDir(root, "u-alice");
+      const data = join(home, ".isomux-agent", "apps", "data");
+      const units = join(home, ".config", "systemd", "user");
+      const wants = join(units, "default.target.wants");
+      mkdirSync(wants, { recursive: true });
+      for (const [name, unit] of [
+        ["shop", UNIT],
+        ["board", OTHER],
+      ]) {
+        mkdirSync(join(data, name!), { recursive: true });
+        writeFileSync(join(data, name!, "db"), name!);
+        writeFileSync(join(units, unit!), "[Unit]");
+        symlinkSync(
+          join("/home/isomux-alice/.config/systemd/user", unit!),
+          join(wants, unit!),
+        );
+      }
+      return { home, data, units, wants };
+    }
+    const shopGoes = (at = 7) =>
+      retireMovedApp(root, "u-alice", "shop", UNIT, at);
+    const mode = (path: string) => lstatSync(path).mode & 0o777;
+
+    // MUTANTS: the data deleted; the unit or its link left (her user manager
+    // then tries the app at each boot); a second delete of the same name in one
+    // millisecond writes over the first one's data.
+    it("sets its data aside and takes its unit, and leaves her other app", () => {
+      const h = moved();
+      shopGoes();
+      expect(
+        readFileSync(join(h.data, ".retired", "shop-7", "db"), "utf8"),
+      ).toBe("shop");
+      mkdirSync(join(h.data, "shop"));
+      writeFileSync(join(h.data, "shop", "db"), "second");
+      shopGoes();
+      expect(readdirSync(h.data).sort()).toEqual([".retired", "board"]);
+      expect(
+        readdirSync(join(h.data, ".retired"))
+          .map((name) =>
+            readFileSync(join(h.data, ".retired", name, "db"), "utf8"),
+          )
+          .sort(),
+      ).toEqual(["second", "shop"]);
+      expect(readdirSync(h.units).sort()).toEqual([
+        "default.target.wants",
+        OTHER,
+      ]);
+      expect(readdirSync(h.wants)).toEqual([OTHER]);
+    });
+
+    // MUTANTS: no write bit given (the delete throws, for good), also to the
+    // app's folder itself, which a rename to another parent needs; a mode not
+    // put back (her home lands with other modes).
+    it("works in read-only folders, and they keep their modes", () => {
+      const h = moved();
+      const dirs = [h.data, h.wants, h.units];
+      for (const dir of [join(h.data, "shop"), ...dirs]) chmodSync(dir, 0o555);
+      shopGoes();
+      const aside = join(h.data, ".retired", "shop-7");
+      expect([aside, ...dirs].map(mode)).toEqual([0o555, 0o555, 0o555, 0o555]);
+      expect([
+        existsSync(join(h.data, "shop")),
+        existsSync(join(h.data, ".retired", "shop-7", "db")),
+        existsSync(join(h.units, UNIT)),
+        readdirSync(h.wants),
+      ]).toEqual([false, true, false, [OTHER]]);
+    });
+
+    // Her home is her data: a link in it can name any folder of the office.
+    // MUTANTS: each of these parents followed (dies on what is outside).
+    it.each([
+      ["data", ["shop/db"]],
+      [".retired", []],
+      ["units", [UNIT]],
+      ["wants", [UNIT]],
+    ] as const)(
+      "does not follow a link at %s, and does not fail",
+      (which, files) => {
+        const h = moved();
+        const outside = join(root, "outside");
+        for (const file of files) {
+          mkdirSync(join(outside, file, ".."), { recursive: true });
+          writeFileSync(join(outside, file), "keep");
+        }
+        mkdirSync(outside, { recursive: true });
+        const link = {
+          data: h.data,
+          ".retired": join(h.data, ".retired"),
+          units: h.units,
+          wants: h.wants,
+        }[which];
+        rmSync(link, { recursive: true, force: true });
+        symlinkSync(outside, link);
+        const before = readdirSync(outside, { recursive: true }).sort();
+        shopGoes();
+        expect(readdirSync(outside, { recursive: true }).sort()).toEqual(
+          before,
+        );
+        expect(readlinkSync(link)).toBe(outside);
+        // A link at the data keeps nothing back of the unit, and the reverse.
+        if (which === "data" || which === ".retired")
+          expect(existsSync(join(h.units, UNIT))).toBe(false);
+        else expect(existsSync(join(h.data, "shop"))).toBe(false);
+        // Its data is not lost.
+        if (which === ".retired")
+          expect(existsSync(join(h.data, "shop", "db"))).toBe(true);
+      },
+    );
+
+    // MUTANT: a check that follows the link finds nothing there and leaves it.
+    it("sets a data folder that is a link aside as a link", () => {
+      const h = moved();
+      rmSync(join(h.data, "shop"), { recursive: true });
+      symlinkSync("/mnt/old-disk/shop", join(h.data, "shop"));
+      shopGoes();
+      expect(readdirSync(h.data).sort()).toEqual([".retired", "board"]);
+      expect(readlinkSync(join(h.data, ".retired", "shop-7"))).toBe(
+        "/mnt/old-disk/shop",
+      );
+    });
+
+    // A copy of an office brings no home.
+    it("does nothing with no moved home, or none of the app in it", () => {
+      shopGoes();
+      expect(existsSync(join(root, "move-members"))).toBe(false);
+      const home = movedHomeDir(root, "u-alice");
+      mkdirSync(home, { recursive: true });
+      shopGoes();
+      expect(readdirSync(home)).toEqual([]);
+    });
   });
 });

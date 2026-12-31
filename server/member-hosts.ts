@@ -262,6 +262,15 @@ export function memberIsMoving(userId: string): boolean {
   return moving.has(userId);
 }
 
+// The member came with an office move or in a copy of an office, and their OS
+// user was never set up on this machine: no process of theirs ever ran here.
+// Also after an enable that failed: the files' move connects a runner, and only
+// its end installs an app.
+export function memberNeverOnHere(userId: string): boolean {
+  const state = memberOsUserState(userId);
+  return state.kind === "isolated" && !!state.movedIn && !moving.has(userId);
+}
+
 // The connected runner host of a member whose files move; undefined when
 // they are not moving or not connected.
 export function memberMoveHost(userId: string): AgentHost | undefined {

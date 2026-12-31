@@ -7,7 +7,10 @@
 // same, so no caller changes.
 //
 // A member whose runner is not ready: every call throws member_os_user
-// (409), states() answers unknown, provablyNotRunning() is false. A member
+// (409), states() answers unknown, provablyNotRunning() is false. A member whose
+// OS user was never set up on this machine has nothing that runs here: their
+// apps are "stopped", a stop and a teardown succeed, and every other call
+// throws member_os_user. A member
 // with no systemd user manager (the container shape): every call throws
 // apps_not_supported (501), from their own check, except the delete, which
 // asks again and, with no manager running, removes the app's files on their
@@ -39,6 +42,9 @@ import type { AppRecord } from "../shared/types.ts";
 export type AppOwnerTarget =
   | { kind: "office" }
   | { kind: "not_ready" }
+  // Their OS user was never set up on this machine (memberNeverOnHere,
+  // member-hosts.ts), so none of their apps ever ran here.
+  | { kind: "never_on" }
   | {
       kind: "member";
       // Changes whenever the member's runner connects again: a supervisor
@@ -113,6 +119,9 @@ export interface AppSupervisorRouter extends AppSupervisor {
   // False when the apps of `userId` cannot be reached now: their own OS
   // user's runner is not ready.
   ownerReady(userId: string | null): boolean;
+  // The OS user of `userId` was never set up on this machine: no app of theirs
+  // ever ran here. ownerReady is false for them too.
+  ownerNeverOn(userId: string | null): boolean;
   // Can the host of `userId`'s apps run apps: true for the office, the
   // member's held user manager answer for a member. Throws member_os_user
   // when their host is not ready.
@@ -145,6 +154,8 @@ export interface OwnerPlace {
 }
 
 const RETIRE_TRIES = 100;
+
+const STOPPED_RUNTIME: AppRuntime = { state: "stopped", restartCount: 0 };
 
 type Route =
   | { kind: "office"; supervisor: AppSupervisor }
@@ -236,7 +247,7 @@ export function createAppSupervisorRouter(
       members.delete(userId);
       return { kind: "office", supervisor: deps.office };
     }
-    if (target.kind === "not_ready") {
+    if (target.kind !== "member") {
       members.delete(userId);
       throw notReady(userId);
     }
@@ -261,6 +272,11 @@ export function createAppSupervisorRouter(
       supervisor: entry.supervisor,
     };
   }
+
+  const neverOn = (userId: string | null | undefined): boolean =>
+    !!userId && deps.anyIsolated() && deps.target(userId).kind === "never_on";
+  const appNeverOn = (appName: string): boolean =>
+    deps.anyIsolated() && neverOn(deps.owners([appName]).get(appName));
 
   const routeName = (appName: string): Route =>
     deps.anyIsolated()
@@ -384,6 +400,7 @@ export function createAppSupervisorRouter(
     // unit cannot start the app when a manager comes up later. A manager
     // whose bus fails is not that proof: refused, nothing removed.
     teardown: (appName) => {
+      if (appNeverOn(appName)) return deps.office.teardown(appName);
       const route = routeName(appName);
       if (route.kind === "office") return deps.office.teardown(appName);
       deps.office.teardown(appName);
@@ -402,7 +419,9 @@ export function createAppSupervisorRouter(
       route.supervisor.removeFiles(appName);
     },
     start: (appName) => startAs("start", appName),
-    stop: (appName) => byName(appName).stop(appName),
+    stop: (appName) => {
+      if (!appNeverOn(appName)) byName(appName).stop(appName);
+    },
     restart: (appName) => startAs("restart", appName),
     states: (appNames) => {
       if (!deps.anyIsolated()) return deps.office.states(appNames);
@@ -424,6 +443,10 @@ export function createAppSupervisorRouter(
         for (const [name, runtime] of read) result.set(name, runtime);
       };
       for (const [owner, names] of groups) {
+        if (neverOn(owner)) {
+          for (const name of names) result.set(name, STOPPED_RUNTIME);
+          continue;
+        }
         let route: Route;
         try {
           route = routeOwner(owner);
@@ -455,6 +478,7 @@ export function createAppSupervisorRouter(
     },
     provablyNotRunning: (appName) => {
       try {
+        if (appNeverOn(appName)) return deps.office.provablyNotRunning(appName);
         const route = routeName(appName);
         if (route.kind === "office")
           return deps.office.provablyNotRunning(appName);
@@ -499,7 +523,7 @@ export function createAppSupervisorRouter(
       if (!owner) return null;
       const target = deps.target(owner);
       if (target.kind === "office") return null;
-      if (target.kind === "not_ready" || !deps.agentHost)
+      if (target.kind !== "member" || !deps.agentHost)
         return Promise.resolve(false);
       const launcher = join(
         memberLauncherDir(target.agentRoot),
@@ -517,7 +541,7 @@ export function createAppSupervisorRouter(
       const target = deps.target(userId);
       if (target.kind === "office") return null;
       const route = routeOwner(userId);
-      if (target.kind === "not_ready" || route.kind === "office")
+      if (target.kind !== "member" || route.kind === "office")
         throw notReady(userId);
       const { host } = route;
       return {
@@ -552,8 +576,10 @@ export function createAppSupervisorRouter(
     },
     ownerReady: (userId) => {
       if (!userId || !deps.anyIsolated()) return true;
-      return deps.target(userId).kind !== "not_ready";
+      const { kind } = deps.target(userId);
+      return kind === "office" || kind === "member";
     },
+    ownerNeverOn: neverOn,
     ensureDataDir: (app) => {
       const route = routeOwner(app.userId);
       if (route.kind === "office") mkdirSync(app.dataDir, { recursive: true });

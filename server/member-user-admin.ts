@@ -604,11 +604,24 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       try {
         const hold = await holdOrRefusal(user.id);
         if (hold instanceof Response) return hold;
+        // Else the end of this call starts them as the office's OS user, with
+        // no data.
+        const apps = await deps.appsGiveUp(user.id, []);
+        if ("mayRun" in apps)
+          return json(200, {
+            ok: false,
+            ready: false,
+            reason: apps.reason,
+            ...(apps.madePrivate ? { warnings: [apps.madePrivate] } : {}),
+          });
         forgetMemberHost(user.id);
         forgetMemberOsUser(user.id);
         const folders = deps.leaveFolders(user.id);
         placeOutcomes.delete(user.id);
-        const { warnings } = await folders;
+        const warnings = [
+          ...privateAppWarnings(apps.left),
+          ...(await folders).warnings,
+        ];
         deps.movedIn.removeStage(user.id);
         return json(200, {
           ok: true,

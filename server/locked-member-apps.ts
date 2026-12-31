@@ -85,6 +85,7 @@ export function lockedAppSupervisor(
     const state = deps.memberState(userId);
     if (state.kind === "none") return { kind: "office" };
     if (state.kind !== "isolated") return { kind: "not_ready" };
+    if (state.movedIn) return { kind: "never_on" };
     const { name, uid } = state.osUser;
     names.set(userId, name);
     const socketPath = deps.socketPath(name);

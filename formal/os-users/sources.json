@@ -134,14 +134,14 @@
     {
       "path": "server/member-user-admin.ts",
       "symbols": {
-        "handleVerb": "57656384840631da454a81e39c166cc5a52882eaba6d62c0b52eda42dc4a5823",
+        "handleVerb": "2709048113534800a6d75448bf732289903baf9c4b7c932d411df456adb68693",
         "disableMove": "de503815c01237673312481e246aa07be2108f442c8c508855d997d0d51e1412"
       }
     },
     {
       "path": "server/member-app-move.ts",
       "symbols": {
-        "appsGiveUp": "a21201025379602091155019d4a29c56d102ce5e89bc28078bc84411258c9d2a"
+        "appsGiveUp": "bbbad5c3d8cffc1181cd432c546e63c1b8f42201ef5f3420df780ff93a04100a"
       }
     },
     {

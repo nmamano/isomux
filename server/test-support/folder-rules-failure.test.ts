@@ -635,9 +635,8 @@ describe("the app stop sweep fails closed", () => {
           })
         ).status,
       ).toBe(201);
-    expect(
-      (await asOwner(o, "POST", "/api/apps/held/stop", {})).status,
-    ).toBeLessThan(300);
+    // By the lock, which leaves the run intent.
+    o.srv.appSupervisor.stop("held");
     writeFileSync(
       join(STATE_ROOT, LOCKDOWN_APPS_FILE),
       JSON.stringify(["held"]),

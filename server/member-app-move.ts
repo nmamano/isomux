@@ -76,6 +76,7 @@ export interface MemberAppMoveDeps {
     | "canRun"
     | "ensureDataDir"
     | "ownerReady"
+    | "ownerNeverOn"
     | "unitName"
   >;
   // Mint and deliver a new token (the old hash is replaced); never throws.
@@ -215,6 +216,8 @@ function restoreNotes(
 // so a host that stops answering here gets its apps back when it answers.
 // An app whose state is unknown gets no note, and is not put back when its
 // teardown fails.
+// The apps of an owner whose OS user was never set up on this machine did not
+// run here: whether they ran before is what their records ask for.
 // `names`: only those apps of `userId` (an agent's host move).
 // No app stays public or in a sandbox: the new host has not proved one, and its
 // owner may not be allowed a public app. All are private before the first
@@ -245,16 +248,18 @@ export async function appsLeave(
       cause: error,
     });
   makePrivate(deps, apps, closed, stopped);
+  const neverOn = deps.supervisor.ownerNeverOn(userId);
   // What the move wrote, by app: what the record said before.
   const notes = new Map<string, boolean | null>();
   const ran = new Map<string, boolean>();
   for (const app of apps) {
     const state = states.get(app.name)?.state ?? "unknown";
     const before = app.ranBeforeMove ?? null;
-    if (state === "unknown" && before === null) continue;
+    if (!neverOn && state === "unknown" && before === null) continue;
     // `before`: an earlier move failed, and the app is not back yet.
-    const value =
-      state === "running" || state === "starting" || before === true;
+    const value = neverOn
+      ? (before ?? (app.shouldRun === true && app.archived !== true))
+      : state === "running" || state === "starting" || before === true;
     try {
       deps.noteRan(app.name, value);
     } catch (error) {
@@ -334,7 +339,8 @@ export type GivenUpApps =
 // reads them as its own, with no unit. The member's runner stops them; when it
 // cannot, `mayRun` names all of them for the root command, whose next call has
 // them in `stopped`. `left`: they are stopped office apps now, with no token,
-// and nothing is installed (their data stays in the member's home). Never
+// and nothing is installed (their data stays in the member's home). An owner
+// whose OS user was never set up on this machine has nothing to stop. Never
 // throws.
 export async function appsGiveUp(
   userId: string,
@@ -354,14 +360,16 @@ export async function appsGiveUp(
     madePrivate: madePrivateLine(closed),
   });
   const ready = deps.supervisor.ownerReady(userId);
-  const byRoot = apps.every((app) => stopped.includes(app.name));
-  if (!byRoot && !ready)
+  const down =
+    deps.supervisor.ownerNeverOn(userId) ||
+    apps.every((app) => stopped.includes(app.name));
+  if (!down && !ready)
     return mayRun(
       `the member's runner is not connected, so the office cannot stop ${apps.length === 1 ? "the app" : "the apps"} ${apps.map((app) => app.name).join(", ")}`,
     );
   try {
     makePrivate(deps, apps, closed, cannotStop);
-    if (byRoot) {
+    if (down) {
       for (const app of apps) {
         // The runner may have started it again since, also for the office when
         // the runner came back (appsPutBack). When it cannot stop it,

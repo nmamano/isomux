@@ -1819,6 +1819,41 @@ describe("go-on of a member who came with an office move", () => {
     expect(memberOsUserState(alice).kind).toBe("none");
   });
 
+  // Task 4b58a914. MUTANTS: the record goes before the answer about the apps is
+  // read; the public app is not named.
+  it("D9: deleteMovedHome gives up her apps first, and keeps her record and her moved home when it cannot", async () => {
+    const alice = member("Alice");
+    movedInRecord(alice);
+    const reason = "cannot stop the app shop: it moves into its sandbox";
+    let answer: Awaited<ReturnType<MemberUserAdminDeps["appsGiveUp"]>> = {
+      mayRun: [{ name: "shop", unit: "isomux-app-shop.service" }],
+      reason,
+      madePrivate: null,
+    };
+    const recordAt: string[] = [];
+    movedDeps(alice, {}, undefined, {
+      appsGiveUp: async () => {
+        recordAt.push(memberOsUserState(alice).kind);
+        return answer;
+      },
+    });
+    const off = () => call("disable", { member: alice, deleteMovedHome: true });
+    expect((await off()).body).toMatchObject({ ok: false, reason });
+    expect(memberOsUserState(alice)).toMatchObject({
+      movedIn: { home: OLD_HOME },
+    });
+    expect(steps).not.toContain("removeStage");
+    expect(steps.at(-1)).toBe("release");
+    answer = { left: [{ name: "shop", running: false, madePrivate: true }] };
+    expect((await off()).body).toMatchObject({
+      ok: true,
+      movedHomeRemoved: true,
+      warnings: [expect.stringContaining("shop")],
+    });
+    expect(recordAt).toEqual(["isolated", "isolated"]);
+    expect(memberOsUserState(alice).kind).toBe("none");
+  });
+
   it("D9: deleteMovedHome on a member who did not move refuses and changes nothing, also with keepFiles", async () => {
     const alice = member("Alice");
     recordMemberOsUser(alice, { name: "isomux-alice", uid: MEMBER_UID });

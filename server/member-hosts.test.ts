@@ -40,6 +40,7 @@ import {
   MEMBER_HOST_NOT_READY,
   memberHostConnected,
   memberHostRefusal,
+  memberNeverOnHere,
   memberRunnerSocketPath,
   memberCodeTreeChecks,
   memberTrustedChecks,
@@ -266,6 +267,35 @@ describe("hostFor", () => {
     expect(await codeOf(hostFor("u-alice").run(["true"]))).toBe(NOT_READY);
     expect(hostFor("u-plain")).toBe(office.host);
     expect(office.calls).toEqual([]);
+  });
+});
+
+// Task 4b58a914: only for these members the office takes her apps as stopped
+// with no word from her runner, so each other record must answer no.
+describe("memberNeverOnHere", () => {
+  const MOVED = { movedIn: { home: "/home/isomux-alice" } };
+  // MUTANTS: unfinished alone counts (her apps ran on her host before that
+  // enable, or run now); no look at the moving mark (a delete works while her
+  // files are placed).
+  it.each([
+    ["no record", null, false],
+    ["set up here", {}, false],
+    ["an enable here that did not finish", { moving: true }, false],
+    ["a broken record", { uid: "x" }, false],
+    ["came with an office move", MOVED, true],
+    ["came, and an enable failed", { ...MOVED, moving: true }, true],
+    ["in a copy of an office", { movedIn: { home: "", copied: true } }, true],
+  ] as const)("%s", (_what, over, expected) => {
+    if (over)
+      writeFileSync(
+        memberOsUsersPath(),
+        JSON.stringify({ alice: { name: "isomux-alice", uid: 1501, ...over } }),
+      );
+    reloadMemberOsUsers();
+    expect(memberNeverOnHere("alice")).toBe(expected);
+    markMemberMoving("alice");
+    expect(memberNeverOnHere("alice")).toBe(false);
+    clearMemberMoving("alice");
   });
 });
 

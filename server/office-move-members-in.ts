@@ -5,12 +5,22 @@
 // <state>/move-members/<userId>/home until root runs the enable command
 // here, which places it through her new runner (member-home-place.ts).
 
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import type {
   MoveInMemberHere,
   MoveInPreflight,
 } from "../shared/office-move.ts";
+import { errMessage } from "../shared/errors.ts";
+import { MEMBER_AGENT_DIR } from "./agent-host.ts";
 import type { MemberUserSupport } from "./member-os-user-view.ts";
 import { MOVE_MEMBERS_DIR } from "./office-move.ts";
 import { removeMoveTree } from "./office-move-stage.ts";
@@ -144,6 +154,97 @@ export function movedHomeDir(stateRoot: string, userId: string): string {
  *  fd, never through a link (D4). */
 export function removeMovedHome(stateRoot: string, userId: string): void {
   removeMoveTree(dirname(movedHomeDir(stateRoot, userId)));
+}
+
+/** `work` on the folder `parts` below `home`, with u+rwx on each folder down
+ *  to it for that time: the home keeps her modes (D4). Throws when one of them
+ *  is a link or a file. Not called when one is absent. */
+function inMovedFolder(
+  home: string,
+  parts: readonly string[],
+  work: (dir: string) => void,
+): void {
+  const opened: { path: string; mode: number }[] = [];
+  const open = (path: string): boolean => {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st) return false;
+    if (!st.isDirectory()) throw new Error(`${path} is not a folder`);
+    if ((st.mode & 0o700) !== 0o700) {
+      chmodSync(path, (st.mode & 0o7777) | 0o700);
+      opened.push({ path, mode: st.mode & 0o7777 });
+    }
+    return true;
+  };
+  try {
+    let dir = home;
+    if (!open(dir)) return;
+    for (const part of parts) {
+      dir = join(dir, part);
+      if (!open(dir)) return;
+    }
+    work(dir);
+  } finally {
+    for (const { path, mode } of opened.reverse()) chmodSync(path, mode);
+  }
+}
+
+const isThere = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/** `name` of `data` to .retired, archiveDataDir's rule (app-registry.ts). */
+function setMovedDataAside(data: string, name: string, at: number): void {
+  const from = join(data, name);
+  const st = lstatSync(from, { throwIfNoEntry: false });
+  if (!st) return;
+  if (!isThere(join(data, ".retired")))
+    mkdirSync(join(data, ".retired"), { mode: 0o700 });
+  inMovedFolder(data, [".retired"], (retired) => {
+    let to = join(retired, `${name}-${at}`);
+    for (let n = 2; isThere(to); n++) to = join(retired, `${name}-${at}-${n}`);
+    // A folder that changes its parent needs u+w on itself.
+    const locked = st.isDirectory() && (st.mode & 0o200) === 0;
+    if (locked) chmodSync(from, (st.mode & 0o7777) | 0o200);
+    let now = from;
+    try {
+      renameSync(from, to);
+      now = to;
+    } finally {
+      if (locked) chmodSync(now, st.mode & 0o7777);
+    }
+  });
+}
+
+/** The delete of an app whose owner has a moved home that waits here: sets
+ *  the app's data aside in that home, and removes the app's unit from it, so
+ *  that her user manager never starts a unit with no launcher. Her files stay as
+ *  they are, with a log line, where a link is in the way. Never throws: a new
+ *  try would give the same answer. */
+export function retireMovedApp(
+  stateRoot: string,
+  userId: string,
+  name: string,
+  unit: string,
+  at: number,
+): void {
+  const home = movedHomeDir(stateRoot, userId);
+  const units = [".config", "systemd", "user"];
+  const removeUnit = (dir: string) => rmSync(join(dir, unit), { force: true });
+  const steps: [string[], (dir: string) => void][] = [
+    [
+      [MEMBER_AGENT_DIR, "apps", "data"],
+      (dir) => setMovedDataAside(dir, name, at),
+    ],
+    [[...units, "default.target.wants"], removeUnit],
+    [units, removeUnit],
+  ];
+  for (const [parts, work] of steps)
+    try {
+      inMovedFolder(home, parts, work);
+    } catch (error) {
+      console.error(
+        `[apps] the delete of "${name}" leaves its files in ${join(home, ...parts)}: ${errMessage(error)}`,
+      );
+    }
 }
 
 /** Boot: removes each <stateRoot>/move-members/<userId> whose member is not

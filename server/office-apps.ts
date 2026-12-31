@@ -231,6 +231,8 @@ export function startAppsAfterLock(reachable: (name: string) => boolean): void {
       (name) => {
         const app = appRegistry.get(name);
         if (!app) return appsMayRunFor(undefined);
+        // A person stopped it after the lock.
+        if (app.shouldRun === false) return false;
         // A failure keeps the app waiting; false would drop it for good.
         const mayRun = appMayRun(app);
         return typeof mayRun === "boolean" ? mayRun : "unknown";

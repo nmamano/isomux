@@ -8,6 +8,8 @@
 //   (--no-block), with her files in her home and agent space;
 // - a reconnect gives a new supervisor, and the old transport gets nothing;
 // - a runner that is not ready: member_os_user, states unknown, no proof;
+// - a member whose OS user was never set up here: her app is stopped, a stop
+//   and a delete work with no runner, and nothing starts it;
 // - no user manager: apps_not_supported from her own check, and a delete
 //   that removes every file of the app from her host; a manager whose bus
 //   fails is not "no manager";
@@ -556,6 +558,67 @@ describe("a member whose runner is not ready", () => {
       "member_os_user",
     ]);
     expect(s.office.calls).toEqual([]);
+  });
+});
+
+// After an office move, or in a copy of an office, until the first enable
+// (task 4b58a914).
+describe("a member whose OS user was never set up here", () => {
+  // MUTANTS: routed as not ready (dies on the codes); routed to the office
+  // (dies on the refused verbs).
+  it("reads as stopped, a stop and a delete work with no runner, and every verb that runs it is refused", () => {
+    const s = setup({ target: () => ({ kind: "never_on" }) });
+    expect([
+      s.router.states(["hello", "office-app"]).get("hello")?.state,
+      s.router.provablyNotRunning("hello"),
+      codeOf(() => s.router.stop("hello")),
+      codeOf(() => s.router.teardown("hello")),
+    ]).toEqual(["stopped", true, null, null]);
+    expect(
+      [
+        () => s.router.install(record()),
+        () => s.router.installStopped(record()),
+        () => s.router.reinstall(record()),
+        () => s.router.start("hello"),
+        () => s.router.restart("hello"),
+        () => s.router.provisionToken("hello", "tok"),
+        () => s.router.canRun(ALICE),
+      ].map(codeOf),
+    ).toEqual(Array(7).fill("member_os_user"));
+    expect([
+      s.router.ownerNeverOn(ALICE),
+      s.router.ownerReady(ALICE),
+      s.router.ownerAppsRefusal(ALICE)?.code,
+      s.router.appUid("hello"),
+    ]).toEqual([true, false, "member_os_user", null]);
+    expect(s.connections).toEqual([]);
+    expect(s.office.installed.has("hello")).toBe(false);
+  });
+
+  // As for each member's app: a failed move can have left it on the office's
+  // host. MUTANT: "stopped" with no look at the office's host.
+  it("a delete also takes what is left of her app on the office's host, and until then it is not proved stopped", () => {
+    const s = setup({ target: () => ({ kind: "never_on" }) });
+    s.office.install(record());
+    expect(s.router.provablyNotRunning("hello")).toBe(false);
+    s.router.teardown("hello");
+    expect([
+      s.office.installed.has("hello"),
+      s.router.provablyNotRunning("hello"),
+    ]).toEqual([false, true]);
+  });
+
+  // MUTANT: true for every owner whose app does not go to the office's host.
+  it("is no other owner", () => {
+    const s = setup();
+    const ready = s.router.ownerNeverOn(ALICE);
+    s.setTarget(() => ({ kind: "not_ready" }));
+    expect([
+      ready,
+      s.router.ownerNeverOn(ALICE),
+      s.router.ownerNeverOn("u-owner"),
+      s.router.ownerNeverOn(null),
+    ]).toEqual([false, false, false, false]);
   });
 });
 

@@ -88,7 +88,7 @@ The last row is the one window: `RelayOnlyWithAccess` excuses a frame on a conne
 | `MoveGivesUp`                                       | a move that ends before its first teardown: an agent does not stop, or an app is busy with its sandbox                                                                 |
 | `MoveEnds`                                          | `endCall` (member-user-admin.ts) and the end of `moveAgentHost`, with `appsPutBack`                                                                                    |
 
-Left out: a move that works (nothing waits on the member's host then), who may run apps (`Apps.tla` has it), an app whose state could not be read at the start of a move, and a start that systemd refuses on a runner that answers: that app waits for the next pass.
+Left out: a move that works (nothing waits on the member's host then), who may run apps (`Apps.tla` has it), an app whose state could not be read at the start of a move, the first enable of a member who came with an office move or a copy (their host ran no app yet, so each app goes by `shouldRun`), and a start that systemd refuses on a runner that answers: that app waits for the next pass.
 
 ## The decision tables
 
