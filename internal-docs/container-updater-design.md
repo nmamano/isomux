@@ -26,6 +26,10 @@ Compose service, publish the staged assets/settings, and start that service with
 the existing data mount. Container state handling does not snapshot or restore.
 Readiness must also confirm the running commit and release, not just HTTP 200.
 The installed updater/helper refresh uses trusted source bytes.
+The same support script installs the page that Caddy shows while the office does
+not answer and brings an unedited Caddyfile to the release's text
+(internal-docs/release-design.md, Progress). A failure there warns and does not
+stop the update.
 
 The installer adds the socket mount to Compose, enables the socket before starting
 the office, and supplies release-mode detection through the client config. The
@@ -59,7 +63,7 @@ unavailable, and neither systemd-nspawn nor QEMU is installed (2026-09-23).
 - `/run/isomux-update` is root:root 0755; `request.sock` is root:root 0666.
   The updater also publishes `progress.json` (0644) there, so the office in
   the container can follow the update (internal-docs/release-design.md,
-  Progress).
+  Progress). Caddy on the host reads it too, for the page it shows meanwhile.
   systemd creates it through `isomux-container-update.socket` with `Accept=yes`.
   Each connection starts `isomux-container-update@.service`, running the Python
   helper as root with socket stdin/stdout and a bounded service timeout.

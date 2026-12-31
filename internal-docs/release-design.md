@@ -397,7 +397,9 @@ or a commit and was never updated has no record and no release tag in
 
    Deps mode replaces a Caddyfile only when it is byte-exact an older text of
    the installer, so a changed template needs its old text as a migration
-   source. A container update does not touch the Caddyfile.
+   source. The texts are `deploy/caddy/*.caddyfile`. A container update does
+   the same through `deploy/container/install-update-support.sh`, which knows
+   the older texts by their sha256 and whose failures only warn.
 
    When deps mode adds access logging to an exact installer-owned Caddyfile,
    it creates or repairs both configured log files for the account declared by
@@ -509,6 +511,22 @@ to a full-screen update screen with the elapsed time (`ui/update-watch.ts`).
 An older container updater writes the file where the container cannot
 see it: the office's tabs show "requested" until the restart,
 and the version they come back to decides done or failed.
+
+While nothing answers on the office's port, Caddy shows a page
+(`handle_errors` in `deploy/caddy/*.caddyfile`) to a browser that asks for
+one, with the status 502; every other request gets the bare 502. The page is
+a Go template that Caddy fills in for each request, so it works with the
+office process gone. `scripts/office-down-page.ts` generates it as
+`deploy/office-down.html` from the catalogs, with the update screen's own
+texts, and it goes to `/usr/local/lib/isomux/office-down.html`. It reads the
+two public `progress.json` files and `/proc`: a running record whose process
+lives shows the step and the time, anything else shows that the office does
+not answer and what an owner can do. Where `/proc` hides the process, the
+record counts for 30 minutes. Anyone can open the page and Caddy's templates
+escape nothing, so it prints no value of a record or a request, only seconds
+that it computed itself. An app's address says nothing about the office. An
+update installs the page only when its updater writes a record: with none, the
+page would advise a restart in the middle of that update.
 
 The server writes one `office.update` audit entry (actor `updater`) per
 finished attempt with times: target, result, start, end and each phase's

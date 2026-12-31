@@ -86,7 +86,23 @@ jobs:
       - name: Build UI
         run: bun run build:ui
 
+      # The page that Caddy shows while the office is down is tested on the
+      # Caddy that deploy/install.sh installs. CADDY_REQUIRED: without it those
+      # tests fail, they do not skip. scripts/ci-remote.sh has the same pins.
+      - name: Install Caddy
+        env:
+          CADDY_VERSION: 2.11.7
+          CADDY_SHA512: a7a433a1b133efc3c8d10eb0b99d52a24b5ef5c322dc77f5282182b1c0402139ab83f3a99f0c52409df77d20123fb0b523edad8a66d8f5e49136197bf61ef0e7
+        run: |
+          curl -fsSL --retry 3 "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" -o "$RUNNER_TEMP/caddy.tgz"
+          echo "$CADDY_SHA512  $RUNNER_TEMP/caddy.tgz" | sha512sum -c --quiet
+          mkdir -p "$RUNNER_TEMP/caddy"
+          tar -xzf "$RUNNER_TEMP/caddy.tgz" -C "$RUNNER_TEMP/caddy" caddy
+          echo "$RUNNER_TEMP/caddy" >> "$GITHUB_PATH"
+
       - name: Run tests
+        env:
+          CADDY_REQUIRED: "1"
         run: bun scripts/test-shards.ts
 
       # The "opencode live" stage of `bun run ci`: real OpenCode turns from the

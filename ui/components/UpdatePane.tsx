@@ -20,9 +20,9 @@ import {
   securityUpdateDue,
   type CommitNotice,
 } from "../../shared/update-notice.ts";
+import { CLOUD_HOST } from "../../shared/cloud-host.ts";
 
 const REPO = "nmamano/isomux";
-const CLOUD_HOST = "cloud.isomux.com";
 const CLOUD = `https://${CLOUD_HOST}`;
 
 // Where an image deployment's owner learns to deploy a release

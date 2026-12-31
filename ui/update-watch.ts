@@ -18,6 +18,7 @@ import type {
   UpdateProgressWire,
   UpdateStatusWire,
 } from "../shared/types.ts";
+import { stepOf, type UpdateStep } from "../shared/update-steps.ts";
 
 export const REQUESTED = "requested";
 
@@ -53,8 +54,6 @@ export const initialUpdateWatch: UpdateWatch = {
   loadedVersion: undefined,
 };
 
-export type UpdateStep = "prepare" | "install" | "restart";
-
 export type UpdateScreen =
   | { kind: "none" }
   | { kind: "requested" }
@@ -83,23 +82,6 @@ export function statusVersion(s: UpdateStatusWire): string | null {
 
 function progressOf(s: UpdateStatusWire | null): UpdateProgressWire | null {
   return s?.mode === "release" ? (s.progress ?? null) : null;
-}
-
-const STEPS: Record<string, UpdateStep> = {
-  init: "prepare",
-  validate: "prepare",
-  fetch: "prepare",
-  // System packages and Bun: the long part of a host update.
-  deps: "install",
-  image: "prepare",
-  assets: "prepare",
-  checkout: "install",
-  install: "install",
-  build: "install",
-};
-
-export function stepOf(phase: string | null): UpdateStep {
-  return (phase && STEPS[phase]) || "restart";
 }
 
 function adopt(

@@ -9,6 +9,8 @@ const { StateCtx, DispatchCtx, initialState, reducer } =
 const browser = await import("../reload-browser.ts");
 const { UpdateOverlay } = await import("./UpdateOverlay.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { UPDATE_SLOW_AFTER_SECONDS } =
+  await import("../../shared/update-steps.ts");
 const { REPO_URL } = await import("../repo.ts");
 const { initialUpdateWatch, watchOnClicked, watchOnStatus } =
   await import("../update-watch.ts");
@@ -372,6 +374,29 @@ describe("update screen elapsed time", () => {
     });
     expect(shows(view, "1:06")).toBe(true);
     expect(shows(view, "1:05")).toBe(false);
+  });
+
+  // The page that Caddy shows while the office is stopped says the same
+  // (scripts/office-down-page.test.ts).
+  it("says that no restart is needed, and after 30 minutes that it takes long", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(NOW));
+    const limit = UPDATE_SLOW_AFTER_SECONDS * 1000;
+    const p = startedAt(NOW - limit + 1000);
+    const view = show(watching(false), status(OLD, p));
+    const says = (key: "noRestart" | "hint" | "slow") =>
+      (view.getByRole("dialog").textContent ?? "").includes(
+        t(`update.screen.${key}`),
+      );
+    expect(says("noRestart")).toBe(true);
+    expect(says("hint")).toBe(true);
+    expect(says("slow")).toBe(false);
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(says("noRestart")).toBe(true);
+    expect(says("hint")).toBe(false);
+    expect(says("slow")).toBe(true);
   });
 
   it("a box clock ahead of this browser shows 0:00, not a negative time", () => {

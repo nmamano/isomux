@@ -85,6 +85,26 @@ office.example.com {
     }
     respond /__isomux/tls-ask 404
     reverse_proxy 127.0.0.1:4000
+    handle_errors 502 503 504 {
+        @page {
+            method GET HEAD
+            header Accept *text/html*
+            not path /readyz
+            file {
+                root /usr/local/lib/isomux
+                try_files /office-down.html
+            }
+        }
+        header @page {
+            Cache-Control no-store
+            Content-Type "text/html; charset=utf-8"
+            X-Isomux-Page down
+        }
+        templates @page {
+            root /
+        }
+        respond @page "{{include `/usr/local/lib/isomux/office-down.html` `self-hosted`}}" {err.status_code}
+    }
 }
 
 *.office.example.com {
@@ -92,10 +112,38 @@ office.example.com {
         on_demand
     }
     reverse_proxy 127.0.0.1:4000
+    handle_errors 502 503 504 {
+        @page {
+            method GET HEAD
+            header Accept *text/html*
+            not path /readyz
+            file {
+                root /usr/local/lib/isomux
+                try_files /office-down.html
+            }
+        }
+        header @page {
+            Cache-Control no-store
+            Content-Type "text/html; charset=utf-8"
+            X-Isomux-Page down
+        }
+        templates @page {
+            root /
+        }
+        respond @page "{{include `/usr/local/lib/isomux/office-down.html` `app`}}" {err.status_code}
+    }
 }
 ```
 
 Save the file. In nano, press **Ctrl+O**, **Enter**, and then **Ctrl+X**.
+
+Install the page that visitors see while the office does not answer. Run this in
+the `isomux` folder that you cloned:
+
+```sh
+sudo install -D -m 644 deploy/office-down.html /usr/local/lib/isomux/office-down.html
+```
+
 Validate it and restart Caddy:
 
 ```sh

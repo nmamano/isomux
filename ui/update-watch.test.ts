@@ -10,7 +10,6 @@ import type {
 import {
   initialUpdateWatch,
   REQUESTED,
-  stepOf,
   updateScreen,
   visibleScreen,
   watchOnClicked,
@@ -19,6 +18,7 @@ import {
   watchOnStatus,
   type UpdateWatch,
 } from "./update-watch.ts";
+import { stepOf } from "../shared/update-steps.ts";
 import { initialState, reducer } from "./store.tsx";
 import {
   UpdateProgressWatcher,

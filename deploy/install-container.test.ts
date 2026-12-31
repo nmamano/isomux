@@ -92,6 +92,7 @@ CONTAINER_STAGE_PARENT="$FIXTURE"
 CONTAINER_INSTALLER="$FIXTURE/installer"
 CADDY_DIR="$FIXTURE"
 CADDYFILE="$FIXTURE/Caddyfile"
+OFFICE_DOWN_PAGE="$FIXTURE/office-down.html"
 INSTALL_DIR="$FIXTURE/host-office"
 SERVICE_HOME="$FIXTURE/host-home"
 UPDATE_CONF="$FIXTURE/update.conf"
@@ -322,6 +323,9 @@ describe.concurrent("container installer", () => {
       const config = readFileSync(join(dir, "Caddyfile"), "utf8");
       expect(config).toContain("127.0.0.1:10000");
       expect(config).not.toContain("127.0.0.1:4000");
+      expect(readFileSync(join(dir, "office-down.html"), "utf8")).toBe(
+        readFileSync(new URL("./office-down.html", import.meta.url), "utf8"),
+      );
       expect(readFileSync(join(dir, "unit"), "utf8")).toContain(
         "ExecStartPre=/opt/isomux-container/mount-check.sh",
       );

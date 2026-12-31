@@ -17,14 +17,11 @@ import {
   visibleScreen,
   watchedStart,
   type UpdateScreen,
-  type UpdateStep,
 } from "../update-watch.ts";
-
-const STEP_KEYS = {
-  prepare: "update.screen.prepare",
-  install: "update.screen.install",
-  restart: "update.screen.restart",
-} as const satisfies Record<UpdateStep, string>;
+import {
+  UPDATE_SLOW_AFTER_SECONDS,
+  UPDATE_STEP_KEYS,
+} from "../../shared/update-steps.ts";
 
 const buttonStyle: React.CSSProperties = {
   padding: "7px 16px",
@@ -63,18 +60,27 @@ function Dots() {
   );
 }
 
-// The time since the updater started, by this browser's clock. A box clock ahead
-// of it shows 0:00, never a negative time.
+// The time since the updater started, by this browser's clock, and how long an
+// update takes. A box clock ahead of this one shows 0:00, never a negative
+// time. The page that Caddy shows while the office is stopped says the same
+// (scripts/office-down-page.ts).
 function Elapsed({ started }: { started: number }) {
+  const { t } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   return (
-    <span style={{ fontVariantNumeric: "tabular-nums" }}>
-      {elapsedClock(now - started)}
-    </span>
+    <>
+      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+        {elapsedClock(now - started)}
+      </span>
+      {" · "}
+      {now - started >= UPDATE_SLOW_AFTER_SECONDS * 1000
+        ? t("update.screen.slow")
+        : t("update.screen.hint")}
+    </>
   );
 }
 
@@ -265,7 +271,7 @@ export function UpdateOverlay() {
           }}
         >
           {shown.kind === "running"
-            ? t(STEP_KEYS[shown.step])
+            ? t(UPDATE_STEP_KEYS[shown.step])
             : shown.kind === "requested"
               ? t("update.screen.requested")
               : shown.kind === "done"
@@ -275,22 +281,31 @@ export function UpdateOverlay() {
                   })}
         </p>
         {busy && (
-          <p
-            style={{
-              fontSize: 12,
-              color: "var(--text-dim)",
-              lineHeight: 1.6,
-              margin: "4px 0 0",
-            }}
-          >
-            {started !== null && (
-              <>
+          <>
+            <p
+              style={{
+                fontSize: 12,
+                color: "var(--text-dim)",
+                lineHeight: 1.6,
+                margin: "4px 0 0",
+              }}
+            >
+              {started !== null ? (
                 <Elapsed started={started} />
-                {" · "}
-              </>
-            )}
-            {t("update.screen.hint")}
-          </p>
+              ) : (
+                t("update.screen.hint")
+              )}
+            </p>
+            <p
+              style={{
+                fontSize: 13,
+                lineHeight: 1.6,
+                margin: "8px 0 0",
+              }}
+            >
+              {t("update.screen.noRestart")}
+            </p>
+          </>
         )}
         {shown.kind === "done" && notes && (
           <UpdateOutcomeNotes

@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "fs";
@@ -41,8 +42,11 @@ function run(options: {
   // pre-log: render_caddyfile_without_access_log (generation 1, both kinds).
   // forward-auth: render_caddyfile_hosted_forward_auth (generation 2, hosted
   // only). default-issuer: render_caddyfile_self_hosted_default_issuer
-  // (generation 2, self-hosted only). post-log: the current render_caddyfile.
-  rendering?: "pre-log" | "forward-auth" | "default-issuer" | "post-log";
+  // (generation 2, self-hosted only). no-down-page:
+  // render_caddyfile_without_down_page (generation 3, both kinds). post-log:
+  // the current render_caddyfile.
+  rendering?:
+    "pre-log" | "forward-auth" | "default-issuer" | "no-down-page" | "post-log";
   mutate?: (text: string) => string;
   transactionFails?: boolean;
   caddyAfterFailure?: "active" | "inactive";
@@ -73,7 +77,9 @@ function run(options: {
         ? "render_caddyfile_hosted_forward_auth"
         : options.rendering === "default-issuer"
           ? "render_caddyfile_self_hosted_default_issuer"
-          : `render_caddyfile_without_access_log ${kind}`;
+          : options.rendering === "no-down-page"
+            ? `render_caddyfile_without_down_page ${kind}`
+            : `render_caddyfile_without_access_log ${kind}`;
   const setup = `${RENDER_OLD}
 ${RENDER_NEW}
 CADDY_MARKER='# Managed by the isomux installer'
@@ -184,6 +190,35 @@ describe("deps-only managed Caddyfile migration", () => {
     expect(result.caddyfile).toBe(currentRendering("self-hosted"));
   });
 
+  it("migrates the exact shipped renderings with no page for a silent office", () => {
+    // Every box runs these bytes until this update. With them, an update or a
+    // crash shows the browser's own 502 page (task b1fe91a7).
+    for (const kind of ["hosted", "self-hosted"] as const) {
+      const result = run({ kind, rendering: "no-down-page" });
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain("ISOMUX_UPDATE_WARNING=");
+      expect(result.calls.split("\n").filter(Boolean)).toHaveLength(1);
+      expect(result.caddyfile).not.toBe(result.input);
+      expect(result.caddyfile).toBe(currentRendering(kind));
+    }
+  });
+
+  it("leaves a one-byte-different rendering with no such page untouched and warns", () => {
+    for (const kind of ["hosted", "self-hosted"] as const) {
+      const result = run({
+        kind,
+        rendering: "no-down-page",
+        mutate: (text) => text.replace("roll_keep 14", "roll_keep 15"),
+      });
+      expect(result.input).toContain("roll_keep 15");
+      expect(result.code).toBe(0);
+      expect(result.calls).toBe("");
+      expect(result.caddyfile).toBe(result.input);
+      const warning = result.out.match(/^ISOMUX_UPDATE_WARNING=.*$/m)?.[0];
+      expect(warning).toContain(result.caddyfilePath);
+    }
+  });
+
   it("leaves a one-byte-different self-hosted default-issuer rendering untouched and warns", () => {
     const result = run({
       kind: "self-hosted",
@@ -268,6 +303,49 @@ describe("deps-only managed Caddyfile migration", () => {
     expect(result.code).not.toBe(0);
     // It stops and names the file the operator must restore.
     expect(result.out.match(/^DIE: .*$/m)?.[0]).toContain(result.caddyfilePath);
+  });
+});
+
+describe("a full install", () => {
+  it("has the page for a silent office in place before Caddy serves the file that names it", () => {
+    const root = mkdtempSync(join(tmpdir(), "isomux-configure-caddy-"));
+    roots.push(root);
+    const page = join(root, "lib/office-down.html");
+    // configure_caddy and install_office_down_page, up to the migration.
+    const configure = SRC.slice(
+      SRC.indexOf("\nconfigure_caddy() {"),
+      SRC.indexOf("\nmigrate_managed_caddyfile() ("),
+    )
+      .replaceAll("/etc/", `${root}/`)
+      .replace(/^OFFICE_DOWN_PAGE=.*$/m, `OFFICE_DOWN_PAGE=${page}`);
+    mkdirSync(join(root, "caddy"));
+    const writeFile = /^write_file\(\) \{[\s\S]*?^\}/m.exec(SRC)?.[0];
+    const proc = Bun.spawnSync([
+      "bash",
+      "-c",
+      `set -Eeuo pipefail
+${RENDER_NEW}
+${writeFile}
+${configure}
+CADDY_MARKER='# Managed by the isomux installer'
+DOMAIN=office.example
+DRY_RUN=""
+step() { :; }
+run() { "$@"; }
+log() { :; }
+systemctl() { :; }
+install_hosted_tls_renewal() { :; }
+install_caddyfile_transaction() { cat ${JSON.stringify(page)}; }
+configure_caddy
+`,
+    ]);
+    expect(proc.stderr.toString()).toBe("");
+    expect(proc.exitCode).toBe(0);
+    expect(proc.stdout.toString()).toBe(
+      readFileSync(new URL("./office-down.html", import.meta.url), "utf8"),
+    );
+    // Caddy's own user reads it.
+    expect(statSync(page).mode & 0o777).toBe(0o644);
   });
 });
 

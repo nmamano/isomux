@@ -10,7 +10,8 @@
 //   bun run scripts/embed-deploy-scripts.ts          # rewrite install.sh
 //   bun run scripts/embed-deploy-scripts.ts --check  # fail if out of date
 
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { officeDownPage } from "./office-down-page.ts";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const INSTALL_SH = `${ROOT}deploy/install.sh`;
@@ -32,6 +33,21 @@ export const NESTED = [
     delimiter: "ISOMUX_CONTAINER_RESCUE_ROOT_SH",
     into: "deploy/container/install-update-support.sh",
   },
+  {
+    path: "deploy/office-down.html",
+    delimiter: "ISOMUX_CONTAINER_OFFICE_DOWN_PAGE",
+    into: "deploy/container/install-update-support.sh",
+  },
+  {
+    path: "deploy/caddy/self-hosted.caddyfile",
+    delimiter: "ISOMUX_CONTAINER_CADDYFILE",
+    into: "deploy/container/install-update-support.sh",
+  },
+];
+
+// Files that a function writes, before anything is embedded.
+export const GENERATED = [
+  { path: "deploy/office-down.html", build: () => officeDownPage() },
 ];
 
 export const EMBEDDED = [
@@ -72,6 +88,16 @@ export const EMBEDDED = [
     path: "deploy/container/seccomp/LICENSE",
     delimiter: "ISOMUX_CONTAINER_SECCOMP_LICENSE",
   },
+
+  {
+    path: "deploy/caddy/hosted.caddyfile",
+    delimiter: "ISOMUX_CADDYFILE_HOSTED",
+  },
+  {
+    path: "deploy/caddy/self-hosted.caddyfile",
+    delimiter: "ISOMUX_CADDYFILE_SELF_HOSTED",
+  },
+  { path: "deploy/office-down.html", delimiter: "ISOMUX_OFFICE_DOWN_PAGE" },
 
   { path: "deploy/harden-ssh.sh", delimiter: "ISOMUX_HARDEN_SSH_SH" },
   { path: "scripts/rescue-root.sh", delimiter: "ISOMUX_RESCUE_ROOT_SH" },
@@ -151,6 +177,18 @@ if (import.meta.main) {
   const updated = new Map<string, string>();
   const read = (p: string) =>
     updated.get(p) ?? readFileSync(`${ROOT}${p}`, "utf8");
+  for (const { path, build } of GENERATED) {
+    const next = build();
+    if (existsSync(`${ROOT}${path}`) && read(path) === next) continue;
+    if (check) {
+      console.error(
+        `${path} is out of date: run bun run scripts/embed-deploy-scripts.ts`,
+      );
+      process.exit(1);
+    }
+    updated.set(path, next);
+    writeFileSync(`${ROOT}${path}`, next);
+  }
   for (const into of new Set(NESTED.map((entry) => entry.into))) {
     const current = read(into);
     const next = embedNested(into, current, read);

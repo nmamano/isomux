@@ -132,7 +132,9 @@ mount and client config, with no Docker socket or general host command access.
 
 The host updater resolves the tag from its trusted Git origin, pulls the official
 image, verifies its source revision, and replaces the container through Compose.
-It refreshes the release assets and keeps the existing data mount. It checks
+It refreshes the release assets and keeps the existing data mount. It also
+updates a Caddyfile that nobody edited, and the page that Caddy shows while the
+office does not answer. It checks
 readiness and the running image version. Container updates have no automatic
 snapshot or rollback. Direct-host updates retain their existing recovery flow.
 

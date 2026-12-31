@@ -272,6 +272,9 @@ async function remote(opts: {
     join(nodeBin, "ps"),
     'echo "fixture: ps reads every process on the box; read /proc" >&2; exit 1',
   );
+  const caddyBin = join(tools, `caddy-${pinOf("CADDY_VERSION")}`, "bin");
+  mkdirSync(caddyBin, { recursive: true });
+  stub(join(caddyBin, "caddy"), "exit 0");
   // The policy proofs' tools: installed, or the Cedar CLI's build fails.
   const cvc5Bin = join(tools, `cvc5-${pinOf("CVC5_VERSION")}`, "bin");
   const cedarBin = join(tools, `cedar-${pinOf("CEDAR_VERSION")}`, "bin");
@@ -378,6 +381,9 @@ echo "\${EPOCHREALTIME//[.,]/}" >> "${dir}/bun-times"
 : > "$TMPDIR/bun-was-here" && echo "$*|$TMPDIR" >> "${dir}/bun-tmpdirs"
 # What CI is told to label its smoke resources with, and any labelled
 # resource that is already there when CI starts.
+# The Caddy of the tests, for CI and for a gate's test step.
+[[ $* != "run ci" && $1 != test ]] ||
+  printf '%s\n' "\${CADDY_REQUIRED-<unset>}" "$(command -v caddy)" > "${dir}/test-caddy"
 if [[ $* == "run ci" ]]; then
   printf '%s' "\${SMOKE_DOCKER_LABEL-<unset>}" > "${dir}/ci-smoke-label"
   printf '%s\n' "\${POLICY_PROOFS_REQUIRED-<unset>}" "$(command -v cedar)" "$(command -v cvc5)" > "${dir}/ci-proof-tools"
@@ -710,6 +716,13 @@ function expectSharedShellcheck(r: Remote): void {
   expect(dir).not.toMatch(/\/(gate-)?runs\//);
 }
 
+/** The tests of the office-down page get the pinned Caddy, and fail with none. */
+function expectPinnedCaddy(r: Remote): void {
+  const [required, caddy] = read(join(r.dir, "test-caddy")).split("\n");
+  expect(required).toBe("1");
+  expect(caddy).toStartWith(join(r.root, "toolchain", "caddy-"));
+}
+
 describe("ci-remote, the remote half", () => {
   /**
    * The suite's temp files and the database are most of a run's writes: they
@@ -784,6 +797,7 @@ describe("ci-remote, the remote half", () => {
     expect(required).toBe("1");
     expect(cedar!.startsWith(join(r.root, "toolchain", "cedar-"))).toBe(true);
     expect(cvc5!.startsWith(join(r.root, "toolchain", "cvc5-"))).toBe(true);
+    expectPinnedCaddy(r);
     expectSharedShellcheck(r);
   });
 
@@ -1027,6 +1041,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
     );
     expect(lines("cost-args").at(-1)).toBe(join(r.root, "file-times"));
     expectSharedShellcheck(r);
+    expectPinnedCaddy(r);
   });
 
   it("installs, runs tsc, builds the UI and tests the given paths, then cleans up", async () => {

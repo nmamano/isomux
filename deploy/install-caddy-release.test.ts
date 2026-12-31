@@ -82,6 +82,27 @@ drop_output_lines "^ignored$" install_caddy_release
   }
 }
 
+describe("the Caddy release", () => {
+  it("is one version in the installer, the domain guide, the gate and CI", () => {
+    const file = (path: string) =>
+      readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    const pins = (text: string, pattern: RegExp) =>
+      [...text.matchAll(pattern)].map((m) => m[1]);
+    const gate = file("scripts/ci-remote.sh");
+    const ci = file(".github/workflows/build.yml");
+    const version = pins(source, /^CADDY_VERSION=(\S+)$/gm);
+    expect(version).toHaveLength(1);
+    expect(pins(file("docs/hosting/domain.md"), /^version=(\S+)$/gm)).toEqual(
+      version,
+    );
+    expect(pins(gate, /^CADDY_VERSION=(\S+)$/gm)).toEqual(version);
+    expect(pins(ci, /^\s*CADDY_VERSION: (\S+)$/gm)).toEqual(version);
+    const sha = pins(gate, /^CADDY_SHA512=([0-9a-f]{128})$/gm);
+    expect(sha).toHaveLength(1);
+    expect(pins(ci, /^\s*CADDY_SHA512: (\S+)$/gm)).toEqual(sha);
+  });
+});
+
 describe("pinned Caddy release", () => {
   for (const arch of ["amd64", "arm64"]) {
     it(`verifies and installs the ${arch} package`, () => {

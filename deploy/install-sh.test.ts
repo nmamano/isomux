@@ -26,10 +26,17 @@ import { basename, join } from "path";
 import { createHash } from "crypto";
 import {
   EMBEDDED,
+  GENERATED,
   NESTED,
   embed,
   embedNested,
 } from "../scripts/embed-deploy-scripts.ts";
+import {
+  CADDY_MARKER,
+  errorBlock,
+  renderCaddyfile,
+  siteBlock,
+} from "./caddyfile-fixture.ts";
 import { AGENT_OOM_SCORE_ADJ } from "../server/oom-stamp.ts";
 import { TLS_ASK_PATH } from "../server/tls-ask.ts";
 import { CALVER_RELEASE_RE } from "../server/version.ts";
@@ -251,6 +258,15 @@ describe("install.sh escalation: template unit + placement", () => {
     // install.sh is downloaded and run on its own, so what it installs on
     // the box has to be inside it. A copy that drifts from the repo file is
     // worse than no copy: reviewers read the file, boxes run the copy.
+    for (const { path, build } of GENERATED)
+      expect(repoFile(path)).toBe(build());
+    // Every box needs the page: a server from install.sh, a container from the
+    // helper that its first update runs.
+    const page = "deploy/office-down.html";
+    expect(EMBEDDED.map((entry) => entry.path)).toContain(page);
+    expect(
+      NESTED.filter((entry) => entry.path === page).map((entry) => entry.into),
+    ).toContain("deploy/container/install-update-support.sh");
     expect(embed(SRC, repoFile)).toBe(SRC);
     for (const { path, delimiter } of EMBEDDED) {
       expect(SRC).toContain(`<<'${delimiter}'`);
@@ -410,51 +426,6 @@ describe("install.sh: the box cannot ship with agents able to reach root", () =>
   });
 });
 
-// The managed Caddyfile, rendered the way configure_caddy renders it. The
-// heredoc expands exactly two variables, which the assertion below pins - so a
-// literal substitution here IS the file the installer writes, and every claim
-// about placement can be made per site block rather than per file.
-function renderCaddyfile(
-  domain: string,
-  kind: "hosted" | "self-hosted" = "self-hosted",
-  renderer:
-    | "render_caddyfile"
-    | "render_caddyfile_without_access_log"
-    | "render_caddyfile_hosted_forward_auth"
-    | "render_caddyfile_self_hosted_default_issuer" = "render_caddyfile",
-): string {
-  const at = SRC.indexOf(`\n${renderer}() {`);
-  expect({ renderer, found: at > -1 }).toEqual({ renderer, found: true });
-  const first = SRC.indexOf('cat >"$output" <<EOF\n', at);
-  // Only the first two renderers have a self-hosted branch after the hosted one.
-  const from =
-    kind === "hosted" ||
-    renderer === "render_caddyfile_self_hosted_default_issuer"
-      ? first
-      : SRC.indexOf('cat >"$output" <<EOF\n', first + 1);
-  const open = 'cat >"$output" <<EOF\n';
-  expect(from).toBeGreaterThan(-1);
-  const body = SRC.slice(from + open.length, SRC.indexOf("\nEOF\n", from) + 1);
-  expect(new Set(body.match(/\$[A-Za-z_]+/g))).toEqual(
-    new Set(["$CADDY_MARKER", "$domain"]),
-  );
-  return body
-    .replaceAll("$CADDY_MARKER", CADDY_MARKER)
-    .replaceAll("$domain", domain)
-    .replaceAll("\\${", "${");
-}
-
-const CADDY_MARKER = "# Managed by the isomux installer";
-
-// One top-level block out of the rendered file. Nested directives are indented
-// with tabs, so a site ends at the first `}` in column zero.
-function block(rendered: string, header: string): string {
-  // The global block has no header - it is the bare `{` after the marker line.
-  const from = rendered.indexOf(header === "" ? "\n{\n" : `\n${header} {\n`);
-  expect({ header, found: from > -1 }).toEqual({ header, found: true });
-  return rendered.slice(from, rendered.indexOf("\n}\n", from) + 3);
-}
-
 describe("install.sh: the managed Caddyfile", () => {
   it("pins every shipped older rendering used as the migration ownership proof", () => {
     const sha = (text: string) =>
@@ -490,22 +461,68 @@ describe("install.sh: the managed Caddyfile", () => {
         ),
       ),
     ).toBe("a11ba6186dfdcfea22b4152b0bc5fa8dce518c5507ce7c7ef8fb49cbac63e5c6");
+    // Both renderings with no page for an office that does not answer, as main
+    // 1748ea6f1's render_caddyfile wrote them. Every box runs these bytes until
+    // its first update after task b1fe91a7.
+    const bare = "render_caddyfile_without_down_page";
+    expect(sha(renderCaddyfile("office.example", "hosted", bare))).toBe(
+      "fbfd7e8b0ea9f9b3c6efe4fb7f0e3978c57d7284bf3fec7e595380241520dcd6",
+    );
+    expect(sha(renderCaddyfile("office.example", "self-hosted", bare))).toBe(
+      "e023b6d4713afb345d1f1ba12979f685784eb892e322101b18017a02b8fc4313",
+    );
   });
 
-  it("pins both renderings that boxes run now", () => {
-    // Changed on purpose? Then the text pinned here becomes one more older
-    // rendering that migrate_managed_caddyfile knows; without that, each
-    // present office gets an update warning and keeps the old file.
-    expect(
-      createHash("sha256")
-        .update(renderCaddyfile("office.example", "hosted"))
-        .digest("hex"),
-    ).toBe("fbfd7e8b0ea9f9b3c6efe4fb7f0e3978c57d7284bf3fec7e595380241520dcd6");
-    expect(
-      createHash("sha256")
-        .update(renderCaddyfile("office.example", "self-hosted"))
-        .digest("hex"),
-    ).toBe("e023b6d4713afb345d1f1ba12979f685784eb892e322101b18017a02b8fc4313");
+  // A text that a release shipped is on servers. Before a change here, make
+  // the old text one more migration source: a shipped older rendering in
+  // install.sh with its pin above, and its sha256 in
+  // deploy/container/install-update-support.sh.
+  it("pins the current renderings, so a changed text brings a migration", () => {
+    const sha = (text: string) =>
+      createHash("sha256").update(text).digest("hex");
+    expect(sha(renderCaddyfile("office.example", "hosted"))).toBe(
+      "cb4e13b6f882a8913aeb203db0853c073bdde0faf1e88bc8e5a6f07cb1cb87ca",
+    );
+    expect(sha(renderCaddyfile("office.example", "self-hosted"))).toBe(
+      "fbff6dc5a8bba1ba13c147d509a6f76edb1a7b6496b7b10b3d4a081f3f399b9d",
+    );
+  });
+
+  it("shows the page of each kind of address, from the one file", () => {
+    // What the block does is tested on a real Caddy
+    // (scripts/office-down-page.test.ts); here, that each site names its kind.
+    const page = "/usr/local/lib/isomux/office-down.html";
+    for (const kind of ["hosted", "self-hosted"] as const) {
+      const rendered = renderCaddyfile("office.example", kind);
+      const kinds = ["office.example", "*.office.example"].map((site) =>
+        [
+          ...errorBlock(siteBlock(rendered, site)).matchAll(
+            /\{\{include `([^`]*)` `([^`]*)`\}\}/g,
+          ),
+        ].map(([, path, what]) => [path, what]),
+      );
+      expect(kinds).toEqual([[[page, kind]], [[page, "app"]]]);
+    }
+  });
+
+  it("the domain guide's Caddyfile handles errors as the installer's does", () => {
+    const squeeze = (text: string) =>
+      text
+        .split("\n")
+        .map((line) => line.trim())
+        .join("\n");
+    const guide = repoFile("docs/hosting/domain.md");
+    const block = /```caddyfile\n([\s\S]*?)```/.exec(guide)?.[1] ?? "";
+    const tabbed = `\n${block.replaceAll("    ", "\t")}`;
+    const rendered = renderCaddyfile("office.example.com");
+    for (const site of ["office.example.com", "*.office.example.com"]) {
+      const errors = errorBlock(siteBlock(rendered, site));
+      expect(errors).not.toBe("");
+      expect(squeeze(errorBlock(siteBlock(tabbed, site)))).toBe(
+        squeeze(errors),
+      );
+    }
+    expect(guide).toContain("/usr/local/lib/isomux/office-down.html");
   });
 
   it("keeps Caddy trying for the office's own certificate at the production CA", () => {
@@ -516,7 +533,7 @@ describe("install.sh: the managed Caddyfile", () => {
     const testCAs = (text: string) =>
       [...text.matchAll(/^\s*test_dir (\S+)$/gm)].map((m) => m[1]);
     const rendered = renderCaddyfile("office.example");
-    const office = block(rendered, "office.example");
+    const office = siteBlock(rendered, "office.example");
     expect(testCAs(office)).toEqual([
       "https://acme-v02.api.letsencrypt.org/directory",
     ]);
@@ -531,7 +548,7 @@ describe("install.sh: the managed Caddyfile", () => {
     for (const kind of ["hosted", "self-hosted"] as const) {
       const rendered = renderCaddyfile("office.example", kind);
       for (const header of ["office.example", "*.office.example"]) {
-        const site = block(rendered, header);
+        const site = siteBlock(rendered, header);
         expect(site).toContain("roll_size 10MiB");
         expect(site).toContain("roll_interval 24h");
         expect(site).toContain("roll_keep 14");
@@ -563,7 +580,7 @@ describe("install.sh: the managed Caddyfile", () => {
     // the gate refuses every proxied caller, so a forward_auth to it could
     // only fail every app request (task 1fa3c1de).
     const hosted = renderCaddyfile("office.example", "hosted");
-    const apps = block(hosted, "*.office.example");
+    const apps = siteBlock(hosted, "*.office.example");
     expect(apps).toContain(
       "tls /etc/isomux/tls/cert.pem /etc/isomux/tls/key.pem",
     );
@@ -587,20 +604,22 @@ describe("install.sh: the managed Caddyfile", () => {
       // the proxy config with no credential. Loopback is not a trust boundary
       // here: agents run on this box, and an SSRF bug in anything they build
       // reaches it. Caddy only accepts global options in the first block.
-      expect(block(rendered, "")).toContain("admin off");
+      expect(siteBlock(rendered, "")).toContain("admin off");
       // Caddy calls the ask URL over loopback, never through a site block, so
       // refusing that exact path at the edge costs nothing and stops a
       // stranger asking the office which apps exist.
-      expect(block(rendered, "office.example")).toContain(
+      expect(siteBlock(rendered, "office.example")).toContain(
         `respond ${TLS_ASK_PATH} 404`,
       );
       // The wildcard must NOT carry it: an app host serves its sign-in
       // handshake under the same prefix.
-      expect(block(rendered, "*.office.example")).not.toContain("respond");
-      expect(block(rendered, "office.example")).toContain(
+      expect(siteBlock(rendered, "*.office.example")).not.toContain(
+        TLS_ASK_PATH,
+      );
+      expect(siteBlock(rendered, "office.example")).toContain(
         "reverse_proxy 127.0.0.1:4000",
       );
-      expect(block(rendered, "*.office.example")).toContain(
+      expect(siteBlock(rendered, "*.office.example")).toContain(
         "reverse_proxy 127.0.0.1:4000",
       );
     }
@@ -608,15 +627,15 @@ describe("install.sh: the managed Caddyfile", () => {
 
   it("gates on-demand certificates on the office's own ask endpoint", () => {
     const rendered = renderCaddyfile("office.example");
-    const global = block(rendered, "");
+    const global = siteBlock(rendered, "");
     expect(global).toContain("on_demand_tls {");
     // The URL the terminator calls must be the route the office actually
     // serves; this fails if either side is renamed alone.
     expect(global).toContain(`ask http://127.0.0.1:4000${TLS_ASK_PATH}`);
     // On the wildcard site only. The office keeps ordinary automatic HTTPS: it
     // has a name, an A record and a certificate obtained at startup.
-    expect(block(rendered, "office.example")).not.toContain("on_demand");
-    const wildcard = block(rendered, "*.office.example");
+    expect(siteBlock(rendered, "office.example")).not.toContain("on_demand");
+    const wildcard = siteBlock(rendered, "*.office.example");
     expect(wildcard).toContain("tls {");
     expect(wildcard).toContain("on_demand");
   });

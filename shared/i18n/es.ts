@@ -997,6 +997,8 @@ Cosas que puedes hacer por él:
   "update.screen.restart": "Reiniciando",
   "update.screen.requested": "Esperando al actualizador.",
   "update.screen.hint": "Las actualizaciones suelen tardar unos minutos.",
+  "update.screen.slow": "Esta actualización está tardando más de lo habitual.",
+  "update.screen.noRestart": "No hace falta reiniciar el servidor.",
   "update.screen.done": "Esta oficina ahora ejecuta {version}.",
   "update.screen.failed":
     "La actualización no terminó. Esta oficina ejecuta {version}.",
@@ -5136,6 +5138,15 @@ Cosas que puedes hacer por él:
   "locked.heading": "Esta oficina está bloqueada",
   "locked.body":
     "Su propietario la bloqueó. Nadie puede iniciar sesión ni usarla hasta que se desbloquee.",
+  "officeDown.title": "La oficina no responde",
+  "officeDown.maybeRestarting": "Puede que se esté reiniciando.",
+  "officeDown.opens": "La oficina se abrirá aquí cuando esté lista.",
+  "officeDown.hosted":
+    "Si tarda más de 5 minutos, un propietario puede abrir la página de la oficina en {host} y seleccionar <strong>Reiniciar mi servidor</strong>.",
+  "officeDown.selfHosted":
+    "Si tarda más de 5 minutos, un propietario puede reiniciar el servidor en el que funciona la oficina.",
+  "officeDown.app.title": "Esta página no está disponible en este momento",
+  "officeDown.app.opens": "Se abrirá aquí cuando esté lista.",
   "common.untitledConversation": "Conversación sin título",
   "schedules.human.daily": "Cada día a las {time}",
   "schedules.human.weekly": "Cada semana, {weekday} a las {time}",

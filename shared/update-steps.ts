@@ -1,0 +1,32 @@
+// What the office's update screen (ui/update-watch.ts) and the page that Caddy
+// shows while the office is stopped (scripts/office-down-page.ts) say about a
+// running update. One source, so the two say the same.
+
+export type UpdateStep = "prepare" | "install" | "restart";
+
+// Any other phase of the updater is the restart.
+export const UPDATE_STEPS: Readonly<Record<string, UpdateStep>> = {
+  init: "prepare",
+  validate: "prepare",
+  fetch: "prepare",
+  // System packages and Bun: the long part of a host update.
+  deps: "install",
+  image: "prepare",
+  assets: "prepare",
+  checkout: "install",
+  install: "install",
+  build: "install",
+};
+
+export function stepOf(phase: string | null): UpdateStep {
+  return (phase && UPDATE_STEPS[phase]) || "restart";
+}
+
+export const UPDATE_STEP_KEYS = {
+  prepare: "update.screen.prepare",
+  install: "update.screen.install",
+  restart: "update.screen.restart",
+} as const satisfies Record<UpdateStep, string>;
+
+// From here on, both say that the update takes longer than usual.
+export const UPDATE_SLOW_AFTER_SECONDS = 30 * 60;

@@ -75,7 +75,7 @@
 # a user systemd manager, a writable /dev/shm, for CI cargo (Rust) in PATH or
 # ~/.cargo/bin, and for a gate's control-plane tests bwrap (bubblewrap) that may
 # make a user namespace; it needs no sudo. It keeps
-# ~/.cache/isomux-ci-remote: a bare repo, the pinned node, bun, Postgres,
+# ~/.cache/isomux-ci-remote: a bare repo, the pinned node, bun, Caddy, Postgres,
 # Cedar CLI and cvc5, the bun package cache, and the test times of the last
 # green CI run (file-times). A run's checkout and HOME live in runs/<id>
 # there, and its TMPDIR and database in /dev/shm, in memory; all are deleted
@@ -88,6 +88,11 @@ NODE_SHA256=eb6728e77c576a35162c122c45ccadf224d89ff00abc8dae46cc2897c6002d7c
 BUN_VERSION=1.5.0
 BUN_SHA256=a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
 PG_VERSION=18.4.0-beta.17
+# The Caddy that deploy/install.sh installs (its CADDY_VERSION), for the tests
+# of the page it shows while the office is down. The checksum is SHA-512, from
+# the release's checksums file. .github/workflows/build.yml has the same pins.
+CADDY_VERSION=2.11.7
+CADDY_SHA512=a7a433a1b133efc3c8d10eb0b99d52a24b5ef5c322dc77f5282182b1c0402139ab83f3a99f0c52409df77d20123fb0b523edad8a66d8f5e49136197bf61ef0e7
 # The policy proofs stage (scripts/policy-proofs.ts, task 00d83732): the Cedar
 # CLI with its analysis, built from crates.io with the remote's cargo (cargo
 # checks each crate against the registry's checksum), and cvc5.
@@ -670,8 +675,8 @@ local_main() {
 say() { printf '%s\n' "$*"; }
 
 # The pinned toolchain, checksummed. The system node and ~/.bun are not used.
-# CI and gate runs share it, so installs take a lock. <with>: base is node and
-# bun, pg adds Postgres, ci adds the policy proofs' tools too.
+# CI and gate runs share it, so installs take a lock. <with>: base is node,
+# bun and Caddy, pg adds Postgres, ci adds the policy proofs' tools too.
 install_toolchain() {
   local root=$1 tmp=$2 with=$3 tools pg_dir
   tools=$root/toolchain
@@ -691,6 +696,14 @@ install_toolchain() {
       unzip -q "$tmp/bun.zip" -d "$tmp" &&
       mkdir -p "$tools/bun-$BUN_VERSION" &&
       mv "$tmp/bun-linux-x64/bun" "$tools/bun-$BUN_VERSION/bun"; } || setup_failed "bun $BUN_VERSION download"
+  fi
+  if [[ ! -x $tools/caddy-$CADDY_VERSION/bin/caddy ]]; then
+    say "  installing Caddy $CADDY_VERSION"
+    { curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" -o "$tmp/caddy.tgz" &&
+      echo "$CADDY_SHA512  $tmp/caddy.tgz" | sha512sum -c --quiet &&
+      mkdir -p "$tmp/caddy" "$tools/caddy-$CADDY_VERSION/bin" &&
+      tar -xzf "$tmp/caddy.tgz" -C "$tmp/caddy" caddy &&
+      mv "$tmp/caddy/caddy" "$tools/caddy-$CADDY_VERSION/bin/caddy"; } || setup_failed "Caddy $CADDY_VERSION download"
   fi
   if [[ $with != base && ! -x $pg_dir/node_modules/@embedded-postgres/linux-x64/native/bin/pg_ctl ]]; then
     say "  installing Postgres $PG_VERSION"
@@ -791,10 +804,10 @@ remote_main() {
   # Every command below runs in this scrubbed environment, so no install,
   # build or test writes outside $run or $root/cache.
   local sandbox=(env -i --default-signal=PIPE
-    PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:$tools/cedar-$CEDAR_VERSION/bin:$tools/cvc5-$CVC5_VERSION/bin:/usr/local/bin:/usr/bin:/bin"
+    PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:$tools/caddy-$CADDY_VERSION/bin:$tools/cedar-$CEDAR_VERSION/bin:$tools/cvc5-$CVC5_VERSION/bin:/usr/local/bin:/usr/bin:/bin"
     HOME="$run/home" TMPDIR="$tmp" BUN_INSTALL_CACHE_DIR="$root/cache/bun"
     ISOMUX_SHELLCHECK_DIR="$root/cache/shellcheck"
-    SMOKE_DOCKER_LABEL="$SMOKE_LABEL" POLICY_PROOFS_REQUIRED=1
+    SMOKE_DOCKER_LABEL="$SMOKE_LABEL" POLICY_PROOFS_REQUIRED=1 CADDY_REQUIRED=1
     NEXT_TELEMETRY_DISABLED=1 LANG=C.UTF-8 USER="$USER" LOGNAME="$USER" SHELL=/bin/bash)
   clear_run() {
     local dir=$1 id=${1##*/}
@@ -1012,10 +1025,10 @@ remote_gate_main() {
   tmp=/dev/shm/igr-${id##*-}
   scope=isomux-gate-slot-$slot.scope
   local sandbox=(env -i --default-signal=PIPE
-    PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:/usr/local/bin:/usr/bin:/bin"
+    PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:$tools/caddy-$CADDY_VERSION/bin:/usr/local/bin:/usr/bin:/bin"
     HOME="$run/home" TMPDIR="$tmp" BUN_INSTALL_CACHE_DIR="$root/cache/bun"
     ISOMUX_SHELLCHECK_DIR="$root/cache/shellcheck"
-    NEXT_TELEMETRY_DISABLED=1 LANG=C.UTF-8 USER="$USER" LOGNAME="$USER" SHELL=/bin/bash)
+    CADDY_REQUIRED=1 NEXT_TELEMETRY_DISABLED=1 LANG=C.UTF-8 USER="$USER" LOGNAME="$USER" SHELL=/bin/bash)
 
   # What an earlier holder of this slot left when it was killed.
   stale_tmp=$(cat "$run/tmpdir" 2>/dev/null)

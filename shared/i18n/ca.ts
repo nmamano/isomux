@@ -993,6 +993,8 @@ Coses que pots fer per ell:
   "update.screen.restart": "Reiniciant",
   "update.screen.requested": "Esperant l'actualitzador.",
   "update.screen.hint": "Les actualitzacions solen trigar uns minuts.",
+  "update.screen.slow": "Aquesta actualització triga més de l'habitual.",
+  "update.screen.noRestart": "No cal reiniciar el servidor.",
   "update.screen.done": "Aquesta oficina ara executa {version}.",
   "update.screen.failed":
     "L'actualització no ha acabat. Aquesta oficina executa {version}.",
@@ -5139,6 +5141,15 @@ Coses que pots fer per ell:
   "locked.heading": "Aquesta oficina està bloquejada",
   "locked.body":
     "El seu propietari la va bloquejar. Ningú no hi pot iniciar sessió ni fer-la servir fins que es desbloquegi.",
+  "officeDown.title": "L'oficina no respon",
+  "officeDown.maybeRestarting": "Potser s'està reiniciant.",
+  "officeDown.opens": "L'oficina s'obrirà aquí quan estigui a punt.",
+  "officeDown.hosted":
+    "Si triga més de 5 minuts, un propietari pot obrir la pàgina de l'oficina a {host} i seleccionar <strong>Reinicia el meu servidor</strong>.",
+  "officeDown.selfHosted":
+    "Si triga més de 5 minuts, un propietari pot reiniciar el servidor on funciona l'oficina.",
+  "officeDown.app.title": "Aquesta pàgina no està disponible ara mateix",
+  "officeDown.app.opens": "S'obrirà aquí quan estigui a punt.",
   "common.untitledConversation": "Conversa sense títol",
   "schedules.human.daily": "Cada dia a les {time}",
   "schedules.human.weekly": "Cada setmana, {weekday} a les {time}",

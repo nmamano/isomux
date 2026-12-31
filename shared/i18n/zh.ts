@@ -899,6 +899,8 @@ export const zh: Catalog = {
   "update.screen.restart": "正在重启",
   "update.screen.requested": "正在等待更新程序。",
   "update.screen.hint": "更新通常需要几分钟。",
+  "update.screen.slow": "这次更新花费的时间比平时长。",
+  "update.screen.noRestart": "无需重启服务器。",
   "update.screen.done": "此办公室现在运行 {version}。",
   "update.screen.failed": "更新未完成。此办公室运行 {version}。",
   "update.screen.nextSteps":
@@ -4592,6 +4594,15 @@ export const zh: Catalog = {
   "locked.title": "办公室已锁定",
   "locked.heading": "此办公室已锁定",
   "locked.body": "所有者已将其锁定。解锁之前，任何人都无法登录或使用它。",
+  "officeDown.title": "办公室没有响应",
+  "officeDown.maybeRestarting": "它可能正在重启。",
+  "officeDown.opens": "办公室就绪后会在此处打开。",
+  "officeDown.hosted":
+    "如果超过 5 分钟仍未恢复，所有者可以在 {host} 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。",
+  "officeDown.selfHosted":
+    "如果超过 5 分钟仍未恢复，所有者可以重启办公室所在的服务器。",
+  "officeDown.app.title": "此页面暂时无法访问",
+  "officeDown.app.opens": "就绪后会在此处打开。",
   "common.untitledConversation": "无标题对话",
   "schedules.human.daily": "每天 {time}",
   "schedules.human.weekly": "每{weekday} {time}",

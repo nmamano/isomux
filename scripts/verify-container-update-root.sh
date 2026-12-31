@@ -19,7 +19,7 @@ INPUT=$(dirname "$ROOT")/container-updater-fixture-artifacts
 FIXTURE=/var/lib/isomux-update-fixture
 REGISTRY=isomux-update-fixture-registry
 UNITS=(isomux-container.service isomux-container-update.socket isomux-container-update@.service isomux-update@.service)
-PATHS=(/opt/isomux-container /var/lib/isomux-update /etc/isomux/update.conf /usr/local/sbin/isomux-update /usr/local/lib/isomux/container-update-helper.py /run/isomux-update /srv/isomux-data)
+PATHS=(/opt/isomux-container /var/lib/isomux-update /etc/isomux/update.conf /usr/local/sbin/isomux-update /usr/local/lib/isomux/container-update-helper.py /usr/local/lib/isomux/office-down.html /run/isomux-update /srv/isomux-data)
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
 unset ISOMUX_UPDATE_CONF ISOMUX_REF ISOMUX_INSTALL_MODE ISOMUX_REPO DRY_RUN
 head=$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD)

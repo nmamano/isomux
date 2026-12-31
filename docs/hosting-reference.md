@@ -14,7 +14,7 @@ Everything below is one script, [`deploy/install.sh`](https://github.com/nmamano
 - Runs Isomux as a systemd service under a dedicated `isomux` user, restarting on failure and on boot.
 - Makes new files readable only by the `isomux` account. To share them, for example with a web server, set `UMask=0022` with `sudo systemctl edit isomux`, restart, and keep the files outside `/home/isomux`.
 - Sets up the `isomux` account so apps agents build keep running without anyone logged in and start again after a reboot.
-- Serves your domain through Caddy with an automatic Let's Encrypt certificate. Caddy keeps a size-bounded request log for 14 days and redacts invite and app sign-in credentials from URLs. Its admin API is turned off, since anything on the box could otherwise reconfigure the proxy without a credential - so apply Caddyfile edits with `systemctl restart caddy`, not `reload`.
+- Serves your domain through Caddy with an automatic Let's Encrypt certificate. Caddy keeps a size-bounded request log for 14 days and redacts invite and app sign-in credentials from URLs. Its admin API is turned off, since anything on the box could otherwise reconfigure the proxy without a credential - so apply Caddyfile edits with `systemctl restart caddy`, not `reload`. While the office updates or does not answer, Caddy shows a page that says so. If you edited the Caddyfile, updates do not change it: copy the `handle_errors` blocks from the [domain guide](hosting-domain.md) to get that page.
 - Hardens the box: firewall allowing only web traffic and, unless disabled, SSH; key-only SSH auth in the general SSH settings (a `Match` rule for one user or address keeps its own setting); unattended security updates (a standard Ubuntu feature - it patches system packages, never Isomux itself). These updates do not restart Isomux: when a restart is due, the office header and the Updates pane say so, and an owner restarts it from there.
 - Checks that the `isomux` account cannot log in as root, and stops the install if the account can. See [root access](#root-access).
 - Sets up out-of-memory protection and caps the office's memory below the box's RAM, leaving room for SSH. Boxes under 4 GB are not capped. See [running out of memory](#running-out-of-memory).
@@ -64,7 +64,7 @@ Environment variables for the default direct-host installation, set before runni
 
 ## App hostnames
 
-Each app an agent registers can get its own address, like `hello.office.example.com`, open from any device and behind the same sign-in as the office. A fresh install sets up the proxy side, and the wildcard A record ([VPS guide](hosting-vps.md)) points the names at the server. An office installed before this existed gets the proxy side from one re-run of the installer, or from adding the site block to `/etc/caddy/Caddyfile` by hand; an update replaces only a byte-exact older installer rendering, and only to add its access log.
+Each app an agent registers can get its own address, like `hello.office.example.com`, open from any device and behind the same sign-in as the office. A fresh install sets up the proxy side, and the wildcard A record ([VPS guide](hosting-vps.md)) points the names at the server. An office installed before this existed gets the proxy side from one re-run of the installer, or from adding the site block to `/etc/caddy/Caddyfile` by hand; an update replaces only a byte-exact older installer rendering that has the block.
 
 The Apps page shows a short link such as `office.example.com/hello`, which opens the app with a chat widget.
 

@@ -1,0 +1,90 @@
+# Managed by the isomux installer
+{
+	admin off
+	on_demand_tls {
+		ask http://127.0.0.1:4000/__isomux/tls-ask
+	}
+}
+
+OFFICE_DOMAIN {
+	# Retry at Let's Encrypt's production server. By default a retry goes to the
+	# staging server first, and Caddy can then give up for good.
+	tls {
+		issuer acme {
+			test_dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+	log {
+		output file /var/log/caddy/isomux-office-access.log {
+			mode 0600
+			roll_size 10MiB
+			roll_interval 24h
+			roll_keep 14
+			roll_keep_for 312h
+		}
+		format filter {
+			request>uri regexp "(/i/)[^/?#]+|([?&]code=)[^&#]*" "${1}${2}<redacted>"
+		}
+	}
+	respond /__isomux/tls-ask 404
+	reverse_proxy 127.0.0.1:4000
+	handle_errors 502 503 504 {
+		@page {
+			method GET HEAD
+			header Accept *text/html*
+			not path /readyz
+			file {
+				root /usr/local/lib/isomux
+				try_files /office-down.html
+			}
+		}
+		header @page {
+			Cache-Control no-store
+			Content-Type "text/html; charset=utf-8"
+			X-Isomux-Page down
+		}
+		templates @page {
+			root /
+		}
+		respond @page "{{include `/usr/local/lib/isomux/office-down.html` `self-hosted`}}" {err.status_code}
+	}
+}
+
+*.OFFICE_DOMAIN {
+	log {
+		output file /var/log/caddy/isomux-app-access.log {
+			mode 0600
+			roll_size 10MiB
+			roll_interval 24h
+			roll_keep 14
+			roll_keep_for 312h
+		}
+		format filter {
+			request>uri regexp "(/i/)[^/?#]+|([?&]code=)[^&#]*" "${1}${2}<redacted>"
+		}
+	}
+	tls {
+		on_demand
+	}
+	reverse_proxy 127.0.0.1:4000
+	handle_errors 502 503 504 {
+		@page {
+			method GET HEAD
+			header Accept *text/html*
+			not path /readyz
+			file {
+				root /usr/local/lib/isomux
+				try_files /office-down.html
+			}
+		}
+		header @page {
+			Cache-Control no-store
+			Content-Type "text/html; charset=utf-8"
+			X-Isomux-Page down
+		}
+		templates @page {
+			root /
+		}
+		respond @page "{{include `/usr/local/lib/isomux/office-down.html` `app`}}" {err.status_code}
+	}
+}

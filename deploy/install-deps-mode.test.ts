@@ -122,6 +122,7 @@ const STAGES = [
   // Runs for real (a fixture link path) and shows as its STEP line.
   "unlink_bundled_claude",
   "refresh_hosted_tls_renewal",
+  "install_office_down_page",
   "migrate_managed_caddyfile",
   "write_loopback_bind_if_proxied",
   "write_update_outcome",
@@ -183,6 +184,10 @@ function runDepsMode(opts: {
   updateUnit?: "present" | "unwritable";
   // needrestart's conf.d cannot be created (a path under a plain file).
   needrestartUnwritable?: boolean;
+  // The updater wrote no progress record (it is older than v2026.10.8).
+  noProgressRecord?: boolean;
+  // The page for an office that does not answer cannot be written.
+  downPageFails?: boolean;
 }): Run {
   const stubLog = join(base, "stub.log");
   const activeFile = join(base, "caddy-active");
@@ -207,6 +212,9 @@ function runDepsMode(opts: {
       claudeLink,
     );
   rmSync(stubLog, { force: true });
+  const progressFile = join(base, "progress.json");
+  rmSync(progressFile, { force: true });
+  if (!opts.noProgressRecord) writeFileSync(progressFile, "{}");
   rmSync(join(base, "sbin"), { recursive: true, force: true });
   rmSync(join(base, "needrestart"), { recursive: true, force: true });
   rmSync(join(base, "not-a-dir"), { recursive: true, force: true });
@@ -288,6 +296,8 @@ install_hardening_verifier() { echo "install_hardening_verifier"; }
 install_harden_tool() { ${opts.hardenFails ? "return 1" : 'echo "install_harden_tool"'}; }
 verify-hardening() { echo "verify-hardening $*"; return ${opts.markerVerifyRc ?? 0}; }
 refresh_hosted_tls_renewal() { echo "refresh_hosted_tls_renewal"; }
+PROGRESS_FILE_PUBLIC=${JSON.stringify(progressFile)}
+install_office_down_page() { ${opts.downPageFails ? "return 1" : 'echo "install_office_down_page"'}; }
 migrate_managed_caddyfile() { echo "migrate_managed_caddyfile"; ${opts.migrationFails ? "return 1" : ":"}; }
 verify_caddy_front_door() { ${opts.frontDoorHealthy === false ? "return 1" : "return 0"}; }
 write_loopback_bind_if_proxied() { echo "write_loopback_bind_if_proxied"; }
@@ -369,6 +379,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
       "configure_user_manager",
       "STEP:unlink-bundled-claude",
       "refresh_hosted_tls_renewal",
+      "install_office_down_page",
       "migrate_managed_caddyfile",
       "write_loopback_bind_if_proxied",
       "write_update_outcome",
@@ -403,6 +414,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
       "configure_user_manager",
       "STEP:unlink-bundled-claude",
       "refresh_hosted_tls_renewal",
+      "install_office_down_page",
       "migrate_managed_caddyfile",
       "write_loopback_bind_if_proxied",
       "write_update_outcome",
@@ -475,6 +487,38 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
     // Both the status warning and the outcome line, as for the verifier.
     expect(r.out).toMatch(/^LOG: ISOMUX_UPDATE_WARNING=\S/m);
     expect(r.out).toMatch(/^OUTCOME: \S/m);
+  });
+
+  it("brings the page for a silent office before the Caddyfile that shows it", () => {
+    const { code, stages } = runDepsMode({ active: true, enabled: true });
+    expect(code).toBe(0);
+    expect(stages).toContain("migrate_managed_caddyfile");
+    expect(stages.indexOf("install_office_down_page")).toBeGreaterThan(-1);
+    expect(stages.indexOf("install_office_down_page")).toBeLessThan(
+      stages.indexOf("migrate_managed_caddyfile"),
+    );
+  });
+
+  it("brings no such page when the updater writes no record, and still migrates the Caddyfile", () => {
+    // The page could not know of this update: it would ask for a restart in
+    // the middle of it. The next update runs a newer updater.
+    const r = runDepsMode({
+      active: true,
+      enabled: true,
+      noProgressRecord: true,
+    });
+    expect(r.code).toBe(0);
+    expect(r.stages).not.toContain("install_office_down_page");
+    expect(r.stages).toContain("migrate_managed_caddyfile");
+    expect(r.stages.at(-1)).toBe("STEP:report");
+  });
+
+  it("warns and goes on when that page cannot be written", () => {
+    const r = runDepsMode({ active: true, enabled: true, downPageFails: true });
+    expect(r.code).toBe(0);
+    expect(r.stages).toContain("migrate_managed_caddyfile");
+    expect(r.stages.at(-1)).toBe("STEP:report");
+    expect(r.out).toMatch(/^LOG: ISOMUX_UPDATE_WARNING=\S/m);
   });
 
   it("covers every full-install step: run by a sync or a tripwire", () => {

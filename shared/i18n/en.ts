@@ -982,6 +982,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "update.screen.restart": "Restarting",
   "update.screen.requested": "Waiting for the updater.",
   "update.screen.hint": "Updates usually take a few minutes.",
+  "update.screen.slow": "This update is taking longer than usual.",
+  "update.screen.noRestart": "You do not need to restart the server.",
   "update.screen.done": "This office now runs {version}.",
   "update.screen.failed":
     "The update did not finish. This office runs {version}.",
@@ -4963,6 +4965,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "locked.heading": "This office is locked",
   "locked.body":
     "Its owner locked it. Nobody can sign in or use it until it is unlocked.",
+  "officeDown.title": "The office is not answering",
+  "officeDown.maybeRestarting": "It may be restarting.",
+  "officeDown.opens": "The office opens here when it is ready.",
+  "officeDown.hosted":
+    "If this takes more than 5 minutes, an owner can open the office's page at {host} and select <strong>Restart my server</strong>.",
+  "officeDown.selfHosted":
+    "If this takes more than 5 minutes, an owner can restart the server that the office runs on.",
+  "officeDown.app.title": "This page is not available right now",
+  "officeDown.app.opens": "It opens here when it is ready.",
   "common.untitledConversation": "Untitled conversation",
   "schedules.human.daily": "Daily at {time}",
   "schedules.human.weekly": "Weekly {weekday} at {time}",
