@@ -4,6 +4,8 @@ Task 78733adf. The owner moves an office, as it is, from an old machine to a new
 
 The full slice plan and the gaps of the manual move of 2026-11-15 are in the task. This file describes what is built.
 
+`formal/office-move/` is a TLA+ model of these steps with crashes, lost answers and failed writes; its README lists the known gaps.
+
 ## Flow
 
 1. An owner mints a move code on the running old office (`POST /api/office/move/code`, owner browser session only).

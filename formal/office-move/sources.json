@@ -1,0 +1,79 @@
+{
+  "sources": [
+    {
+      "path": "server/office-move.ts",
+      "symbols": {
+        "mintMoveCode": "d210565d149eb158bbdcba7081f75a44eb5ebe1604b318818db203be891c5923",
+        "readMoveState": "2d27c1a6b305fbafaf66be2d7fe0e0f263442ecf896aefdc014ff934815a2aba",
+        "readStateFile": "ee2f27d6829580221c38c49106fb2680a68f9007c23a9df0f777cd853d793c0d",
+        "redeemMoveCode": "402411eafafd5247f13f1d383689662fc8c0e470c8f4cecbb6fe0f9e7feb3a40",
+        "checkMoveSession": "b5b24732852110af009fcb66faabe0a49d64cdb9664d08f9c016a0ddba8d3948",
+        "markMoveLocked": "a3b49ddfe0ea710f764f9b40fdc8372d265a8115b8088954f98abc8100ec3c1d",
+        "markMoveServed": "a3d0f94303f46fc9f9ff62b6244e92684cdba87a67138c81bd3aa1521f8ea96a",
+        "markMoveDone": "45227ccd7b4f3104f13fbaccdd241a0cd562ea53d31911b85632c36e0b64ce1f",
+        "cancelMove": "b2e07d74745b617eddeefd150355c1a7addea4e43f029251be4db1c7979700ef",
+        "cancelMoveOf": "e9137e8fe58587f068954a921c4be002b3f506481553c480c536bbe73974b7f4",
+        "cancelMoveByCode": "899975a3eb20912fbdce461f38d4cda1ac0d6ab19cb6aa6a8f493a2fc3fd07ba",
+        "killMoveForLockdown": "4ef1e92282a62f28c251d615ee8c77c69b76d1fc3ce5427522070827e2fe1294",
+        "moveBootMode": "03ec414033b2f3228461b58109e6cb681f77140bd54bb0b3f373223d70d675b8"
+      }
+    },
+    {
+      "path": "server/office-move-routes.ts",
+      "symbols": {
+        "createOfficeMoveFrontDoor.redeem": "51c390ea1dc2a3d05363b21790ea123a821b4536ee5a390a9d1ddc8c7ef1d470",
+        "createOfficeMoveFrontDoor.lock": "5a861625f501e67ad75c5992cbf35d1939e5bcaf3002bbe5886c97cb9e8d8d14",
+        "moveStopStep": "58b2176d43d9f6c49e02d4fdce1de292195b2d0ee06c78d1ee0c4f69af041e6c",
+        "requestStopForMove": "6dbc520014a0d1b546b99c831af11f94ae8f2d1271ad10d38ec4f6208e511010"
+      }
+    },
+    {
+      "path": "server/move-locked-office.ts",
+      "symbols": {
+        "done": "724ecfbdfad205631854dfaf51cb45bc9b9dc2208a8bd5485b4d42d9904ad2e3",
+        "cancel": "054a60b255fdfa15f041f84cd6914d23642f7dca3585e7a382612119362a6fa7",
+        "startMoveLockedOffice": "588792c8476d68600cccb10b85057c5be84f69c1d9ac8a6a4500ee311dba7713"
+      }
+    },
+    {
+      "path": "server/locked-office.ts",
+      "symbols": {
+        "applyLockEffects": "714364de3491a79015fd444ee2b123cb27870e39ff09a86e79e9f03c41633bbb"
+      }
+    },
+    {
+      "path": "server/office-move-in.ts",
+      "symbols": {
+        "createMoveIn.writeState": "a3693658d214671cb676d29aa05a136c060ea07b7997ce8c112dda8b1c5e9400",
+        "createMoveIn.landState": "c2fe5f85455486dfa1624af752595bc3688d9c8f39612c0c67a89f1b734f7ddf",
+        "createMoveIn.landFailed": "3002ba07e89a2580f1035b1df1373cd8c752096fc2b458736bd99ea6c7c99d07",
+        "createMoveIn.fail": "d35702f1e5f5dc8d588eb1a0d823cb40c625e42de45d68758e68ccb4c2674811",
+        "createMoveIn.waitForLockedOffice": "324f83f5076f53bcb3736f849ab33ea7e9d20d5718687b3d3ff222a36026bdc4",
+        "createMoveIn.pull": "7c67ef1eaa9a43d397f4c4c6761d2818d2b7faec83b35762eb322f3c3163609f",
+        "createMoveIn.oldStateAfterDone": "0270356013d0275268416755b83df42a32102b5292177fabc5b023a3fecaaea8",
+        "createMoveIn.api": "ec57ff9eb547a81f4b9cdeb5cf4f6757c2cbe4d6ff05514e1481dd0852dc84f6"
+      }
+    },
+    {
+      "path": "server/office-move-in-state.ts",
+      "symbols": {
+        "JOB_PHASES": "54acf7d942e9799276a443e6e9905d8e420f1f4d43399cafc62d45bc24299d71",
+        "saveMoveInState": "79902297338ba7456c185f5fb14cddf1a6feab1f6de967e7ea2efe0f0f111898",
+        "deleteMoveInFile": "07a520c9a309099c359e059e5cd5599f376d6ee43d4696ff5abec765e26bc81f",
+        "pairingOf": "610b00e3d7d5df43768dbc499686f8b4129640d59681e203b9f7fc25efe18fbe",
+        "lockedAtOf": "e46bcb9554b7ca4d4b0b1eada27329919204629df686a0c71dc217d06fc711b5",
+        "oldOfficeLocked": "7a911200c4634cde5e4170bb51770f3abfe6e13b40bf4d3b4bf4a3f7b954c95e",
+        "LOCK_REFUSALS": "6d4bdfb72cfc1623ad25babcfc44df87c686d82fdca2563cd47386503997ec45",
+        "lockRefused": "2d759450eb0b93dfb5d9181c1428f8ffbe9cd4a99037038e3e04f060ccf458a2"
+      }
+    },
+    {
+      "path": "server/office-move-swap.ts",
+      "symbols": {
+        "writeMoveInSwapFile": "a7c4a73eabd4e61dcaf89a97bdf91b0041016c11d8645fd2801d26dc35c9900b",
+        "readMoveInSwapFile": "861dec6575548e399a2ef24fbfecebcfe3cd721ec739f4009eb0176be7d56b01",
+        "runMoveInSwapAtBoot": "4f0343e8e38ecfb0c6249fbd41e9b03b6a588ddf286293587c15dd3a5de54875"
+      }
+    }
+  ]
+}
