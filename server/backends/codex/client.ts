@@ -573,7 +573,8 @@ export class JsonRpcLiteClient {
   // Returns when this launch may spawn: the home is ready, this client opens
   // it, the wait ran out, or close() was called (start() then throws).
   private async passLaunchGate(home: string): Promise<void> {
-    const deadline = Date.now() + launchGateWaitMs;
+    // Not Date.now(): a system clock that steps back would lengthen the wait.
+    const deadline = performance.now() + launchGateWaitMs;
     for (;;) {
       if (this.killed) return;
       const gate = launchGates.get(home);
@@ -592,7 +593,7 @@ export class JsonRpcLiteClient {
         };
         return;
       }
-      const left = deadline - Date.now();
+      const left = deadline - performance.now();
       if (left <= 0) return;
       await new Promise<void>((wake) => {
         const timer = setTimeout(wake, left);

@@ -11,7 +11,12 @@
 // "ready" marker, the first start takes an O_EXCL lock, and a start that finds
 // the lock taken exits 1. The marker is written before the initialize answer,
 // as Codex creates its database before it answers.
-import { describe, it, expect, afterEach } from "bun:test";
+//
+// The machine that runs these tests can freeze for some seconds, so no case
+// has an upper limit on a measured time. Where a launch must not wait at the
+// gate, the bound is NEVER_MS: a launch that waits does not come back, and the
+// case runs out of its time.
+import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -35,18 +40,25 @@ const INIT = {
   capabilities: null,
 } as unknown as InitializeParams;
 
+// Far over the time limit of each case.
+const NEVER_MS = 60_000;
+
 const roots: string[] = [];
 const clients: JsonRpcLiteClient[] = [];
+let caseNo = 0;
 
 afterEach(async () => {
+  caseNo++;
+  setSystemTime();
   setCodexLaunchGateWaitMsForTests(null);
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => {})));
   for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
 // FAKE_MODE: "race" (default) models a Codex start; "die" exits 1 before it
-// answers anything; "hang" reads stdin and never answers. Every start and
-// every request method is logged as "<id> <event>".
+// answers anything; "hang" reads stdin and never answers; "held" is "race",
+// but its first start holds the lock until stdin closes. Every start and every
+// request method is logged as "<id> <event>".
 const FAKE = [
   "#!/usr/bin/env bash",
   'echo "$FAKE_ID spawn" >> "$EVENT_LOG"',
@@ -59,7 +71,7 @@ const FAKE = [
   '    echo "Error: failed to initialize sqlite state runtime under $CODEX_HOME" >&2',
   "    exit 1",
   "  fi",
-  '  sleep "${FAKE_OPEN_DELAY:-0.3}"',
+  '  if [ "$FAKE_MODE" = held ]; then read -r _; else sleep 0.3; fi',
   '  : > "$CODEX_HOME/ready"',
   "fi",
   "while IFS= read -r line; do",
@@ -95,11 +107,7 @@ function client(
   fx: Fixture,
   home: string,
   id: string,
-  opts: {
-    mode?: "race" | "die" | "hang";
-    openDelay?: string;
-    apiKeyLogin?: boolean;
-  } = {},
+  opts: { mode?: "race" | "die" | "hang"; apiKeyLogin?: boolean } = {},
 ): JsonRpcLiteClient {
   const env: { [key: string]: string | undefined } = {
     ...process.env,
@@ -107,7 +115,6 @@ function client(
     EVENT_LOG: fx.log,
     FAKE_ID: id,
     FAKE_MODE: opts.mode ?? "race",
-    FAKE_OPEN_DELAY: opts.openDelay ?? "0.3",
   };
   delete env[CODEX_PROVIDER_KEY_ENV];
   if (opts.apiKeyLogin) env[CODEX_PROVIDER_KEY_ENV] = "sk-launch-gate-test";
@@ -128,39 +135,35 @@ function events(fx: Fixture): string[] {
   return readFileSync(fx.log, "utf8").split("\n").filter(Boolean);
 }
 
-async function waitFor(pred: () => boolean, timeoutMs: number): Promise<void> {
-  const start = performance.now();
+// No limit of its own: the case's limit ends it. bun does not cancel the body
+// of a case that ran out of time, so the end of the case stops the poll.
+async function waitFor(pred: () => boolean): Promise<void> {
+  const mine = caseNo;
   while (!pred()) {
-    if (performance.now() - start > timeoutMs)
-      throw new Error("condition not reached");
+    if (caseNo !== mine) throw new Error("the case ended");
     await Bun.sleep(10);
   }
 }
 
-// start() and initialize(); the outcome and the time from the call.
-async function launch(
-  c: JsonRpcLiteClient,
-): Promise<{ outcome: string; ms: number }> {
-  const t0 = performance.now();
+// start() and initialize(); returns the outcome.
+async function launch(c: JsonRpcLiteClient): Promise<string> {
   try {
     await c.start();
     await c.initialize(INIT);
-    return { outcome: "initialized", ms: performance.now() - t0 };
+    return "initialized";
   } catch (err) {
-    return {
-      outcome: `rejected: ${(err as Error).message}`,
-      ms: performance.now() - t0,
-    };
+    return `rejected: ${(err as Error).message}`;
   }
 }
 
 describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
-  it("the fake races like Codex: concurrent raw starts on a cold home lose one", async () => {
+  it("the fake races like Codex: concurrent raw starts on a cold home lose all but one", async () => {
     // The enabling condition for the next test: without a gate, this fake
-    // fails a concurrent start. A start that a loaded box delays until the
-    // first one is ready does not lose, so the count is at least one.
+    // fails a concurrent start. The first start holds the lock until the two
+    // others have exited, however late they start.
     const fx = fixture();
     const home = coldHome(fx, "home");
+    const codes: number[] = [];
     const procs = ["r1", "r2", "r3"].map((id) =>
       Bun.spawn([fx.bin], {
         env: {
@@ -168,19 +171,19 @@ describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
           CODEX_HOME: home,
           EVENT_LOG: fx.log,
           FAKE_ID: id,
-          FAKE_MODE: "race",
-          FAKE_OPEN_DELAY: "0.3",
+          FAKE_MODE: "held",
         },
         stdin: "pipe",
         stdout: "ignore",
         stderr: "ignore",
       }),
     );
-    await waitFor(() => existsSync(join(home, "ready")), 5000);
+    const exits = procs.map((p) => p.exited.then((code) => codes.push(code)));
+    await waitFor(() => codes.length === 2);
     for (const p of procs) p.stdin.end();
-    const codes = await Promise.all(procs.map((p) => p.exited));
-    expect(codes.filter((c) => c === 1).length).toBeGreaterThanOrEqual(1);
-  });
+    await Promise.all(exits);
+    expect(codes).toEqual([1, 1, 0]);
+  }, 15_000);
 
   it("three clients started at once on a cold home all initialize, each with one App Server", async () => {
     const fx = fixture();
@@ -188,11 +191,7 @@ describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
     const results = await Promise.all(
       ["a", "b", "c"].map((id) => launch(client(fx, home, id))),
     );
-    expect(results.map((r) => r.outcome)).toEqual([
-      "initialized",
-      "initialized",
-      "initialized",
-    ]);
+    expect(results).toEqual(["initialized", "initialized", "initialized"]);
     expect(
       events(fx)
         .filter((e) => e.endsWith(" spawn"))
@@ -204,10 +203,10 @@ describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
     const fx = fixture();
     const home = coldHome(fx, "home");
     const opener = launch(client(fx, home, "a", { mode: "die" }));
-    await waitFor(() => events(fx).includes("a spawn"), 5000);
+    await waitFor(() => events(fx).includes("a spawn"));
     const waiters = ["b", "c", "d"].map((id) => launch(client(fx, home, id)));
-    expect((await opener).outcome).toMatch(/exited with code 1/);
-    expect((await Promise.all(waiters)).map((r) => r.outcome)).toEqual([
+    expect(await opener).toMatch(/exited with code 1/);
+    expect(await Promise.all(waiters)).toEqual([
       "initialized",
       "initialized",
       "initialized",
@@ -215,16 +214,14 @@ describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
   }, 15_000);
 
   it("an opener that exits before its caller sends initialize frees the home at the exit", async () => {
-    setCodexLaunchGateWaitMsForTests(5000);
+    setCodexLaunchGateWaitMsForTests(NEVER_MS);
     const fx = fixture();
     const home = coldHome(fx, "home");
     // Only start(): no initialize request is pending when the fake exits.
     const opener = client(fx, home, "a", { mode: "die" });
     await opener.start();
-    const waiter = await launch(client(fx, home, "b"));
+    expect(await launch(client(fx, home, "b"))).toBe("initialized");
     expect(opener.exitStatus()).toEqual({ code: 1, signal: null });
-    expect(waiter.outcome).toBe("initialized");
-    expect(waiter.ms).toBeLessThan(2500);
   }, 15_000);
 
   it("a launch waits at most the bound for an opener that never answers, and its answer makes the home ready", async () => {
@@ -233,36 +230,37 @@ describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
     const home = coldHome(fx, "home");
     const hung = client(fx, home, "a", { mode: "hang" });
     void launch(hung);
-    await waitFor(() => events(fx).includes("a spawn"), 5000);
+    await waitFor(() => events(fx).includes("a spawn"));
 
-    const waiter = await launch(client(fx, home, "b"));
-    expect(waiter.outcome).toBe("initialized");
-    // It waited for the hung opener (the gate was engaged), then the bound let
-    // it go.
-    expect(waiter.ms).toBeGreaterThanOrEqual(1300);
-    expect(waiter.ms).toBeLessThan(1500 + 2000);
+    // The opener never answers, so only the bound can let b go, also when the
+    // system clock steps back during the wait.
+    const t0 = performance.now();
+    const waiter = launch(client(fx, home, "b"));
+    await Bun.sleep(200);
+    setSystemTime(new Date(Date.now() - 3_600_000));
+    expect(await waiter).toBe("initialized");
+    // The gate was engaged.
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(1300);
 
     // b's answer made the home ready: the next launch does not wait.
-    const next = await launch(client(fx, home, "c"));
-    expect(next.outcome).toBe("initialized");
-    expect(next.ms).toBeLessThan(700);
+    setCodexLaunchGateWaitMsForTests(NEVER_MS);
+    expect(await launch(client(fx, home, "c"))).toBe("initialized");
 
     // The hung opener settles late (close). The home stays ready: a new hung
     // launch is not an opener that later launches wait for.
     await hung.close();
     void launch(client(fx, home, "d", { mode: "hang" }));
-    await waitFor(() => events(fx).includes("d spawn"), 5000);
-    const after = await launch(client(fx, home, "e"));
-    expect(after.outcome).toBe("initialized");
-    expect(after.ms).toBeLessThan(700);
+    await waitFor(() => events(fx).includes("d spawn"));
+    expect(await launch(client(fx, home, "e"))).toBe("initialized");
   }, 20_000);
 
-  it("close() on a waiting client rejects its start at once, and it never starts an App Server", async () => {
-    setCodexLaunchGateWaitMsForTests(5000);
+  it("close() on a waiting client rejects its start, and it never starts an App Server", async () => {
+    setCodexLaunchGateWaitMsForTests(NEVER_MS);
     const fx = fixture();
     const home = coldHome(fx, "home");
-    const opener = launch(client(fx, home, "a", { openDelay: "1.5" }));
-    await waitFor(() => events(fx).includes("a spawn"), 5000);
+    const opener = client(fx, home, "a", { mode: "hang" });
+    void launch(opener);
+    await waitFor(() => events(fx).includes("a spawn"));
 
     const waiting = client(fx, home, "b");
     const started = waiting.start().then(
@@ -270,50 +268,43 @@ describe("JsonRpcLiteClient first launch on a cold CODEX_HOME", () => {
       (err: Error) => `rejected: ${err.message}`,
     );
     await Bun.sleep(150);
-    const t0 = performance.now();
+    // Neither the opener nor the bound ends this wait: only the close can.
     await waiting.close();
     expect(await started).toMatch(/JsonRpcLiteClient is closed/);
-    expect(performance.now() - t0).toBeLessThan(500);
 
-    expect((await opener).outcome).toBe("initialized");
+    // Nor does it start one when the home is free again.
+    await opener.close();
     await Bun.sleep(200);
     expect(events(fx).filter((e) => e.startsWith("b "))).toEqual([]);
   }, 15_000);
 
   it("a launch on another home does not wait for a hung opener", async () => {
-    setCodexLaunchGateWaitMsForTests(5000);
+    setCodexLaunchGateWaitMsForTests(NEVER_MS);
     const fx = fixture();
     void launch(client(fx, coldHome(fx, "home-1"), "a", { mode: "hang" }));
-    await waitFor(() => events(fx).includes("a spawn"), 5000);
-    const other = await launch(
-      client(fx, coldHome(fx, "home-2"), "b", { openDelay: "0.05" }),
-    );
-    expect(other.outcome).toBe("initialized");
-    expect(other.ms).toBeLessThan(700);
+    await waitFor(() => events(fx).includes("a spawn"));
+    const other = client(fx, coldHome(fx, "home-2"), "b");
+    expect(await launch(other)).toBe("initialized");
   }, 15_000);
 
   it("on a home that answered once, a launch does not wait for one that is still starting", async () => {
-    setCodexLaunchGateWaitMsForTests(5000);
+    setCodexLaunchGateWaitMsForTests(NEVER_MS);
     const fx = fixture();
     const home = coldHome(fx, "home");
-    expect((await launch(client(fx, home, "a"))).outcome).toBe("initialized");
+    expect(await launch(client(fx, home, "a"))).toBe("initialized");
     void launch(client(fx, home, "b", { mode: "hang" }));
-    await waitFor(() => events(fx).includes("b spawn"), 5000);
-    const next = await launch(client(fx, home, "c"));
-    expect(next.outcome).toBe("initialized");
-    expect(next.ms).toBeLessThan(700);
+    await waitFor(() => events(fx).includes("b spawn"));
+    expect(await launch(client(fx, home, "c"))).toBe("initialized");
   }, 15_000);
 
   it("the home is ready at the initialize answer, before the API-key sign-in answers", async () => {
-    setCodexLaunchGateWaitMsForTests(5000);
+    setCodexLaunchGateWaitMsForTests(NEVER_MS);
     const fx = fixture();
     const home = coldHome(fx, "home");
     // The fake never answers account/login/start, so a's initialize() stays
     // pending after the initialize answer.
     void launch(client(fx, home, "a", { apiKeyLogin: true }));
-    await waitFor(() => events(fx).includes("a account/login/start"), 5000);
-    const next = await launch(client(fx, home, "b"));
-    expect(next.outcome).toBe("initialized");
-    expect(next.ms).toBeLessThan(700);
+    await waitFor(() => events(fx).includes("a account/login/start"));
+    expect(await launch(client(fx, home, "b"))).toBe("initialized");
   }, 15_000);
 });
