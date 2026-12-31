@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
+  RESTART_WAKE_AGAIN_MS,
   RESTART_WAKE_BATCH,
   RESTART_WAKE_BOOT_DELAY_MS,
   RESTART_WAKE_CLEAR_DELAY_MS,
   RESTART_WAKE_INTERVAL_MS,
   afterStopShows,
+  planBackgroundWakes,
   planRestartWakes,
   restartWakeDelayMs,
 } from "./restart-wake.ts";
@@ -48,6 +50,42 @@ describe("planRestartWakes", () => {
     expect(
       planRestartWakes({}, { exists: () => true, resumable: () => true }),
     ).toEqual({ wake: [], drop: [] });
+  });
+});
+
+describe("planBackgroundWakes", () => {
+  it("wakes the oldest work first, and names why each other agent is dropped", () => {
+    const now = 10 * RESTART_WAKE_AGAIN_MS;
+    const plan = planBackgroundWakes(
+      [
+        { agentId: "late", since: 300, heldBy: null },
+        { agentId: "early", since: 100, heldBy: null },
+        {
+          agentId: "wokenBefore",
+          since: 200,
+          wokenAt: now - RESTART_WAKE_AGAIN_MS,
+          heldBy: null,
+        },
+        {
+          agentId: "wokenLately",
+          since: 1,
+          wokenAt: now - RESTART_WAKE_AGAIN_MS + 1,
+          heldBy: null,
+        },
+        { agentId: "turn", since: 2, heldBy: null },
+        { agentId: "limit", since: 3, heldBy: "limit resume" },
+      ],
+      { inFlight: new Set(["turn"]), now },
+    );
+    expect(plan.wake).toEqual(["early", "wokenBefore", "late"]);
+    const drop = [...plan.drop].sort((a, b) =>
+      a.agentId.localeCompare(b.agentId),
+    );
+    expect(drop).toEqual([
+      { agentId: "limit", reason: "limit resume" },
+      { agentId: "turn", reason: "turn in flight" },
+      { agentId: "wokenLately", reason: "woken lately" },
+    ]);
   });
 });
 

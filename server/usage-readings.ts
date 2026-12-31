@@ -253,6 +253,10 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     deliveriesConversationEnded(managed.info.id);
     dropLimitResume(managed.info.id, managed);
     forgetOwedRestartWake(managed.info.id);
+    // What a release ended is in the old transcript, as the wake notice is.
+    // After the owed wake, whose drop saves the record.
+    managed.releasedBackgroundTasks = null;
+    managed.releaseCutTool = false;
     managed.pendingFreshRecoveryNotice = false;
     // Null the slot so nothing ever waits on an orphaned old-conversation
     // request (it still self-discards at commit via the gen check).

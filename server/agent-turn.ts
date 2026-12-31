@@ -100,6 +100,8 @@ type AgentTurnDeps = {
    *  out, else null. See BackendSignedOutError. */
   signedOutProvider: (managed: ManagedAgent) => string | null;
   contextNoticeSampleWaitMs: number;
+  /** Arms the wake notice for ended background work that no wake named. */
+  noteUntakenBackground: (managed: ManagedAgent) => void;
   /** The agent's English text for a pending settings notice. */
   renderSettingsNotice: (
     managed: ManagedAgent,
@@ -247,6 +249,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     !native && managed.memoryNotice
       ? { block: managed.memoryNotice, gen: managed.contextGen }
       : null;
+  deps.noteUntakenBackground(managed);
   // Read in the same window and for the same reason. Armed by the dormant-wake
   // paths when the previous session died to a restart or an unexpected backend
   // death; this is the only way the warning reaches the agent,

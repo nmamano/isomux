@@ -552,11 +552,19 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
+      backgroundWakeOwed: false,
+      lastTurnStopped: false,
+      restartWokenAt: null,
     };
     // The work the last run's end ended: the first wake after a restart names
     // it. A dropped conversation ("fresh") starts blank, with nothing to name.
-    if (releasedAs === "boot" && p.backgroundTasks?.length)
+    if (releasedAs === "boot" && p.backgroundTasks?.length) {
       managed.releasedBackgroundTasks = p.backgroundTasks;
+      // Settled by restoreRestartWakes; until then each save keeps it.
+      managed.backgroundWakeOwed = p.backgroundWakeOwed === true;
+      if (typeof p.restartWokenAt === "number")
+        managed.restartWokenAt = p.restartWokenAt;
+    }
     // Re-seed the durable queue + dedupe window
     // persisted by the previous run so a restart doesn't drop queued messages
     // (delivery order preserved; expired dedupe keys dropped). restoreAgents

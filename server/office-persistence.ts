@@ -397,9 +397,23 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
   // else what a release or a backend's death ended and no wake named yet.
   function persistedBackgroundTasks(
     a: ManagedAgent,
-  ): Pick<PersistedAgent, "backgroundTasks"> {
-    const tasks = a.savedBackgroundTasks ?? a.releasedBackgroundTasks;
-    return tasks?.length ? { backgroundTasks: tasks } : {};
+  ): Pick<
+    PersistedAgent,
+    "backgroundTasks" | "backgroundWakeOwed" | "restartWokenAt"
+  > {
+    const running = a.savedBackgroundTasks;
+    const tasks = running ?? a.releasedBackgroundTasks;
+    if (!tasks?.length) return {};
+    // Work that runs owes a wake if the process ends now. A list that a
+    // release or a backend's death ended owes none.
+    const owed = a.backgroundWakeOwed || (!!running && !a.lastTurnStopped);
+    return {
+      backgroundTasks: tasks,
+      ...(owed ? { backgroundWakeOwed: true as const } : {}),
+      ...(owed && a.restartWokenAt !== null
+        ? { restartWokenAt: a.restartWokenAt }
+        : {}),
+    };
   }
 
   // Set by the manager's stop(): a stopped harness server's sessions can still

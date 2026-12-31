@@ -634,14 +634,27 @@ export interface ManagedAgent {
   // BACKGROUND_HOLD_MS, an environment change at a turn start, an account
   // switch), a backend's death ended, or a restart ended (restored from the
   // agent's record), else null. The wake after it names the tasks to the
-  // agent, which would otherwise wait for completion notices that never come.
-  // Saved with the agent until that wake reads it.
+  // agent, which would otherwise wait for completion notices that never come;
+  // so does the next turn, when a swap started the process with no wake.
+  // Saved with the agent until that wake reads it. Only a restart's list
+  // makes the office wake the agent itself (backgroundWakeOwed).
   releasedBackgroundTasks: BackgroundTask[] | null;
   // The live background list as the agent's record saves it. It follows
   // info.backgroundTasks, but a task that ends stays in it until no server
   // stop shows as the cause (stop-holds.ts): the
   // record must keep what a restart ends.
   savedBackgroundTasks: BackgroundTask[] | null;
+  // The last run's end ended releasedBackgroundTasks, and the wake that tells
+  // the agent is not queued yet (server/restart-wake.ts). A turn's start, a
+  // new conversation or a skip ends it, not the read of the list: a flush can
+  // wake the process and start no turn. The record keeps it beside the list
+  // (PersistedAgent.backgroundWakeOwed).
+  backgroundWakeOwed: boolean;
+  // A Stop ended the last turn, and no turn started since. Work that still
+  // runs then (Codex, OpenCode) owes no wake at a restart. In-memory only.
+  lastTurnStopped: boolean;
+  // When a restart wake last started a turn, for RESTART_WAKE_AGAIN_MS.
+  restartWokenAt: number | null;
 }
 
 export type AgentEvent =

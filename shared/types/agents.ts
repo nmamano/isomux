@@ -281,9 +281,10 @@ export interface QueuedMessage {
   // (server/provider-fallback.ts). Same shape as limitResume; the chat shows
   // the switch line instead of it.
   fallbackContinue?: boolean;
-  // The wake isomux sends itself after a server restart cut the agent's turn
-  // (server/restart-wake.ts). Same shape as limitResume.
-  restartWake?: boolean;
+  // The wake isomux sends itself after a server restart
+  // (server/restart-wake.ts): true when it cut the agent's turn, "background"
+  // when it ended only background work. Same shape as limitResume.
+  restartWake?: true | "background";
   // An office notice: `text` is the whole agent-facing message, and the chat
   // already shows the system line it stands for, so its delivery writes no
   // chat entry. The sender is the member whose act it reports (a secret

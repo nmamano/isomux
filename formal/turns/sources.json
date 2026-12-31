@@ -3,7 +3,7 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.abort": "d98e3631544c4dcfd1174cc7c1015efd483aa218ffe34fb99b71165d61cf87e3",
+        "createAgentManager.abort": "e3a26f74c822d5113fb81b97afeb5ce64e5555c5589bfb238aa242afa9669215",
         "createAgentManager.applyAccess": "34cc3e203a32b614a747d2ef9a9b17893f8ce1218edb786d0b4bf3fcac52df8f",
         "createAgentManager.applyPrivileged": "2a69ac0ac3a0ccab04ea570f75b9ff6c6ac8099be3fb3bde16cc8767af321c81",
         "createAgentManager.beginTurn": "3422d69ae1f33881ec7d0e9c1239719ffd6aaafef1546bc109b152a2bb3869f8",
@@ -46,7 +46,7 @@
       "path": "server/message-queue.ts",
       "symbols": {
         "createMessageQueue.drainQueueItems": "be31d4a41aa6de511b75e34ec843286bfcc6ea692952f37a168044a4108e6355",
-        "createMessageQueue.enqueueMessage": "dca4787df8022711983f910e5796d61d163f1fa73c3ad20b129281be55bec978",
+        "createMessageQueue.enqueueMessage": "895aea3c50a1606142871461a355e2d3819291e7c44a0815b0f474907b17852e",
         "createMessageQueue.reconcileUnsavedDelivery": "304ef6919f2bfef931843aa47aff010bee56eeb8ee252695b17805770b73b7ab",
         "createMessageQueue.requeueUnsavedDelivery": "d98d860c953eb52719dc92c7b37a5d9af29c129df9694a853a614e803e523932",
         "createMessageQueue.endUnsavedConversation": "872100134b0f5e40b7fab28670a05093cdb35d703c86e1beea3403517c7e2027",
@@ -57,10 +57,10 @@
       "path": "server/session-manager.ts",
       "symbols": {
         "SessionManager.closeAndDrainSession": "425cf68cbb1ccef08ddaf887ed8d5ab5faf694aaf6203e3b66d555c207395e52",
-        "SessionManager.consume": "11c39ca07fe47fadd9e6a886299ab76237f2bba155e5125b46f470c55fec140f",
+        "SessionManager.consume": "cfe576c74bee7616b162a70d108ec1fb93caf7a463d7dc0dceed87a1a4aedf83",
         "SessionManager.createTurnDeferred": "0a12af97776d59fc7e23d11047da91b88cc5401537b6067f956d0a1e1085a002",
         "SessionManager.envStale": "75bb70812ff846d7c41ad3b69731eb0041e155df67611d28e8f4bda9174e5744",
-        "SessionManager.installSession": "fe1cb86ca8b1fba27ed8336db3922543b3fa35d1d1a11cda283ad9c3babd65ba",
+        "SessionManager.installSession": "e5e8540915f5d07aaa5cb1c31cb5278d5fa7372c79db1e1176d3f864512686f0",
         "SessionManager.pendingTurn": "06c60879d65f29aa9a5d39833d2bdb5aa6272e8e711f1d4d2c57557ee3838c0f",
         "SessionManager.releasedReason": "b69cb465b800f410f3e7847d490129006b8df0aab8e7b5b7bc25b01335740ddd",
         "SessionManager.replaceWith": "18edcce3404c8664bfd0b761646eb06a1b28f8069f60ecb1dd73d395765e986e",
@@ -70,7 +70,7 @@
         "SessionManager.cancelSince": "f54c5292484cbb647859b63e9ca1819754e56bac26c86dd82c24e62864aefaad",
         "SessionManager.cancelForAbort": "60cd5bf2663c459c690c93976b97cdbb318831777b1ec8e80abf7f36a64823a3",
         "SessionManager.streamEndToken": "ac214da7a84107ffe862661dccf1ce32e0c8bdba1cc8cb58e5b589876c550783",
-        "SessionManager.replaceSession": "3166e9c5ffcfb5eddaec9be544a91467ee6e28428de0dced297d6e4ae2fc9c78"
+        "SessionManager.replaceSession": "09cf0021a0103331591e9279de4775331eed31ae611f66c9ea75e8e25c3ee955"
       }
     },
     {
@@ -95,18 +95,18 @@
     },
     {
       "path": "server/restart-wake.ts",
-      "file": "87f65fff497bb7896c18cc760955fb11f325b0f66a2285339406fa58e967fe25"
+      "file": "9432470f1a79e7a5ddfcfa3893cccc79153528e545474c1e63571112b9ffaa70"
     },
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "c5ed192473cb748afa0532fc99ac138973d793e3489fae67a03011985092937b"
+        "createAgentRestore.restoreOrReviveAgent": "823d2e84347367eb9afca6c7f0b33be9e48271c319a1166cc811ae7d687a5fcb"
       }
     },
     {
       "path": "server/agent-turn.ts",
       "symbols": {
-        "runAgentTurn": "52a3c391e7c4d6ed3ffe6880b5e16e8c82d16d15d80bb50172cc9a93c67d40b4"
+        "runAgentTurn": "155c92d21548b8026eeabfb2b617ab16e411dbc05e74954e4c0601dc54615564"
       }
     },
     {
@@ -119,12 +119,12 @@
         "createHandoffAndWake.scheduleTurnRecordClear": "88c445eb772739dcc3b82ca78abc4d6a441483bc2619b25f3aa5fad58daaf469",
         "createHandoffAndWake.clearTurnRecord": "90321a7cd41ff09d802b42f5233428f1fbedc0842cf580a87a153fa80abd27df",
         "createHandoffAndWake.dueRestartWake": "ae14009993b6feed2a5e10f483eb7d205ebe901561f8f828e73361de453660c8",
-        "createHandoffAndWake.fireRestartWake": "8148af4e0e0b5d52feb827fdf9dbbae36125b0959eabba0ea7b4559d77f83224",
+        "createHandoffAndWake.fireRestartWake": "07e3ddc56f81cee260c6e53601dd29121995a44db2818c9e76e36a45ebf4aa35",
         "createHandoffAndWake.dueLimitResume": "743cdce1bcbaa66286b1b0124b85fb1dd41cbd6d4d80d08d99a6b90439ec9328",
         "createHandoffAndWake.fireLimitResume": "db425c1a2eda5bdad1c12426e6563bcd2de9d9ecedc2121bbc01cd8ab668fb1b",
         "createHandoffAndWake.continueMustWait": "a0e4ac3b72970a24743c224fcd48ca738cc45b9fa4bf9ede5eb4aca70f2543e3",
-        "createHandoffAndWake.recordTurnStart": "41449c38d1735200deceabd763176f3caa9747e28d3b20e245a4939d49999cdb",
-        "createHandoffAndWake.restoreRestartWakes": "48ec71763223c6f9dca0d43072de319f3254af08806c295e1692fa08bd1fef67",
+        "createHandoffAndWake.recordTurnStart": "298d0b1eff987c3f3f0a2bf1f18fef9ef7754f18915d59e1b54d7913f0c7f3a7",
+        "createHandoffAndWake.restoreRestartWakes": "c1ec1830f99461a9c62f30c84e9d5d4c7306c542a6af5ffd132cbcf8f8ff39f1",
         "createHandoffAndWake.evaluateAutoHandoff": "f1c86d155e2b50ffd396dfa45a51cf31f2a9c3eb7d0301c8f30943d7826c3cb0",
         "createHandoffAndWake.armAutoHandoffFromEdit": "821a4f42fb605f7a6ed4b26019290a423fbfdef9862230dcb5bac863636fc518",
         "createHandoffAndWake.startAutoHandoffBrief": "9dc517fb382a26f1001b544018e82a78396b6660a824cf488fb247842970a041",
@@ -141,7 +141,7 @@
     {
       "path": "server/usage-readings.ts",
       "symbols": {
-        "createUsageReadings.resetContextUsage": "6a96eb841ae41638e9ab5e45a844c8beae3a9fea357e69cac0aa8e49cd992682"
+        "createUsageReadings.resetContextUsage": "e1f84598a414e109335df0c45801ef1475f74ffd775ea5f4ea3fb65644f33e7e"
       }
     },
     {

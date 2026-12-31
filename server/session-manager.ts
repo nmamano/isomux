@@ -366,6 +366,13 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // (internal-docs/i18n-loop.md, S7).
   lastBackendFailure: BackendFailureId | null = null;
 
+  // Why the agent had no process before the installed one started: a swap (a
+  // setting change) starts one with no wake, and the next turn tells what the
+  // release ended (noteUntakenBackground in agent-manager.ts). A swap of a
+  // live process keeps it. A failed stream sets it too: its slot stays live,
+  // so the next turn is where that work is told.
+  startedAfter: DormantReason = null;
+
   constructor(
     private readonly agentId: string,
     private readonly deps: SessionManagerDeps<H>,
@@ -616,6 +623,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       );
       return false;
     }
+    this.startedAfter = this.current.reason;
     const live: Extract<SessionSlot, { kind: "live" }> = {
       kind: "live",
       session,
@@ -814,6 +822,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       this.pendingTurn = null;
       // The failed stream's process took its background work with it.
       keepEndedBackground(host);
+      this.startedAfter = "stream-ended";
       for (const event of this.deps.updateAgent(this.agentId, {
         backgroundTasks: null,
       }))
@@ -1043,6 +1052,8 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       }),
     };
     const old = this.bound();
+    if (this.current.kind === "released")
+      this.startedAfter = this.current.reason;
     this.current = swap;
     // A swap that switches the conversation adopts it as it starts: a
     // rebuild that fails still resumes the pick at the next wake.

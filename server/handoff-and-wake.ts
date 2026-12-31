@@ -68,9 +68,12 @@ import {
 import {
   afterStopShows,
   CONTINUE_RETRY_MS,
+  RESTART_BACKGROUND_WAKE_TEXT,
   RESTART_WAKE_TEXT,
+  planBackgroundWakes,
   planRestartWakes,
   restartWakeDelayMs,
+  type BackgroundWakeCandidate,
   type TurnInFlightRecord,
 } from "./restart-wake.ts";
 import { flushRunning, heldFor } from "./queue-flush.ts";
@@ -102,6 +105,7 @@ export interface HandoffAndWakeDeps {
     attachments?: Attachment[],
   ) => unknown;
   pickAutoResumeSessionId: (managed: ManagedAgent) => string | null;
+  signedOutProvider: (managed: ManagedAgent) => string | null;
   // MessageQueueDeps.resumeIdOrDrop.
   resumeIdOrDrop: (agentId: string, managed: ManagedAgent) => SafeId | null;
   // Null: start a fresh session.
@@ -124,7 +128,7 @@ export interface HandoffAndWakeDeps {
       text: string;
       limitResume?: boolean;
       limitResumeMemberIds?: string[];
-      restartWake?: boolean;
+      restartWake?: QueuedMessage["restartWake"];
       clientMessageId?: string;
       dedupeTtlMs?: number;
     },
@@ -174,6 +178,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     emitEphemeralLog,
     addLogEntry,
     pickAutoResumeSessionId,
+    signedOutProvider,
     resumeIdOrDrop,
     claimAutoResume,
     releaseBackendHold,
@@ -193,7 +198,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
 
   // Wake after a server restart (server/restart-wake.ts). turnsInFlight holds
   // this boot's turns; wakesOwed the cut turns of the previous boot whose wake
-  // is not sent yet. turns-in-flight.json mirrors both.
+  // is not sent yet. turns-in-flight.json mirrors both. The owed wake of an
+  // agent that had only background work is ManagedAgent.backgroundWakeOwed.
   const turnsInFlight = new Map<string, TurnInFlightRecord>();
   const wakesOwed = new Map<string, TurnInFlightRecord>();
   const turnRecordClears = new Map<string, () => void>();
@@ -687,6 +693,11 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   function recordTurnStart(agentId: string, managed: ManagedAgent): void {
     cancelTurnRecordClear(agentId);
     dropOwedRestartWake(agentId);
+    noteTurnStopped(managed, false);
+    // Saved with the next change of the background list, which is what it is
+    // read beside.
+    if (managed.flush.running?.restartWake)
+      managed.restartWokenAt = restartWakeClock.now();
     turnsInFlight.set(agentId, {
       // Wall time: it orders the wakes at the next boot, in another process.
       since: Date.now(),
@@ -749,14 +760,29 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     turnRecordClears.delete(agentId);
   }
 
+  // Drops the owed wake of either kind. True when turns-in-flight.json held it.
   function dropOwedRestartWake(agentId: string): boolean {
     const timer = restartWakeTimers.get(agentId);
     if (timer !== undefined) restartWakeClock.clearTimeout(timer);
     restartWakeTimers.delete(agentId);
+    const managed = agents.get(agentId);
+    if (managed?.backgroundWakeOwed) {
+      managed.backgroundWakeOwed = false;
+      // With no list the record holds no mark.
+      if (managed.releasedBackgroundTasks) persistAll();
+    }
     return wakesOwed.delete(agentId);
   }
 
-  // The conversation of the cut turn ended (resetContextUsage).
+  // A Stop ended the agent's turn (abort), or a turn starts (recordTurnStart).
+  // Work that still runs is in the record with or without a mark for it.
+  function noteTurnStopped(managed: ManagedAgent, stopped: boolean): void {
+    if (managed.lastTurnStopped === stopped) return;
+    managed.lastTurnStopped = stopped;
+    if (managed.savedBackgroundTasks) persistAll();
+  }
+
+  // The conversation the wake continues ended (resetContextUsage).
   function forgetOwedRestartWake(agentId: string): void {
     if (dropOwedRestartWake(agentId)) writeTurnsInFlight();
   }
@@ -764,7 +790,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // Whether a restart cut the last turn and nothing took its work up yet.
   function restartWakeWaits(agentId: string, managed: ManagedAgent): boolean {
     return (
-      wakesOwed.has(agentId) || managed.messageQueue.some((m) => m.restartWake)
+      wakesOwed.has(agentId) ||
+      managed.messageQueue.some((m) => m.restartWake === true)
     );
   }
 
@@ -775,9 +802,10 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     if (turnsInFlight.delete(agentId) || owed) writeTurnsInFlight();
   }
 
-  // Boot: plan the wakes from the previous boot's record. An agent with
-  // queued messages gets its wake at once, so it joins the replay; the
-  // others go out a few at a time.
+  // Boot: plan the wakes from the previous boot's record, the cut turns
+  // first, then the agents with only background work. An agent with queued
+  // messages gets its wake at once, so it joins the replay; the others go
+  // out a few at a time.
   function restoreRestartWakes(): void {
     const raw = loadTurnsInFlightRaw(deps.turnsInFlightFile);
     const plan = planRestartWakes(raw, {
@@ -804,8 +832,16 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     for (const id of plan.wake)
       wakesOwed.set(id, raw[id] as TurnInFlightRecord);
     writeTurnsInFlight();
+    const background = planOwedBackgroundWakes(
+      new Set([
+        ...plan.wake,
+        ...plan.drop
+          .filter((d) => d.reason === "already woken")
+          .map((d) => d.agentId),
+      ]),
+    );
     let spread = 0;
-    for (const id of plan.wake) {
+    for (const id of [...plan.wake, ...background]) {
       const managed = agents.get(id)!;
       if (managed.messageQueue.length > 0) {
         fireRestartWake(id);
@@ -813,6 +849,48 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       }
       fireRestartWakeAfter(id, restartWakeDelayMs(spread++));
     }
+  }
+
+  // The boot plan of the background wakes. An agent it drops owes no wake any
+  // more; its list stays, and its next wake names the work.
+  function planOwedBackgroundWakes(inFlight: ReadonlySet<string>): string[] {
+    const candidates: BackgroundWakeCandidate[] = [];
+    for (const [agentId, managed] of agents) {
+      if (!managed.backgroundWakeOwed) continue;
+      const started = (managed.releasedBackgroundTasks ?? []).map(
+        (t) => t.startedAt,
+      );
+      candidates.push({
+        agentId,
+        since: Math.min(...started),
+        ...(managed.restartWokenAt !== null
+          ? { wokenAt: managed.restartWokenAt }
+          : {}),
+        heldBy: backgroundWakeHeldBy(managed),
+      });
+    }
+    const plan = planBackgroundWakes(candidates, {
+      inFlight,
+      now: restartWakeClock.now(),
+    });
+    for (const { agentId, reason } of plan.drop) {
+      console.log(`Background wake skipped for ${agentId}: ${reason}`);
+      agents.get(agentId)!.backgroundWakeOwed = false;
+    }
+    if (plan.drop.length > 0) persistAll();
+    return plan.wake;
+  }
+
+  // An armed resume after a usage limit wakes the agent itself, and that wake
+  // names the work. After a failed turn or a sign-out the wake's turn would
+  // fail too.
+  function backgroundWakeHeldBy(
+    managed: ManagedAgent,
+  ): BackgroundWakeCandidate["heldBy"] {
+    if (pickAutoResumeSessionId(managed) === null) return "no conversation";
+    if (managed.limitResumeAt !== null) return "limit resume";
+    if (managed.info.failure) return "failed";
+    return signedOutProvider(managed) ? "signed out" : null;
   }
 
   function fireRestartWakeAfter(agentId: string, ms: number): void {
@@ -839,12 +917,13 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     return { do: continueMustWait(managed) ? "wait" : "send" };
   }
 
-  // The owed entry goes when the wake is sent: from then on the wake is in
+  // The owed wake goes when it is sent: from then on the wake is in
   // the durable queue, and the turn it starts carries the mark. A wake the
   // queue refuses stays owed, for the next boot.
   function fireRestartWake(agentId: string): void {
-    if (!wakesOwed.has(agentId)) return;
     const managed = agents.get(agentId);
+    const background = !wakesOwed.has(agentId);
+    if (background && !managed?.backgroundWakeOwed) return;
     const self = getAgentDisplay(agentId);
     const due = managed ? dueRestartWake(managed) : null;
     if (due?.do === "wait") {
@@ -866,8 +945,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
         agentName: self.name,
         roomName: self.roomName,
       },
-      text: RESTART_WAKE_TEXT,
-      restartWake: true,
+      text: background ? RESTART_BACKGROUND_WAKE_TEXT : RESTART_WAKE_TEXT,
+      restartWake: background ? "background" : true,
     });
     if (!result.ok) {
       console.warn(
@@ -1173,6 +1252,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     scheduleTurnRecordClear,
     forgetTurnRecord,
     forgetOwedRestartWake,
+    noteTurnStopped,
     restartWakeWaits,
     restoreRestartWakes,
     startAutoHandoffBrief,

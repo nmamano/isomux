@@ -912,6 +912,7 @@ export function createAgentManager(deps: ManagerDeps) {
         managed.sessionManager.createTurnDeferred(),
       signedOutProvider: (managed) => signedOutProvider(managed),
       contextNoticeSampleWaitMs,
+      noteUntakenBackground: (managed) => noteUntakenBackground(managed),
       renderSettingsNotice: (managed, arm) =>
         renderLogText(english, settingsNoticeText(managed, arm)),
       // metadata.notice makes the chat show it as a system message even
@@ -1292,6 +1293,7 @@ export function createAgentManager(deps: ManagerDeps) {
     scheduleTurnRecordClear,
     forgetTurnRecord,
     forgetOwedRestartWake,
+    noteTurnStopped,
     restartWakeWaits,
     restoreRestartWakes,
     startAutoHandoffBrief,
@@ -1305,6 +1307,7 @@ export function createAgentManager(deps: ManagerDeps) {
     emitEphemeralLog,
     addLogEntry,
     pickAutoResumeSessionId,
+    signedOutProvider,
     resumeIdOrDrop,
     claimAutoResume,
     releaseBackendHold,
@@ -5789,6 +5792,21 @@ export function createAgentManager(deps: ManagerDeps) {
     };
   }
 
+  // Right before a turn's notices are read. A swap (a setting change) can
+  // start the process of a released agent with no wake, so the list of the
+  // work that the release or the restart ended is still untaken: this turn
+  // tells the agent, and the member reads the line, as at a wake.
+  function noteUntakenBackground(managed: ManagedAgent): void {
+    if (!managed.releasedBackgroundTasks && !managed.releaseCutTool) return;
+    const { session, sessionId, startedAfter } = managed.sessionManager;
+    if (!session || !sessionId) return;
+    const wake = dormantWakeMessage(managed, startedAfter, sessionId);
+    managed.wakeNotice =
+      [managed.wakeNotice, wake.note].filter(Boolean).join(" ") || null;
+    const line = startedAfter === "boot" ? wake.restartLog : wake.log;
+    if (line) addLogEntry(managed.info.id, "system", line);
+  }
+
   // A settings restart's notice, as message parts. The rejection sentence has
   // the release's proof rule (takeReleaseCutLines): the restart cut an own
   // tool call, on Claude.
@@ -7422,6 +7440,9 @@ export function createAgentManager(deps: ManagerDeps) {
       releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
+      backgroundWakeOwed: false,
+      lastTurnStopped: false,
+      restartWokenAt: null,
     };
     agents.set(id, managed);
     holdForMemberSwitch(managed);
@@ -9844,6 +9865,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // Resolve the prompt as a denial - that IS the interruption here.
       const denied = await denyPendingPermission(agentId, managed);
       if (denied !== "none") {
+        if (stop) noteTurnStopped(managed, true);
         // "failed" means the backend never accepted the denial, so it may still
         // be inside canUseTool: the agent is not actually unparked, and hiding
         // our own pointer is not a stop. Only tearing the session down really
@@ -9888,6 +9910,7 @@ export function createAgentManager(deps: ManagerDeps) {
         managed.info.state === "thinking" ||
         managed.info.state === "tool_executing"
       ) {
+        if (stop) noteTurnStopped(managed, true);
         updateState(agentId, "waiting_for_response");
         addLogEntry(agentId, "system", msg("systemEntries.interrupted"));
         return { ok: true };
@@ -9919,6 +9942,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // (server/unsaved-delivery.ts), and so does a send that Send now or a
     // move cuts: an engine that was still starting never saved it.
     if (stop && removeStoppedSend(managed)) persistQueueState(agentId, managed);
+    if (stop) noteTurnStopped(managed, true);
     let abortDone!: (result: AbortResult) => void;
     managed.sessionManager.abortPromise = new Promise<AbortResult>((res) => {
       abortDone = res;

@@ -93,8 +93,15 @@ export interface PersistedAgent {
   // ManagedAgent.heardFromMembers (user ids). Absent when empty.
   heardFromMembers?: string[];
   // Background work the next wake must name as ended: the live list at the
-  // last save, or the list a release ended. Omitted when none.
+  // last save, or the list a release, a backend's death or a restart ended.
+  // Omitted when none.
   backgroundTasks?: BackgroundTask[];
+  // If the process ends now, or ended just before this boot, the agent is
+  // owed a wake for that list (server/restart-wake.ts). Absent for a list that
+  // an idle release or a backend's death ended, and after a Stop.
+  backgroundWakeOwed?: true;
+  // ManagedAgent.restartWokenAt. Written only with backgroundWakeOwed.
+  restartWokenAt?: number;
   // The agent runs on the office sign-in because its member's own sign-in
   // reached its usage limit (server/provider-fallback.ts). Absent when not.
   officeFallback?: true;

@@ -66,6 +66,8 @@ One continue: owed until its time comes, then queued, then sent. Around it: an a
 | `HoldEnd`, `Clear`  | `releaseQueueHold`; a change that lands drops a queued continue (`carryQueue`) and an owed one (`resetContextUsage`)                                    |
 | `Restart`           | `restoreRestartWakes`, `planRestartWakes`                                                                                                               |
 
+A wake for background work that a restart ended (`planOwedBackgroundWakes`, `planBackgroundWakes`) enters at the same owed step and takes the same path, so it has no action of its own. Not in the model: who gets that wake, which includes the rule that a Stop leaves none owed (`noteTurnStopped`), and the hour without a second one (`RESTART_WAKE_AGAIN_MS`).
+
 ### The models
 
 | Model            | What runs                                                                                                                                                        |

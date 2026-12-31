@@ -512,6 +512,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
         );
         continue;
       }
+      // The turn that takes it has the line that names the ended work: from
+      // the wake of its process, or from noteUntakenBackground.
+      if (m.restartWake === "background") continue;
       if (m.restartWake) {
         addLogEntry(
           agentId,
@@ -1299,7 +1302,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       // QueuedMessage.limitResumeMemberIds.
       limitResumeMemberIds?: string[];
       // QueuedMessage.restartWake.
-      restartWake?: boolean;
+      restartWake?: QueuedMessage["restartWake"];
       // QueuedMessage.fallbackContinue.
       fallbackContinue?: boolean;
       // QueuedMessage.notice.
@@ -1415,7 +1418,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       ...(msg.scheduledSenderGone ? { scheduledSenderGone: true } : {}),
       ...(msg.handoff ? { handoff: true } : {}),
       ...(msg.limitResume ? { limitResume: true } : {}),
-      ...(msg.restartWake ? { restartWake: true } : {}),
+      ...(msg.restartWake ? { restartWake: msg.restartWake } : {}),
       ...(msg.fallbackContinue ? { fallbackContinue: true } : {}),
       ...(msg.notice ? { notice: true } : {}),
       ...(msg.logRef ? { logRef: msg.logRef } : {}),

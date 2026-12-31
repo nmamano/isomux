@@ -9,8 +9,14 @@
 // make a restart loop. The state machine lives in agent-manager; this module
 // holds the timing, the words and the boot plan.
 //
+// An agent with no turn in flight, whose background work the server's end
+// ended, gets a wake too (task 222b47f7), after those of the cut turns and at
+// the same pace. Its record is in agents.json, beside the list of that work
+// (PersistedAgent.backgroundWakeOwed).
+//
 // The member reads one line for a restart (task 51c187f4): the queue's
-// "restarted during the turn" line. The backend deaths the stop causes write
+// "restarted during the turn" line, or for a background wake the line that
+// names the ended work. The backend deaths the stop causes write
 // no chat line (stop-holds.ts), and the wake's own
 // restart sentence and interruption marker are left out; the agent still gets
 // the whole notice.
@@ -24,6 +30,11 @@ export interface TurnInFlightRecord {
 /** The agent-facing message. The flush sends it as it is, with no prefix. */
 export const RESTART_WAKE_TEXT =
   "[Isomux: the server restarted during your turn. Continue where you stopped.]";
+
+/** The same for a wake whose agent had only background work. The wake notice
+ * before it names the work. */
+export const RESTART_BACKGROUND_WAKE_TEXT =
+  "[Isomux: the server restart ended your background work. Start it again if you still need it.]";
 
 // Wakes go out this many at a time.
 export const RESTART_WAKE_BATCH = 3;
@@ -39,6 +50,13 @@ export const RESTART_WAKE_CLEAR_DELAY_MS = 1_000;
 // must wait (a member's picker is open, a conversation change runs) stays
 // owed and is tried again after this long.
 export const CONTINUE_RETRY_MS = 5_000;
+
+// No background wake when a restart wake started a turn of the agent less than
+// this long before the boot. The woken agent can start the work again that
+// took the server down, after its turn's own mark is gone. Too long costs one
+// idle agent that waits for its next message; too short is a crash loop with
+// nobody there, and a build can run for a long time before it does harm.
+export const RESTART_WAKE_AGAIN_MS = 60 * 60_000;
 
 let clearDelayMs = RESTART_WAKE_CLEAR_DELAY_MS;
 
@@ -127,6 +145,56 @@ export function planRestartWakes(
   }
   wake.sort((a, b) => a.since - b.since);
   return { wake: wake.map((w) => w.agentId), drop };
+}
+
+/** An agent whose background work the server's end ended. */
+export interface BackgroundWakeCandidate {
+  agentId: string;
+  /** When its oldest ended work started. */
+  since: number;
+  /** ManagedAgent.restartWokenAt of the run before. */
+  wokenAt?: number;
+  /** Why it gets no wake now, else null. */
+  heldBy: "no conversation" | "limit resume" | "failed" | "signed out" | null;
+}
+
+export interface BackgroundWakePlan {
+  /** Agents to wake, oldest `since` first. */
+  wake: string[];
+  drop: {
+    agentId: string;
+    reason:
+      | NonNullable<BackgroundWakeCandidate["heldBy"]>
+      | "turn in flight"
+      | "woken lately";
+  }[];
+}
+
+/**
+ * The boot plan for the background wakes. `inFlight`: the agents with a valid
+ * entry in turns-in-flight.json. That entry decides alone, so an agent gets
+ * one wake, and none when a wake's own turn was cut.
+ */
+export function planBackgroundWakes(
+  candidates: readonly BackgroundWakeCandidate[],
+  opts: { inFlight: ReadonlySet<string>; now: number },
+): BackgroundWakePlan {
+  const wake: BackgroundWakeCandidate[] = [];
+  const drop: BackgroundWakePlan["drop"] = [];
+  for (const c of candidates) {
+    const { agentId } = c;
+    if (opts.inFlight.has(agentId))
+      drop.push({ agentId, reason: "turn in flight" });
+    else if (c.heldBy) drop.push({ agentId, reason: c.heldBy });
+    else if (
+      c.wokenAt !== undefined &&
+      opts.now - c.wokenAt < RESTART_WAKE_AGAIN_MS
+    )
+      drop.push({ agentId, reason: "woken lately" });
+    else wake.push(c);
+  }
+  wake.sort((a, b) => a.since - b.since);
+  return { wake: wake.map((c) => c.agentId), drop };
 }
 
 /** How long after boot the wake at position `index` of the plan goes out. */
