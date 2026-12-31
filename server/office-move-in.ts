@@ -5,10 +5,10 @@
 // stage (office-move-stage.ts) and checks the copy. Slice 2b ends at
 // `staged`: it does not send `done` (2c sends it, with the swap at boot).
 //
-// The state file `<state>/office-move-in.json` (0600, one union by phase)
-// keeps the old office's origin, the move session and the key. Nothing of
-// them goes in a status answer. The pull job lives in this process only: a
-// boot that finds a phase from `locking` on sets `failed` (interrupted).
+// The state file (office-move-in-state.ts) keeps the old office's origin, the
+// move session and the key. Nothing of them goes in a status answer. The pull
+// job lives in this process only: a boot that finds a phase from `locking` on
+// sets `failed` (interrupted).
 
 import {
   checkMoveInFolder,
@@ -61,6 +61,7 @@ import type {
   MoveInStartBlocker,
   MoveInStatus,
 } from "../shared/office-move.ts";
+import { MOVE_COPY_OUTDATED } from "../shared/office-move.ts";
 import {
   MOVE_IN_DIR,
   MOVE_IN_STATE_FILE,
@@ -69,7 +70,7 @@ import {
   type MoveBoxInfo,
   type MoveOfficeUnit,
 } from "./office-move.ts";
-import { readCopyFacts, type CopyFacts } from "./office-copy-setup.ts";
+import { readCopyFacts } from "./office-copy-setup.ts";
 import {
   checkMoveInFresh,
   type MoveInFreshInput,
@@ -77,8 +78,8 @@ import {
 import {
   checkMoveInSwap,
   MOVE_IN_ASIDE,
+  MOVE_IN_SWAP_FILE,
   writeMoveInSwapFile,
-  type MoveInReport,
   type MoveInSwapInputs,
   type MoveInSwapRefusal,
 } from "./office-move-swap.ts";
@@ -110,151 +111,43 @@ import {
   type MoveStageCheck,
   type MoveStageItem,
 } from "./office-move-stage.ts";
-import { atomicWriteFileSync } from "./persistence/base.ts";
+import {
+  answerFail,
+  asFail,
+  idleLimited,
+  isObject,
+  MoveInFail,
+  readCapped,
+  sleep,
+  unreachable,
+  withTimeout,
+  type JsonObject,
+} from "./office-move-in-client.ts";
+import {
+  deleteMoveInFile,
+  JOB_PHASES,
+  lockedAtOf,
+  lockRefused,
+  oldOfficeLocked,
+  ownWrite,
+  pairingOf,
+  readMoveInState,
+  saveMoveInState,
+  type MoveInManifestFacts,
+  type MoveInMovedState,
+  type MoveInPairing,
+  type MoveInState,
+} from "./office-move-in-state.ts";
 
 export { MOVE_IN_STATE_FILE };
 export { checkMoveInFresh, type MoveInFreshInput };
-
-// ---- state ----
-
-/** What a pairing gives (kept in the state file from `preflight` on). */
-export interface MoveInPairing {
-  /** Task 63490736: a copy of the old office, which stays open. Absent: a
-   *  move. */
-  kind?: "copy";
-  /** The old office's origin, from the code. */
-  oldOrigin: string;
-  /** The move session (bearer), base64url. */
-  session: string;
-  sessionExpiresAt: number;
-  /** The code's AEAD key, base64url. */
-  key: string;
-  pairedAt: number;
-  /** The owner who started it. */
-  by: AuditActor;
-  /** The old office, as its redeem answered. */
-  office: MoveBoxInfo;
-  /** Slice 5b: the old office's folders outside its home, from the
-   *  preflight the owner agreed to (set at the lock). The final pass refuses
-   *  a manifest that lists others (C4). */
-  outside?: { move: MoveOutsideFolder[]; left: MoveOutsideLeft[] };
-  /** Slice 5c-2: the old office's members with their own OS user, from the
-   *  preflight the owner agreed to (set at the lock). The final pass
-   *  refuses a manifest that lists others (C4). */
-  members?: MemberToMove[];
-}
-
 export type { MoveInLive, MoveInPreflight, MoveInProgress, MoveInStatus };
-
-// lockedAt: null in a copy, which never locks the old office.
-export type MoveInState =
-  | ({
-      phase: "preflight";
-      preflightId: string;
-      /** Slice 4: the live pass (written only by writeLive). */
-      live?: MoveInLive;
-    } & MoveInPairing)
-  | ({
-      phase: "confirm";
-      preflightId: string;
-      preflight: MoveInPreflight;
-      live?: MoveInLive;
-    } & MoveInPairing)
-  | ({ phase: "locking"; preflightId: string } & MoveInPairing)
-  /** Waiting for the old office to answer as locked: after the lock's
-   *  202 (lockedAt set), or a pull again that asks whether a lost lock
-   *  arrived (lockedAt null). */
-  | ({ phase: "waiting"; lockedAt: number | null } & MoveInPairing)
-  | ({
-      phase: "manifest";
-      lockedAt: number | null;
-      manifestId: string;
-    } & MoveInPairing)
-  | ({
-      phase: "pulling";
-      lockedAt: number | null;
-      manifestId: string;
-      progress: MoveInProgress;
-    } & MoveInPairing)
-  | ({
-      phase: "checking";
-      lockedAt: number | null;
-      manifestId: string;
-      progress: MoveInProgress;
-    } & MoveInPairing)
-  | ({
-      phase: "staged";
-      lockedAt: number | null;
-      manifestId: string;
-      stagedAt: number;
-      result: MoveStageCheck;
-      /** Slice 2c-1: what the swap and the report need of the manifest. */
-      manifest: MoveInManifestFacts;
-      /** A finish that did not reach the old office. */
-      error?: { code: string; message: string };
-    } & MoveInPairing)
-  | ({
-      phase: "incomplete";
-      lockedAt: number | null;
-      manifestId: string;
-      result: MoveStageCheck;
-      manifest: MoveInManifestFacts;
-      error?: { code: string; message: string };
-    } & MoveInPairing)
-  /** Slice 2c-1: finish runs (the dry run, then `done`). A boot that finds it
-   *  goes back to `staged` or `incomplete` (`from`). */
-  | ({
-      phase: "finishing";
-      from: "staged" | "incomplete";
-      lockedAt: number | null;
-      manifestId: string;
-      stagedAt: number | null;
-      result: MoveStageCheck;
-      manifest: MoveInManifestFacts;
-      acceptMissing: boolean;
-    } & MoveInPairing)
-  /** `done` answered and swap.json is written: the process restarts and the
-   *  boot swaps. */
-  | ({
-      phase: "swapping";
-      lockedAt: number | null;
-      manifestId: string;
-      finishedAt: number;
-    } & MoveInPairing)
-  | ({
-      phase: "failed";
-      /** Set when the old office was locked before the failure. */
-      lockedAt: number | null;
-      error: { code: string; message: string };
-      /** Whether `retryPull` may run (after the lock only). */
-      retryable: boolean;
-      failedAt: number;
-    } & MoveInPairing);
-
-/** Terminal, in the same state file: the swap boot wrote it. No session or
- *  key any more. Not a MoveInState: nothing pairs from it. */
-export interface MoveInMovedState {
-  phase: "moved";
-  oldOrigin: string;
-  office: MoveBoxInfo;
-  report: MoveInReport;
-}
-
-/** What the swap and the report keep of the old office's manifest answer. */
-export interface MoveInManifestFacts {
-  excluded: MoveExcludedUnit[];
-  secretCount: number;
-  /** The old office's units record. */
-  units: AgentUnit[];
-  /** Slice 5b: the folders outside the home, as the manifest lists them
-   *  (each one's own mode and mtime go on it at the swap). Absent: none. */
-  outside?: { path: string; mode: number; mtime: number }[];
-  /** Slice 5c-2: the members whose homes the pass staged, with their homes
-   *  on the old machine. Absent: none. */
-  members?: MemberToMove[];
-  /** Task 63490736: what the old office says of its copy. */
-  copy?: CopyFacts;
-}
+export type {
+  MoveInManifestFacts,
+  MoveInMovedState,
+  MoveInPairing,
+  MoveInState,
+};
 
 // ---- the job ----
 
@@ -398,7 +291,8 @@ export interface MoveIn {
    *  `confirm` with no live pass running. It keeps what the last pass
    *  copied whole. */
   copyLive(input: { by: AuditActor }): Promise<MoveInAnswer>;
-  /** POST /api/office/move-in/pull: a retryable `failed` only. */
+  /** POST /api/office/move-in/pull: a retryable `failed`, or a ready copy with
+   *  the error MOVE_COPY_OUTDATED. */
   retryPull(input: { by: AuditActor }): Promise<MoveInAnswer>;
   /** POST /api/office/move-in/finish {acceptMissing?} (owner browser
    *  session), slice 2c-1: `staged`, or `incomplete` with acceptMissing.
@@ -421,184 +315,8 @@ export interface MoveIn {
 
 // ---- the client of the old office ----
 
-/** A failure of the move-in with what the owner sees. */
-class MoveInFail extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    /** Overrides the default (retryable once the lock may have arrived). */
-    readonly retryable?: boolean,
-    readonly status = 502,
-    readonly extra?: Record<string, unknown>,
-  ) {
-    super(message);
-    this.name = "MoveInFail";
-  }
-}
-
-const unreachable = (err: unknown) =>
-  err instanceof MoveInFail
-    ? err
-    : new MoveInFail(
-        "old_office_unreachable",
-        `The old office did not answer: ${errMessage(err)}`,
-      );
-
 const STATE_ROOT_REFUSAL_MESSAGE =
   "This office's data folder is not a real folder inside the office user's home.";
-
-/** Phases after which the lock may have reached the old office. */
-const LOCKED_PHASES = new Set<MoveInState["phase"]>([
-  "locking",
-  "waiting",
-  "manifest",
-  "pulling",
-  "checking",
-  "staged",
-  "incomplete",
-]);
-
-/** The phases a job runs in; a boot that finds one has no job. */
-const JOB_PHASES = new Set<MoveInState["phase"]>([
-  "preflight",
-  "locking",
-  "waiting",
-  "manifest",
-  "pulling",
-  "checking",
-]);
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal.aborted)
-      return reject(new MoveInFail("cancelled", "Cancelled."));
-    const t = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(t);
-      reject(new MoveInFail("cancelled", "Cancelled."));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-
-/** Rejects after `ms` unless `p` settles first. */
-function withTimeout<T>(
-  p: Promise<T>,
-  ms: number,
-  what: string,
-  onTimeout?: () => void,
-): Promise<T> {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const timer = new Promise<never>((_, reject) => {
-    t = setTimeout(() => {
-      onTimeout?.();
-      reject(
-        new MoveInFail(
-          "old_office_timeout",
-          `The old office took too long: ${what}.`,
-        ),
-      );
-    }, ms);
-  });
-  p.catch(() => {});
-  return Promise.race([p, timer]).finally(() => clearTimeout(t));
-}
-
-/** A body read in full, at most `max` bytes. */
-async function readCapped(res: Response, max: number): Promise<string> {
-  const declared = Number(res.headers.get("content-length") ?? NaN);
-  const tooLarge = () =>
-    new MoveInFail(
-      "answer_too_large",
-      `An answer of the old office is larger than ${max} bytes.`,
-    );
-  if (Number.isFinite(declared) && declared > max) {
-    res.body?.cancel().catch(() => {});
-    throw tooLarge();
-  }
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const r = await reader.read();
-      if (r.done) break;
-      size += r.value.byteLength;
-      if (size > max) {
-        reader.cancel().catch(() => {});
-        throw tooLarge();
-      }
-      parts.push(r.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(parts).toString("utf8");
-}
-
-/** A body's chunks; a pause longer than `idleMs` fails it. */
-async function* idleLimited(
-  body: ReadableStream<Uint8Array>,
-  idleMs: number,
-  signal: AbortSignal,
-): AsyncGenerator<Uint8Array> {
-  const reader = body.getReader();
-  try {
-    for (;;) {
-      if (signal.aborted) throw new MoveInFail("cancelled", "Cancelled.");
-      const read = reader.read();
-      read.catch(() => {});
-      let t: ReturnType<typeof setTimeout> | undefined;
-      const idle = new Promise<never>((_, reject) => {
-        t = setTimeout(
-          () =>
-            reject(
-              new MoveInFail(
-                "stream_idle",
-                `The old office sent nothing for ${idleMs} ms.`,
-              ),
-            ),
-          idleMs,
-        );
-      });
-      const r = await Promise.race([read, idle]).finally(() => clearTimeout(t));
-      if (r.done) return;
-      yield r.value;
-    }
-  } finally {
-    // Never awaited: a stalled source may never settle its cancel.
-    reader.cancel().catch(() => {});
-  }
-}
-
-type JsonObject = Record<string, unknown>;
-
-const isObject = (v: unknown): v is JsonObject =>
-  !!v && typeof v === "object" && !Array.isArray(v);
-
-/** An error answer of the old office as a failure the owner sees. */
-function answerFail(status: number, body: unknown): MoveInFail {
-  const b = isObject(body) ? body : {};
-  const e = isObject(b.error) ? b.error : {};
-  const code = typeof e.code === "string" ? e.code : `old_office_${status}`;
-  const message =
-    typeof e.message === "string"
-      ? e.message
-      : `The old office answered ${status}.`;
-  const extra = Object.fromEntries(
-    Object.entries(b).filter(([k]) => k !== "error"),
-  );
-  return new MoveInFail(
-    code,
-    message,
-    undefined,
-    status,
-    Object.keys(extra).length > 0 ? extra : undefined,
-  );
-}
 
 /** A service unit's file name. */
 const UNIT_NAME_RE = /^[A-Za-z0-9:_.@\\-]+\.service$/;
@@ -818,6 +536,7 @@ function blockedMessage(blocked: MoveInFolderCheck[]): string {
 export function createMoveIn(deps: MoveInDeps): MoveIn {
   const stateFile = join(deps.stateRoot, MOVE_IN_STATE_FILE);
   const moveInDir = join(deps.home, MOVE_IN_DIR);
+  const swapFile = join(moveInDir, MOVE_IN_SWAP_FILE);
   // Slice 5b: the old office's folder outside its home, at its place here.
   const localOf = (p: string) =>
     deps.outsideRoot === undefined ? p : join(deps.outsideRoot, p);
@@ -938,36 +657,13 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     };
   };
 
-  const readState = (): MoveInState | null => {
-    let text: string;
-    try {
-      text = readFileSync(stateFile, "utf8");
-    } catch {
-      return null;
-    }
-    try {
-      const v = JSON.parse(text) as MoveInState;
-      return isObject(v) && typeof v.phase === "string" ? v : null;
-    } catch {
-      console.error("[move-in] the state file does not parse; ignored");
-      return null;
-    }
-  };
-
   /** A finish runs (from its first line): a cancel waits for its end. */
   let finishRunning = false;
   /** Phase `moved` (slice 2c-1): terminal, in the same state file. */
   let moved: MoveInMovedState | null = null;
   let state: MoveInState | null = null;
   const loadState = () => {
-    const s = readState();
-    if (s && (s as { phase: string }).phase === "moved") {
-      moved = s as unknown as MoveInMovedState;
-      state = null;
-    } else {
-      moved = null;
-      state = s;
-    }
+    ({ state, moved } = readMoveInState(stateFile));
   };
   loadState();
   /** The redeem in flight (in memory only). */
@@ -987,13 +683,25 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   /** A cancel bumps it; a job of an older generation writes nothing. */
   let generation = 0;
 
-  const writeState = (next: MoveInState | null) => {
+  /** The file first: a write that fails leaves the move as it was. */
+  const writeState = (next: MoveInState) => {
+    saveMoveInState(stateFile, next);
     state = next;
-    if (!next) {
-      rmSync(stateFile, { force: true });
-      return;
+  };
+
+  /** For a state that ends a step: memory takes it also when the file does
+   *  not, because no job is left to leave the phase before it. The file then
+   *  holds that phase, which a boot recovers from. */
+  const landState = (next: MoveInState) => {
+    state = next;
+    try {
+      saveMoveInState(stateFile, next);
+    } catch (err) {
+      console.error(
+        `[move-in] could not record the phase ${next.phase}:`,
+        errMessage(err),
+      );
     }
-    atomicWriteFileSync(stateFile, `${JSON.stringify(next)}\n`, 0o600);
   };
 
   /** The live pass of the state now (phases preflight and confirm only). */
@@ -1015,32 +723,13 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   };
 
   /** C6: the one writer of `live`. Written only in preflight and confirm,
-   *  and only for the current generation. */
+   *  and only for the current generation. Lands: the pass goes on or ends
+   *  whatever the disk says. */
   const writeLive = (gen: number, live: MoveInLive) => {
     if (gen !== generation || !state) return;
     if (state.phase !== "preflight" && state.phase !== "confirm") return;
-    writeState({ ...state, live });
+    landState({ ...state, live });
   };
-
-  const pairingOf = (s: MoveInState): MoveInPairing => ({
-    ...(s.kind ? { kind: s.kind } : {}),
-    oldOrigin: s.oldOrigin,
-    session: s.session,
-    sessionExpiresAt: s.sessionExpiresAt,
-    key: s.key,
-    pairedAt: s.pairedAt,
-    by: s.by,
-    office: s.office,
-    ...(s.outside ? { outside: s.outside } : {}),
-    ...(s.members ? { members: s.members } : {}),
-  });
-
-  const lockedAtOf = (s: MoveInState): number | null =>
-    "lockedAt" in s && typeof s.lockedAt === "number" ? s.lockedAt : null;
-  /** Whether the lock may have reached the old office: a cancel then leaves
-   *  it locked until its owner enters the move code there. */
-  const oldOfficeLocked = (s: MoveInState): boolean =>
-    s.kind !== "copy" && (lockedAtOf(s) !== null || LOCKED_PHASES.has(s.phase));
 
   // ---- requests ----
 
@@ -1216,38 +905,41 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     job = p;
   };
 
+  /** `pair` as `failed`, and why. */
+  const landFailed = (
+    pair: MoveInPairing,
+    f: MoveInFail,
+    lockedAt: number | null,
+    retryable: boolean,
+  ) =>
+    landState({
+      phase: "failed",
+      ...pair,
+      lockedAt,
+      error: { code: f.code, message: f.message },
+      retryable,
+      failedAt: deps.now().getTime(),
+    });
+
   /** The current state as `failed`. */
   const fail = (err: unknown) => {
     if (!state) return;
-    const f =
-      err instanceof MoveInFail
-        ? err
-        : new MoveInFail("move_in_failed", errMessage(err));
+    const f = asFail(err);
     console.error(
       `[move-in] failed in ${state.phase}: ${f.code}: ${f.message}`,
     );
-    const lockedAt = lockedAtOf(state);
-    const mayBeLocked = oldOfficeLocked(state);
     // The live pass stops with the move-in it belongs to.
     liveAbort?.abort();
-    try {
-      writeState({
-        phase: "failed",
-        ...pairingOf(state),
-        lockedAt,
-        error: { code: f.code, message: f.message },
-        // A copy pulls again until the old office ends the pairing.
-        retryable:
-          f.retryable ??
-          (state.kind === "copy" ? f.status !== 401 : mayBeLocked),
-        failedAt: deps.now().getTime(),
-      });
-    } catch (writeErr) {
-      console.error(
-        "[move-in] could not record the failure:",
-        errMessage(writeErr),
-      );
-    }
+    landFailed(
+      pairingOf(state),
+      f,
+      lockedAtOf(state),
+      f.retryable ??
+        (state.kind === "copy"
+          ? // A copy pulls again until the old office ends the pairing.
+            f.status !== 401
+          : oldOfficeLocked(state) !== false || state.phase === "waiting"),
+    );
   };
 
   /** Writes `next` only for a job of the current generation. */
@@ -1382,7 +1074,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         const finishedAt = deps.now().getTime();
         if (liveStopping) set({ phase: "stopped", finishedAt });
         else {
-          const f = unreachable(err);
+          const f = asFail(err);
           console.error(
             `[move-in] the live pass failed: ${f.code}: ${f.message}`,
           );
@@ -1471,7 +1163,11 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     signal: AbortSignal,
     gen: number,
   ): Promise<void> => {
-    setFor(gen, { phase: "waiting", ...pair, lockedAt });
+    if (gen !== generation)
+      throw new MoveInFail("cancelled", "The move-in was cancelled.");
+    // Lands: the old office may just have said that it is locked, and the
+    // file already holds `locking` or `waiting`.
+    landState({ phase: "waiting", ...pair, lockedAt });
     if (pair.kind !== "copy") await waitForLockedOffice(pair, signal);
 
     // The manifest.
@@ -2114,7 +1810,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
       throw new MoveInFail("cancelled", "Cancelled.");
     if (firstError instanceof MoveStageError)
       throw new MoveInFail("manifest_refused", firstError.message, true);
-    if (firstError !== null) throw unreachable(firstError);
+    if (firstError !== null) throw asFail(firstError);
   };
 
   /** One batch, run again on a failure up to batchAttempts. */
@@ -2209,7 +1905,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   });
 
   const fromFail = (err: unknown): MoveInAnswer => {
-    const f = unreachable(err);
+    const f = asFail(err);
     return refuse(f.status, f.code, f.message, f.extra);
   };
 
@@ -2378,33 +2074,24 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           by,
           office,
         };
-        // The old office of a copy stays open: nothing to check or lock.
-        if (pair.kind === "copy") {
-          pullJob(pair, null);
-          return okStatus(202);
-        }
-        let preflightId: string;
         try {
-          preflightId = await startPreflight(pair, null);
+          // The old office of a copy stays open: nothing to check or lock.
+          if (pair.kind === "copy") {
+            writeState({ phase: "waiting", ...pair, lockedAt: null });
+            pullJob(pair, null);
+            return okStatus(202);
+          }
+          const preflightId = await startPreflight(pair, null);
+          if (generation !== gen) return cancelled();
+          writePre({ phase: "preflight", ...pair, preflightId });
+          preflightJob(pair, preflightId);
+          return okStatus(202);
         } catch (err) {
           if (generation !== gen) return cancelled();
-          writeState({
-            phase: "failed",
-            ...pair,
-            lockedAt: null,
-            error: {
-              code: unreachable(err).code,
-              message: unreachable(err).message,
-            },
-            retryable: true,
-            failedAt: deps.now().getTime(),
-          });
+          // The code is used: the pairing stays, for Try again.
+          landFailed(pair, asFail(err), null, true);
           return fromFail(err);
         }
-        if (generation !== gen) return cancelled();
-        writePre({ phase: "preflight", ...pair, preflightId });
-        preflightJob(pair, preflightId);
-        return okStatus(202);
       } catch (err) {
         return fromFail(err);
       } finally {
@@ -2532,7 +2219,6 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         const checks = agreed.move.map((f) => checkFolder(f.path, f.mode));
         const blocked = checks.filter((c) => !c.ok);
         if (blocked.length > 0) {
-          writeState(before);
           return refuse(
             409,
             "outside_folders_blocked",
@@ -2547,7 +2233,6 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         const here = membersHere(agreedMembers);
         const blockedMembers = here.filter((m) => m.block !== null);
         if (blockedMembers.length > 0) {
-          writeState(before);
           return refuse(
             409,
             "member_homes_blocked",
@@ -2561,33 +2246,36 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           ...(agreedMembers.length > 0 ? { members: agreedMembers } : {}),
         };
         writeState({ phase: "locking", ...pair, preflightId });
-        let r: { status: number; body: unknown };
-        try {
-          r = await requestJson(pair.oldOrigin, "POST", "/api/move/lock", {
-            session: pair.session,
-            body: { preflightId },
-          });
-        } catch (err) {
-          // The lock may have arrived: the pull again asks the old office.
-          if (gen === generation)
-            fail(
-              new MoveInFail(
-                "lock_unknown",
-                `The old office did not answer the lock: ${errMessage(err)}`,
-                true,
-              ),
-            );
-          return fromFail(err);
-        }
+        const r = await requestJson(pair.oldOrigin, "POST", "/api/move/lock", {
+          session: pair.session,
+          body: { preflightId },
+        }).catch((err) => asFail(err));
         if (gen !== generation)
           return refuse(409, "cancelled", "The move-in was cancelled.");
         if (r.status !== 202) {
-          // Refused: nothing locked; the owner sees why and may say yes again.
-          writeState(before);
-          return fromFail(answerFail(r.status, r.body));
+          const f = r instanceof MoveInFail ? r : answerFail(r.status, r.body);
+          if (f !== r && lockRefused(f)) {
+            // Nothing locked; the owner sees why and may say yes again.
+            landState(before);
+            return fromFail(f);
+          }
+          // It may be locked: the pull again asks it.
+          const code =
+            f.code === `old_office_${f.status}` ? "" : ` (${f.code})`;
+          const unknown = new MoveInFail(
+            "lock_unknown",
+            f === r
+              ? f.message
+              : `The old office answered the lock with ${f.status}${code}.`,
+            true,
+          );
+          fail(unknown);
+          return fromFail(unknown);
         }
         pullJob(pair, deps.now().getTime());
         return okStatus(202);
+      } catch (err) {
+        return fromFail(err);
       } finally {
         busy = false;
       }
@@ -2687,6 +2375,8 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             { refusals },
           );
         const { error: _lastError, ...back } = s;
+        // A finish that went back can have left it. With it, a boot swaps.
+        deleteMoveInFile(swapFile);
         writeState({
           phase: "finishing",
           from: s.phase,
@@ -2699,6 +2389,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           acceptMissing,
         });
         let done = false;
+        let outdated = false;
         try {
           const r = await requestJson(
             pair.oldOrigin,
@@ -2713,6 +2404,8 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             },
           );
           done = r.status === 200;
+          outdated =
+            answerFail(r.status, r.body).code === "manifest_not_served";
         } catch {
           // No answer: the old office's state says whether it got it.
         }
@@ -2722,41 +2415,57 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           const st = await oldStateAfterDone(pair);
           if (st === "moved") done = true;
           else if (st === "move" || st === null) {
-            const error = {
-              code: "done_failed",
-              message:
-                "The old office did not confirm the end of the move. Finish again.",
-            };
-            writeState({ ...back, error });
-            return refuse(502, error.code, error.message);
+            // The old office lost its record of this copy at a restart, and
+            // its files can have changed since. Only this answer says so: a
+            // pull after any other one can throw away the only copy.
+            const error = outdated
+              ? {
+                  code: MOVE_COPY_OUTDATED,
+                  message:
+                    "The old office restarted after the copy, so the copy can be out of date. Copy again, then finish.",
+                }
+              : {
+                  code: "done_failed",
+                  message:
+                    "The old office did not confirm the end of the move. Finish again.",
+                };
+            landState({ ...back, error });
+            return refuse(outdated ? 409 : 502, error.code, error.message);
           } else {
-            const error = {
-              code: "old_office_state",
-              message:
-                st === "gone"
-                  ? "The old office no longer knows this move. Cancel here and start again with a new code."
-                  : `The old office is in the state "${st}". The move cannot end.`,
-            };
-            writeState({
-              phase: "failed",
-              ...pair,
-              lockedAt: s.lockedAt,
-              error,
-              retryable: false,
-              failedAt: deps.now().getTime(),
-            });
-            return refuse(409, error.code, error.message);
+            const ended = new MoveInFail(
+              "old_office_state",
+              st === "gone"
+                ? "The old office no longer knows this move. Cancel here and start again with a new code."
+                : `The old office is in the state "${st}". The move cannot end.`,
+              false,
+              409,
+            );
+            landFailed(pair, ended, s.lockedAt, false);
+            return fromFail(ended);
           }
         }
         // The old office is MOVED: from here, only writes.
-        writeMoveInSwapFile(deps.home, { inputs, ops: null });
-        writeState({
-          phase: "swapping",
-          ...pair,
-          lockedAt: s.lockedAt,
-          manifestId: s.manifestId,
-          finishedAt,
-        });
+        try {
+          ownWrite(() => writeMoveInSwapFile(deps.home, { inputs, ops: null }));
+          writeState({
+            phase: "swapping",
+            ...pair,
+            lockedAt: s.lockedAt,
+            manifestId: s.manifestId,
+            finishedAt,
+          });
+        } catch (err) {
+          // Back to the ready copy: finish again reads `moved` and goes on
+          // here. swap.json goes first, so that no boot swaps before that.
+          const f = asFail(err);
+          try {
+            deleteMoveInFile(swapFile);
+          } catch (left) {
+            console.error("[move-in] swap.json stays:", errMessage(left));
+          }
+          landState({ ...back, error: { code: f.code, message: f.message } });
+          return fromFail(f);
+        }
         deps.requestRestart();
         return okStatus(202);
       } catch (err) {
@@ -2784,8 +2493,10 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         job ||
         liveJob ||
         !state ||
-        state.phase !== "failed" ||
-        !state.retryable
+        !(state.phase === "failed"
+          ? state.retryable
+          : (state.phase === "staged" || state.phase === "incomplete") &&
+            state.error?.code === MOVE_COPY_OUTDATED)
       )
         return refuse(
           409,
@@ -2793,10 +2504,11 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           "There is no failed copy to run again.",
         );
       const pair = pairingOf(state);
-      const lockedAt = state.lockedAt;
+      const lockedAt = lockedAtOf(state);
       busy = true;
       try {
-        // Out of `failed` before the answer: the job asks the old office.
+        // Before the answer: the job asks the old office. Never only in
+        // memory: a boot must not find a ready copy that a pass has changed.
         writeState({ phase: "waiting", ...pair, lockedAt });
         if (pair.kind === "copy") {
           pullJob(pair, null);
@@ -2859,22 +2571,14 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           await pull(pair, lockedAt ?? deps.now().getTime(), signal, gen);
         });
         return okStatus(202);
+      } catch (err) {
+        return fromFail(err);
       } finally {
         busy = false;
       }
     },
 
     async cancel() {
-      if (moved) {
-        moved = null;
-        writeState(null);
-        removeMoveTree(moveInDir);
-        return {
-          ok: true,
-          status: 200,
-          body: { cancelled: true, oldOfficeLocked: false },
-        };
-      }
       if (
         finishRunning ||
         state?.phase === "finishing" ||
@@ -2886,6 +2590,18 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           "The move is ending. Wait for the office to restart.",
         );
       const s = state;
+      const wasMoved = moved !== null;
+      // swap.json first: without the state file, a boot would still swap. A
+      // failed delete refuses the cancel, with the move and its jobs as they
+      // were; after both, the cancel is done.
+      try {
+        deleteMoveInFile(swapFile);
+        deleteMoveInFile(stateFile);
+      } catch (err) {
+        return fromFail(err);
+      }
+      state = null;
+      moved = null;
       generation++;
       jobAbort?.abort();
       liveAbort?.abort();
@@ -2894,30 +2610,36 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           await withTimeout(running, deps.timing.requestMs, "the cancel").catch(
             () => {},
           );
-      writeState(null);
+      const removals: [string, () => void][] = [
+        ["the move-in folder", () => removeMoveTree(moveInDir)],
+      ];
       // Slice 5b (C5): every folder outside the home where this box staged.
-      try {
-        dropMoveInOutside(deps.home, []);
-      } catch (err) {
-        console.error(
-          "[move-in] could not remove the copies outside the home:",
-          errMessage(err),
-        );
-      }
-      removeMoveTree(moveInDir);
+      if (!wasMoved)
+        removals.unshift([
+          "the copies outside the home",
+          () => dropMoveInOutside(deps.home, []),
+        ]);
+      for (const [what, remove] of removals)
+        try {
+          remove();
+        } catch (err) {
+          console.error(`[move-in] could not remove ${what}:`, errMessage(err));
+        }
       const locked = s ? oldOfficeLocked(s) : false;
       return {
         ok: true,
         status: 200,
         body: {
-          cancelled: s !== null,
+          cancelled: s !== null || wasMoved,
           oldOfficeLocked: locked,
-          ...(locked
-            ? {
+          ...(locked === false
+            ? {}
+            : {
                 message:
-                  "The old office stays locked for the move. Its owner cancels the move there with the move code.",
-              }
-            : {}),
+                  locked === true
+                    ? "The old office stays locked for the move. Its owner cancels the move there with the move code."
+                    : "The old office may be locked for the move. If it is, its owner cancels the move there with the move code.",
+              }),
         },
       };
     },
@@ -2938,7 +2660,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           result: f.result,
           manifest: f.manifest,
         };
-        writeState(
+        landState(
           f.from === "staged"
             ? {
                 phase: "staged",
@@ -2955,7 +2677,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         !liveJob &&
         (state.live?.phase === "manifest" || state.live?.phase === "copying")
       ) {
-        writeState({
+        landState({
           ...state,
           live: {
             ...state.live,
@@ -2970,7 +2692,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         return;
       }
       if (!state || !JOB_PHASES.has(state.phase) || job) return;
-      writeState({
+      landState({
         phase: "failed",
         ...pairingOf(state),
         lockedAt: lockedAtOf(state),

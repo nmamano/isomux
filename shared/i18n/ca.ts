@@ -4831,6 +4831,8 @@ Coses que pots fer per ell:
   "officeMove.in.checking": "Comprovant la còpia…",
   "officeMove.in.staged":
     "La còpia és completa i comprovada: {files} fitxers, {size}.",
+  "officeMove.in.outdated":
+    "L'oficina antiga s'ha reiniciat després de la còpia, i els seus fitxers poden haver canviat.",
   "officeMove.in.incomplete.one": "A la còpia li falta {count} fitxer:",
   "officeMove.in.incomplete.other": "A la còpia li falten {count} fitxers:",
   "officeMove.in.more": "i {count} més",
@@ -4923,6 +4925,8 @@ Coses que pots fer per ell:
   "officeMove.in.cancel": "Cancel·lar el trasllat",
   "officeMove.in.lockedNote":
     "L'oficina antiga continua bloquejada. Per tornar-la a iniciar allà, introdueix el codi de trasllat a la seva pàgina.",
+  "officeMove.in.maybeLockedNote":
+    "Pot ser que l'oficina antiga estigui bloquejada. Per tornar-la a iniciar allà, introdueix el codi de trasllat a la seva pàgina.",
   "officeMove.report.heading": "Aquesta oficina s'ha traslladat aquí",
   "officeMove.report.from": "Traslladada des de {origin} el {time} per {name}.",
   "officeMove.report.missing.one": "{count} fitxer no s'ha traslladat:",

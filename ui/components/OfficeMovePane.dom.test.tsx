@@ -61,6 +61,7 @@ const {
   MOVE_IN_RESTART_CAP_MS,
   MOVE_LIST_MAX,
 } = await import("../office-move.ts");
+const { MOVE_COPY_OUTDATED } = await import("../../shared/office-move.ts");
 const { absoluteTime } = await import("../../shared/i18n/time.ts");
 const { formatBytes } = await import("../../shared/i18n/number.ts");
 import type {
@@ -74,6 +75,7 @@ import type {
   MoveInPhase,
   MoveInReport,
   MoveInStatus,
+  MoveOldOfficeLocked,
   MoveStageCheck,
   OfficeMoveRes,
 } from "../../shared/office-move.ts";
@@ -547,6 +549,130 @@ it("a cancel asks first; it says the old office stays locked when the status say
       { cancelled: true, oldOfficeLocked: false },
     ),
   ).toEqual({ armedNote: false, deletes: 1, afterNote: false });
+});
+
+it("an unclear lock has its own note: on the failed card at once, elsewhere at the armed cancel, and after the DELETE answer; never with the locked note", async () => {
+  const notes = (m: Awaited<ReturnType<typeof mount>>) =>
+    ["move-maybe-locked-note", "move-locked-note"].filter(
+      (id) => m.q(id) !== null,
+    );
+  const failed = (oldOfficeLocked: MoveOldOfficeLocked) =>
+    inPhase("failed", {
+      error: { code: "lock_unknown", message: "x" },
+      retryable: true,
+      oldOfficeLocked,
+    });
+  // The answer to the cancel says what the status says.
+  const walk = async (status: MoveInStatus) => {
+    const { oldOfficeLocked } = status as {
+      oldOfficeLocked: MoveOldOfficeLocked;
+    };
+    inAnswers = [status];
+    writeAnswers["DELETE /api/office/move-in"] = {
+      cancelled: true,
+      oldOfficeLocked,
+    };
+    const m = await mount();
+    const shown = notes(m);
+    await click(m.q("move-in-cancel"));
+    const armed = notes(m);
+    inAnswers = [{ phase: "none", blocker: null }];
+    await click(m.q("move-in-cancel"));
+    const after = notes(m);
+    m.view.unmount();
+    return { shown, armed, after };
+  };
+  const maybe = ["move-maybe-locked-note"];
+  const yes = ["move-locked-note"];
+  expect({
+    failedMaybe: await walk(failed("maybe")),
+    failedLocked: await walk(failed(true)),
+    failedNot: await walk(failed(false)),
+    confirmMaybe: await walk(
+      inPhase("confirm", {
+        preflightId: "pf-1",
+        preflight: preflight(),
+        oldOfficeLocked: "maybe",
+      }),
+    ),
+  }).toEqual({
+    failedMaybe: { shown: maybe, armed: maybe, after: maybe },
+    failedLocked: { shown: [], armed: yes, after: yes },
+    failedNot: { shown: [], armed: [], after: [] },
+    confirmMaybe: { shown: [], armed: maybe, after: maybe },
+  });
+});
+
+it("a copy the old office no longer knows offers the copy again, not Finish, also when files are missing", async () => {
+  const missing = {
+    ...RESULT,
+    complete: false,
+    missing: [{ path: "nil/a.txt", reason: "unreadable" }],
+  };
+  const error = { code: MOVE_COPY_OUTDATED, message: "server text" };
+  for (const [phase, result] of [
+    ["staged", RESULT],
+    ["incomplete", missing],
+  ] as const) {
+    inAnswers = [inPhase(phase, { result, error, oldOfficeLocked: true })];
+    writes = [];
+    writeAnswers["POST /api/office/move-in/pull"] = inPhase("waiting", {
+      oldOfficeLocked: true,
+    });
+    const m = await mount();
+    expect({
+      line: m.q("move-copy-outdated") !== null,
+      finish: m.q("move-finish") !== null,
+      accept: m.q("move-accept-missing") !== null,
+      // The next copy decides what is missing; the line replaces the server's
+      // message.
+      path: m.view.container.textContent?.includes("nil/a.txt"),
+      message: m.view.container.textContent?.includes(error.message),
+      cancel: m.q("move-in-cancel") !== null,
+    }).toEqual({
+      line: true,
+      finish: false,
+      accept: false,
+      path: false,
+      message: false,
+      cancel: true,
+    });
+    inAnswers = [inPhase("waiting", { oldOfficeLocked: true })];
+    await click(m.q("move-retry"));
+    expect(writes.map((w) => [w.method, w.path])).toEqual([
+      ["POST", "/api/office/move-in/pull"],
+    ]);
+    expect(m.inView()).toBe("working");
+    m.view.unmount();
+  }
+});
+
+it("a click's error that the status names too is shown once; with no code, or another one, it is always shown", async () => {
+  const staged = (error?: { code: string; message: string }) =>
+    inPhase("staged", { result: RESULT, ...(error ? { error } : {}) });
+  const refused = (code: string) =>
+    new ApiError(502, code, "x", { code, message: "x" });
+  // The errors on the card after a Finish that fails with `answer`.
+  const lines = async (before: MoveInStatus, answer: Error, after = before) => {
+    writes = [];
+    inAnswers = [before];
+    writeAnswers["POST /api/office/move-in/finish"] = answer;
+    const m = await mount();
+    await click(m.q("move-finish"));
+    inAnswers = [after];
+    await click(m.q("move-finish"));
+    expect(writes.length).toBe(1);
+    const n = m.all("move-error").length;
+    m.view.unmount();
+    return n;
+  };
+  const failed = { code: "done_failed", message: "x" };
+  expect({
+    same: await lines(staged(), refused("done_failed"), staged(failed)),
+    another: await lines(staged(failed), refused("office_not_fresh")),
+    noAnswer: await lines(staged(), new TypeError("Failed to fetch")),
+    noCode: await lines(staged(), new ApiError(502, "http_502", "x")),
+  }).toEqual({ same: 1, another: 2, noAnswer: 1, noCode: 1 });
 });
 
 it("the delete of the aside folder shows the folder and its first entries, and runs on the second click", async () => {

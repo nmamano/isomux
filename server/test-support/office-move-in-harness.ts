@@ -143,6 +143,8 @@ export interface OldOffice {
   fetch: MoveInDeps["fetch"];
   mint(): string;
   state(): string | null;
+  /** The locked office restarts: its manifest jobs live in memory only. */
+  restart(): void;
   /** Holds every preflight step until released (slice 4). */
   holdPreflight(): () => void;
 }
@@ -317,8 +319,8 @@ export function oldOffice(
     backupDir: join(moveInBed.dir, "backups"),
   });
   const scratch = join(root, MOVE_SCRATCH_DIR);
-  const pull = {
-    manifests: createMoveManifestJobs({
+  const manifestJobs = () =>
+    createMoveManifestJobs({
       scope,
       dir: scratch,
       units: () => [],
@@ -326,7 +328,9 @@ export function oldOffice(
       ...(opts.outside ? { outside: () => opts.outside!.value.move } : {}),
       ...(memberList ? { members: () => memberList.value, memberSource } : {}),
       now,
-    }),
+    });
+  const pull = {
+    manifests: manifestJobs(),
     batch: { scope, scratchDir: scratch, snapshot: snapshotOfficeDatabase },
     ...(memberList ? { memberSource } : {}),
   };
@@ -393,6 +397,10 @@ export function oldOffice(
     mint: () =>
       mintMoveCode(root, { origin: ORIGIN, by: "Morgan", now: now() }).code,
     state,
+    restart() {
+      rmSync(scratch, { recursive: true, force: true });
+      pull.manifests = manifestJobs();
+    },
     holdPreflight() {
       let release!: () => void;
       preflightHold = new Promise<void>((r) => (release = r));
@@ -535,7 +543,9 @@ export function newOffice(
     now: () => new Date(),
     timing: {
       requestMs: 2_000,
-      idleMs: 400,
+      // The SQLite batch starts a child process: on a busy machine its first
+      // byte can take more than a second.
+      idleMs: 5_000,
       pollMs: 10,
       restartWaitMs: 3_000,
       preflightWaitMs: 3_000,

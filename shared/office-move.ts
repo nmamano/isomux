@@ -312,6 +312,17 @@ export type MoveInPhase =
   | "swapping"
   | "failed";
 
+/** The error code of a ready copy (`staged`, `incomplete`) that the old office
+ *  no longer knows: it restarted after the copy. POST /api/office/move-in/pull
+ *  copies again what changed. */
+export const MOVE_COPY_OUTDATED = "copy_outdated";
+
+/** Whether the old office is locked for the move, so that only its owner opens
+ *  it again, with the move code. "maybe": a lock was sent, and no answer says
+ *  that the old office took or refused it. Compare with === : "maybe" is true
+ *  in a condition. */
+export type MoveOldOfficeLocked = boolean | "maybe";
+
 /** GET /api/office/move-in: what an owner sees, never the session, the key or
  *  the code. */
 export type MoveInStatus =
@@ -328,9 +339,7 @@ export type MoveInStatus =
       office: MoveBoxInfo;
       /** Task 63490736: "copy" when the code gives a copy. Absent: a move. */
       kind?: MoveKind;
-      /** Whether the lock may have reached the old office: a cancel leaves
-       *  it locked until its owner enters the move code there. */
-      oldOfficeLocked: boolean;
+      oldOfficeLocked: MoveOldOfficeLocked;
       preflightId?: string;
       preflight?: MoveInPreflight;
       /** Slice 4, phases `preflight` and `confirm`. */
@@ -362,7 +371,7 @@ export type MoveInStatus =
 /** DELETE /api/office/move-in. */
 export interface MoveInCancelRes {
   cancelled: boolean;
-  oldOfficeLocked: boolean;
+  oldOfficeLocked: MoveOldOfficeLocked;
   message?: string;
 }
 

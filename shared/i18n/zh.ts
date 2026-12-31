@@ -4331,6 +4331,7 @@ export const zh: Catalog = {
     "{count} 个文件（{size}）已在旧办公室运行时复制。",
   "officeMove.in.checking": "正在检查副本…",
   "officeMove.in.staged": "副本完整且已检查：{files} 个文件，{size}。",
+  "officeMove.in.outdated": "旧办公室在复制后重启过，其文件可能已更改。",
   "officeMove.in.incomplete.one": "副本缺少 {count} 个文件：",
   "officeMove.in.incomplete.other": "副本缺少 {count} 个文件：",
   "officeMove.in.more": "另外 {count} 个",
@@ -4406,6 +4407,8 @@ export const zh: Catalog = {
   "officeMove.in.cancel": "取消迁移",
   "officeMove.in.lockedNote":
     "旧办公室仍然锁定。要在那里重新启动它，请在其页面上输入迁移代码。",
+  "officeMove.in.maybeLockedNote":
+    "旧办公室可能已锁定。要在那里重新启动它，请在其页面上输入迁移代码。",
   "officeMove.report.heading": "此办公室已迁移到这里",
   "officeMove.report.from": "由 {name} 于 {time} 从 {origin} 迁移。",
   "officeMove.report.missing.one": "{count} 个文件没有迁移：",

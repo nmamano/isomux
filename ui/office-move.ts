@@ -12,9 +12,11 @@ import type {
   MoveInReport,
   MoveInStartBlocker,
   MoveInStatus,
+  MoveOldOfficeLocked,
   MoveStageCheck,
   OfficeMoveRes,
 } from "../shared/office-move.ts";
+import { MOVE_COPY_OUTDATED } from "../shared/office-move.ts";
 
 /** The new office polls this often while a job runs. */
 export const MOVE_IN_POLL_MS = 2_000;
@@ -457,7 +459,7 @@ export type MoveInView =
       kind: "working";
       step: "pairing" | "preflight" | "locking" | "waiting" | "manifest";
       oldOrigin: string;
-      oldOfficeLocked: boolean;
+      oldOfficeLocked: MoveOldOfficeLocked;
     }
   | {
       kind: "confirm";
@@ -465,7 +467,7 @@ export type MoveInView =
       preflightId: string;
       preflight: PreflightView;
       lockAllowed: boolean;
-      oldOfficeLocked: boolean;
+      oldOfficeLocked: MoveOldOfficeLocked;
       /** Slice 4: null when the status has no live pass. */
       live: LiveView | null;
       /** Slice 5b: the folders outside the home (outsideLines). */
@@ -480,21 +482,24 @@ export type MoveInView =
       progress: MoveInProgress | null;
       /** 0..1 by bytes; null when the total is not known yet. */
       fraction: number | null;
-      oldOfficeLocked: boolean;
+      oldOfficeLocked: MoveOldOfficeLocked;
     }
   | {
       kind: "staged" | "incomplete";
       oldOrigin: string;
       result: MoveStageCheck;
+      /** The old office restarted after the copy: Copy again comes before
+       *  Finish. */
+      outdated: boolean;
       error: { code: string; message: string } | null;
-      oldOfficeLocked: boolean;
+      oldOfficeLocked: MoveOldOfficeLocked;
     }
   | {
       kind: "failed";
       oldOrigin: string;
       error: { code: string; message: string };
       retryable: boolean;
-      oldOfficeLocked: boolean;
+      oldOfficeLocked: MoveOldOfficeLocked;
       /** Slice 5b: the checks of an outside_folders_blocked failure. */
       outside: OutsideFolderLine[];
       /** Slice 5c-3: the checks of a member_homes_blocked failure. */
@@ -580,6 +585,7 @@ export function phaseView(status: MoveInStatus): MoveInView {
           missing: [],
           changed: [],
         },
+        outdated: status.error?.code === MOVE_COPY_OUTDATED,
         error: status.error ?? null,
         oldOfficeLocked,
       };
@@ -603,14 +609,13 @@ export function phaseView(status: MoveInStatus): MoveInView {
 }
 
 /** Finish runs on a staged copy, or on an incomplete one when the owner
- *  ticked "finish without these files". */
+ *  ticked "finish without these files", never on an outdated one. */
 export function finishAllowed(
   view: MoveInView,
   acceptMissing: boolean,
 ): boolean {
-  return (
-    view.kind === "staged" || (view.kind === "incomplete" && acceptMissing)
-  );
+  if (view.kind !== "staged" && view.kind !== "incomplete") return false;
+  return !view.outdated && (view.kind === "staged" || acceptMissing);
 }
 
 /** The phases in which a job runs: the move-in card polls. */

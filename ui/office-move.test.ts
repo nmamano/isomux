@@ -40,6 +40,7 @@ import {
   phaseView,
   preflightView,
 } from "./office-move.ts";
+import { MOVE_COPY_OUTDATED } from "../shared/office-move.ts";
 import type {
   MoveInFolderCheck,
   MoveInLive,
@@ -419,6 +420,7 @@ describe("phaseView", () => {
       oldOrigin: OLD,
       result: RESULT,
       error: null,
+      outdated: false,
       oldOfficeLocked: true,
     });
     const missing = {
@@ -439,6 +441,7 @@ describe("phaseView", () => {
       oldOrigin: OLD,
       result: missing,
       error,
+      outdated: false,
       oldOfficeLocked: true,
     });
   });
@@ -490,6 +493,15 @@ describe("phaseView", () => {
 });
 
 describe("finishAllowed", () => {
+  it("never on a copy the old office no longer knows: the copy runs again first", () => {
+    const error = { code: MOVE_COPY_OUTDATED, message: "x" };
+    for (const phase of ["staged", "incomplete"] as const) {
+      const view = phaseView(inPhase(phase, { result: RESULT, error }));
+      expect(view).toMatchObject({ kind: phase, outdated: true });
+      expect(finishAllowed(view, true)).toBe(false);
+    }
+  });
+
   it("a staged copy always; an incomplete one only with the box ticked; nothing else", () => {
     const staged = phaseView(inPhase("staged", { result: RESULT }));
     const stagedAfterError = phaseView(

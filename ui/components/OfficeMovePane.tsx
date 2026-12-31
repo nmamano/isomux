@@ -636,12 +636,24 @@ function MoveInCard({
   const busy = state.action !== null;
   // The status names a copy from the pairing on.
   const copied = status !== null && "kind" in status && status.kind === "copy";
-  const lockedNote =
-    (confirm.armed === "cancel" &&
-      view !== null &&
-      "oldOfficeLocked" in view &&
-      view.oldOfficeLocked) ||
-    state.cancelled?.oldOfficeLocked === true;
+  // At the armed cancel and after it; a failure with an unclear lock says it
+  // at once.
+  const viewLocked =
+    view !== null && "oldOfficeLocked" in view && view.oldOfficeLocked;
+  const locked =
+    confirm.armed === "cancel" ||
+    (view?.kind === "failed" && viewLocked === "maybe")
+      ? viewLocked
+      : (state.cancelled?.oldOfficeLocked ?? false);
+  // The status names the same failure as the answer to the click: once.
+  const shownError =
+    state.error &&
+    view !== null &&
+    "error" in view &&
+    view.error &&
+    view.error.code === state.error.detail?.code
+      ? null
+      : state.error;
 
   const cancelButton = (
     <button
@@ -796,66 +808,86 @@ function MoveInCard({
           <div style={row}>{cancelButton}</div>
         </>
       )}
-      {(view?.kind === "staged" || view?.kind === "incomplete") && (
-        <>
-          {view.kind === "staged" ? (
-            <p style={text}>
-              {t("officeMove.in.staged", {
-                files: count(view.result.files),
-                size: size(view.result.bytes),
-              })}
+      {(view?.kind === "staged" || view?.kind === "incomplete") &&
+        view.outdated && (
+          <>
+            <p data-testid="move-copy-outdated" style={warning}>
+              {t("officeMove.in.outdated")}
             </p>
-          ) : (
-            <>
-              <p style={warning}>
-                {tn("officeMove.in.incomplete", view.result.missing.length)}
+            <div style={row}>
+              <button
+                data-testid="move-retry"
+                disabled={busy}
+                onClick={() => void pullAgain()}
+                style={primaryBtn}
+              >
+                {t("officeMove.in.copyAgain")}
+              </button>
+              {cancelButton}
+            </div>
+          </>
+        )}
+      {(view?.kind === "staged" || view?.kind === "incomplete") &&
+        !view.outdated && (
+          <>
+            {view.kind === "staged" ? (
+              <p style={text}>
+                {t("officeMove.in.staged", {
+                  files: count(view.result.files),
+                  size: size(view.result.bytes),
+                })}
               </p>
-              <PathList items={view.result.missing} />
-              <label style={{ ...text, display: "flex", gap: 6 }}>
-                <input
-                  data-testid="move-accept-missing"
-                  type="checkbox"
-                  checked={state.acceptMissing}
-                  onChange={(e) => {
-                    const acceptMissing = e.currentTarget.checked;
-                    setState((s) => ({ ...s, acceptMissing }));
-                  }}
-                />
-                {t("officeMove.in.acceptMissing")}
-              </label>
-            </>
-          )}
-          {view.error && <ErrorLine error={view.error} />}
-          <p style={text}>
-            {t(
-              copied
-                ? "officeMove.copy.in.finishWarning"
-                : "officeMove.in.finishWarning",
+            ) : (
+              <>
+                <p style={warning}>
+                  {tn("officeMove.in.incomplete", view.result.missing.length)}
+                </p>
+                <PathList items={view.result.missing} />
+                <label style={{ ...text, display: "flex", gap: 6 }}>
+                  <input
+                    data-testid="move-accept-missing"
+                    type="checkbox"
+                    checked={state.acceptMissing}
+                    onChange={(e) => {
+                      const acceptMissing = e.currentTarget.checked;
+                      setState((s) => ({ ...s, acceptMissing }));
+                    }}
+                  />
+                  {t("officeMove.in.acceptMissing")}
+                </label>
+              </>
             )}
-          </p>
-          <div style={row}>
-            <button
-              data-testid="move-finish"
-              {...confirm.bind("finish")}
-              disabled={busy || !finishAllowed(view, state.acceptMissing)}
-              onClick={() => confirm.confirm("finish", () => void finish())}
-              style={{
-                ...primaryBtn,
-                ...(confirm.armed === "finish" ? armedConfirmLook : {}),
-              }}
-            >
+            {view.error && <ErrorLine error={view.error} />}
+            <p style={text}>
               {t(
-                confirm.armed === "finish"
-                  ? "common.confirmQuestion"
-                  : copied
-                    ? "officeMove.copy.in.finish"
-                    : "officeMove.in.finish",
+                copied
+                  ? "officeMove.copy.in.finishWarning"
+                  : "officeMove.in.finishWarning",
               )}
-            </button>
-            {cancelButton}
-          </div>
-        </>
-      )}
+            </p>
+            <div style={row}>
+              <button
+                data-testid="move-finish"
+                {...confirm.bind("finish")}
+                disabled={busy || !finishAllowed(view, state.acceptMissing)}
+                onClick={() => confirm.confirm("finish", () => void finish())}
+                style={{
+                  ...primaryBtn,
+                  ...(confirm.armed === "finish" ? armedConfirmLook : {}),
+                }}
+              >
+                {t(
+                  confirm.armed === "finish"
+                    ? "common.confirmQuestion"
+                    : copied
+                      ? "officeMove.copy.in.finish"
+                      : "officeMove.in.finish",
+                )}
+              </button>
+              {cancelButton}
+            </div>
+          </>
+        )}
       {view?.kind === "failed" && (
         <>
           <p style={warning}>
@@ -879,9 +911,7 @@ function MoveInCard({
               <button
                 data-testid="move-retry"
                 disabled={busy}
-                onClick={() =>
-                  void write("pull", "POST", "/api/office/move-in/pull")
-                }
+                onClick={() => void pullAgain()}
                 style={primaryBtn}
               >
                 {t("officeMove.in.tryAgain")}
@@ -931,14 +961,19 @@ function MoveInCard({
           }
         />
       )}
-      {lockedNote && (
+      {locked === true && (
         <p data-testid="move-locked-note" style={warning}>
           {t("officeMove.in.lockedNote")}
         </p>
       )}
+      {locked === "maybe" && (
+        <p data-testid="move-maybe-locked-note" style={warning}>
+          {t("officeMove.in.maybeLockedNote")}
+        </p>
+      )}
       {/* Restart errors are the restart itself, not a failure. */}
       {view?.kind !== "restarting" && (
-        <ErrorLine error={state.error ?? state.pollError} />
+        <ErrorLine error={shownError ?? state.pollError} />
       )}
       {state.error && <BoxesLine detail={state.error.detail} />}
     </section>
@@ -946,6 +981,9 @@ function MoveInCard({
 
   async function lock(preflightId: string) {
     await write("lock", "POST", "/api/office/move-in/lock", { preflightId });
+  }
+  async function pullAgain() {
+    await write("pull", "POST", "/api/office/move-in/pull");
   }
   async function checkAgain() {
     await write("preflight", "POST", "/api/office/move-in/preflight");

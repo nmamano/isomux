@@ -4670,6 +4670,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.in.checking": "Checking the copy…",
   "officeMove.in.staged":
     "The copy is complete and checked: {files} files, {size}.",
+  "officeMove.in.outdated":
+    "The old office restarted after the copy, so its files may have changed.",
   "officeMove.in.incomplete.one": "The copy is missing {count} file:",
   "officeMove.in.incomplete.other": "The copy is missing {count} files:",
   "officeMove.in.more": "and {count} more",
@@ -4758,6 +4760,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.in.cancel": "Cancel the move",
   "officeMove.in.lockedNote":
     "The old office stays locked. To start it there again, enter the move code on its page.",
+  "officeMove.in.maybeLockedNote":
+    "The old office may be locked. To start it there again, enter the move code on its page.",
   "officeMove.report.heading": "This office moved here",
   "officeMove.report.from": "Moved from {origin} on {time} by {name}.",
   "officeMove.report.missing.one": "{count} file did not move:",

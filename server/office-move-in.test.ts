@@ -53,7 +53,10 @@ import {
   MOVE_IN_STAGE,
   readMoveLedger,
 } from "./office-move-stage.ts";
-import type { MoveOutsideFolders } from "../shared/office-move.ts";
+import type {
+  MoveOldOfficeLocked,
+  MoveOutsideFolders,
+} from "../shared/office-move.ts";
 import {
   MOVE_IN_OUTSIDE_FILE,
   readMoveInOutside,
@@ -675,6 +678,8 @@ describe("a batch that fails", () => {
       const o = oldOffice();
       const cuts = { n: 0 };
       const n = newOffice(o, {
+        // Only the stall waits for the limit.
+        ...(end === "stall" ? { timing: { idleMs: 1_000 } } : {}),
         fetch: batchFetch(o, (res, nth) => {
           if (nth > 1) return res;
           cuts.n++;
@@ -855,10 +860,14 @@ describe("a restart of the new office", () => {
     );
     const n2 = newOffice(o, { name: "new2" });
     n2.moveIn.recoverAtBoot();
-    expect(n2.moveIn.status().phase).toBe("failed");
+    // The lock may still arrive, also while the old office says "paired".
+    expect(n2.moveIn.status()).toMatchObject({
+      phase: "failed",
+      oldOfficeLocked: "maybe",
+    });
     await n2.moveIn.retryPull({ by: OWNER });
     const s = await waitPhase(n2.moveIn, ["confirm", "staged", "failed"]);
-    expect(s.phase).toBe("confirm");
+    expect(s).toMatchObject({ phase: "confirm", oldOfficeLocked: "maybe" });
     expect(o.state()).toBe("paired");
   });
 });
@@ -1398,15 +1407,15 @@ describe("the status for the Settings pane (slice 2c-2)", () => {
     expect(ready.moveIn.status()).toEqual({ phase: "none", blocker: null });
   });
 
-  it("oldOfficeLocked says what the cancel would say: not before the lock, yes while it is in flight and after it, yes on a failure after it", async () => {
+  it("oldOfficeLocked says what the cancel would say: not before the lock, maybe while it is in flight, yes after it and on a failure after it", async () => {
     moveInBed.dir = mkdtempSync(join(tmpdir(), "office-move-in-"));
     const o = oldOffice();
     const locked = (s: MoveInStatus) =>
-      (s as { oldOfficeLocked?: boolean }).oldOfficeLocked;
+      (s as { oldOfficeLocked?: MoveOldOfficeLocked }).oldOfficeLocked;
     const cancelSays = async (n: NewOffice) => {
       const a = await n.moveIn.cancel({ by: OWNER });
       return a.ok
-        ? (a.body as { oldOfficeLocked?: boolean }).oldOfficeLocked
+        ? (a.body as { oldOfficeLocked?: MoveOldOfficeLocked }).oldOfficeLocked
         : a;
     };
 
@@ -1462,7 +1471,7 @@ describe("the status for the Settings pane (slice 2c-2)", () => {
     }).toEqual({
       atConfirm: false,
       cancelAtConfirm: false,
-      atLocking: true,
+      atLocking: "maybe",
       atPulling: true,
       atFailed: true,
       cancelAtFailed: true,

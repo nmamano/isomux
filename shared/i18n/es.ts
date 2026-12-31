@@ -4827,6 +4827,8 @@ Cosas que puedes hacer por él:
   "officeMove.in.checking": "Comprobando la copia…",
   "officeMove.in.staged":
     "La copia está completa y comprobada: {files} archivos, {size}.",
+  "officeMove.in.outdated":
+    "La oficina antigua se reinició después de la copia, así que sus archivos pueden haber cambiado.",
   "officeMove.in.incomplete.one": "A la copia le falta {count} archivo:",
   "officeMove.in.incomplete.other": "A la copia le faltan {count} archivos:",
   "officeMove.in.more": "y {count} más",
@@ -4918,6 +4920,8 @@ Cosas que puedes hacer por él:
   "officeMove.in.cancel": "Cancelar el traslado",
   "officeMove.in.lockedNote":
     "La oficina antigua sigue bloqueada. Para volver a iniciarla allí, introduce el código de traslado en su página.",
+  "officeMove.in.maybeLockedNote":
+    "Puede que la oficina antigua esté bloqueada. Para volver a iniciarla allí, introduce el código de traslado en su página.",
   "officeMove.report.heading": "Esta oficina se trasladó aquí",
   "officeMove.report.from": "Trasladada desde {origin} el {time} por {name}.",
   "officeMove.report.missing.one": "{count} archivo no se trasladó:",
