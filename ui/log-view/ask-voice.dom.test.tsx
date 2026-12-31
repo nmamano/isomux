@@ -121,10 +121,14 @@ function inbox(asks: AskEntry[], voiceInput?: VoiceInput) {
 
 const card = (view: View, id: string) =>
   view.container.querySelector<HTMLElement>(`[data-ask="${id}"]`);
-// The card's mic, by its icon (MicIcon), as the composer's.
+// The card's mic, by its icon (MicIcon), as the composer's. The button that sets
+// dictation up is in mic-setup.dom.test.tsx.
 const micOf = (root: Element | null) => {
   const button = root?.querySelector('svg rect[x="9"]')?.closest("button");
-  return button instanceof HTMLButtonElement ? button : null;
+  return button instanceof HTMLButtonElement &&
+    !button.hasAttribute("data-mic-setup")
+    ? button
+    : null;
 };
 const fieldOf = (view: View, id: string) =>
   card(view, id)!.querySelector<HTMLTextAreaElement>("[data-ask-reply-input]")!;

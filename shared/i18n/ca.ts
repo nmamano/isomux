@@ -2243,6 +2243,8 @@ Coses que pots fer per ell:
   "integrations.voice.mic": "Micròfon",
   "integrations.voice.micBrowser":
     "El text apareix mentre parles. Digues «coma», «punt», etc. per puntuar. Fes una pausa i digues «enviar» per enviar-lo.",
+  "integrations.voice.micBrowserMissing":
+    "El micròfon del navegador no funciona aquí. Tria Google o OpenAI.",
   "integrations.voice.micRecorded":
     "El text apareix quan atures el micròfon, ja puntuat. Acaba amb «enviar» per enviar-lo.",
   "integrations.voice.readAloud": "Lectura en veu alta",
@@ -4029,6 +4031,7 @@ Coses que pots fer per ell:
   "voice.mic.limitReached": "La gravació s'ha aturat als {minutes} minuts.",
   "voice.mic.kept": "La gravació es conserva en aquesta pàgina.",
   "voice.mic.transcribing": "S'està transcrivint",
+  "voice.mic.setUp": "Configura l'entrada de veu",
   "voice.mic.talk": "Fes clic per parlar",
   "voice.mic.recording": "S'està gravant",
   "voice.speak.keyMissing":

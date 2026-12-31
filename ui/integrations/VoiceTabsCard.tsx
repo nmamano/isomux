@@ -4,6 +4,7 @@
 // about, so a tab change moves nothing.
 
 import { useState } from "react";
+import type { VoiceRow } from "../../shared/office-links.ts";
 import { useI18n } from "../i18n.tsx";
 import {
   ScopeTabsCard,
@@ -17,14 +18,15 @@ import { targetKey } from "./target.ts";
 export function VoiceTabsCard({
   onGone,
   onVariables,
-  forCalls,
+  voiceRow,
   ...tabs
 }: ScopeTabsProps & {
   onGone: () => void;
   // The Variables link of a tab: it opens the same scope there.
   onVariables: (scope: Scope) => void;
-  // The phone button's door: its marked Calls row is on the Personal tab.
-  forCalls?: boolean;
+  // The door from a chat's phone or mic button: the marked row is on the
+  // Personal tab.
+  voiceRow?: VoiceRow;
 }) {
   const { t } = useI18n();
   const { target, role } = tabs;
@@ -44,7 +46,7 @@ export function VoiceTabsCard({
       <ScopeTabsCard
         {...tabs}
         page="voice"
-        opensOn={forCalls ? "personal" : undefined}
+        opensOn={voiceRow ? "personal" : undefined}
         who={(scope) =>
           scope === "office"
             ? t(
@@ -68,7 +70,7 @@ export function VoiceTabsCard({
               target={target}
               onGone={onGone}
               onVariables={() => onVariables("personal")}
-              forCalls={forCalls && target.kind === "self"}
+              voiceRow={target.kind === "self" ? voiceRow : undefined}
               onUse={setPersonalUse}
             />
           )

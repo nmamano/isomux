@@ -2241,6 +2241,8 @@ Cosas que puedes hacer por él:
   "integrations.voice.mic": "Micrófono",
   "integrations.voice.micBrowser":
     "El texto aparece mientras hablas. Di «coma», «punto», etc. para puntuar. Haz una pausa y di «enviar» para enviarlo.",
+  "integrations.voice.micBrowserMissing":
+    "El micrófono del navegador no funciona aquí. Elige Google u OpenAI.",
   "integrations.voice.micRecorded":
     "El texto aparece al detener el micrófono, ya puntuado. Termina con «enviar» para enviarlo.",
   "integrations.voice.readAloud": "Lectura en voz alta",
@@ -4032,6 +4034,7 @@ Cosas que puedes hacer por él:
   "voice.mic.limitReached": "La grabación se detuvo a los {minutes} minutos.",
   "voice.mic.kept": "La grabación se guarda en esta página.",
   "voice.mic.transcribing": "Transcribiendo",
+  "voice.mic.setUp": "Configurar la entrada de voz",
   "voice.mic.talk": "Haz clic para hablar",
   "voice.mic.recording": "Grabando",
   "voice.speak.keyMissing": "Añade {name} para leer en voz alta con {engine}.",

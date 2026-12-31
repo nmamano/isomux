@@ -114,7 +114,7 @@ export function CallButton({
       data-call-setup={setup ? "" : undefined}
       onClick={() => {
         if (setup)
-          openLink?.({ page: "integrations", tab: "voice", forCalls: true });
+          openLink?.({ page: "integrations", tab: "voice", voiceRow: "calls" });
         else startCall(agent, log);
       }}
       title={label}

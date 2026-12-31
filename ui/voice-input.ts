@@ -1,5 +1,16 @@
 // Voice input helpers for the composer mic (task 4481e64b).
 
+import { isIsomuxApp } from "../shared/in-app-view.ts";
+
+// The browser's recognizer, where it works. Our iPhone app has one, but it
+// cannot listen there, and the app says before the first use who gets the
+// sound: not Apple.
+export function browserRecognizer(): SpeechRecognitionConstructor | undefined {
+  return isIsomuxApp(navigator.userAgent)
+    ? undefined
+    : (window.SpeechRecognition ?? window.webkitSpeechRecognition);
+}
+
 // Recorder types in order of preference, with the file extension the
 // transcribe route reads each one's format from.
 const RECORDER_TYPES: ReadonlyArray<readonly [string, string]> = [

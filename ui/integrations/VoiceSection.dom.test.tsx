@@ -3,7 +3,7 @@
 // calls are ready, and where the key of each engine in use comes from. It names the source only, never a
 // value.
 import { beforeEach, afterAll, expect, it } from "bun:test";
-import { setUpDomTestFile } from "../test-support/dom.ts";
+import { setUpDomTestFile, stubGlobal } from "../test-support/dom.ts";
 import { dataChips } from "../test-support/data-values.ts";
 import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark.ts";
 
@@ -198,16 +198,23 @@ const notes = (c: HTMLElement) =>
 // Nil, 2026-12-24: "the instructions for specific voice providers should only
 // appear when selecting that option". The other notes stand under the card, for
 // both tabs: IntegrationsView.voice-tabs.dom.test.tsx.
-it("shows the mic's note for the mic that is picked, and no other note", async () => {
-  for (const [prefs, shown] of [
-    [{}, ["mic-browser"]],
-    [ON.openai, ["mic-recorded"]],
-    [{ voiceInput: "google" }, ["mic-recorded"]],
-    [ON.google, ["mic-browser"]],
+// A device with no recognizer for the browser's mic says so in its place (task
+// b198ae59).
+it("shows the mic's note for the mic that is picked and for this device, and no other note", async () => {
+  for (const [recognizer, prefs, shown] of [
+    [true, {}, ["mic-browser"]],
+    [false, {}, ["mic-browser-missing"]],
+    [true, ON.openai, ["mic-recorded"]],
+    [false, ON.openai, ["mic-recorded"]],
+    [false, { voiceInput: "google" }, ["mic-recorded"]],
+    [true, ON.google, ["mic-browser"]],
+    [false, ON.google, ["mic-browser-missing"]],
   ] as const) {
+    stubGlobal("SpeechRecognition", recognizer ? class {} : undefined);
     const saved = render(page(prefs));
     await settle();
-    expect({ prefs, notes: notes(saved.container) }).toEqual({
+    expect({ recognizer, prefs, notes: notes(saved.container) }).toEqual({
+      recognizer,
       prefs,
       notes: [...shown],
     });
@@ -219,13 +226,36 @@ it("shows the mic's note for the mic that is picked, and no other note", async (
     await settle();
     for (const [name, value] of Object.entries<string>(prefs))
       fireEvent.click(radio(picked.container, name, value));
-    expect({ prefs, picked: notes(picked.container) }).toEqual({
+    expect({ recognizer, prefs, picked: notes(picked.container) }).toEqual({
+      recognizer,
       prefs,
       picked: [...shown],
     });
     picked.unmount();
     held = null;
   }
+});
+
+// This device says nothing about the ones that another member uses.
+it("on another member's card, the browser mic's note is the usual one on every device", async () => {
+  stubGlobal("SpeechRecognition", undefined);
+  setApiShim(async () => ({
+    voiceInput: "browser",
+    voiceOutput: "browser",
+    voiceName: null,
+    keys,
+  }));
+  const view = render(
+    onLanguage(
+      null,
+      createElement(VoiceSection, {
+        target: { kind: "member", username: "Stephen" },
+      } as never),
+    ),
+  );
+  await settle();
+  expect(notes(view.container)).toEqual(["mic-browser"]);
+  view.unmount();
 });
 
 // Nil, 2026-12-22: "Include price comparison in the integration menu". The

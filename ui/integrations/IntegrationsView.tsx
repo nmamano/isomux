@@ -75,6 +75,7 @@ import { SidebarPage } from "../components/SidebarPage.tsx";
 import {
   INTEGRATIONS_TABS,
   type IntegrationsTab,
+  type VoiceRow,
 } from "../../shared/office-links.ts";
 
 export type IntegrationsRequest = {
@@ -82,8 +83,8 @@ export type IntegrationsRequest = {
   signIn?: string;
   // The tab to open on, for a door that names one.
   tab?: IntegrationsTab;
-  // The Voice tab marks its Calls row (the phone button's door).
-  forCalls?: true;
+  // The row that the Voice tab marks, for a door from a chat.
+  voiceRow?: VoiceRow;
 };
 
 export type { IntegrationsTab };
@@ -556,7 +557,7 @@ function IntegrationsPage({
             onGone={memberGone}
             changes={changes}
             onVariables={(scope) => setTab("variables", scope)}
-            forCalls={initial?.forCalls}
+            voiceRow={initial?.voiceRow}
           />
         ) : tab === "mcp" || tab === "secrets" || tab === "variables" ? (
           <>

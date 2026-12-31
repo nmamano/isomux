@@ -67,6 +67,8 @@ export function pathForPage(page: Page | null): string {
   return `/${page}`;
 }
 
+export type VoiceRow = "calls" | "mic";
+
 export interface PageLink {
   page: Page;
   tab?: IntegrationsTab;
@@ -77,9 +79,10 @@ export interface PageLink {
   // The agent the Asks tab filters to (the chat's ask stack, task 586ebfe1).
   // The UI sets it; no ask link does.
   onlyAgent?: string;
-  // The Voice tab marks its Calls row (task 997aa51e): the phone
-  // button of a chat opens it so. Never in an address.
-  forCalls?: true;
+  // The row that the Voice tab marks: the phone button of a chat (task
+  // 997aa51e) or a mic that is not set up (task b198ae59) opens it so. Never in
+  // an address.
+  voiceRow?: VoiceRow;
 }
 
 export interface AgentLink {

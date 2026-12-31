@@ -8,6 +8,8 @@
 // and a new choice counts from the next recording.
 // On WebKit the page asks for the mic itself before the recognizer starts
 // (mic-permission.ts).
+// On a device where the browser cannot listen, the button opens Integrations >
+// Voice instead (setUp, task b198ae59).
 //
 // The composer owns its draft and its send; the hook reads and writes them
 // through the options, which it keeps in a ref, so its handlers always see the
@@ -15,6 +17,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -27,7 +30,11 @@ import {
   splitSpokenSubmit,
   startDictationSession,
 } from "../spoken-punctuation.ts";
-import { micAvailable, pickRecorderMimeType } from "../voice-input.ts";
+import {
+  browserRecognizer,
+  micAvailable,
+  pickRecorderMimeType,
+} from "../voice-input.ts";
 import {
   isWebKit,
   micProblemMessage,
@@ -39,7 +46,6 @@ import {
 import { claimMic, micIsHeld, releaseMic, useMicIsHeld } from "../mic-claim.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
 import { useI18n } from "../i18n.tsx";
-import { isIsomuxApp } from "../../shared/in-app-view.ts";
 import { recordingProvider } from "../../shared/voice.ts";
 import {
   useRecordedDictation,
@@ -47,6 +53,10 @@ import {
 } from "./useRecordedDictation.ts";
 import { useVoiceChoice } from "./useVoiceChoice.ts";
 import { useSpeechLocale } from "./useSpeechLocale.ts";
+import { useSelfUser } from "./useSelfUser.ts";
+import { canUse } from "./useCan.ts";
+import { useFeatures } from "../store.tsx";
+import { OfficeLinkOpener } from "../office-link.tsx";
 
 export interface ComposerVoiceOptions {
   // Words the transcriber should expect (the agents' names).
@@ -70,6 +80,10 @@ export interface ComposerVoice {
   // A working mic, and a mic this browser would have but for plain HTTP.
   micShown: boolean;
   micNeedsHttps: boolean;
+  // The mic button's click while dictation is not set up for this device: it
+  // opens Integrations > Voice, where the member can pick an engine that works
+  // here. Null in every other case.
+  setUp: (() => void) | null;
   listening: boolean;
   transcribing: boolean;
   // The recorded path, for VoiceInputAlert.
@@ -108,11 +122,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // The draft text before voice started + every finalized speech segment since.
   const dictationRef = useRef(startDictationSession(""));
 
-  // Our iPhone app has the browser's recognizer, but it cannot listen there, and
-  // the app says before the first use who gets the sound: not Apple.
-  const SpeechRecognition = isIsomuxApp(navigator.userAgent)
-    ? undefined
-    : (window.SpeechRecognition ?? window.webkitSpeechRecognition);
+  const SpeechRecognition = browserRecognizer();
   // A recorded engine never falls back to the browser's recognizer, which would
   // send the audio to the browser vendor. Until the member's own record arrives
   // the choice is unknown, so there is no mic.
@@ -166,6 +176,27 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     (path === "recorded"
       ? recorderMimeType !== null
       : Boolean(SpeechRecognition));
+  // Only where the page can help: this device records, and the member may use
+  // Google or OpenAI (the transcribe route refuses the others). The demo has
+  // neither.
+  const self = useSelfUser();
+  const { llmConnected } = useFeatures();
+  const openLink = useContext(OfficeLinkOpener);
+  const canSetUp =
+    llmConnected &&
+    !held &&
+    choice !== null &&
+    window.isSecureContext &&
+    path === "browser" &&
+    !SpeechRecognition &&
+    recorderMimeType !== null &&
+    canUse(self, "voice", "write");
+  // The app widget has no opener: a new tab keeps the app's page.
+  function openVoiceSettings() {
+    if (openLink)
+      openLink({ page: "integrations", tab: "voice", voiceRow: "mic" });
+    else window.open("/integrations/voice", "_blank", "noopener");
+  }
   const micShownRef = useRef(micShown);
   const listening =
     path === "recorded"
@@ -398,6 +429,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     path,
     micShown,
     micNeedsHttps,
+    setUp: canSetUp ? openVoiceSettings : null,
     listening,
     transcribing: recorded.state === "transcribing",
     recorded,

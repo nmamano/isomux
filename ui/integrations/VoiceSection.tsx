@@ -17,6 +17,7 @@ import {
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
+import { browserRecognizer } from "../voice-input.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { canUse } from "../hooks/useCan.ts";
 import type {
@@ -25,6 +26,7 @@ import type {
   OfficeVoiceRes,
   PreferencesReq,
 } from "../../shared/contract-shapes.ts";
+import type { VoiceRow } from "../../shared/office-links.ts";
 import type { EnvVariableSource } from "../../shared/types.ts";
 import {
   VOICE_CENTS_PER_MINUTE,
@@ -88,20 +90,20 @@ export type VoiceUse = Pick<ResolvedVoice, "voiceInput" | "voiceOutput">;
 // onVariables switches the page to the Variables tab; without it the link
 // opens that tab's address. `target` is whose choices: the viewer's own (the
 // default), the office's default or, for an owner, another member's; onGone
-// runs when that member is no longer in the office. `forCalls` marks the Calls
-// row, for a member who came from a chat's phone button. onUse gets the engines
+// runs when that member is no longer in the office. `voiceRow` is the row to
+// mark, for a member who came from a chat's phone or mic button. onUse gets the engines
 // in use, or null when the card shows none; pass a stable one.
 export function VoiceSection({
   onVariables,
   target,
   onGone,
-  forCalls,
+  voiceRow,
   onUse,
 }: {
   onVariables?: () => void;
   target?: Target;
   onGone?: () => void;
-  forCalls?: boolean;
+  voiceRow?: VoiceRow;
   onUse?: (use: VoiceUse | null) => void;
 } = {}) {
   const { t, rich } = useI18n();
@@ -448,12 +450,13 @@ export function VoiceSection({
     onUse({ voiceInput, voiceOutput });
     return () => onUse(null);
   }, [onUse, loadFailed, voiceInput, voiceOutput]);
-  // The phone button's door: its row is the last one, so it can be off the
-  // screen. Centered, it stays in view when a line above it wraps on load.
-  const callsRef = useRef<HTMLDivElement>(null);
+  // The door from a chat: the row can be off the screen. Centered, it stays in
+  // view when a line above it wraps on load. The mark itself is
+  // [data-voice-marked] in ui/styles.ts.
+  const markedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (forCalls) callsRef.current?.scrollIntoView({ block: "center" });
-  }, [forCalls]);
+    if (voiceRow) markedRef.current?.scrollIntoView({ block: "center" });
+  }, [voiceRow]);
 
   const cardId = forOffice ? "office-voice" : "voice";
   if (loadFailed)
@@ -470,19 +473,31 @@ export function VoiceSection({
       inert={loading}
       aria-busy={loading}
     >
-      <Row label={t("integrations.voice.mic")} mark={micMark.state}>
-        <Radios
-          name={nameOf("voiceInput")}
-          options={VOICE_INPUTS}
-          cents={VOICE_CENTS_PER_MINUTE.mic}
-          disabled={readOnly}
-          loading={loading}
-          office={office?.voiceInput}
-          value={picks.voiceInput}
-          onChange={(voiceInput) => save({ voiceInput })}
-        />
-      </Row>
-      {!forOffice && <MicNote recorded={prefs.voiceInput !== "browser"} />}
+      <div
+        ref={voiceRow === "mic" ? markedRef : undefined}
+        data-voice-mic=""
+        data-voice-marked={voiceRow === "mic" ? "" : undefined}
+      >
+        <Row label={t("integrations.voice.mic")} mark={micMark.state}>
+          <Radios
+            name={nameOf("voiceInput")}
+            options={VOICE_INPUTS}
+            cents={VOICE_CENTS_PER_MINUTE.mic}
+            disabled={readOnly}
+            loading={loading}
+            office={office?.voiceInput}
+            value={picks.voiceInput}
+            onChange={(voiceInput) => save({ voiceInput })}
+          />
+        </Row>
+        {!forOffice && (
+          <MicNote
+            recorded={prefs.voiceInput !== "browser"}
+            // Of another member's devices, this one says nothing.
+            missing={path === null && !browserRecognizer()}
+          />
+        )}
+      </div>
       <Row
         label={t("integrations.voice.readAloud")}
         mark={readAloudMark.state}
@@ -506,19 +521,12 @@ export function VoiceSection({
       </Row>
       {callsShown && (
         <div
-          ref={callsRef}
+          ref={voiceRow === "calls" ? markedRef : undefined}
           data-voice-calls={calls}
-          data-voice-marked={forCalls ? "" : undefined}
+          data-voice-marked={voiceRow === "calls" ? "" : undefined}
           style={{
-            // The mark draws around the row, and moves nothing. Its pulse is
-            // [data-voice-marked] in ui/styles.ts.
             margin: "8px -10px 0",
             padding: "4px 10px 8px",
-            borderRadius: 8,
-            ...(forCalls && {
-              background: "var(--accent-bg)",
-              boxShadow: "0 0 0 1px var(--accent)",
-            }),
           }}
         >
           <Row label={t("integrations.voice.callsRow")}>
@@ -547,8 +555,15 @@ export function VoiceSection({
 }
 
 // What the member's mic does, for the picked choice only. Both texts take the
-// same place, so a pick moves nothing under it.
-function MicNote({ recorded }: { recorded: boolean }) {
+// same place, so a pick moves nothing under it. `missing`: the browser has no
+// recognizer on this device.
+function MicNote({
+  recorded,
+  missing,
+}: {
+  recorded: boolean;
+  missing: boolean;
+}) {
   const { t } = useI18n();
   const note = (name: string, shown: boolean, text: string) => (
     <p
@@ -566,7 +581,13 @@ function MicNote({ recorded }: { recorded: boolean }) {
   );
   return (
     <div style={{ display: "grid" }}>
-      {note("mic-browser", !recorded, t("integrations.voice.micBrowser"))}
+      {missing
+        ? note(
+            "mic-browser-missing",
+            !recorded,
+            t("integrations.voice.micBrowserMissing"),
+          )
+        : note("mic-browser", !recorded, t("integrations.voice.micBrowser"))}
       {note("mic-recorded", recorded, t("integrations.voice.micRecorded"))}
     </div>
   );

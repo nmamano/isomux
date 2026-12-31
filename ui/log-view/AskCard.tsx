@@ -2200,23 +2200,28 @@ function ReplyAskCard({
                   }}
                 />
               </div>
-              {voice.micShown && (
+              {(voice.micShown || voice.setUp) && (
                 <button
                   type="button"
                   disabled={busy}
-                  aria-pressed={voice.listening}
+                  data-mic-setup={voice.setUp ? "" : undefined}
+                  aria-pressed={voice.setUp ? undefined : voice.listening}
                   aria-busy={voice.transcribing || undefined}
                   aria-label={t(
-                    voice.transcribing
-                      ? "voice.mic.transcribing"
-                      : "voice.mic.talk",
+                    voice.setUp
+                      ? "voice.mic.setUp"
+                      : voice.transcribing
+                        ? "voice.mic.transcribing"
+                        : "voice.mic.talk",
                   )}
                   title={t(
-                    voice.transcribing
-                      ? "voice.mic.transcribing"
-                      : "voice.mic.talk",
+                    voice.setUp
+                      ? "voice.mic.setUp"
+                      : voice.transcribing
+                        ? "voice.mic.transcribing"
+                        : "voice.mic.talk",
                   )}
-                  onClick={voice.toggle}
+                  onClick={voice.setUp ?? voice.toggle}
                   style={{
                     flexShrink: 0,
                     display: "flex",

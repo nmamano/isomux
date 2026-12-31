@@ -918,7 +918,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       }
       if (link.automationsTab) setAutomationsRequest(link.automationsTab);
       if (link.tab)
-        setIntegrationsRequest({ tab: link.tab, forCalls: link.forCalls });
+        setIntegrationsRequest({ tab: link.tab, voiceRow: link.voiceRow });
       if (link.askId) setAskFocus(link.askId);
       if (link.onlyAgent) setAskAgentFilter(link.onlyAgent);
       changePages({ type: "open", page: link.page });

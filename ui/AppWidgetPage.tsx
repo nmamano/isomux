@@ -1664,23 +1664,28 @@ export function WidgetChat({
             >
               {t("appWidget.attach")}
             </button>
-            {voice.micShown && (
+            {(voice.micShown || voice.setUp) && (
               <button
                 type="button"
                 className="app-widget-mic"
-                aria-pressed={voice.listening}
+                data-mic-setup={voice.setUp ? "" : undefined}
+                aria-pressed={voice.setUp ? undefined : voice.listening}
                 aria-busy={voice.transcribing || undefined}
                 aria-label={t(
-                  voice.transcribing
-                    ? "voice.mic.transcribing"
-                    : "logView.voice.talkHint",
+                  voice.setUp
+                    ? "voice.mic.setUp"
+                    : voice.transcribing
+                      ? "voice.mic.transcribing"
+                      : "logView.voice.talkHint",
                 )}
                 title={t(
-                  voice.transcribing
-                    ? "voice.mic.transcribing"
-                    : "logView.voice.talkHint",
+                  voice.setUp
+                    ? "voice.mic.setUp"
+                    : voice.transcribing
+                      ? "voice.mic.transcribing"
+                      : "logView.voice.talkHint",
                 )}
-                onClick={voice.toggle}
+                onClick={voice.setUp ?? voice.toggle}
               >
                 <MicIcon />
               </button>

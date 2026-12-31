@@ -54,7 +54,7 @@ const SETS_UP = {
   state: "setup",
   bar: null,
   offers: 0,
-  links: [{ page: "integrations", tab: "voice", forCalls: true }],
+  links: [{ page: "integrations", tab: "voice", voiceRow: "calls" }],
 };
 const never = () => new Promise(() => {});
 const answers = (status: unknown) => async () => status;

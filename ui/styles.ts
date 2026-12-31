@@ -492,9 +492,22 @@ ${emitThemesCss()}
   @media (prefers-reduced-motion: reduce) {
     .call-wait-ring, .call-talk-now { animation: none; }
   }
-  /* The marked Calls row (VoiceSection.tsx) pulses twice when the phone
-     button opens it, then keeps its still mark. */
-  [data-voice-marked] { animation: voiceMarkPulse 0.7s ease-in-out 0.2s 2; }
+  /* The row of the Voice page that a chat's phone or mic button opened
+     (VoiceSection.tsx): it pulses twice, then keeps its still mark. The mark is
+     a layer behind the row, so it moves nothing. The Mic row has no padding of
+     its own: there the mark reaches past it. */
+  [data-voice-marked] { position: relative; z-index: 0; }
+  [data-voice-marked]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 8px;
+    background: var(--accent-bg);
+    box-shadow: 0 0 0 1px var(--accent);
+    animation: voiceMarkPulse 0.7s ease-in-out 0.2s 2;
+  }
+  [data-voice-mic][data-voice-marked]::before { inset: -6px -10px; }
   @keyframes voiceMarkPulse {
     50% {
       background: color-mix(in srgb, var(--accent) 32%, transparent);
@@ -502,7 +515,7 @@ ${emitThemesCss()}
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    [data-voice-marked] { animation: none; }
+    [data-voice-marked]::before { animation: none; }
   }
   .phone-sidebar .chat-sidebar-row { min-height: 44px; }
   /* Task 25c4f64b: the page rows above the room list and the Office row's

@@ -255,20 +255,22 @@ export function StagedAttachments({
   );
 }
 
-// The mic, or the hint that it needs HTTPS. Always mounted, so the hint keeps
-// its state while neither shows.
+// The mic, the button that sets it up, or the hint that it needs HTTPS. Always
+// mounted, so the hint keeps its state while none of them shows.
 export function ComposerMic({
   voice,
 }: {
   voice: ReturnType<typeof useComposerVoice>;
 }) {
   const i18n = useI18n();
-  const { recorded, listening, micShown, micNeedsHttps } = voice;
+  const { recorded, listening, micShown, micNeedsHttps, setUp } = voice;
   const [showMicHint, setShowMicHint] = useState(false);
-  return micShown ? (
+  return micShown || setUp ? (
     <button
+      type="button"
+      data-mic-setup={setUp ? "" : undefined}
       // Toggle: click to start dictation, click again to stop.
-      onClick={voice.toggle}
+      onClick={setUp ?? voice.toggle}
       aria-busy={recorded.state === "transcribing" || undefined}
       style={{
         flexShrink: 0,
@@ -296,10 +298,13 @@ export function ComposerMic({
         WebkitUserSelect: "none",
       }}
       title={i18n.t(
-        recorded.state === "transcribing"
-          ? "voice.mic.transcribing"
-          : "logView.voice.talkHint",
+        setUp
+          ? "voice.mic.setUp"
+          : recorded.state === "transcribing"
+            ? "voice.mic.transcribing"
+            : "logView.voice.talkHint",
       )}
+      aria-label={setUp ? i18n.t("voice.mic.setUp") : undefined}
     >
       <MicIcon />
     </button>

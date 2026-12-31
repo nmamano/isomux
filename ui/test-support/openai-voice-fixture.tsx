@@ -373,9 +373,14 @@ export async function officeVoiceNow(officeVoice: VoiceChoice) {
   );
 }
 
+// The mic that dictates, or that says why it cannot; never the button that sets
+// dictation up (mic-setup.dom.test.tsx).
 export function micButton(container: HTMLElement): HTMLButtonElement | null {
   const button = container.querySelector('svg rect[x="9"]')?.closest("button");
-  return button instanceof HTMLButtonElement ? button : null;
+  return button instanceof HTMLButtonElement &&
+    !button.hasAttribute("data-mic-setup")
+    ? button
+    : null;
 }
 
 export function draftOf(container: HTMLElement): string {

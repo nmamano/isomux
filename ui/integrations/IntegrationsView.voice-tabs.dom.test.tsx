@@ -96,18 +96,33 @@ const FREE = ["google-free"];
 const SENT = ["google-free", "where"];
 const ALL = ["google-free", "google-limit", "where"];
 
+// The marked rows, by the choice or the state that each one holds.
+const markedRows = (view: View) =>
+  [...view.container.querySelectorAll<HTMLElement>("[data-voice-marked]")].map(
+    (el) => {
+      const row = [
+        ...(el.querySelector('input[name="voiceInput"]') ? ["mic"] : []),
+        ...(el.querySelector('input[name="voiceOutput"]') ? ["read"] : []),
+        ...(el.hasAttribute("data-voice-calls") ? ["calls"] : []),
+      ].join("+");
+      return reachable(el) ? row : `${row} (out of reach)`;
+    },
+  );
+
 describe("which tab is open", () => {
-  it("an owner starts on Office-wide, a member on Personal, and the phone button's door on Personal with its row", async () => {
+  it("an owner starts on Office-wide, a member on Personal, and a chat's phone or mic button on Personal with its own row", async () => {
     const at = (scope: Scope) => ({
       open: [scope],
       office: scope === "office" ? "shown" : "held",
       personal: scope === "personal" ? "shown" : "held",
     });
-    for (const [owner, request, scope] of [
-      [true, {}, "office"],
-      [false, {}, "personal"],
-      [true, { forCalls: true }, "personal"],
-      [false, { forCalls: true }, "personal"],
+    for (const [owner, request, scope, marked] of [
+      [true, {}, "office", []],
+      [false, {}, "personal", []],
+      [true, { voiceRow: "calls" }, "personal", ["calls"]],
+      [false, { voiceRow: "calls" }, "personal", ["calls"]],
+      [true, { voiceRow: "mic" }, "personal", ["mic"]],
+      [false, { voiceRow: "mic" }, "personal", ["mic"]],
     ] as const) {
       serve(owner);
       const view = await openVoice(viewer(owner), request);
@@ -116,14 +131,12 @@ describe("which tab is open", () => {
         request,
         open: openTab(view),
         ...panels(view),
-        marked: [...view.container.querySelectorAll("[data-voice-marked]")].map(
-          reachable,
-        ),
+        marked: markedRows(view),
       }).toEqual({
         owner,
         request,
         ...at(scope),
-        marked: "forCalls" in request ? [true] : [],
+        marked: [...marked],
       });
       view.unmount();
     }

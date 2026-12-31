@@ -128,7 +128,7 @@ describe("Voice and Pager for a member", () => {
       );
     };
     const view = await open(undefined, {
-      request: { tab: "voice", forCalls: true },
+      request: { tab: "voice", voiceRow: "calls" },
     });
     expect(selectedTab(view)).toBe("voice");
     expect(calls(view)).toEqual({ state: "key", marked: true });

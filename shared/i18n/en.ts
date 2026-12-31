@@ -2184,6 +2184,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.mic": "Mic",
   "integrations.voice.micBrowser":
     'Text appears as you speak. Say "comma", "period", etc. to punctuate. Pause, then say "submit" to send.',
+  "integrations.voice.micBrowserMissing":
+    "The browser mic doesn't work here. Pick Google or OpenAI.",
   "integrations.voice.micRecorded":
     'Text appears when you stop the mic, already punctuated. End with "submit" to send it.',
   "integrations.voice.readAloud": "Read aloud",
@@ -3893,6 +3895,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.mic.limitReached": "Recording stopped at {minutes} minutes.",
   "voice.mic.kept": "The recording is kept on this page.",
   "voice.mic.transcribing": "Transcribing",
+  "voice.mic.setUp": "Set up voice input",
   "voice.mic.talk": "Click to talk",
   "voice.mic.recording": "Recording",
   "voice.speak.keyMissing": "Add {name} to read aloud with {engine}.",

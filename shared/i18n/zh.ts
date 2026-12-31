@@ -2000,6 +2000,8 @@ export const zh: Catalog = {
   "integrations.voice.mic": "麦克风",
   "integrations.voice.micBrowser":
     "边说边显示文字。说“逗号”“句号”等来添加标点。停顿一下，再说“提交”即可发送。",
+  "integrations.voice.micBrowserMissing":
+    "浏览器麦克风在此处不可用。请选择 Google 或 OpenAI。",
   "integrations.voice.micRecorded":
     "停止麦克风后显示文字，标点已自动添加。最后说“提交”即可发送。",
   "integrations.voice.readAloud": "朗读",
@@ -3591,6 +3593,7 @@ export const zh: Catalog = {
   "voice.mic.limitReached": "录音在 {minutes} 分钟时停止。",
   "voice.mic.kept": "录音保留在此页面上。",
   "voice.mic.transcribing": "正在转写",
+  "voice.mic.setUp": "设置语音输入",
   "voice.mic.talk": "点击说话",
   "voice.mic.recording": "正在录音",
   "voice.speak.keyMissing": "添加 {name} 后才能用 {engine} 朗读。",
