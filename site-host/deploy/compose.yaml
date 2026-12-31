@@ -43,7 +43,8 @@ services:
     # ANTHROPIC_API_KEY, DISCORD_WEBHOOK_URL, RESEND_API_KEY, TURNSTILE_SITE_KEY,
     # TURNSTILE_SECRET_KEY (root-only, 0600). Without the Anthropic key the chat's
     # call fails; without the other three the contact form answers 503 and the page
-    # shows the mail address. The pages need none of them.
+    # shows the mail address; without the Resend key the phone apps' reports answer
+    # 503. The pages need none of them.
     env_file: /etc/isomux-site/site.env
     environment:
       HTTPS_PROXY: http://egress:3128

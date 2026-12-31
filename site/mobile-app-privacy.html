@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="canonical" href="https://isomux.com/mobile-app-privacy" />
+    <title>Privacy Policy - Isomux app</title>
+    <meta
+      name="description"
+      content="What the Isomux app for iPhone and Android sends, and who gets it."
+    />
+
+    <!-- Favicon (same as app) -->
+    <link rel="icon" href="/favicon.png" sizes="192x192" type="image/png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
+    <!-- Theme color for mobile browsers (per system color scheme) -->
+    <meta
+      name="theme-color"
+      content="#0d1117"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta
+      name="theme-color"
+      content="#f4f6f9"
+      media="(prefers-color-scheme: light)"
+    />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <!-- Pre-paint theme resolution, same contract as the landing and the
+         hosted page. -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("isomux-theme");
+          if (saved) {
+            document.documentElement.setAttribute("data-theme", saved);
+            var lightIds = ["light", "solarized-light"];
+            document.documentElement.setAttribute(
+              "data-theme-mode",
+              lightIds.indexOf(saved) >= 0 ? "light" : "dark",
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="/footer.css" />
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      /* Palette and theme blocks are kept identical to site/index.html and
+         site/hosted.html so every page stays in sync under every theme. */
+      :root {
+        --bg: #0a0e16;
+        --bg-surface: #161b22;
+        --bg-card: #1c2128;
+        --text: #f0f3f6;
+        --text-dim: #bcc5d0;
+        --accent: #50b86c;
+        --accent-hover: #3da85a;
+        --border: #30363d;
+        --max-width: 760px;
+        color-scheme: dark;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f4f6f9;
+          --bg-surface: #ffffff;
+          --bg-card: #eef1f5;
+          --text: #1a2030;
+          --text-dim: #5a6a80;
+          --accent: #16803f;
+          --accent-hover: #116932;
+          --border: #d8dde6;
+          color-scheme: light;
+        }
+      }
+
+      :root[data-theme-mode="dark"] {
+        --bg: #0a0e16;
+        --bg-surface: #161b22;
+        --bg-card: #1c2128;
+        --text: #f0f3f6;
+        --text-dim: #bcc5d0;
+        --accent: #50b86c;
+        --accent-hover: #3da85a;
+        --border: #30363d;
+        color-scheme: dark;
+      }
+      :root[data-theme-mode="light"] {
+        --bg: #f4f6f9;
+        --bg-surface: #ffffff;
+        --bg-card: #eef1f5;
+        --text: #1a2030;
+        --text-dim: #5a6a80;
+        --accent: #16803f;
+        --accent-hover: #116932;
+        --border: #d8dde6;
+        color-scheme: light;
+      }
+
+      .theme-toggle {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        z-index: 90;
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
+        color: var(--text-dim);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition:
+          background 0.15s,
+          transform 0.15s;
+      }
+      .theme-toggle:hover {
+        background: var(--bg-card);
+        transform: scale(1.06);
+      }
+      .theme-toggle svg {
+        width: 18px;
+        height: 18px;
+      }
+
+      body {
+        font-family:
+          "Inter",
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Helvetica,
+          Arial,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+
+      h1,
+      h2 {
+        font-family:
+          "Space Grotesk",
+          -apple-system,
+          sans-serif;
+        letter-spacing: -0.01em;
+      }
+
+      .topbar {
+        max-width: var(--max-width);
+        margin: 0 auto;
+        padding: 20px 24px 0;
+        font-size: 0.9rem;
+      }
+      .topbar a {
+        color: var(--text-dim);
+      }
+
+      main {
+        max-width: var(--max-width);
+        margin: 0 auto;
+        padding: 24px 24px 8px;
+      }
+
+      h1 {
+        font-size: 2rem;
+        font-weight: 700;
+        margin-bottom: 6px;
+      }
+
+      .updated {
+        color: var(--text-dim);
+        font-size: 0.9rem;
+        margin-bottom: 20px;
+      }
+
+      h2 {
+        font-size: 1.25rem;
+        font-weight: 700;
+        margin-top: 30px;
+        margin-bottom: 10px;
+      }
+
+      p,
+      ul {
+        margin-bottom: 12px;
+      }
+
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+
+      strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.92rem;
+        margin-bottom: 12px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      th {
+        color: var(--text);
+        font-weight: 600;
+      }
+      td {
+        color: var(--text-dim);
+      }
+
+      @media (max-width: 640px) {
+        main {
+          padding: 20px 16px 8px;
+        }
+        h1 {
+          font-size: 1.6rem;
+        }
+        .topbar {
+          padding: 20px 16px 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar"><a href="/">&larr; Isomux</a></div>
+
+    <main>
+      <h1>Isomux App Privacy Policy</h1>
+      <p class="updated">Last updated: 30 December 2026</p>
+
+      <p>
+        Isomux LLC ("we") publishes the Isomux app for iPhone and Android. The
+        app opens an Isomux office: a server that you, your company or someone
+        else runs, with AI agents on it. What you do in an office goes to that
+        office, not to us. The app has no ads, no analytics and no tracking.
+      </p>
+
+      <h2>What you send in an office</h2>
+      <p>
+        Your messages, photos, files and voice recordings go over an encrypted
+        connection to the office's server. The people who run it can read them,
+        and decide how long to keep them.
+      </p>
+      <p>
+        The office's server sends them on to the AI companies that the office
+        uses, for example Anthropic, OpenAI or Google. The people who run the
+        office and its members choose these companies, and each company's own
+        privacy policy says what it does with the data.
+      </p>
+      <p>
+        The server also keeps your name in the office, your email address if you
+        sign in with it, when you signed in and with what kind of phone, what
+        you change in the office, and a technical log of your calls, without
+        their words. Most offices also keep a log of each request, with your
+        phone's IP address, for about two weeks.
+      </p>
+      <p>The app asks for your consent before it opens the first office.</p>
+
+      <h2>Dictation and read aloud</h2>
+      <p>
+        When you dictate a message, the recording goes to the office's server,
+        and from there to Google or OpenAI, which writes down the words. The
+        names of the agents that you can see go with it, so that they are
+        spelled right. The office's server does not keep the recording.
+      </p>
+      <p>
+        When an answer is read aloud, its text goes from the office's server to
+        Google or OpenAI, or your phone's own voice reads it.
+      </p>
+
+      <h2>Calls</h2>
+      <p>
+        In a call with an agent, the sound from your microphone goes from your
+        phone straight to Google, which writes down the words. Google also gets
+        the agent's name. The microphone hears everyone near your phone. The
+        text of the agent's answers goes through the office's server to Google,
+        which reads it aloud, or your phone's own voice reads it. The words of
+        the call become messages in the office.
+      </p>
+
+      <h2>How long Google and OpenAI keep your voice</h2>
+      <p>
+        Google keeps the sound and the text for 55 days to detect abuse. If the
+        office uses a free Google key, Google may also use them to improve its
+        products, and people may read them. OpenAI keeps the text and the sound
+        of answers read aloud for up to 30 days to detect abuse, and keeps no
+        recordings of dictated messages.
+      </p>
+      <p>
+        The app asks for your consent before the microphone is used for the
+        first time.
+      </p>
+
+      <h2>Notifications</h2>
+      <p>
+        They are off until you turn them on in an office. Each one is encrypted
+        on the office's server and opened on your phone. On its way it passes
+        through a small server of ours, and then through Apple or Google. None
+        of us can read the text, or see who it is from.
+      </p>
+      <p>
+        Our server sees the address that Apple or Google gives your phone for
+        notifications, your phone's IP address when you turn them on, the IP
+        address of the office's server, and the time and size of each
+        notification. It carries a code in place of the sender's name, so our
+        server and Apple can count your senders and see how often each one
+        writes. Our server stores none of this.
+      </p>
+
+      <h2>Reports to us</h2>
+      <p>
+        With <strong>Report</strong> in the app you can tell us about something
+        that an AI agent wrote or did. The app adds nothing to your text: no
+        name, no office and no address to answer to, so write your email address
+        if you want an answer. Our server also sees your phone's IP address. It
+        uses it to limit the number of reports, and writes it down nowhere.
+        Cloudflare, which serves isomux.com, Resend, which sends us the text as
+        an email, and our mail provider handle the report for us. We use it to
+        look into the problem and to answer you, and keep it until you ask us to
+        delete it.
+      </p>
+
+      <h2>What stays on your phone</h2>
+      <p>
+        The app keeps the addresses and names of your offices, your sign-in to
+        each office, your consent, and the keys that open your notifications.
+        The office's pages keep your view settings there, and messages that you
+        have not sent yet, with the names of their attachments. All of it goes
+        when you delete the app.
+      </p>
+
+      <h2>Permissions</h2>
+      <table>
+        <tr>
+          <th>Permission</th>
+          <th>Why</th>
+        </tr>
+        <tr>
+          <td>Microphone</td>
+          <td>Calls with agents, and dictated messages.</td>
+        </tr>
+        <tr>
+          <td>Camera</td>
+          <td>
+            Photos and videos that you take for an agent, and the QR code of an
+            office. The app reads the QR code on your phone.
+          </td>
+        </tr>
+        <tr>
+          <td>Notifications</td>
+          <td>Messages from your agents.</td>
+        </tr>
+      </table>
+      <p>You can turn off each one in your phone's settings.</p>
+
+      <h2>Delete your data and take back your consent</h2>
+      <p>
+        The app makes no account with us, and we hold no copy of what you sent
+        in an office. Ask the people who run the office to delete your data
+        there. To take back your consent, delete the app: it then sends nothing
+        more. To delete a report that you sent us, write to
+        <a href="mailto:llc@isomux.com">llc@isomux.com</a>.
+      </p>
+
+      <h2>Hosted Isomux</h2>
+      <p>
+        If your office is a Hosted Isomux office, we rent its server for the
+        customer. The
+        <a href="/hosted-privacy">Hosted Isomux privacy policy</a> says what
+        that means for the data on it.
+      </p>
+
+      <h2>Changes</h2>
+      <p>
+        We update this page before the app changes what it sends or where it
+        sends it. Write to
+        <a href="mailto:llc@isomux.com">llc@isomux.com</a> with questions.
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-brand">
+        <a class="footer-name" href="/">Isomux</a>
+      </div>
+      <div class="footer-columns">
+        <div class="footer-column">
+          <h2>Product</h2>
+          <ul>
+            <li><a href="/hosted">Hosted</a></li>
+            <li><a href="/enterprise">Enterprise</a></li>
+            <li><a href="/compare">Compare</a></li>
+            <li><a href="/docs">Docs</a></li>
+            <li><a href="/docs/use-cases">Use cases</a></li>
+            <li>
+              <a
+                href="https://github.com/nmamano/isomux"
+                target="_blank"
+                rel="noopener"
+                >GitHub</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://www.reddit.com/r/isomux/"
+                target="_blank"
+                rel="noopener"
+                >Reddit</a
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="footer-column">
+          <h2>Company</h2>
+          <ul>
+            <li><a href="/about">About</a></li>
+            <li><a href="/contact">Contact</a></li>
+            <li><a href="/ai-instructions">AI instructions</a></li>
+            <li><a href="/blog">Blog</a></li>
+            <li>
+              <a href="https://nilmamano.com" target="_blank" rel="noopener"
+                >nilmamano.com</a
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="footer-column">
+          <h2>Legal</h2>
+          <ul>
+            <li><a href="/hosted-terms">Terms</a></li>
+            <li><a href="/hosted-privacy">Privacy</a></li>
+            <li><a href="/hosted-refund">Refunds</a></li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+
+    <script defer src="/analytics.js"></script>
+    <script defer src="/theme-toggle.js"></script>
+  </body>
+</html>

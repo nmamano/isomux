@@ -6453,4 +6453,25 @@ Coses que pots fer per ell:
   "mobile.noOffice":
     "Encara no tens oficina? Funciona al teu servidor o al de la teva empresa.",
   "mobile.guide": "Crea'n una en un ordinador amb Linux",
+  "mobile.privacy": "Política de privadesa",
+  "mobile.consent.agree": "Accepta",
+  "mobile.consent.decline": "Ara no",
+  "mobile.consent.office.title": "Qui rep el que envies",
+  "mobile.consent.office.server":
+    "El que escrius, dius o envies en una oficina va al servidor de l'oficina. Les persones que el gestionen ho poden llegir.",
+  "mobile.consent.office.companies":
+    "El servidor ho envia a les empreses d'IA que fa servir l'oficina, per exemple Anthropic, OpenAI o Google.",
+  "mobile.consent.voice.title": "Qui rep la teva veu",
+  "mobile.consent.voice.text":
+    "En una trucada, el so va directament d'aquest telèfon a Google. Quan dictes un missatge, va al servidor de l'oficina, i d'allà a Google o OpenAI.",
+  "mobile.report.title": "Denuncia contingut d'IA",
+  "mobile.report.about":
+    "Això arriba a Isomux, que fa aquesta app, no a la teva oficina. Si vols una resposta, afegeix-hi el teu correu electrònic.",
+  "mobile.report.label": "Què ha escrit o fet un agent?",
+  "mobile.report.send": "Envia",
+  "mobile.report.sending": "S'està enviant…",
+  "mobile.report.notSent":
+    "No s'ha enviat. Torna-ho a provar més tard o escriu a llc@isomux.com.",
+  "mobile.report.sent": "S'ha enviat. Gràcies.",
+  "mobile.report.close": "Tanca",
 };

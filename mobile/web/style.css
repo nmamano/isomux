@@ -61,6 +61,7 @@ label p {
 }
 
 input,
+textarea,
 button {
   width: 100%;
   min-height: 52px;
@@ -69,10 +70,16 @@ button {
   font: inherit;
 }
 
-input {
+input,
+textarea {
   border: 1px solid #3b4761;
   background: #0f1420;
   color: inherit;
+}
+
+textarea {
+  display: block;
+  resize: none;
 }
 
 input::placeholder {
@@ -86,7 +93,9 @@ button {
 }
 
 button[data-action="look"],
-button[data-action="open"] {
+button[data-action="open"],
+button[data-action="agree"],
+button[data-action="send"] {
   background: #7eb8ff;
   color: #0a0e16;
   font-weight: 600;
@@ -122,10 +131,14 @@ button:active {
   text-align: center;
 }
 
-.help a {
-  display: inline-block;
+a {
   padding: 12px;
   color: #7eb8ff;
+  text-align: center;
+}
+
+.help a {
+  display: inline-block;
 }
 
 .data {

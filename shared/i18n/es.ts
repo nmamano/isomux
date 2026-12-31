@@ -6449,4 +6449,25 @@ Cosas que puedes hacer por él:
   "mobile.noOffice":
     "¿Aún no tienes oficina? Funciona en tu propio servidor o en el de tu empresa.",
   "mobile.guide": "Crear una en un ordenador con Linux",
+  "mobile.privacy": "Política de privacidad",
+  "mobile.consent.agree": "Aceptar",
+  "mobile.consent.decline": "Ahora no",
+  "mobile.consent.office.title": "Quién recibe lo que envías",
+  "mobile.consent.office.server":
+    "Lo que escribes, dices o envías en una oficina va al servidor de la oficina. Las personas que lo gestionan pueden leerlo.",
+  "mobile.consent.office.companies":
+    "El servidor lo envía a las empresas de IA que usa la oficina, por ejemplo Anthropic, OpenAI o Google.",
+  "mobile.consent.voice.title": "Quién recibe tu voz",
+  "mobile.consent.voice.text":
+    "En una llamada, el sonido va directamente de este teléfono a Google. Cuando dictas un mensaje, va al servidor de la oficina, y de ahí a Google u OpenAI.",
+  "mobile.report.title": "Denunciar contenido de IA",
+  "mobile.report.about":
+    "Esto llega a Isomux, que hace esta app, no a tu oficina. Si quieres una respuesta, añade tu correo electrónico.",
+  "mobile.report.label": "¿Qué ha escrito o hecho un agente?",
+  "mobile.report.send": "Enviar",
+  "mobile.report.sending": "Enviando…",
+  "mobile.report.notSent":
+    "No se ha enviado. Inténtalo más tarde o escribe a llc@isomux.com.",
+  "mobile.report.sent": "Se ha enviado. Gracias.",
+  "mobile.report.close": "Cerrar",
 };

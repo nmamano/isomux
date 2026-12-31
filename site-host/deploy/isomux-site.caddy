@@ -25,13 +25,14 @@ isomux.com, www.isomux.com {
 		}
 	}
 	encode zstd gzip
-	# The chat (at most 1,000,000 bytes) and the contact form (at most 20,000)
-	# answer a larger body themselves; nothing else takes a body.
+	# The chat (at most 1,000,000 bytes), the contact form and the phone apps'
+	# reports (at most 20,000 each) answer a larger body themselves; nothing else
+	# takes a body.
 	request_body {
 		max_size 1MiB
 	}
 	reverse_proxy unix//run/isomux-site/site.sock {
-		# The chat and contact form rate limits key on the first X-Forwarded-For address: replace whatever
+		# The rate limits of the chat, the contact form and the reports key on the first X-Forwarded-For address: replace whatever
 		# the client or Cloudflare sent with the one address Caddy resolved.
 		header_up X-Forwarded-For {client_ip}
 		header_up X-Forwarded-Proto https

@@ -5743,4 +5743,24 @@ export const zh: Catalog = {
     "该地址没有响应。如果办公室使用 Tailscale，请检查 Tailscale 是否已开启。",
   "mobile.noOffice": "还没有办公室？它在你自己或公司的服务器上运行。",
   "mobile.guide": "在 Linux 电脑上搭建",
+  "mobile.privacy": "隐私政策",
+  "mobile.consent.agree": "同意",
+  "mobile.consent.decline": "暂不",
+  "mobile.consent.office.title": "谁会收到你发送的内容",
+  "mobile.consent.office.server":
+    "你在办公室里写的、说的和发送的内容会传到该办公室的服务器。运营服务器的人可以看到这些内容。",
+  "mobile.consent.office.companies":
+    "服务器会把内容转发给办公室使用的 AI 公司，例如 Anthropic、OpenAI 或 Google。",
+  "mobile.consent.voice.title": "谁会收到你的语音",
+  "mobile.consent.voice.text":
+    "通话时，声音从这部手机直接传到 Google。口述消息时，声音先传到办公室的服务器，再传到 Google 或 OpenAI。",
+  "mobile.report.title": "举报 AI 内容",
+  "mobile.report.about":
+    "举报会发给本应用的开发者 Isomux，不会发给你的办公室。如需回复，请附上你的邮箱地址。",
+  "mobile.report.label": "智能体写了什么或做了什么？",
+  "mobile.report.send": "发送",
+  "mobile.report.sending": "正在发送…",
+  "mobile.report.notSent": "举报未发送。请稍后重试，或写信至 llc@isomux.com。",
+  "mobile.report.sent": "举报已发送，谢谢。",
+  "mobile.report.close": "关闭",
 };

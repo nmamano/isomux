@@ -6278,6 +6278,27 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.noOffice":
     "No office yet? It runs on your own server or your company's.",
   "mobile.guide": "Set one up on a Linux computer",
+  "mobile.privacy": "Privacy policy",
+  "mobile.consent.agree": "Agree",
+  "mobile.consent.decline": "Not now",
+  "mobile.consent.office.title": "Who gets what you send",
+  "mobile.consent.office.server":
+    "What you write, say or send in an office goes to the office's server. The people who run it can read it.",
+  "mobile.consent.office.companies":
+    "The server sends it on to the AI companies that the office uses, for example Anthropic, OpenAI or Google.",
+  "mobile.consent.voice.title": "Who gets your voice",
+  "mobile.consent.voice.text":
+    "In a call, the sound goes from this phone straight to Google. When you dictate a message, it goes to the office's server, and from there to Google or OpenAI.",
+  "mobile.report.title": "Report AI content",
+  "mobile.report.about":
+    "This goes to Isomux, the maker of this app, not to your office. If you want an answer, add your email address.",
+  "mobile.report.label": "What did an agent write or do?",
+  "mobile.report.send": "Send",
+  "mobile.report.sending": "Sending…",
+  "mobile.report.notSent":
+    "The report was not sent. Try again later, or write to llc@isomux.com.",
+  "mobile.report.sent": "The report was sent. Thank you.",
+  "mobile.report.close": "Close",
 } as const satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof en;
