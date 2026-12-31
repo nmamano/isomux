@@ -3,6 +3,7 @@ import { localTimeZone } from "../shared/time-zone.ts";
 import { LinkedImageLightbox } from "./log-view/attachment-download.tsx";
 import { HomeScreenFiles } from "./log-view/file-viewer.tsx";
 import { ChatLinksToBrowser } from "./log-view/chat-link-browser.tsx";
+import { AppShareSheet } from "./components/AppShareSheet.tsx";
 import { LogPrefetcher } from "./log-prefetch.ts";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRecordingRules } from "./hooks/useRecordingRules.ts";
@@ -2109,6 +2110,9 @@ export function App({ routing = true }: { routing?: boolean }) {
                 <LinkedImageLightbox />
                 <HomeScreenFiles />
                 <ChatLinksToBrowser />
+                {/* After the saved drafts are back: they would replace what
+                it writes. */}
+                {restored && <AppShareSheet onOpenAgent={openAgentChat} />}
                 <ConnectionBanner />
                 <UpdateOverlay />
                 <UiBuildNotice />

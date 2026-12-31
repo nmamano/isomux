@@ -3824,6 +3824,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.editFailedBanner":
     "Couldn't send the edit: {error}. Your text is back in the message box.",
   "logView.attachTooLarge": "File too large (max 200MB)",
+  "logView.attachNotReceived": "File not received from the phone",
   "logView.attachUploading": "uploading…",
   "logView.attachFiles": "Attach files",
   "logView.scrollToBottom": "Scroll to bottom",
@@ -6115,6 +6116,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "sidebar.agentSettings": "Agent settings",
   "sidebar.search": "Search agents and members",
   "sidebar.searchNone": "No matches",
+  // What the phone app shares to this office (ui/components/AppShareSheet.tsx).
+  "appShare.title": "Share with an agent",
+  "appShare.search": "Search agents",
+  "appShare.noAgents": "No agents you can message",
   "sidebar.resize": "Drag to resize. Double-click to reset.",
   // The Inbox and its nav entry (ui/components/InboxView.tsx).
   "nav.inbox": "Inbox",

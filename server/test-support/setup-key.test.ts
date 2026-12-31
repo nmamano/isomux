@@ -6,7 +6,7 @@
 import { sessionCookieName } from "../auth.ts";
 import { describe, it, expect, afterEach } from "bun:test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { expectRejection } from "./expect-rejection.ts";
 import { submitLook } from "./preauth-buttons.ts";
@@ -141,10 +141,11 @@ describe("the setup link", () => {
     server = await startTestServer();
     const html = await (await server.http("/setup")).text();
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    expect(scripts).toHaveLength(1);
     const input = { value: "" };
     const replaced: unknown[][] = [];
-    runInNewContext(scripts[0][1], {
+    const page = createContext({
+      // No phone app.
+      window: {},
       location: { hash: "#key=a%2Bb-c_d", pathname: "/setup" },
       document: {
         querySelector: (selector: string) =>
@@ -152,6 +153,7 @@ describe("the setup link", () => {
       },
       history: { replaceState: (...args: unknown[]) => replaced.push(args) },
     });
+    for (const [, script] of scripts) runInContext(script, page);
     expect(input.value).toBe("a+b-c_d");
     expect(replaced).toEqual([[null, "", "/setup"]]);
   });

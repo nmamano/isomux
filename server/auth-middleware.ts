@@ -2314,6 +2314,11 @@ export function appNotFoundResponse(
   });
 }
 
+// Tells our phone app around the page that the person is not signed in
+// (internal-docs/mobile-apps.md, section 7): the app keeps what they shared to
+// the office until they are. The first script, because the app counts the time.
+const APP_HELLO_SCRIPT = `if(window.isomuxApp)window.isomuxApp.postMessage(${JSON.stringify(JSON.stringify({ type: "hello", signedIn: false, takes: [] }))})`;
+
 function baseHtml(
   lang: SupportedLanguageCode,
   title: string,
@@ -2336,6 +2341,7 @@ function baseHtml(
 <meta charset="utf-8" />
 <title>${escapeHtml(title)}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1" />${ogMeta}
+<script>${APP_HELLO_SCRIPT}</script>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 480px; margin: 64px auto; padding: 0 16px; line-height: 1.5; }

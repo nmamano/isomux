@@ -3956,6 +3956,7 @@ Coses que pots fer per ell:
   "logView.editFailedBanner":
     "No s'ha pogut enviar l'edició: {error}. El teu text torna a ser al quadre de missatge.",
   "logView.attachTooLarge": "Fitxer massa gran (màxim 200MB)",
+  "logView.attachNotReceived": "Fitxer no rebut del telèfon",
   "logView.attachUploading": "pujant…",
   "logView.attachFiles": "Adjunta fitxers",
   "logView.scrollToBottom": "Ves al final",
@@ -6284,6 +6285,9 @@ Coses que pots fer per ell:
   "sidebar.agentSettings": "Configuració de l'agent",
   "sidebar.search": "Cerca agents i membres",
   "sidebar.searchNone": "Cap coincidència",
+  "appShare.title": "Comparteix amb un agent",
+  "appShare.search": "Cerca agents",
+  "appShare.noAgents": "No hi ha cap agent a qui puguis escriure",
   "sidebar.resize":
     "Arrossega per canviar l'amplada. Doble clic per restablir-la.",
   "nav.inbox": "Safata d'entrada",

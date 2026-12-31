@@ -50,12 +50,30 @@ let question: {
   done: (answer: NotificationsAnswer | null) => void;
 } | null = null;
 
-function post(message: { type: string; [field: string]: unknown }): void {
+export interface AppMessage {
+  type?: unknown;
+  [field: string]: unknown;
+}
+
+// The messages that another module reads, by type.
+const readers = new Map<string, (message: AppMessage) => void>();
+
+export function readAppMessage(
+  type: string,
+  reader: (message: AppMessage) => void,
+): void {
+  readers.set(type, reader);
+}
+
+export function post(message: {
+  type: string;
+  [field: string]: unknown;
+}): void {
   window.isomuxApp?.postMessage(JSON.stringify(message));
 }
 
 function sayHello(): void {
-  post({ type: "hello", signedIn: true, takes: ["call-end", "open"] });
+  post({ type: "hello", signedIn: true, takes: ["call-end", "open", "share"] });
 }
 
 function sendTheme(): void {
@@ -93,7 +111,7 @@ function openPath(path: unknown): void {
   here.assign(href);
 }
 
-function takeAnswer(message: { want?: unknown }): void {
+function takeAnswer(message: AppMessage): void {
   if (!question || message.want !== question.want) return;
   // The app is ours: only what the page does with it needs a check.
   const answer = message as unknown as NotificationsAnswer;
@@ -105,14 +123,9 @@ function takeAnswer(message: { want?: unknown }): void {
 }
 
 function read(text: string): void {
-  let message: {
-    type?: unknown;
-    takes?: unknown;
-    path?: unknown;
-    want?: unknown;
-  } | null;
+  let message: AppMessage | null;
   try {
-    message = JSON.parse(text) as typeof message;
+    message = JSON.parse(text) as AppMessage | null;
   } catch {
     return;
   }
@@ -134,6 +147,9 @@ function read(text: string): void {
     case "notifications":
       takeAnswer(message);
       break;
+    default:
+      if (typeof message?.type === "string")
+        readers.get(message.type)?.(message);
   }
 }
 

@@ -14,6 +14,7 @@ export function StoreCtxOf(element: ReactElement) {
     changed();
   };
   return {
+    dispatch,
     onChange: (next: () => void) => void (changed = next),
     tree: () => (
       <StateCtx.Provider value={state}>

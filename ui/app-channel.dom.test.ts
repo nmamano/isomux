@@ -41,7 +41,7 @@ it("says hello when it can hear the answer, and then the newest color and call",
   expect(shell.messages[0]).toEqual({
     type: "hello",
     signedIn: true,
-    takes: ["call-end", "open"],
+    takes: ["call-end", "open", "share"],
   });
   expect(shell.messages).toHaveLength(3);
   expect([shell.theme, shell.call]).toEqual([

@@ -3960,6 +3960,7 @@ Cosas que puedes hacer por él:
   "logView.editFailedBanner":
     "No se ha podido enviar la edición: {error}. Tu texto ha vuelto al cuadro de mensaje.",
   "logView.attachTooLarge": "Archivo demasiado grande (máximo 200MB)",
+  "logView.attachNotReceived": "Archivo no recibido del teléfono",
   "logView.attachUploading": "subiendo…",
   "logView.attachFiles": "Adjuntar archivos",
   "logView.scrollToBottom": "Ir al final",
@@ -6280,6 +6281,9 @@ Cosas que puedes hacer por él:
   "sidebar.agentSettings": "Ajustes del agente",
   "sidebar.search": "Buscar agentes y miembros",
   "sidebar.searchNone": "Sin coincidencias",
+  "appShare.title": "Compartir con un agente",
+  "appShare.search": "Buscar agentes",
+  "appShare.noAgents": "No hay ningún agente al que puedas escribir",
   "sidebar.resize":
     "Arrastra para cambiar el ancho. Doble clic para restablecerlo.",
   "nav.inbox": "Bandeja de entrada",

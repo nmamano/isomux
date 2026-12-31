@@ -82,7 +82,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) The other messages come with tasks 5 and 7. An office without the channel has dark bars on Android. Still to do: in the first visit after a sign-in, Back (on the iPhone the swipe from the edge) loads the sign-in page again and ends a call with no question.
 5. Notifications: relay, office, the page (built), Android, iPhone.
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
-7. Share to an agent.
+7. Share to an agent ("Sharing" in section 7): the page, Android, iPhone.
 8. (Built: consent, Report.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review, and the iPhone's privacy manifest, which must give a reason for UserDefaults.
 
 ## 7. The messages
@@ -112,12 +112,12 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, save?, replaces?}` | One answer for each question, in their order, but none for "saved"; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. It is an answer to "state" too, and has the `device` when there is a registration, so that a sign-out finds it. "failed": the relay did not answer. |
 | `{type:"open", path}` | The person tapped a notification of this office. The page goes there with a new load, which ends a call. So with a call the shell first asks, as before it leaves the office, sends `call-end`, and sends `open` after the page's "off" or after 1 second. |
 | `{type:"call-end"}` | The person ended the call in Android's notification, or by leaving the office. The page sends what still waits and then `{type:"call", on:false}`. The shell leaves then, or after 1 second. |
-| `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true` until `share-end`. |
+| `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true`, and at once when the page has said it already, until `share-end`. The page skips one that it has. |
 | `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
 
 - The page sends `badge` and `recording` after each `hello`, of either side, and `badge` also after the answer "on" to "on", because "off" has set it to 0.
 - `open`: the page resolves `path` against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. Neither one joins texts. When another office is open, the app changes to the office of the notification.
-- A share belongs to one office. Its id is random, and for another office it is an unknown id.
+- A share belongs to one office ("Sharing", below). Its id is random, and for another office it is an unknown id.
 - An office that is signed in and whose `takes` has no "share" cannot take a file: the app says that the office needs an update. The same holds for a page that has loaded and sends no `hello` for 20 seconds.
 - The way back to the list of offices needs no message: the shell has its own (task 3).
 - Company sign-in (task 6) adds its messages with its own review.
@@ -144,6 +144,18 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 Without `replaces`, the route does what it does today.
 
 **An ended device** (below) has `ended:true` in the member's list (`PushDevice`), and counts as removed for everything else. What removes a member's devices removes the ended ones too: a sign-out in the app, the end of all their sessions, the removal of the member. Else a phone that was signed out would swap itself in again. When the answer has no `save` and its device is an ended one, the page shows Off, and a press sends "off" and then "on": "on" alone gives the same dead address.
+
+### Sharing
+
+The person picks Isomux in the share sheet of another app, then the office when the app has several, then in the page the agent. The page puts the text at the end of that agent's draft and attaches the files. The person presses Send.
+
+- **iPhone:** Apple lets no share extension open its app. So the extension keeps the share in the app group's folder and says to open Isomux, which then opens that office.
+- **Android:** a screen of its own takes the share, because the other app can start it inside its own task, and it stays until the files are copied: the right to read them ends with it. It takes only `content:` addresses, and none of our own app, else another app could make us attach our own files. The name, type and size that the sender gives are only hints.
+- **Limits:** 20 files, each at most `MAX_UPLOAD_BYTES`. A larger one is in `files` with its `size` but is not kept: the page says so and does not ask for it. When a copy fails, the app deletes the share and says so.
+- **How long:** the app keeps at most two shares. One is the share that the page reads, from its first `share-read` to its `share-end` or the next `hello` of the page. The other waits: a new share takes its place, and the app sends it when the first one ends. Both go after 24 hours, and when their office leaves the app.
+- **Which office:** with no office in the app, the share waits for the first one, and the first screen says so. When the person says no to the question about a call, it waits until they open its office. When they choose no office, it goes.
+- **Android's Back** does the same as without a share. The share stays and waits for its office: only Cancel in the page gives it back.
+- **Reading:** one part at a time, in order. After 20 seconds with no answer the page asks for the same part once more, and then the file fails: a phone that comes back to the app fires old timers first. A part with another `offset` is skipped.
 
 ### Phone, relay and office
 

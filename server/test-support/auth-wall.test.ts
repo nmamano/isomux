@@ -27,6 +27,7 @@
 
 import { mintMemberLink } from "./member-link.ts";
 import { describe, it, expect, afterEach } from "bun:test";
+import { runInNewContext } from "node:vm";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { builtPwaAssetsExist } from "./built-ui.ts";
 import {
@@ -248,6 +249,35 @@ describe("auth/wall: public disclosure and response hardening", () => {
       200, 401, 200, 401, 302,
     ]);
     for (const response of responses) expectOfficeSecurityHeaders(response);
+  });
+});
+
+// Else the phone app takes an office for one that is too old for what the person
+// shared to it (internal-docs/mobile-apps.md, section 7).
+describe("auth/wall: our phone app around a page", () => {
+  it("hears from the sign-in wall and an invite that nobody is signed in", async () => {
+    server = await startTestServer();
+    await server.seedOwner("Morgan");
+    const { rawToken } = await mintMemberLink("Newbie");
+    for (const [path, status] of [
+      ["/", 401],
+      [`/i/${rawToken}`, 200],
+    ] as const) {
+      const page = await raw(server, path, {
+        headers: { Accept: "text/html" },
+      });
+      expect(page.status).toBe(status);
+      const html = await page.text();
+      const script = /<script>([^]*?)<\/script>/.exec(html)![1];
+      const heard: unknown[] = [];
+      const isomuxApp = {
+        postMessage: (text: string) => void heard.push(JSON.parse(text)),
+      };
+      runInNewContext(script, { window: { isomuxApp } });
+      expect(heard).toEqual([{ type: "hello", signedIn: false, takes: [] }]);
+      // A browser.
+      runInNewContext(script, { window: {} });
+    }
   });
 });
 

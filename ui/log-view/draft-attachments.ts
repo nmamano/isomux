@@ -44,7 +44,7 @@ class UploadStatusError extends Error {
   }
 }
 
-const newId = () => Math.random().toString(36).slice(2, 10);
+export const newDraftId = () => Math.random().toString(36).slice(2, 10);
 
 /** Uploads `files` to the agent and tracks each one in its draft: added as
  * uploading (or as too large, without an upload), then patched with the
@@ -59,7 +59,7 @@ export function uploadDraftFiles(
 ): void {
   for (const file of files) {
     if (opts?.imagesOnly && !file.type.startsWith("image/")) continue;
-    const id = newId();
+    const id = newDraftId();
     const base = {
       id,
       filename: "",
@@ -86,38 +86,48 @@ export function uploadDraftFiles(
       agentId,
       items: [{ ...base, uploading: true }],
     });
-    const formData = new FormData();
-    formData.append("file", file);
-    officeFetch(`/api/upload/${agentId}`, { method: "POST", body: formData })
-      .then((res) => {
-        if (!res.ok) throw new UploadStatusError(res.status);
-        return res.json();
-      })
-      .then((data: { attachments: Attachment[] }) => {
-        const att = data.attachments[0];
-        if (!att) throw new UploadStatusError(500);
-        dispatch({
-          type: "patch_draft_attachment",
-          agentId,
-          id,
-          patch: { ...att, uploading: false },
-        });
-      })
-      .catch((err) => {
-        dispatch({
-          type: "patch_draft_attachment",
-          agentId,
-          id,
-          patch: {
-            uploading: false,
-            error:
-              err instanceof UploadStatusError
-                ? { kind: "status", status: err.status }
-                : errorReason(err),
-          },
-        });
-      });
+    uploadDraftFile(dispatch, agentId, id, file);
   }
+}
+
+/** Uploads the file of an attachment that is in the draft as uploading. */
+export function uploadDraftFile(
+  dispatch: (action: DraftAttachmentAction) => void,
+  agentId: string,
+  id: string,
+  file: File,
+): void {
+  const formData = new FormData();
+  formData.append("file", file);
+  officeFetch(`/api/upload/${agentId}`, { method: "POST", body: formData })
+    .then((res) => {
+      if (!res.ok) throw new UploadStatusError(res.status);
+      return res.json();
+    })
+    .then((data: { attachments: Attachment[] }) => {
+      const att = data.attachments[0];
+      if (!att) throw new UploadStatusError(500);
+      dispatch({
+        type: "patch_draft_attachment",
+        agentId,
+        id,
+        patch: { ...att, uploading: false },
+      });
+    })
+    .catch((err) => {
+      dispatch({
+        type: "patch_draft_attachment",
+        agentId,
+        id,
+        patch: {
+          uploading: false,
+          error:
+            err instanceof UploadStatusError
+              ? { kind: "status", status: err.status }
+              : errorReason(err),
+        },
+      });
+    });
 }
 
 /** Draft items for references that are already uploaded: a restored draft,
@@ -125,7 +135,11 @@ export function uploadDraftFiles(
 export function asDraftAttachments(
   attachments: readonly Attachment[],
 ): DraftAttachment[] {
-  return attachments.map((att) => ({ ...att, id: newId(), uploading: false }));
+  return attachments.map((att) => ({
+    ...att,
+    id: newDraftId(),
+    uploading: false,
+  }));
 }
 
 /** The references a send carries: uploaded items only, without the draft
