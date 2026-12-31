@@ -82,6 +82,7 @@ function throwingDeps(over: Partial<AppsDeps> = {}): AppsDeps {
     teardown: () => {},
     start: () => {},
     stop: () => {},
+    keepOff: () => {},
     restart: () => {},
     states: () => new Map(),
     provablyNotRunning: () => {

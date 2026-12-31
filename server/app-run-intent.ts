@@ -127,7 +127,7 @@ export interface PutBackMovedAppsDeps {
   locked(): boolean;
   // null: it could not be checked, so the app waits for a later pass.
   mayRun(app: AppRecord): boolean | null;
-  // The app's files and an enabled unit, with no start.
+  // The app's files and its unit, with no start (app-supervisor-router.ts).
   installStopped(app: AppRecord): void;
   restart(app: AppRecord): void;
   // The app is back: its record loses ranBeforeMove.

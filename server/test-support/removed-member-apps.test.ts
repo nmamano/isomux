@@ -10,6 +10,7 @@ import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { getUserByName } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { addEnabledBit } from "./fake-app-supervisor.ts";
 import { appRegistry } from "../app-registry.ts";
 import { reopenMember } from "../member-removal.ts";
 import { createSecretStore } from "../secret-store.ts";
@@ -171,14 +172,24 @@ describe("removing a member: their apps", () => {
     const owner = await srv.seedOwner("Morgan");
     const mia = await srv.seedMember("Mia");
     const morganId = idOf("Morgan");
+    const enabled = addEnabledBit(srv.appSupervisor);
     const live = await spawn(srv, "LiveMaker", "Mia");
     const gone = await spawn(srv, "GoneMaker", "Mia");
     await register(srv, "live-app", { bearer: getAgentTokenRaw(live.id)! });
     await register(srv, "killed-app", { bearer: getAgentTokenRaw(gone.id)! });
     await register(srv, "browser-app", { rawSessionId: mia.rawSessionId });
     await register(srv, "morgan-app", { rawSessionId: owner.rawSessionId });
+    // Mia stopped this one under a release that left its unit enabled.
+    await register(srv, "rest-app", { rawSessionId: mia.rawSessionId });
+    const rested = await api(srv, "/api/apps/rest-app/stop", {
+      method: "POST",
+      rawSessionId: mia.rawSessionId,
+      body: {},
+    });
+    expect(rested.status).toBe(200);
+    enabled.add("rest-app");
     await srv.agentManager.kill(gone.id);
-    // The condition: every app runs, and the three are Mia's.
+    // The condition: every other app runs, and the three are Mia's.
     for (const name of ["live-app", "killed-app", "browser-app", "morgan-app"])
       expect({ name, state: stateOf(srv, name) }).toEqual({
         name,
@@ -222,9 +233,14 @@ describe("removing a member: their apps", () => {
       killed: appRegistry.get("killed-app")?.shouldRun,
       browser: appRegistry.get("browser-app")?.shouldRun,
     }).toEqual({ live: true, killed: false, browser: false });
-    // Removed members counts the two apps that passed without an agent.
+    // Nor does a reboot of this box (task 2eccccac). MUTANTS: the unit left
+    // enabled (dies on killed-app and browser-app); disabled only when the
+    // record still says run (dies on rest-app).
+    expect([...enabled].sort()).toEqual(["live-app", "morgan-app"]);
+    expect(ownerOf("rest-app")).toEqual(heir);
+    // Removed members counts the three apps that passed without an agent.
     const [entry] = await listRemoved(srv, owner.rawSessionId);
-    expect(entry.passed.apps).toBe(2);
+    expect(entry.passed.apps).toBe(3);
     // The heir can start a passed app.
     expect((await start(srv, "browser-app", owner.rawSessionId)).status).toBe(
       200,

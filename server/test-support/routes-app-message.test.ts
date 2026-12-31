@@ -721,6 +721,7 @@ describe("routes/apps: the burst is spent on every attempt, the day only on deli
     teardown: () => {},
     start: () => {},
     stop: () => {},
+    keepOff: () => {},
     restart: () => {},
     states: () => new Map(),
     provablyNotRunning: () => {

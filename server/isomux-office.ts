@@ -805,6 +805,7 @@ import {
   reportingApps,
   settleAppSources,
   updateAppOwner,
+  keepAppOff,
   prepareAppStart,
   reinstallEditedApp,
   lockedOfficeApps,
@@ -4294,7 +4295,11 @@ function buildExecutorDeps(
         appSupervisor.start(name);
         appProcessStarted(name);
       },
-      stop: (name) => appSupervisor.stop(name),
+      stop: (name) => {
+        appSupervisor.stop(name);
+        keepAppOff(name);
+      },
+      keepOff: (name) => keepAppOff(name),
       restart: (name) => {
         prepareAppStart(name, () => appSecrets.syncNow());
         appSupervisor.restart(name);

@@ -231,9 +231,19 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
 // `reachable`; the others wait for a later call.
 export function startAppsAfterLock(reachable: (name: string) => boolean): void {
   try {
+    const apps = lockdownApps(appSupervisor);
     const started = restartAppsAfterLock(
       STATE_ROOT,
-      lockdownApps(appSupervisor),
+      {
+        ...apps,
+        // An enable that failed waits for the next boot, and a person can stop
+        // or archive the app before it.
+        enable: (name) => {
+          const app = appRegistry.get(name);
+          if (app?.shouldRun !== false && app?.archived !== true)
+            apps.enable?.(name);
+        },
+      },
       (name) => {
         const app = appRegistry.get(name);
         if (!app) return appsMayRunFor(undefined);
@@ -918,7 +928,8 @@ export function prepareAppStart(name: string, syncSecrets: () => void): void {
   const app = appRegistry.get(name);
   if (!app) return;
   if (prepareAppWithNoUnit(app, syncSecrets))
-    return appSupervisor.installStopped(app);
+    // The record can still say stopped: the verb writes it after the start.
+    return appSupervisor.installStopped(app, true);
   appSupervisor.ensureLauncher(app);
   ensureAppToken(name);
   // The app can start without these two.
@@ -931,6 +942,17 @@ export function prepareAppStart(name: string, syncSecrets: () => void): void {
     } catch (err) {
       console.error(`[apps] "${name}" ${what}:`, err);
     }
+}
+
+// After a person stopped or archived app `name`: a reboot of the server does
+// not start it. Never throws: the app did stop.
+export function keepAppOff(name: string): void {
+  try {
+    const app = appRegistry.get(name);
+    if (app) appSupervisor.ensureDisabled(app);
+  } catch (err) {
+    console.error(`[apps] "${name}" may start again at a reboot:`, err);
+  }
 }
 
 // After an edit of its record: the app's host gets the new files, and an app

@@ -926,9 +926,12 @@ export interface AppSupervisor {
   // (app-supervisor-router.ts) has it; a supervisor without it is not
   // checked (tests).
   appUid?(appName: string): number | null;
-  // The lock's (task 367596bc, server/lockdown.ts disableAppsForLock): the
-  // named apps whose unit is "enabled", in one call; and the enabled bit of
-  // one unit, without a start or a stop. Only the systemd supervisor has
+  // The named apps whose unit is "enabled" (systemd starts it at a reboot of
+  // the server), in one call; and the enabled bit of one unit, without a start
+  // or a stop. `stop` leaves the bit: a lock, a move and an isolation switch
+  // stop an app that comes back. A person's stop clears it (keepAppOff in
+  // server/office-apps.ts), and so does a lock (disableAppsForLock in
+  // server/lockdown.ts, task 367596bc). Only the systemd supervisor has
   // them: a container's apps stop with the container.
   enabledApps?(appNames: readonly string[]): string[];
   enable?(appName: string): void;

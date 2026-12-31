@@ -592,6 +592,7 @@ function deps(over: Partial<AppsDeps>): AppsDeps {
     teardown: () => {},
     start: () => {},
     stop: () => {},
+    keepOff: () => {},
     restart: () => {},
     states: () => new Map(),
     provablyNotRunning: () => {

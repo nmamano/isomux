@@ -476,6 +476,24 @@ describe("a teardown that fails", () => {
     expect(notes(s)).toEqual([undefined, undefined, undefined]);
   });
 
+  // Task 2eccccac. The first boot after a reboot can write shouldRun: false
+  // for an app that systemd starts a moment later (seedRunIntent), so an app
+  // that runs keeps its start at a reboot, whatever its record says.
+  // MUTANTS: the record alone decides (dies on later); every unit enabled
+  // (dies on idle).
+  it("an app that runs starts at a reboot after it, and one that a person stopped does not", async () => {
+    const s = three();
+    for (const name of NAMES) s.flag(name, { shouldRun: false });
+    failOn(s, "later", nope);
+    expect(await reasonOf()).toContain("later");
+    expect(statesOf(s)).toEqual(["running", "stopped", "running"]);
+    expect(
+      NAMES.map((name) =>
+        s.runner.appFiles(name).some((path) => path.includes(".wants/")),
+      ),
+    ).toEqual([true, false, true]);
+  });
+
   // The runner is gone, so nothing can start now: the records tell the pass at
   // its connect. later has a note from a move that failed before.
   // MUTANTS: the failed app has no note (dies on the first of row 1); a note

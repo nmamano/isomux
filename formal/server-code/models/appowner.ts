@@ -16,6 +16,7 @@ import { createMemberCeiling } from "../../../server/member-ceiling.ts";
 import { memberClosed, reopenMember } from "../../../server/member-removal.ts";
 import {
   bootApps,
+  keepAppOff,
   provisionAppToken,
   refuseAppThatMayNotRun,
   stopAppsThatMayNotRun,
@@ -208,6 +209,9 @@ const { removal } = createRemoval({
   dropOAuthTokensOfScope: quiet,
   removeManagedUserEnv: quiet,
   webPushStore: { removeMember: quiet },
+  pagerSettings: { get: () => ({}) },
+  pagerDelivery: { rescheduleMember: quiet },
+  webPushDelivery: { rescheduleMember: quiet },
   whatsappSupervisor: { removeMember: () => pause("unlink") },
   discordSupervisor: { removeMember: later },
   telegramSupervisor: { disconnect: quiet },
@@ -251,7 +255,11 @@ const handlers = appsHandlers({
     refuseAppThatMayNotRun(name);
     appSupervisor.start(name);
   },
-  stop: (name: string) => appSupervisor.stop(name),
+  stop: (name: string) => {
+    appSupervisor.stop(name);
+    keepAppOff(name);
+  },
+  keepOff: (name: string) => keepAppOff(name),
   teardown: (name: string) => appSupervisor.teardown(name),
   retireRegistration: quiet,
   invalidateRegistration: quiet,

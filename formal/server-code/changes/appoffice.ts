@@ -47,6 +47,8 @@ export const appSupervisor = createAppSupervisorRouter({
   ${member(text, "startRefusal")},
 });
 export const appHostingUnsupported = (): string | null => null;
+// No model of the apps reads the messages.
+export const messageLog = { settleAppSources: () => {} };
 `,
   },
 };

@@ -7,6 +7,9 @@
 // started. The record now keeps whether a member or agent last asked the
 // app to run, and the boot starts those apps when it finds no unit.
 //
+// systemd itself starts each enabled unit at a reboot, so the verbs that clear
+// the intent also disable the unit (task 2eccccac).
+//
 // The supervisor is the harness's fake. A new box is a FRESH fake, with no
 // unit, token or launcher. The fake's install is the verb that writes,
 // enables and starts (app-supervisor.ts install); its regenerate writes the
@@ -14,6 +17,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -24,8 +28,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { anAgentToken, registerApp } from "./app-host-test-kit.ts";
-import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
+import {
+  addEnabledBit,
+  createFakeAppSupervisor,
+} from "./fake-app-supervisor.ts";
 import { appRegistry } from "../app-registry.ts";
+import { AppSupervisorError } from "../app-supervisor.ts";
+import { LOCKDOWN_DISABLED_APPS_FILE } from "../lockdown.ts";
 import { runBackupOnceForTest } from "../backup.ts";
 import { OFFICE_DATABASE } from "../audit-store.ts";
 
@@ -341,5 +350,121 @@ describe("the first boot after the run intent existed", () => {
     server = again;
     expect(intent(root).lost).toBe(false);
     expect(intent(root).up).toBe(true);
+  });
+});
+
+// Task 2eccccac.
+describe("an app that a person stopped or archived, at a reboot of the server", () => {
+  // MUTANTS: stop leaves the unit enabled (dies after the first stop); it
+  // disables with no look at the unit (dies on the second stop: each disable
+  // reloads systemd); start or restart leave it disabled; a stop that fails
+  // disables (dies on the refused stop).
+  it("a Stop keeps it off, and a Start or a Restart brings it back", async () => {
+    const srv = (server = await startTestServer());
+    const token = await anAgentToken(srv);
+    const fake = srv.appSupervisor;
+    const enabled = addEnabledBit(fake);
+    await registerApp(srv, token, "hello");
+    const act = async (verb: string) => {
+      const res = await post(srv, token, `/api/apps/hello/${verb}`);
+      return [res.status, enabled.has("hello")];
+    };
+    expect(enabled.has("hello")).toBe(true);
+    fake.failAction = "systemd said no";
+    const [refused, still] = await act("stop");
+    expect([refused === 200, still]).toEqual([false, true]);
+    fake.failAction = null;
+    expect(await act("stop")).toEqual([200, false]);
+    expect(await act("stop")).toEqual([200, false]);
+    expect(fake.calls.filter((c) => c === "disable:hello")).toHaveLength(1);
+    expect(await act("start")).toEqual([200, true]);
+    expect(await act("stop")).toEqual([200, false]);
+    expect(await act("restart")).toEqual([200, true]);
+    // An app stopped under a release that left the unit enabled.
+    expect(await act("stop")).toEqual([200, false]);
+    enabled.add("hello");
+    expect(await act("stop")).toEqual([200, false]);
+  });
+
+  // A failed app is archived with no Stop. MUTANTS: archive leaves the unit
+  // enabled; only when the record changes (dies on the second archive);
+  // unarchive enables it.
+  it("an archive keeps it off, also after an unarchive", async () => {
+    const srv = (server = await startTestServer());
+    const token = await anAgentToken(srv);
+    const enabled = addEnabledBit(srv.appSupervisor);
+    await registerApp(srv, token, "hello");
+    srv.appSupervisor.setRuntime("hello", { state: "failed", restartCount: 5 });
+    const act = async (verb: string) => {
+      const res = await post(srv, token, `/api/apps/hello/${verb}`);
+      return [res.status, enabled.has("hello")];
+    };
+    expect(enabled.has("hello")).toBe(true);
+    expect(await act("archive")).toEqual([200, false]);
+    enabled.add("hello");
+    expect(await act("archive")).toEqual([200, false]);
+    expect(await act("unarchive")).toEqual([200, false]);
+    expect(await act("start")).toEqual([200, true]);
+  });
+
+  // The app did stop. MUTANT: the failure reaches the member (dies on the
+  // status, and on the intent: the record is written after the verb).
+  it.each(["enabledApps", "disable"] as const)(
+    "a Stop and an archive still work when systemd fails at %s",
+    async (step) => {
+      const srv = (server = await startTestServer());
+      const token = await anAgentToken(srv);
+      const fake = srv.appSupervisor;
+      addEnabledBit(fake);
+      await registerApp(srv, token, "hello");
+      let failed = 0;
+      fake[step] = () => {
+        failed++;
+        throw new AppSupervisorError("supervisor_failed", "no bus");
+      };
+      expect((await post(srv, token, "/api/apps/hello/stop")).status).toBe(200);
+      expect(failed).toBe(1);
+      expect((await states(srv, token)).hello).toBe("stopped");
+      expect(intent(srv.stateRoot).hello).toBe(false);
+      expect((await post(srv, token, "/api/apps/hello/archive")).status).toBe(
+        200,
+      );
+      expect(failed).toBe(2);
+    },
+  );
+
+  // The lock disabled the unit, and an earlier boot could not enable it again,
+  // so its name is still in the lock's record. MUTANTS: every name enabled
+  // (dies on stopped and filed); an absent intent read as stopped (dies on
+  // old); a skipped name kept (dies on the file).
+  it("the unlock enables the units of the other apps only", async () => {
+    const first = (server = await startTestServer());
+    const token = await anAgentToken(first);
+    const enabled = addEnabledBit(first.appSupervisor);
+    for (const name of ["wanted", "stopped", "filed", "old"])
+      await registerApp(first, token, name);
+    expect((await post(first, token, "/api/apps/stopped/stop")).status).toBe(
+      200,
+    );
+    const record = join(first.stateRoot, LOCKDOWN_DISABLED_APPS_FILE);
+    const beforeBoot = () => {
+      const raw = JSON.parse(
+        readFileSync(appsFile(first.stateRoot), "utf8"),
+      ) as { apps: (Stored & { archived?: boolean })[] };
+      for (const app of raw.apps) {
+        if (app.name === "old") delete app.shouldRun;
+        // Archived before the archive cleared the intent.
+        if (app.name === "filed") app.archived = true;
+      }
+      writeFileSync(appsFile(first.stateRoot), JSON.stringify(raw));
+      writeFileSync(
+        record,
+        JSON.stringify(["wanted", "stopped", "filed", "old"]),
+      );
+      enabled.clear();
+    };
+    server = await first.restart({ beforeBoot });
+    expect([...enabled].sort()).toEqual(["old", "wanted"]);
+    expect(existsSync(record)).toBe(false);
   });
 });

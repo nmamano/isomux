@@ -75,7 +75,11 @@ import {
   discordSupervisor,
   telegramSupervisor,
 } from "./office-managers.ts";
-import { publicAppsOf, unpublishAppsOfFormerOwner } from "./office-apps.ts";
+import {
+  keepAppOff,
+  publicAppsOf,
+  unpublishAppsOfFormerOwner,
+} from "./office-apps.ts";
 import { settleWebhookRefusals } from "./office-webhooks.ts";
 import type { createSessionProjection } from "./office-session-projection.ts";
 import { endPagerAddress } from "./pager-settings.ts";
@@ -696,6 +700,8 @@ export function createUsersRoutes(
             );
           }
         }
+        // While the record still names the member, whose host has the unit.
+        keepAppOff(app.name);
         const { moved } = moveApps([app], memberId, heir);
         for (const m of moved)
           passed.push({ name: m.name, createdAt: m.createdAt });

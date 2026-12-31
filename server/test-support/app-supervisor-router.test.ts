@@ -474,6 +474,88 @@ describe("ensureEnabled", () => {
   });
 });
 
+// Task 2eccccac: systemd starts an enabled unit at a reboot of the server.
+describe("whether a reboot starts the app", () => {
+  const WANTS = join(HOME, ".config/systemd/user/default.target.wants");
+  const linked = (runner: FakeMemberRunner) =>
+    runner.appFiles("hello").some((p) => dirname(p) === WANTS);
+  const count = (runner: FakeMemberRunner, verb: string) =>
+    verbs(runner).filter((v) => v.endsWith(` ${verb}`)).length;
+
+  // MUTANTS: the router's own disable, which skips a member's app (dies on
+  // the link); no read of the bit (dies on the count: each disable reloads
+  // systemd).
+  it("ensureDisabled disables a member's unit on her host, once", () => {
+    const s = setup();
+    s.router.install(record());
+    // The enabling condition.
+    expect(linked(s.runner())).toBe(true);
+    s.router.ensureDisabled(record());
+    s.router.ensureDisabled(record());
+    expect([linked(s.runner()), count(s.runner(), "disable")]).toEqual([
+      false,
+      1,
+    ]);
+    expect(s.office.calls).toEqual([]);
+  });
+
+  // MUTANTS: a member whose OS user was never set up is asked (dies on the
+  // code); a host with no bit is called (throws).
+  it("ensureDisabled disables an office app's unit once, and has nothing to do where no unit can be enabled", () => {
+    const s = setup({ enabled: ["office-app"] });
+    s.router.ensureDisabled(OFFICE_APP);
+    s.router.ensureDisabled(OFFICE_APP);
+    expect(s.bit.changes).toEqual(["disable:office-app"]);
+    const container = setup();
+    container.router.ensureDisabled(OFFICE_APP);
+    expect(container.office.calls).toEqual([]);
+    const never = setup({ target: () => ({ kind: "never_on" }) });
+    expect(codeOf(() => never.router.ensureDisabled(record()))).toBeNull();
+    expect(never.connections).toEqual([]);
+  });
+
+  // The callers that stop an app for a while (a lock, a switch of its sandbox,
+  // a pack save) bring it back. MUTANT: the router's stop disables.
+  it("a stop leaves the unit enabled", () => {
+    const s = setup({ enabled: ["office-app"] });
+    s.router.install(record());
+    s.router.install(OFFICE_APP);
+    s.router.stop("hello");
+    s.router.stop("office-app");
+    expect(s.router.states(["hello"]).get("hello")?.state).toBe("stopped");
+    expect([linked(s.runner()), s.bit.changes]).toEqual([true, []]);
+  });
+
+  // MUTANTS: always enabled (dies on stopped); archived not read; an absent
+  // shouldRun read as stopped (dies on the first row); the argument ignored
+  // (dies on the last two rows).
+  it.each([
+    ["a record with no run intent", {}, undefined, true],
+    ["one that should run", { shouldRun: true }, undefined, true],
+    ["one that a person stopped", { shouldRun: false }, undefined, false],
+    ["an archived one", { shouldRun: true, archived: true }, undefined, false],
+    ["a stopped one that is about to start", { shouldRun: false }, true, true],
+    ["one that must stay off", { shouldRun: true }, false, false],
+  ] as const)(
+    "installStopped of %s",
+    (_what, over: Partial<AppRecord>, atBoot, expected) => {
+      const app = record(over);
+      // From both sides: a unit that was enabled, and one that was not.
+      for (const before of [true, false]) {
+        const s = setup({ apps: [app] });
+        if (before) s.router.install(app);
+        else s.router.regenerate(app);
+        expect(linked(s.runner())).toBe(before);
+        s.router.installStopped(app, atBoot);
+        expect({ before, linked: linked(s.runner()) }).toEqual({
+          before,
+          linked: expected,
+        });
+      }
+    },
+  );
+});
+
 // Task a77cc175: her OS user cannot search the office user's home, so her
 // unit PATH names her own runtime (the bun her runner runs), and her app
 // folder's node_modules/.bin as she sees it.

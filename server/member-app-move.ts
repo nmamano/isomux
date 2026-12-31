@@ -449,7 +449,9 @@ export function appsArrive(
       deps.supervisor.ensureDataDir(record);
       if (runs && !entry.notStopped) deps.supervisor.install(record);
       else {
-        deps.supervisor.installStopped(record);
+        // One that runs is enabled as before, whatever its record says.
+        if (runs) deps.supervisor.installStopped(record, true);
+        else deps.supervisor.installStopped(record);
         // A restart ends an old process that still runs with the old token.
         if (runs) deps.supervisor.restart(record.name);
       }

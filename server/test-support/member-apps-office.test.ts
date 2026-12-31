@@ -422,6 +422,8 @@ describe("an office app with no unit", () => {
       expect(o.sup.installed.get(NAME)?.command).toBe("bun run other.ts");
       expect([o.state() === "running", o.starts]).toEqual([false, []]);
       expect(appRegistry.get(NAME)?.shouldRun).toBe(false);
+      // Nor does a reboot of the server start it (task 2eccccac).
+      expect(o.enabled.has(NAME)).toBe(false);
       setApps(o.alice, { apps: "write" });
       const res = await o.post("start");
       expect([res.status, o.state()]).toEqual([200, "running"]);

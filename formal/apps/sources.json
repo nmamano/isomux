@@ -67,7 +67,7 @@
       "symbols": {
         "heirOwnerFor": "bc0a024c4601bea7ca6f391b83c97d383ef62e4e2043f4822201842054e81eed",
         "passMemberRecordsToHeir": "99cf22b36d6893123294fd4998f203edd5d13bbf41cd114933359035a4d897aa",
-        "createUsersRoutes.passMemberAppsToHeir": "51bdbbd7b9a3932c49061f20b4f953cc2629bc946288a001b594f6c2f77aec99"
+        "createUsersRoutes.passMemberAppsToHeir": "ee8d435595774f41c363cc52cf77c10e3cab0384566017e02e41c7ea14cadc17"
       }
     },
     {
@@ -163,7 +163,7 @@
       "path": "server/member-app-move.ts",
       "symbols": {
         "appsLeave": "1901b69980606cde1fb4995ad65ecc7f2958205447db933dad18f82c1b5298c3",
-        "appsArrive": "f9ed13dca5325744559003b61c67ad1ef8a702809a6c867cc20e55e439649424",
+        "appsArrive": "23a250f84db68804d8f8ceea12b612050c6a0679c5f6a17827f4a718df5d9abe",
         "appsPutBack": "cfaa257afab240aa48383af2017022fb55891db2d6e55b2a8522d30925d8568e",
         "restoreNotes": "fdc7f63cbff2147743e1e19f06afd7cf660ebc9fa6d8557bfe8fd318d66df8be"
       }

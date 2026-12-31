@@ -101,6 +101,7 @@ function deps(
     teardown: () => {},
     start: () => {},
     stop: () => {},
+    keepOff: () => {},
     restart: () => {},
     states: (names) =>
       new Map(

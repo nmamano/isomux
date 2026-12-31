@@ -16,6 +16,7 @@ import { appIdentityFromToken, appTokens } from "../../../server/app-tokens.ts";
 import { _testResetWsRelay } from "../../../server/app-ws-relay.ts";
 import {
   bootApps,
+  keepAppOff,
   provisionAppToken,
   publicApps,
   refuseAppThatMayNotRun,
@@ -103,7 +104,11 @@ const handlers = appsHandlers({
     refuseAppThatMayNotRun(name);
     appSupervisor.start(name);
   },
-  stop: (name: string) => appSupervisor.stop(name),
+  stop: (name: string) => {
+    appSupervisor.stop(name);
+    keepAppOff(name);
+  },
+  keepOff: (name: string) => keepAppOff(name),
   teardown: (name: string) => appSupervisor.teardown(name),
   retireRegistration: (record: any) => retireAppRegistration(record),
   invalidateRegistration: quiet,

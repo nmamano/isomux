@@ -39,7 +39,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "archivedConnectionsOf": "6f6676039bfd97ca6489877cd808868603cb825a5a2c210c8db31da20ea99d96",
-        "createUsersRoutes": "8df3bad91bb31f7ee2665fae69e912af1079d034bfdec9c5601b030ad249aeb1"
+        "createUsersRoutes": "bf9848b25c293092c046bff51f34553d9cec116a8455cadd8cadb2be1cf70145"
       }
     },
     {

@@ -98,12 +98,16 @@ export interface AppSupervisorRouterDeps {
 }
 
 export interface AppSupervisorRouter extends AppSupervisor {
-  // The app's files and an enabled unit, with no start: what an installed app
-  // that was stopped has.
-  installStopped(app: AppRecord): void;
+  // The app's files and its unit, with no start. `atBoot`: whether the unit is
+  // enabled, so a reboot of the server starts the app. Default: unless a person
+  // stopped or archived it.
+  installStopped(app: AppRecord, atBoot?: boolean): void;
   // Enables the app's unit on its own host when it is not enabled. Throws when
   // that cannot be read or done.
   ensureEnabled(app: AppRecord): void;
+  // Disables the app's unit on its own host when it is enabled: a reboot of the
+  // server does not start the app. Throws when that cannot be read or done.
+  ensureDisabled(app: AppRecord): void;
   // The uid whose listening socket the relay accepts for the app, or null
   // when there is none to accept (the relay refuses).
   appUid(appName: string): number | null;
@@ -293,10 +297,25 @@ export function createAppSupervisorRouter(
   const byName = (appName: string) => supervisorFor(routeName(appName));
 
   // On the app's own host: the enable of the router leaves out a member's app.
-  function installStopped(app: AppRecord): void {
+  function installStopped(
+    app: AppRecord,
+    atBoot = app.shouldRun !== false && app.archived !== true,
+  ): void {
     const supervisor = supervisorFor(routeOwner(app.userId));
     supervisor.regenerate(app);
-    supervisor.enable?.(app.name);
+    if (atBoot) supervisor.enable?.(app.name);
+    else disableUnit(supervisor, app.name);
+  }
+  // As a stop, nothing to do for an owner whose OS user was never set up here.
+  function ensureDisabled(app: AppRecord): void {
+    if (neverOn(app.userId)) return;
+    disableUnit(supervisorFor(routeOwner(app.userId)), app.name);
+  }
+  // The read comes first: each disable reloads systemd.
+  function disableUnit(supervisor: AppSupervisor, appName: string): void {
+    if (!supervisor.enabledApps || !supervisor.disable) return;
+    if (supervisor.enabledApps([appName]).length > 0)
+      supervisor.disable(appName);
   }
   // As installStopped. The read comes first: each enable reloads systemd.
   function ensureEnabled(app: AppRecord): void {
@@ -326,11 +345,12 @@ export function createAppSupervisorRouter(
     return !owner || deps.target(owner).kind === "office";
   };
   // The lock's enabled bit (lockdown.ts disableAppsForLock), only where the
-  // office's supervisor has it. An isolated member's units are never
-  // disabled: every locked boot stops her apps through her runner
+  // office's supervisor has it. A lock never disables an isolated member's
+  // units: every locked boot stops her apps through her runner
   // (locked-member-apps.ts), and a unit left disabled by an enable that
   // fails at the unlock would never start again. So her apps are never
-  // listed as enabled, and enable and disable do nothing for them.
+  // listed as enabled, and enable and disable do nothing for them
+  // (ensureEnabled and ensureDisabled reach them).
   const office = deps.office;
   const enabledBit =
     office.enabledApps && office.enable && office.disable
@@ -352,6 +372,7 @@ export function createAppSupervisorRouter(
     install: (app: AppRecord) => installAs("install", app),
     installStopped,
     ensureEnabled,
+    ensureDisabled,
     provisionToken: (appName, raw) =>
       byName(appName).provisionToken(appName, raw),
     readToken: (appName) => byName(appName).readToken(appName),

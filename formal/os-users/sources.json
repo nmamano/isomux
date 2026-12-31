@@ -182,7 +182,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "createUsersRoutes.leaveTakenFolder": "86985a99acc06faff1cf88d1bb3748b36d048d9dc1159e3e41ee92dcb0fd0340",
-        "createUsersRoutes.passMemberAppsToHeir": "51bdbbd7b9a3932c49061f20b4f953cc2629bc946288a001b594f6c2f77aec99"
+        "createUsersRoutes.passMemberAppsToHeir": "ee8d435595774f41c363cc52cf77c10e3cab0384566017e02e41c7ea14cadc17"
       }
     },
     {

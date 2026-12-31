@@ -322,6 +322,9 @@ export interface AppsDeps {
   teardown(name: string): void;
   start(name: string): void;
   stop(name: string): void;
+  // After an archive: a reboot of the server does not start the app. Never
+  // throws. `stop` does this by itself.
+  keepOff(name: string): void;
   restart(name: string): void;
   // Runtime state for a SET of apps: one lookup for a whole list, never one per
   // app. A name the supervisor cannot speak for is simply absent.
@@ -1649,6 +1652,7 @@ function archiveHandler(deps: AppsDeps, archived: boolean): RouteHandler {
         if (!after) return fail(404, "not_found");
         record = after;
       }
+      if (archived) deps.keepOff(record.name);
       const wire = toWire(
         record,
         runtime,
