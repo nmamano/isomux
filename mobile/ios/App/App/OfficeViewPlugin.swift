@@ -35,6 +35,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   /// The person took "Offices", in the menu of the app's icon or beside the
   /// home bar.
   @MainActor static func leave() {
+    shareTurn.personChose()
     guard let office = current?.office else { return showOffices() }
     office.askToLeave { showOffices() }
   }
@@ -51,14 +52,16 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     current?.end("closed")
   }
 
-  /// The last share that the app knows of.
-  private static var announced: String?
+  private static var shareTurn = ShareTurn()
+
+  @MainActor static func goesAway() { shareTurn.wentAway() }
 
   /// The person can have shared something while the app was behind.
   @MainActor static func lookForShare() {
-    guard let share = Share.newest(), share.id != announced else { return }
-    announced = share.id
-    if let office = share.office { return open(.office(office)) }
+    let open = current?.office
+    let isFree = tap == nil && open?.isBusy != true
+    guard let share = shareTurn.next(open: open?.address, isFree: isFree) else { return }
+    if let office = share.office { return self.open(.office(office)) }
     // The first screen says that it waits.
     current?.notifyListeners("tap", data: [:])
   }
@@ -69,6 +72,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   /// The person shared something to the open office or to another one, or opened a
   /// link.
   @MainActor static func open(_ tap: Tap) {
+    if case .link = tap { shareTurn.personChose() }
     guard let plugin = current, let open = plugin.office else {
       self.tap = tap
       // Before the page is there, its takeTap() finds it.
@@ -76,7 +80,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       return
     }
     // For a link, also one of this office, the first screen asks before it opens it.
-    if case .office(let office) = tap, open.shows(office) { return open.share() }
+    if case .office(let office) = tap, open.address == office { return open.share() }
     // The first screen opens the other one.
     let go = {
       self.tap = tap
@@ -119,6 +123,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       self.opening = call
       self.isNewStart = false
       Share.give(to: origin.text)
+      Self.shareTurn.opened(origin.text)
       UIApplication.shared.shortcutItems = [
         UIApplicationShortcutItem(type: "leave", localizedTitle: word)
       ]
@@ -222,10 +227,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
 
   /// {waits}: whether something shared waits for the first office.
   @objc func hasShare(_ call: CAPPluginCall) {
-    DispatchQueue.main.async {
-      let newest = Share.newest()
-      call.resolve(["waits": newest != nil && newest?.office == nil])
-    }
+    DispatchQueue.main.async { call.resolve(["waits": Share.hasNoOffice]) }
   }
 
   /// Android's Back needs it. Nothing leads back through the history here.

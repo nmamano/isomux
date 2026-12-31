@@ -337,18 +337,24 @@ export async function shareFiles(names: string[]): Promise<void> {
     "am start -W -a android.intent.action.VIEW -t vnd.android.document/directory " +
       "-d content://com.android.externalstorage.documents/document/primary%3ADownload%2Fshared",
   );
-  for (const [i, name] of names.entries()) {
-    let at: ReturnType<typeof place> = null;
-    for (let tries = 0; !at && tries < 30; tries++) {
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
-      at = place(await nativeScreen(), (value) => value("text") === name);
-    }
-    if (!at) throw new Error(`no ${name} in: ${await nativeScreen()}`);
-    const [x, y] = at;
-    // A long press starts the choice, and then each tap takes one more.
-    await device.shell(
-      i === 0 ? `input swipe ${x} ${y} ${x} ${y} 1500` : `input tap ${x} ${y}`,
-    );
+  // A long press starts the choice, and then each tap takes one more. The slow phone
+  // can miss a tap or drop the choice, so a file counts only while it shows as marked.
+  for (let tries = 0; ; tries++) {
+    const screen = await nativeScreen();
+    const marked = (name: string) =>
+      place(
+        screen,
+        (value) => value("text") === name && value("selected") === "true",
+      ) !== null;
+    const next = names.find((name) => !marked(name));
+    if (!next) break;
+    if (tries === 30) throw new Error(`${next} is not marked in: ${screen}`);
+    const at = place(screen, (value) => value("text") === next)?.join(" ");
+    if (at)
+      await device.shell(
+        names.some(marked) ? `input tap ${at}` : `input swipe ${at} ${at} 1500`,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
   await tapNative("action_menu_share");
   for (let tries = 0; tries < 8; tries++) {

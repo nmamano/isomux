@@ -42,15 +42,4 @@ final class OpensALink: OfficeTest {
   }
 
   private var hangUp: XCUIElement { app.alerts[words("mobile.call.leave")].firstMatch }
-
-  private func open(_ link: String) {
-    let carried = link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
-    app.open(URL(string: "https://isomux.com/open#\(carried)")!)
-  }
-
-  private func finds(_ name: String, _ address: String) {
-    see(name)
-    see(address)
-    XCTAssertTrue(control("mobile.open").exists, "it opens by itself")
-  }
 }

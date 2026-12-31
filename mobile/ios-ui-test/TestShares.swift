@@ -8,28 +8,32 @@ import XCTest
 /// shared waits until the page of its office has read it.
 final class SharesFromOtherApps: ShareTest {
   func testSharesFromOtherApps() {
-    // With no office yet, it waits for the first one.
-    shareFromSafari("Text")
-    isTaken(in: safari)
+    // With no office yet, each one waits for the first one.
+    for kind in ["Text", "Link"] {
+      shareFromSafari(kind)
+      isTaken(in: safari)
+    }
     startApp()
     see(words("mobile.share.waits"))
     screenshot("8-no-office")
     opensTheOffice()
     hears("shared, Look at this")
-    // A new page hears of it again, until one has read it.
+    // A new page hears of it again, until one has read it. Then the next one comes.
+    let link = "shared, \(door)/to-share"
     tap("Load again")
     hears("shared, Look at this")
+    XCTAssertFalse(said(link).exists, "both come at once")
+    tap("Done")
+    hears(link)
     tap("Done")
     tap("Load again")
     hears("heard hello")
     Thread.sleep(forTimeInterval: 3)
-    XCTAssertFalse(said("shared, Look at this").exists, "the page hears of it after its end")
+    for text in ["shared, Look at this", link] {
+      XCTAssertFalse(said(text).exists, "the page hears of it after its end")
+    }
 
     // With one office there is no choice. A text file is a file, not a text.
-    shareFromSafari("Link")
-    isTaken(in: safari)
-    app.activate()
-    hears("shared, \(door)/to-share")
     shareFromSafari("Files")
     isTaken(in: safari)
     app.activate()
@@ -54,8 +58,22 @@ final class SharesFromOtherApps: ShareTest {
     screenshot("8-choose")
     safari.buttons["Cancel"].firstMatch.tap()
     XCTAssertTrue(row(older).waitForNonExistence(timeout: 30), "Cancel does not end it")
-    // The older one does not know "share".
+    // The app opens the office of the newest one. When the person comes back to the app,
+    // it opens the other one, which does not know "share".
     choose(older)
+    choose(sharing)
+    app.activate()
+    hears("shared, Look at this")
+    tap("Done")
+    // With a link, the person comes for that office and not for the other one.
+    goesHome()
+    open(sharing)
+    finds("Share office", sharing)
+    Thread.sleep(forTimeInterval: 5)
+    finds("Share office", sharing)
+    press("mobile.open")
+    hears("heard hello")
+    goesHome()
     app.activate()
     isTooOld()
     choose(sharing)
@@ -114,6 +132,12 @@ final class SharesFromOtherApps: ShareTest {
   }
 
   // MARK: The app
+
+  private func goesHome() {
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackgroundSuspended, timeout: 30)
+      || app.state == .runningBackground, "the app stays in front")
+  }
 
   private var tooOld: XCUIElement {
     app.alerts.staticTexts[words("mobile.share.tooOld")].firstMatch

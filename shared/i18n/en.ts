@@ -6407,7 +6407,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.share.tooOld":
     "This office runs an older Isomux that cannot take what you share. Ask the office owner to update it, then share again.",
   "mobile.share.waits": "What you shared goes to the office that you open.",
-  "mobile.share.openApp": "Open Isomux to choose the agent.",
+  "mobile.share.openApp": "Not sent yet. Open Isomux to choose the agent.",
   // A file that the person saves from an office.
   "mobile.file.saving": "Saving to Downloads…",
   "mobile.file.saved": "Saved to Downloads.",

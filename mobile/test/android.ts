@@ -980,9 +980,11 @@ async function takesWhatOtherAppsShare() {
   const inOffice = () =>
     until("the office", async () => (await inFront()) === ".OfficeActivity");
 
-  // With no office, it waits for the first one.
+  // With no office, each one waits for the first one.
   await shareWith("TEXT", "No office yet");
   const app = await runningApp();
+  await until("the app", async () => (await inFront()) === ".MainActivity");
+  await shareWith("TEXT", "One more");
   let first = await app.firstScreen();
   await first.locator("[data-shared]").waitFor();
   await shot("7-no-office");
@@ -992,12 +994,14 @@ async function takesWhatOtherAppsShare() {
     origin: SHARE_OFFICE,
   });
   await hears(page, "shared, No office yet");
-  // A new page hears of it again, until one has read it.
+  // A new page hears of it again, until one has read it. Then the next one comes.
   await pushes(page, "Load again", "shared, No office yet");
+  assert.equal(await page.getByText("shared, One more").count(), 0);
+  await pushes(page, "Done", "shared, One more");
   await pushes(page, "Done");
   await pushes(page, "Load again", "heard hello");
   await wait(2_000);
-  assert.equal(await page.getByText("shared, No office yet").count(), 0);
+  assert.equal(await page.getByText(/^shared/).count(), 0);
 
   // Another app must not make ours give what only ours can read.
   await shareWith("STREAM", "file:///proc/self/cmdline");
@@ -1032,7 +1036,7 @@ async function takesWhatOtherAppsShare() {
   first = await app.firstScreen();
   await atStep(first, "offices");
   await press(first, "add");
-  const older = await openOffice(app, OLDER_OFFICE, {
+  let older = await openOffice(app, OLDER_OFFICE, {
     consent: false,
     name: "Older office",
     origin: OLDER_OFFICE,
@@ -1048,6 +1052,7 @@ async function takesWhatOtherAppsShare() {
   await share("Picked", "Share office", SHARE_OFFICE);
   const other = await app.office(SHARE_OFFICE);
   await hears(other, "shared, Picked");
+  await pushes(other, "Done");
 
   // A call goes on when the person shares to its own office. Before another
   // office, the app asks. This one does not know "share".
@@ -1057,28 +1062,48 @@ async function takesWhatOtherAppsShare() {
   await hears(other, "shared, In a call");
   await inOffice();
   assert.equal(await service(), "microphone");
-  await share("To the older one", "Older office", OLDER_OFFICE);
-  await shows(await ask("/text/mobile.call.leave"));
-  await tapNative(await ask("/text/mobile.cancel"));
-  await inOffice();
+  for (const text of ["To the older one", "Once more"]) {
+    await share(text, "Older office", OLDER_OFFICE);
+    await shows(await ask("/text/mobile.call.leave"));
+    await tapNative(await ask("/text/mobile.cancel"));
+    await inOffice();
+  }
   assert.equal(await service(), "microphone");
   await other.evaluate(`isomuxApp.postMessage('{"type":"call","on":false}')`);
   await until("no call", async () => (await service()) === "none");
-  await goBack();
-  await atStep(await app.firstScreen(), "offices");
-  await press(
-    (await app.firstScreen()).locator(`[data-office="${OLDER_OFFICE}"]`),
-    "pick",
-  );
+  const opensTheOlderOne = async () => {
+    await goBack();
+    await atStep(await app.firstScreen(), "offices");
+    await until("the end of the old page", async () => older.isClosed());
+    await press(
+      (await app.firstScreen()).locator(`[data-office="${OLDER_OFFICE}"]`),
+      "pick",
+    );
+    older = await app.office(OLDER_OFFICE);
+  };
+  await opensTheOlderOne();
   await shows(tooOld);
   await shot("7-too-old");
   await tapNative(close);
+  // A Back while it closes reaches nothing.
+  await until("no message any more", async () => {
+    const screen = await nativeScreen();
+    return screen !== "" && !screen.includes(tooOld);
+  });
+  // It says so once for both.
+  await opensTheOlderOne();
+  await hears(older, "heard hello");
+  await wait(3_000);
+  const after = await nativeScreen();
+  assert.ok(after !== "" && !after.includes(tooOld), after);
 
   // So does a page that says nothing for 20 seconds, but not a locked office: there
   // the share waits.
   await share("To a page that says nothing", "Share office", SHARE_OFFICE);
   const last = await app.office(SHARE_OFFICE);
-  await hears(last, "shared, To a page that says nothing");
+  // What the person left there has waited, also for the shares to the other office.
+  await hears(last, "shared, In a call");
+  await pushes(last, "Done", "shared, To a page that says nothing");
   const answers = async (how: string) => {
     await ask(`/share/${how}`);
     // As the page itself does it.

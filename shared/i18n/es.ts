@@ -6582,7 +6582,8 @@ Cosas que puedes hacer por él:
   "mobile.share.tooOld":
     "Esta oficina usa una versión anterior de Isomux que no puede recibir lo que compartes. Pide al propietario de la oficina que la actualice y vuelve a compartirlo.",
   "mobile.share.waits": "Lo que has compartido irá a la oficina que abras.",
-  "mobile.share.openApp": "Abre Isomux para elegir el agente.",
+  "mobile.share.openApp":
+    "Aún no se ha enviado. Abre Isomux para elegir el agente.",
   "mobile.file.saving": "Guardando en Descargas…",
   "mobile.file.saved": "Guardado en Descargas.",
   "mobile.file.failed": "No se ha podido guardar este archivo.",

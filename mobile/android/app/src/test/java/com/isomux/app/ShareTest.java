@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -48,8 +49,18 @@ public class ShareTest {
             Files.write(new File(folder, "" + at).toPath(), files[at]);
             items[at] = new Share.Item("file " + at, "text/plain", files[at].length);
         }
-        long date = System.currentTimeMillis() - hoursAgo * HOUR_MS;
+        put(id, office, System.currentTimeMillis() - hoursAgo * HOUR_MS, items);
+    }
+
+    private void put(String id, Origin office, long date, Share.Item... items) throws IOException {
         Share.put(root, new Share(id, office == null ? null : office.text(), "text of " + id, List.of(items), date));
+    }
+
+    /** The office's page asks for the agent of each one that comes. */
+    private List<String> comes(Origin office) {
+        List<String> ids = new ArrayList<>();
+        for (String id; (id = waits(office)) != null; Share.end(root, office, id)) ids.add(id);
+        return ids;
     }
 
     private String waits(Origin office) {
@@ -73,29 +84,48 @@ public class ShareTest {
     }
 
     @Test
-    public void onlyTheNewestWaitsAndOnlyForItsOffice() throws Exception {
-        share("one", ANAS, 1);
-        assertEquals("one", waits(ANAS));
-        assertNull(waits(OTHER));
-        share("two", OTHER, 0);
+    public void eachOneWaitsForItsOfficeTheOldestFirst() throws Exception {
         assertNull(waits(ANAS));
-        assertEquals("two", waits(OTHER));
+        share("one", ANAS, 2);
+        share("two", OTHER, 1);
+        share("three", ANAS, 0);
+        // Its copy took longer.
+        share("zero", ANAS, 3);
+        assertEquals(List.of("one", "three", "two", "zero"), kept());
+        // The page can say hello again, and it has the first one already.
+        assertEquals("zero", waits(ANAS));
+        assertEquals("zero", waits(ANAS));
+        assertEquals(List.of("zero", "one", "three"), comes(ANAS));
         assertEquals(List.of("two"), kept());
+        assertEquals("two", waits(OTHER));
+    }
+
+    /** Else the page would change what it asks about, while the person reads it. */
+    @Test
+    public void ofOneMomentTheyHaveAnOrderToo() throws Exception {
+        long now = System.currentTimeMillis();
+        for (String id : List.of("d", "a", "e", "c", "b")) put(id, ANAS, now);
+        assertEquals(List.of("a", "b", "c", "d", "e"), comes(ANAS));
     }
 
     @Test
-    public void withNoOfficeItWaitsForTheFirstOne() throws Exception {
+    public void withNoOfficeTheyWaitForTheFirstOne() throws Exception {
         assertFalse(Share.hasNoOffice(root));
-        share("one", null, 0, new byte[] { 7 });
+        share("one", null, 2, new byte[] { 7 });
+        share("two", null, 1);
+        assertTrue(Share.hasNoOffice(root));
+        // An office that is in the list, but was not open yet.
+        share("three", OTHER, 0);
         assertTrue(Share.hasNoOffice(root));
         assertNull(waits(ANAS));
         Share.give(root, ANAS);
         assertFalse(Share.hasNoOffice(root));
         assertEquals("one", waits(ANAS));
         assertEquals("Bw==", read("one", 0, 0).getString("data"));
-        // It has an office now.
+        // They have an office now.
         Share.give(root, OTHER);
-        assertEquals("one", waits(ANAS));
+        assertEquals(List.of("one", "two"), comes(ANAS));
+        assertEquals(List.of("three"), comes(OTHER));
     }
 
     @Test
@@ -114,32 +144,35 @@ public class ShareTest {
     }
 
     @Test
-    public void aNewOneWaitsWhileThePageReads() throws Exception {
+    public void newOnesWaitWhileThePageReads() throws Exception {
         share("one", ANAS, 2, new byte[] { 7 });
         Share.begin(root, ANAS, "one");
         share("two", ANAS, 1);
         share("three", ANAS, 0);
         assertNull(waits(ANAS));
-        assertEquals(List.of("one", "three"), kept());
         assertEquals("Bw==", read("one", 0, 0).getString("data"));
         Share.end(root, ANAS, "one");
-        assertEquals("three", waits(ANAS));
-        assertEquals(List.of("three"), kept());
+        assertEquals(List.of("two", "three"), comes(ANAS));
+    }
+
+    /** The next office can be too old to say hello, and the app must see that something waits for it. */
+    @Test
+    public void whatOnePageReadsHoldsNoOtherOfficeBack() throws Exception {
+        share("one", ANAS, 1);
+        Share.begin(root, ANAS, "one");
+        share("two", OTHER, 0);
+        assertEquals("two", waits(OTHER));
+        assertNull(waits(ANAS));
     }
 
     @Test
     public void aNewPageCanReadItAgain() throws Exception {
         share("one", ANAS, 1);
         Share.begin(root, ANAS, "one");
+        share("two", ANAS, 0);
         assertNull(waits(ANAS));
         Share.restart(root);
-        assertEquals("one", waits(ANAS));
-        // But not when a newer one came.
-        Share.begin(root, ANAS, "one");
-        share("two", ANAS, 0);
-        Share.restart(root);
-        assertEquals("two", waits(ANAS));
-        assertEquals(List.of("two"), kept());
+        assertEquals(List.of("one", "two"), comes(ANAS));
     }
 
     /** The id comes from the page. */
@@ -196,25 +229,37 @@ public class ShareTest {
     }
 
     @Test
-    public void itGoesAfterADay() throws Exception {
+    public void eachOneGoesAfterADay() throws Exception {
         share("one", ANAS, 23);
-        assertEquals("one", waits(ANAS));
-        Share.end(root, ANAS, "one");
         share("two", ANAS, 25);
-        assertNull(waits(ANAS));
-        Share.restart(root);
-        assertEquals(List.of(), kept());
+        share("three", null, 25);
+        assertFalse(Share.hasNoOffice(root));
+        assertEquals(List.of("one"), kept());
+        assertEquals(List.of("one"), comes(ANAS));
     }
 
+    /** A large file can take the page over the end of the day. */
     @Test
-    public void itGoesWithItsOffice() throws Exception {
-        share("one", ANAS, 1);
-        Share.forget(root, OTHER);
-        assertEquals("one", waits(ANAS));
+    public void notWhileThePageReadsIt() throws Exception {
+        share("one", ANAS, 0, new byte[] { 7 });
         Share.begin(root, ANAS, "one");
-        share("two", OTHER, 0);
+        put("one", ANAS, System.currentTimeMillis() - 25 * HOUR_MS, new Share.Item("file 0", "text/plain", 1));
+        share("two", ANAS, 0);
+        assertEquals("Bw==", read("one", 0, 0).getString("data"));
+        Share.restart(root);
+        assertEquals(List.of("two"), kept());
+    }
+
+    /** The office leaves the app, or is too old to take them. */
+    @Test
+    public void allGoWithTheirOffice() throws Exception {
+        share("one", ANAS, 2);
+        share("two", OTHER, 1);
+        share("three", ANAS, 0);
+        Share.begin(root, ANAS, "one");
         Share.forget(root, ANAS);
         assertEquals(List.of("two"), kept());
+        assertEquals("two", waits(OTHER));
     }
 
     /** ShareActivity still copies files when the app starts, or it ended in the middle. */

@@ -6587,7 +6587,8 @@ Coses que pots fer per ell:
   "mobile.share.tooOld":
     "Aquesta oficina fa servir una versió anterior d'Isomux que no pot rebre el que comparteixes. Demana al propietari de l'oficina que l'actualitzi i torna-ho a compartir.",
   "mobile.share.waits": "El que has compartit anirà a l'oficina que obris.",
-  "mobile.share.openApp": "Obre Isomux per triar l'agent.",
+  "mobile.share.openApp":
+    "Encara no s'ha enviat. Obre Isomux per triar l'agent.",
   "mobile.file.saving": "S'està desant a Baixades…",
   "mobile.file.saved": "S'ha desat a Baixades.",
   "mobile.file.failed": "No s'ha pogut desar aquest fitxer.",

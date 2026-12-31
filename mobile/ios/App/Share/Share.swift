@@ -26,7 +26,7 @@ struct Share: Codable, Equatable {
   private static let kept: TimeInterval = 24 * 60 * 60
   private static let about = "about.json"
   /// It stands beside the files of the one that a page reads now, so that the
-  /// extension sees it too. A newer one waits beside it.
+  /// extension sees it too.
   private static let reading = "reading"
 
   static var root = OfficeStore.group?.appendingPathComponent("shares", isDirectory: true)
@@ -45,7 +45,7 @@ struct Share: Codable, Equatable {
     return folder
   }
 
-  /// Takes the place of the one that waits.
+  /// It waits behind the older ones.
   func put() throws {
     guard let folder = Self.folder(id) else { throw OfficeStore.NoFolder() }
     try JSONEncoder().encode(self).write(
@@ -56,24 +56,26 @@ struct Share: Codable, Equatable {
 
   // MARK: What the app does with it
 
-  /// The one that a page can have now, of any office.
-  static func newest() -> Share? {
-    all().filter { !$0.isRead && abs($0.date.timeIntervalSinceNow) < kept }
-      .max { $0.date < $1.date }
+  /// All that wait, the oldest first.
+  fileprivate static func waiting() -> [Share] {
+    all().filter { !$0.isRead && !$0.isOld }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
   }
 
-  /// The one that the office's page can have now.
+  /// The one that the office's page can have now: the next one comes after its end.
   static func waiting(for office: String) -> Share? {
-    guard !all().contains(where: \.isRead), let newest = newest(), newest.office == office
-    else { return nil }
-    return newest
+    guard !all().contains(where: { $0.isRead && $0.office == office }) else { return nil }
+    return waiting().first { $0.office == office }
   }
 
-  /// The person opens an office, which gets what waits for the first one.
+  /// Whether one waits for the first office of the app.
+  static var hasNoOffice: Bool { waiting().contains { $0.office == nil } }
+
+  /// The person opens an office, which gets all that waits for the first one.
   static func give(to office: String) {
-    guard var newest = newest(), newest.office == nil else { return }
-    newest.office = office
-    do { try newest.put() } catch { delete(newest.id) }
+    for var share in waiting() where share.office == nil {
+      share.office = office
+      do { try share.put() } catch { delete(share.id) }
+    }
   }
 
   /// The page of an office says hello: what the one before read is over.
@@ -93,7 +95,7 @@ struct Share: Codable, Equatable {
     if find(id, of: office) != nil { delete(id) }
   }
 
-  /// The office leaves the app.
+  /// The office leaves the app, or is too old to take them.
   static func forget(_ office: String) {
     for share in all() where share.office == office { delete(share.id) }
   }
@@ -152,14 +154,19 @@ struct Share: Codable, Equatable {
 
   private var isRead: Bool { mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
 
+  private var isOld: Bool { abs(date.timeIntervalSinceNow) > Self.kept }
+
+  /// Whether the office's page still has one to ask about or to read.
+  fileprivate static func isBusy(_ office: String) -> Bool {
+    all().contains { $0.office == office && ($0.isRead || !$0.isOld) }
+  }
+
   private static func find(_ id: String, of office: String) -> Share? {
     all().first { $0.id == id && $0.office == office }
   }
 
-  /// Only the newest one waits.
   private static func tidy() {
-    let newest = newest()
-    for share in all() where !share.isRead && share.id != newest?.id { delete(share.id) }
+    for share in all() where !share.isRead && share.isOld { delete(share.id) }
   }
 
   /// Not one whose files still come.
@@ -179,4 +186,50 @@ struct Share: Codable, Equatable {
   static func word(_ name: String) -> String {
     Bundle.main.localizedString(forKey: name, value: nil, table: "Share")
   }
+}
+
+/// Which share the app goes for when the person comes to it. One for the life of the
+/// app's process.
+struct ShareTurn {
+  private var seen: Set<String> = []
+  /// The ones whose office the app went for, or the person opened: once is enough.
+  private var offered: Set<String> = []
+  /// The start of the app counts as a return.
+  private var wasAway = true
+  private var hasChosen = false
+
+  /// The app is behind another one. A question of iOS over it does not count.
+  mutating func wentAway() { wasAway = true }
+
+  /// The person opened a link, or asked for the list of offices. When they came back
+  /// with it, each share waits for the next return.
+  mutating func personChose() { hasChosen = wasAway }
+
+  /// The next one, or nil. open: the office on the screen. isFree: an older one
+  /// interrupts nothing.
+  ///
+  /// The newest new one comes at once. An older one, to another office, waits until the
+  /// person comes back and has answered what the open office asks.
+  mutating func next(open: String?, isFree: Bool) -> Share? {
+    defer {
+      wasAway = false
+      hasChosen = false
+    }
+    let waiting = Share.waiting()
+    var next = waiting.last { !seen.contains($0.id) }
+    seen.formUnion(waiting.map(\.id))
+    if hasChosen { return nil }
+    if next == nil, wasAway, isFree, open.map(Share.isBusy) != true {
+      next = waiting.first { $0.office != nil && !offered.contains($0.id) }
+    }
+    if let next { offer(waiting.filter { $0.office == next.office }) }
+    return next
+  }
+
+  /// The person opens this office, whose page asks about each share to it.
+  mutating func opened(_ office: String) {
+    offer(Share.waiting().filter { $0.office == office })
+  }
+
+  private mutating func offer(_ shares: [Share]) { offered.formUnion(shares.map(\.id)) }
 }

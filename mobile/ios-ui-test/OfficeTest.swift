@@ -34,6 +34,18 @@ class OfficeTest: PhoneTest {
     button.tap()
   }
 
+  /// "Open in the Isomux app" with this link.
+  func open(_ link: String) {
+    let carried = link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    app.open(URL(string: "https://isomux.com/open#\(carried)")!)
+  }
+
+  func finds(_ name: String, _ address: String) {
+    see(name)
+    see(address)
+    XCTAssertTrue(control("mobile.open").exists, "it opens by itself")
+  }
+
   func said(_ text: String) -> XCUIElement {
     app.webViews.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch
   }

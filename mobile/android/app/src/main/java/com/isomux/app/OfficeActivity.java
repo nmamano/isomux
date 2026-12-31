@@ -652,11 +652,11 @@ public class OfficeActivity extends AppCompatActivity {
         Share share = Share.waiting(shares, origin);
         if (share == null) return;
         if (channel.isSignedIn() && channel.takesShare()) channel.share(share.message());
-        else if (channel.isSignedIn()) refuseShare(share);
+        else if (channel.isSignedIn()) refuseShares();
         else if (!channel.heard() && !locked && webView != null && webView.getProgress() == 100) {
             shareClock.postDelayed(
                 () -> {
-                    if (!channel.heard()) refuseShare(share);
+                    if (!channel.heard()) refuseShares();
                 },
                 AppChannel.HELLO_MS
             );
@@ -664,8 +664,8 @@ public class OfficeActivity extends AppCompatActivity {
     }
 
     /** The office is older than this. */
-    private void refuseShare(Share share) {
-        Share.end(shares, origin, share.id());
+    private void refuseShares() {
+        Share.forget(shares, origin);
         tooOld = new AlertDialog.Builder(this)
             .setMessage(R.string.share_too_old)
             .setPositiveButton(R.string.close, null)

@@ -510,19 +510,22 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
   // MARK: What the person shared
 
-  func shows(_ office: String) -> Bool { origin.text == office }
+  var address: String { origin.text }
+
+  /// The person is in a call or signs in, and may look at another app for it.
+  var isBusy: Bool { isInCall || !channel.isSignedIn }
 
   /// Gives the page what the person shared to this office, now or when it says hello.
   func share() {
     shareClock?.cancel()
     guard stage == .open, let share = Share.waiting(for: origin.text) else { return }
     if channel.isSignedIn {
-      if channel.takesShare { channel.share(share.message) } else { refuse(share) }
+      if channel.takesShare { channel.share(share.message) } else { refuseShares() }
     } else if !channel.isHeard && !isLocked && !webView.isLoading {
       shareClock = Task { [weak self] in
         try? await Task.sleep(for: AppChannel.helloTime)
         guard !Task.isCancelled, let self, !channel.isHeard else { return }
-        refuse(share)
+        refuseShares()
       }
     }
   }
@@ -537,8 +540,8 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   }
 
   /// The office is older than this.
-  private func refuse(_ share: Share) {
-    Share.end(share.id, of: origin.text)
+  private func refuseShares() {
+    Share.forget(origin.text)
     let words = UIAlertController(
       title: nil, message: Share.word("share_too_old"), preferredStyle: .alert)
     words.addAction(UIAlertAction(title: Share.word("close"), style: .cancel))

@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -34,7 +36,7 @@ record Share(String id, String office, String text, List<Item> files, long date)
     private static final long KEPT_MS = 24 * 60 * 60 * 1_000L;
     private static final String ABOUT = "about.json";
 
-    /** The one that a page reads now. A newer one waits beside it. */
+    /** The one that a page reads now. */
     private static String reading;
 
     static File root(Context context) {
@@ -46,7 +48,7 @@ record Share(String id, String office, String text, List<Item> files, long date)
         return new File(root, id);
     }
 
-    /** Takes the place of the one that waits. */
+    /** It waits behind the older ones. */
     static void put(File root, Share share) throws IOException {
         try {
             JSONArray files = new JSONArray();
@@ -67,27 +69,34 @@ record Share(String id, String office, String text, List<Item> files, long date)
         tidy(root);
     }
 
-    /** The one that the office's page can have now, or null. */
+    /** All that wait, the oldest first. */
+    private static Stream<Share> waiting(File root) {
+        return all(root)
+            .stream()
+            .filter((share) -> !share.id.equals(reading) && !share.isOld())
+            .sorted(Comparator.comparingLong(Share::date).thenComparing(Share::id));
+    }
+
+    /** The one that the office's page can have now, or null: the next one comes after its end. */
     static Share waiting(File root, Origin office) {
-        if (reading != null) return null;
-        Share newest = newest(root);
-        return newest != null && office.text().equals(newest.office) ? newest : null;
+        if (isOf(root, office, reading)) return null;
+        return waiting(root).filter((share) -> office.text().equals(share.office)).findFirst().orElse(null);
     }
 
     /** Whether one waits for the first office of the app. */
     static boolean hasNoOffice(File root) {
-        Share newest = newest(root);
-        return newest != null && newest.office == null;
+        return waiting(root).anyMatch((share) -> share.office == null);
     }
 
-    /** The person opens an office, which gets what waits for the first one. */
+    /** The person opens an office, which gets all that waits for the first one. */
     static void give(File root, Origin office) {
-        Share newest = newest(root);
-        if (newest == null || newest.office != null) return;
-        try {
-            put(root, new Share(newest.id, office.text(), newest.text, newest.files, newest.date));
-        } catch (IOException full) {
-            delete(root, newest.id);
+        for (Share share : waiting(root).collect(Collectors.toList())) {
+            if (share.office != null) continue;
+            try {
+                put(root, new Share(share.id, office.text(), share.text, share.files, share.date));
+            } catch (IOException full) {
+                delete(root, share.id);
+            }
         }
     }
 
@@ -112,7 +121,7 @@ record Share(String id, String office, String text, List<Item> files, long date)
         return all(root).stream().anyMatch((share) -> share.id.equals(id) && office.text().equals(share.office));
     }
 
-    /** The office leaves the app. */
+    /** The office leaves the app, or is too old to take them. */
     static void forget(File root, Origin office) {
         for (Share share : all(root)) if (office.text().equals(share.office)) delete(root, share.id);
     }
@@ -178,21 +187,8 @@ record Share(String id, String office, String text, List<Item> files, long date)
         }
     }
 
-    /** Only the newest one waits. */
     private static void tidy(File root) {
-        Share newest = newest(root);
-        for (Share share : all(root)) {
-            if (share.id.equals(reading) || (newest != null && share.id.equals(newest.id))) continue;
-            delete(root, share.id);
-        }
-    }
-
-    private static Share newest(File root) {
-        return all(root)
-            .stream()
-            .filter((share) -> !share.id.equals(reading) && !share.isOld())
-            .max(Comparator.comparingLong(Share::date))
-            .orElse(null);
+        for (Share share : all(root)) if (share.isOld() && !share.id.equals(reading)) delete(root, share.id);
     }
 
     private boolean isOld() {

@@ -5866,7 +5866,7 @@ export const zh: Catalog = {
   "mobile.share.tooOld":
     "这个办公室使用的 Isomux 版本较旧，无法接收你分享的内容。请让办公室所有者更新，然后再次分享。",
   "mobile.share.waits": "你分享的内容会发送到你打开的办公室。",
-  "mobile.share.openApp": "打开 Isomux，选择智能体。",
+  "mobile.share.openApp": "尚未发送。请打开 Isomux 选择智能体。",
   "mobile.file.saving": "正在保存到“下载”…",
   "mobile.file.saved": "已保存到“下载”。",
   "mobile.file.failed": "无法保存此文件。",

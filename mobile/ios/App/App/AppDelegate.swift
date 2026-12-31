@@ -9,6 +9,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { OfficeViewPlugin.lookForShare() } }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { OfficeViewPlugin.goesAway() } }
         return true
     }
 
