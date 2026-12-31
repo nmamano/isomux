@@ -3,7 +3,8 @@
 // lint runs with --quiet, so nobody sees a file come near the limit. This
 // warns about each file the diff makes grow to FILE_SIZE_WARN_AT of the limit
 // or more, so the worker who adds the lines sees it at the gate and Isomux
-// Main at the merge. It only warns: max-lines is a warning rule.
+// Main at the merge. It only warns: max-lines is a warning rule, except for
+// server/agent-manager.ts, whose own limit is an error.
 //
 //   bun scripts/file-size-headroom.ts <base> [<head>]
 //
@@ -14,7 +15,7 @@
 // repo: ci-remote-fixture.ts copies it into its fixtures alone.
 import { spawnSync } from "node:child_process";
 
-/** The max of the max-lines rule in eslint.config.js. */
+/** The max of the max-lines rule for all files in eslint.config.js. */
 export const MAX_FILE_LINES = 3000;
 
 /** The share of MAX_FILE_LINES from which a file that grows warns. */

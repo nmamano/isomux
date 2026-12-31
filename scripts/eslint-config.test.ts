@@ -191,6 +191,17 @@ it("does not lint the gitignored .cache folder at the root", async () => {
   }
 });
 
+// CI's lint runs with --quiet, which hides warnings. The block for all files
+// warns only, and ESLint takes the last block that sets a rule: placed after
+// the block for this file, it turns the file's limit off with no failure.
+it("keeps the line limit of server/agent-manager.ts an error", async () => {
+  const config = (await eslint.calculateConfigForFile(
+    "server/agent-manager.ts",
+  )) as ResolvedConfig | undefined;
+  // ESLint resolves "error" to 2.
+  expect(config?.rules["max-lines"]).toEqual([2, expect.anything()]);
+}, 20_000);
+
 // `bun run lint` lints the tree without ui/, then ui/ (scripts/lint.test.ts
 // pins the two calls): the pattern must leave out that folder and no other.
 it("leaves out only the root's ui folder with the ignore pattern of lint's first run", async () => {

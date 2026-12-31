@@ -75,7 +75,7 @@ Run prettier ONLY AFTER final human approval for commit. Do NOT format changes b
 
 Run ESLint during development. A good time to do it is right before human review.
 
-ESLint warns (`max-lines`) on a file over 3,000 lines. Do not make such a file longer; splitting it is a task of its own.
+ESLint warns (`max-lines`) on a file over 3,000 lines. Do not make such a file longer; splitting it is a task of its own. `server/agent-manager.ts` has its own limit, an error: move a part out instead of raising it, and lower it with each part.
 
 ## Key decisions (do not revisit)
 

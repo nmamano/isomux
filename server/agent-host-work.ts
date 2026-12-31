@@ -172,7 +172,7 @@ export interface AgentHostWork {
 // The calls that start an engine for a member and name no agent (a model
 // list, a test prompt, a sign-in), keyed by the member's id: a switch of the
 // member's OS user refuses new ones from its first step, and ends and waits
-// for the others (agent-manager.ts holdMember).
+// for the others (agent-move-holds.ts holdMember).
 export const memberHostWork: AgentHostWork = createAgentHostWork(
   (userId) => userId,
 );

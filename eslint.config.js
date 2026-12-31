@@ -231,6 +231,19 @@ export default tseslint.config(
     },
   },
   {
+    // The largest file, and most tasks touch it. An error, because CI's lint
+    // hides warnings (--quiet). Its size after a part moved out, with room for
+    // the branches open that day: lower it with each part, never raise it.
+    // After the block above, which would turn it back into a warning.
+    files: ["server/agent-manager.ts"],
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 12800, skipBlankLines: false, skipComments: false },
+      ],
+    },
+  },
+  {
     files: ["**/*.cjs", "scripts/**/*", "deploy/**/*", "eslint.config.js"],
     languageOptions: {
       globals: {
