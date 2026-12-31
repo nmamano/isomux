@@ -3107,6 +3107,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.button.roomRemove": "Remove access",
   "asks.action.button.makeOwner": "Make owner",
   "asks.action.button.makeMember": "Make member",
+  "asks.action.button.companyAccountRemove": "Disconnect company account",
   "asks.action.button.memberRemove": "Remove member",
   "asks.action.button.memberRestore": "Restore member",
   "asks.action.button.memberPurge": "Delete member",
@@ -3174,6 +3175,38 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.roomTabs": "Your room tabs",
   "asks.action.roomTabsGone": "These rooms are no longer on your tab bar.",
   "asks.action.routeOtherMember": "Only {member} can apply.",
+  "asks.action.emailSignInOff":
+    "Email codes stop working. Signed-in devices stay signed in.",
+  "asks.action.mailCheck":
+    "If a value is wrong, the office can't send mail. After the change, send a test mail in Settings → Office → Mail.",
+  "asks.action.mailRemove":
+    "No sign-in codes or links go out by mail until you set up mail from the start.",
+  "asks.action.companyOnlyOff":
+    "Members without a company account can sign in with links and email codes again.",
+  "asks.action.companyNone": "None",
+  "asks.action.companyOwnersGroup": "Owners group",
+  "asks.action.companyOwnersGroupNote":
+    "People in the owners group become owners.",
+  "asks.action.companyNewRooms": "Rooms of new members",
+  "asks.action.companyNewAccess": "Access of new members",
+  "asks.action.companyGroupsAdded": "Groups added: {names}",
+  "asks.action.companyGroupsRemoved": "Groups removed: {names}",
+  "asks.action.companyRoomsAdded": "Rooms added: {names}",
+  "asks.action.companyRoomsRemoved": "Rooms removed: {names}",
+  "asks.action.companyDisconnect":
+    "Your provider no longer decides if {name} can come in. They sign in with links and email codes.",
+  "asks.action.companyDisconnectYou":
+    "Your provider no longer decides if you can come in. You sign in with links and email codes.",
+  "asks.action.companyDraft":
+    "The provider has new values that are not in use. First use or discard them in Settings → Office → Sign-in.",
+  "asks.action.companyDraftOff":
+    "The provider has new values that are not in use. To use them, turn on company sign-in in Settings → Office → Sign-in.",
+  "asks.action.companyAutoOff":
+    "New people wait in Settings → Office → Sign-in until an owner lets them in.",
+  "asks.action.companyOwnersToo":
+    "People in it must also be in a group that can sign in.",
+  "asks.action.companyChanged":
+    "These settings changed. The card now shows the new ones.",
   "asks.action.browserMembers": "Members you pick",
   "asks.action.browserAgentsNow": "Agents: {agents}",
   "asks.action.browserOthers":
@@ -5486,6 +5519,21 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.pushDeviceOff":
     "Notifications turned off for one device.",
   "systemEntries.stepAsk.roomOrderSet": "Room tabs reordered.",
+  "systemEntries.stepAsk.emailSignInOn": "Email sign-in turned on.",
+  "systemEntries.stepAsk.emailSignInOff": "Email sign-in turned off.",
+  "systemEntries.stepAsk.mailSettingsSet": "Mail settings changed.",
+  "systemEntries.stepAsk.mailRemoved": "Mail turned off.",
+  "systemEntries.stepAsk.companySignInOn": "Company sign-in turned on.",
+  "systemEntries.stepAsk.companySignInOff": "Company sign-in turned off.",
+  "systemEntries.stepAsk.companyOnlyOn": '"Only company accounts" turned on.',
+  "systemEntries.stepAsk.companyOnlyOff": '"Only company accounts" turned off.',
+  "systemEntries.stepAsk.companyAccessSet": "Company sign-in access changed.",
+  "systemEntries.stepAsk.companyAccountRemoved":
+    "Company account of {member} disconnected.",
+  "systemEntries.stepAsk.companyMarkOn":
+    'Mark "Signs in without a company account" set for {member}.',
+  "systemEntries.stepAsk.companyMarkOff":
+    'Mark "Signs in without a company account" removed for {member}.',
   "systemEntries.stepAsk.storageRetentionSet": "Automatic cleanup changed.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Line added to the instructions.",

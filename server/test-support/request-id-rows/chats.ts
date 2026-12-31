@@ -480,6 +480,9 @@ export const CHAT_ROWS: Record<string, RequestRow> = {
           "step.set.members[]",
           "step.limits.rooms[]",
           "step.rooms[]",
+          "step.set.newMembers.rooms[]",
+          "step.set.newMembers.addRooms[]",
+          "step.set.newMembers.removeRooms[]",
         ],
         body: async (b) => ({
           ...text,
@@ -526,6 +529,9 @@ export const CHAT_ROWS: Record<string, RequestRow> = {
           "step.set.members[]",
           "step.limits.rooms[]",
           "step.rooms[]",
+          "step.set.newMembers.rooms[]",
+          "step.set.newMembers.addRooms[]",
+          "step.set.newMembers.removeRooms[]",
         ],
         body: async (b) => ({
           step: {

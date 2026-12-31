@@ -12,7 +12,7 @@ A member's role: `step` is `{"kind": "member-role", "username": "<member>", "rol
 
 A member's avatar: `step` is `{"kind": "member-avatar", "username": "<member>", "avatarColor": "#rrggbb", "avatarVariant": "<ghost shape>"}`, with one field or both. An office owner can apply it for any member, a member only for themself.
 
-For both, the create refuses with 422 `unknown_member` for no such member, 403 `member_not_allowed` and 409 `step_done` as above. A room step also refuses 422 `unknown_room` for a room you cannot reach, 422 `lobby_open_to_all` for the lobby and 422 `owner_has_all_rooms` for an owner. A role step refuses 409 `last_owner` for the last office owner or `role_by_group` (`members` page).
+For both, the create refuses 422 `unknown_member` for no such member, 403 `member_not_allowed` and 409 `step_done` as above. A room step also refuses 422 `unknown_room` for a room you cannot reach, 422 `lobby_open_to_all` for the lobby and 422 `owner_has_all_rooms` for an owner. A role step refuses 409 `last_owner` for the last office owner or `role_by_group` (`members` page).
 
 A member's permission pack: `step` is `{"kind": "member-pack", "username": "<member>", "pack": <pack>}`, with `pack` as `PUT /api/users/:username/access` takes it, or `null` for no pack. Only an office owner can apply it. The create refuses 422 `owner_has_no_pack` for an owner.
 
@@ -32,9 +32,9 @@ A token made from the card shows only to the member, never to you.
 
 Removing a member: `step` is `{"kind": "member-remove", "username": "<member>"}`. They stay in Removed members for 30 days. An office owner can apply it for any member but themself, a member only for themself. It refuses 403 `owner_self_delete` for an owner's own record and 409 `would_strand_office` for the last owner. Restoring a removed member: `{"kind": "member-restore", "username": "<member>", "agents": true}`; `agents` (default true) moves back their agents, apps, schedules and webhooks. Deleting a removed member for good: `{"kind": "member-purge", "username": "<member>"}`. Both refuse 422 `unknown_member` when no removed member has that name. Only an office owner can apply them.
 
-Updating the office to the latest release: `step` is `{"kind": "office-update"}`. It refuses 409 `not_managed` when the office has no updater (it updates as its host deploys it) and 409 `no_release` when no release is known. The ask closes when the office runs that release.
+Updating the office to the latest release: `step` is `{"kind": "office-update"}`. It refuses 409 `not_managed` when the office has no updater and 409 `no_release` when no release is known. The ask closes when the office runs that release.
 
-Deleting old files: `step` is `{"kind": "storage-prune", "target": "<target>", "olderThanDays": 90, "keepPerAgent": 2}`, with the fields `POST /api/storage/prune` takes, less `apply`. `target` is `transcripts`, `attachments`, `token-logs` or `terminal-recordings`; a transcripts prune states `keepPerAgent`. Compressing old conversations: `{"kind": "storage-compress", "olderThanDays": 30}`. Only an office owner can apply them. Both refuse 409 `step_done` when nothing matches now, and an apply refuses 409 `storage_busy` while a cleanup runs. The ages of the daily automatic cleanup: `{"kind": "storage-retention", "set": {...}}`, with the keys `PUT /api/storage/retention` takes. Only an office owner can apply it.
+Deleting old files: `step` is `{"kind": "storage-prune", "target": "<target>", "olderThanDays": 90, "keepPerAgent": 2}`, with the fields `POST /api/storage/prune` takes, less `apply`. `target` is `transcripts`, `attachments`, `token-logs` or `terminal-recordings`; a transcripts prune states `keepPerAgent`. Compressing old conversations: `{"kind": "storage-compress", "olderThanDays": 30}`. Both refuse 409 `step_done` when nothing matches now, and an apply refuses 409 `storage_busy` while a cleanup runs. The ages of the daily automatic cleanup: `{"kind": "storage-retention", "set": {...}}`, with the keys `PUT /api/storage/retention` takes. Only an office owner can apply these.
 
 Your manager's setting of one of their browsers (**Agents** and **Open their own tabs** in the extension popup): `step` is `{"kind": "browser-access", "browserId": "<id>", "set": {"openTabs": true}}`. `browserId` is an `id` from `GET /api/me/browser`, whose `access` is the setting now. `set` holds one or more of `agents` (`mine`; `members`, which adds the agents of the picked members; or `office`, every agent your manager can reach), `members` (the picked members, as usernames or ids: the whole list) and `openTabs`. It goes only to your manager. The create refuses 422 `unknown_browser`, 409 `browser_offline`, 409 `extension_outdated` for an extension before 0.11.0 (only Chrome updates a Chrome Web Store install; until then your manager uses the popup), and 409 `browser_not_ready` just after the browser connects: try again. The browser refuses an Apply when its setting is no longer the one the card shows; the ask stays open.
 
@@ -48,6 +48,8 @@ Your manager's room lists (shown, tucked, sound, push) and the order of their ro
 
 Removing a Claude or Codex sign-in, API key or cloud entry, or turning push off for one of your manager's devices: fetch the `account-asks` page.
 
+Email sign-in, office mail or company sign-in: fetch the `office-sign-in-asks` page.
+
 Making an app public: fetch the `public-apps` page.
 
-There is an action step for each setting that no agent can change. For a setting a privileged agent can change, ask for the privileged level with `agent-access` instead, except to delete a secret, delete a messaging route or disconnect a messaging app.
+Most settings that no agent can change have an action step. For a setting a privileged agent can change, ask for the privileged level with `agent-access` instead, except to delete a secret, delete a messaging route or disconnect a messaging app.

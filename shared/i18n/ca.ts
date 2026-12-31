@@ -3196,6 +3196,7 @@ Coses que pots fer per ell:
   "asks.action.button.roomRemove": "Treu l'accés",
   "asks.action.button.makeOwner": "Fes-lo propietari",
   "asks.action.button.makeMember": "Fes-lo membre",
+  "asks.action.button.companyAccountRemove": "Desconnecta el compte d'empresa",
   "asks.action.button.memberRemove": "Treu el membre",
   "asks.action.button.memberRestore": "Restaura el membre",
   "asks.action.button.memberPurge": "Esborra el membre",
@@ -3264,6 +3265,38 @@ Coses que pots fer per ell:
   "asks.action.roomTabsGone":
     "Aquestes sales ja no són a la teva barra de pestanyes.",
   "asks.action.routeOtherMember": "Només {member} pot aplicar.",
+  "asks.action.emailSignInOff":
+    "Els codis per correu deixen de funcionar. Els dispositius amb la sessió iniciada la mantenen.",
+  "asks.action.mailCheck":
+    "Si un valor és incorrecte, l'oficina no pot enviar correu. Després del canvi, envia un correu de prova a Configuració → Oficina → Correu.",
+  "asks.action.mailRemove":
+    "No s'envien codis ni enllaços d'inici de sessió per correu fins que tornis a configurar el correu des del principi.",
+  "asks.action.companyOnlyOff":
+    "Els membres sense compte d'empresa poden tornar a iniciar la sessió amb enllaços i codis per correu.",
+  "asks.action.companyNone": "Cap",
+  "asks.action.companyOwnersGroup": "Grup de propietaris",
+  "asks.action.companyOwnersGroupNote":
+    "Les persones del grup de propietaris passen a ser propietàries.",
+  "asks.action.companyNewRooms": "Sales dels membres nous",
+  "asks.action.companyNewAccess": "Accés dels membres nous",
+  "asks.action.companyGroupsAdded": "Grups afegits: {names}",
+  "asks.action.companyGroupsRemoved": "Grups trets: {names}",
+  "asks.action.companyRoomsAdded": "Sales afegides: {names}",
+  "asks.action.companyRoomsRemoved": "Sales tretes: {names}",
+  "asks.action.companyDisconnect":
+    "El teu proveïdor ja no decideix si {name} pot entrar. Inicia la sessió amb enllaços i codis per correu.",
+  "asks.action.companyDisconnectYou":
+    "El teu proveïdor ja no decideix si pots entrar. Inicies la sessió amb enllaços i codis per correu.",
+  "asks.action.companyDraft":
+    "El proveïdor té valors nous que no s'utilitzen. Primer utilitza'ls o descarta'ls a Configuració → Oficina → Inici de sessió.",
+  "asks.action.companyDraftOff":
+    "El proveïdor té valors nous que no s'utilitzen. Per utilitzar-los, activa l'inici de sessió d'empresa a Configuració → Oficina → Inici de sessió.",
+  "asks.action.companyAutoOff":
+    "Les persones noves esperen a Configuració → Oficina → Inici de sessió fins que un propietari les deixi entrar.",
+  "asks.action.companyOwnersToo":
+    "Qui hi és també ha de ser en un grup que pugui iniciar la sessió.",
+  "asks.action.companyChanged":
+    "Aquesta configuració ha canviat. La targeta mostra ara la nova.",
   "asks.action.browserMembers": "Membres que tries",
   "asks.action.browserAgentsNow": "Agents: {agents}",
   "asks.action.browserOthers":
@@ -5652,6 +5685,25 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.pushDeviceOff":
     "Notificacions desactivades en un dispositiu.",
   "systemEntries.stepAsk.roomOrderSet": "Pestanyes de sales reordenades.",
+  "systemEntries.stepAsk.emailSignInOn": "Inici de sessió per correu activat.",
+  "systemEntries.stepAsk.emailSignInOff":
+    "Inici de sessió per correu desactivat.",
+  "systemEntries.stepAsk.mailSettingsSet": "Configuració del correu canviada.",
+  "systemEntries.stepAsk.mailRemoved": "Correu desactivat.",
+  "systemEntries.stepAsk.companySignInOn": "Inici de sessió d'empresa activat.",
+  "systemEntries.stepAsk.companySignInOff":
+    "Inici de sessió d'empresa desactivat.",
+  "systemEntries.stepAsk.companyOnlyOn": "«Només comptes d'empresa» activat.",
+  "systemEntries.stepAsk.companyOnlyOff":
+    "«Només comptes d'empresa» desactivat.",
+  "systemEntries.stepAsk.companyAccessSet":
+    "Accés amb compte d'empresa canviat.",
+  "systemEntries.stepAsk.companyAccountRemoved":
+    "Compte d'empresa de {member} desconnectat.",
+  "systemEntries.stepAsk.companyMarkOn":
+    "Marca «Inicia la sessió sense compte d'empresa» posada a {member}.",
+  "systemEntries.stepAsk.companyMarkOff":
+    "Marca «Inicia la sessió sense compte d'empresa» treta a {member}.",
   "systemEntries.stepAsk.storageRetentionSet": "Neteja automàtica canviada.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Línia afegida a les instruccions.",

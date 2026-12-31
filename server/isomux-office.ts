@@ -4127,13 +4127,17 @@ function buildExecutorDeps(
       },
       hosted: () =>
         isHostedAccess(installKind, loadServerConfig().publicOrigin),
+      settingsChanged: stepsChanged,
     }),
   );
 
   register(
     companySignInHandlers(
-      companySignInDeps(browsers, sendSessionContext, (entry) =>
-        pushAskChange({ kind: "upserted", entry }),
+      companySignInDeps(
+        browsers,
+        sendSessionContext,
+        (entry) => pushAskChange({ kind: "upserted", entry }),
+        stepsChanged,
       ),
     ),
   );

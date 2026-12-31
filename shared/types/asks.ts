@@ -157,6 +157,10 @@ export type {
   MessagingDisconnectStep,
   ProviderCredential,
   PushDeviceOffStepRun,
+  MailSettingsSet,
+  CompanyAccessSet,
+  CompanyAccessStepRun,
+  CompanySignInStepRun,
 } from "../action-steps.ts";
 export { isActionStep } from "../action-steps.ts";
 

@@ -31,6 +31,8 @@
 // (storage-retention).
 // Task 8852553c: a member's sign-in link given another 3 days
 // (sign-in-link-extend) and a member's avatar (member-avatar).
+// Task 2f2a947a: the office's sign-in settings (email-sign-in, mail-settings,
+// mail-remove and the company-* kinds), in ask-action-office-sign-in.tsx.
 // Task e45ae707: one credential of a Claude or Codex account removed
 // (provider-remove), push turned off for one device (push-device-off) and
 // rooms put first among the member's tabs (room-order).
@@ -45,6 +47,8 @@ import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
 import type {
+  CompanyAccessChangeWire,
+  CompanySignInWire,
   CompressResultWire,
   MemberOsUserWire,
   PrunePlanWire,
@@ -90,6 +94,14 @@ import {
   roomOrderView,
 } from "./ask-action-members.tsx";
 import {
+  officeSignInPath,
+  officeSignInView,
+} from "./ask-action-office-sign-in.tsx";
+import {
+  changesOf,
+  CompanyChangesQuestion,
+} from "../components/CompanyChangesQuestion.tsx";
+import {
   appPublicView,
   backupSettingsView,
   browserAccessView,
@@ -134,7 +146,18 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
     case "telegram-route":
     case "browser-access":
     case "room-order":
+    case "email-sign-in":
+    case "mail-settings":
+    case "company-sign-in":
+    case "company-accounts-only":
+    case "company-access":
+    case "company-account-mark":
       return "asks.action.apply";
+    // The settings page's own label.
+    case "mail-remove":
+      return "settings.mail.turnOff";
+    case "company-account-remove":
+      return "asks.action.button.companyAccountRemove";
     case "messaging-route-delete":
       return "asks.action.button.routeDelete";
     // The Messages page's own labels.
@@ -316,15 +339,19 @@ export function AskActionBlock({
                             ? "/api/me/provider-accounts"
                             : step.kind === "push-device-off" && isMember
                               ? pushPath()
-                              : null;
+                              : officeSignInPath(
+                                  step,
+                                  (id) => memberOf(users, id)?.name,
+                                );
   const [fetched, setFetched] = useState<unknown>(undefined);
   // The path whose read last ended, answered or failed.
   const [readEnded, setReadEnded] = useState<string | null>(null);
-  // Counts up to read again: after a refused Apply of a browser-access step,
-  // and while its browser has not told its setting.
+  // Counts up to read again: after a refused Apply of a browser-access,
+  // push-device-off or sign-in step, and while the browser of a browser-access
+  // step has not told its setting.
   const [reads, setReads] = useState(0);
-  // A refused Apply of a browser-access step: the value shown may be old, so
-  // Apply waits for the next read.
+  // A refused Apply of a browser-access or sign-in step: the values shown may
+  // be old, so Apply waits for the next read.
   const [stale, setStale] = useState(false);
   const route = useRouteAsk({ step, memberUserId, isMobile });
   const [pushPick, setPushPick] = useState<string | null>(null);
@@ -402,7 +429,8 @@ export function AskActionBlock({
   // before it runs, as the card has no Undo: a removal, a delete for good, a
   // prune, a sign-out, a revoke, a secret, a messaging route, an app
   // disconnected, an account's credential, push on a device, a room access
-  // taken away, an owner made a member, an app opened to everyone, and an
+  // taken away, an owner made a member, an app opened to everyone, the mail
+  // account, company sign-in turned off, a company account or its mark, and an
   // update (its restart cuts every turn, with no way back). A prune's first
   // click is its preview. The others run on the first click: the card already
   // shows what they change.
@@ -421,9 +449,22 @@ export function AskActionBlock({
     step.kind === "push-device-off" ||
     step.kind === "office-update" ||
     step.kind === "app-public" ||
+    step.kind === "mail-remove" ||
+    step.kind === "company-account-remove" ||
+    step.kind === "company-account-mark" ||
+    (step.kind === "company-sign-in" && !step.enabled) ||
     (step.kind === "member-room" && !step.grant) ||
     (step.kind === "member-role" && step.role === "member");
   const [error, setError] = useState<string | null>(null);
+  // What a company sign-in step does to the members, which the server wants
+  // confirmed (409 "changes_access"): the question is in the place of Apply.
+  // Of one step: after an edit the numbers say nothing.
+  const [asked, setAsked] = useState<{
+    of: string;
+    changes: CompanyAccessChangeWire;
+  } | null>(null);
+  const stepKey = JSON.stringify(step);
+  const changes = asked?.of === stepKey ? asked.changes : null;
   // One run at a time: a second click in the same frame still sees "idle".
   const running = useRef(false);
   // The confirm takes the focus, so the blur that ends it comes in every
@@ -622,7 +663,19 @@ export function AskActionBlock({
     }
   }
 
-  async function apply() {
+  // The body of a company sign-in step's Apply: the version of the values that
+  // the card shows, and the changes that the owner confirmed.
+  function companyBody(confirm: CompanyAccessChangeWire | undefined) {
+    const confirmed = confirm ? { confirm } : {};
+    if (step.kind === "company-access")
+      return {
+        version: (fetched as CompanySignInWire | undefined)?.access.version,
+        ...confirmed,
+      };
+    return step.kind === "company-sign-in" && confirm ? confirmed : undefined;
+  }
+
+  async function apply(confirm?: CompanyAccessChangeWire) {
     if (running.current) return;
     if (confirms && phase !== "confirming") return firstClick();
     running.current = true;
@@ -650,7 +703,7 @@ export function AskActionBlock({
                     { scope: step.scope, line: step.line }
                   : pushDevice
                     ? { deviceId: pushDevice.id }
-                    : undefined)),
+                    : companyBody(confirm))),
       );
       // Through the store, as this card may be gone: the ask closed as the
       // link or token was made.
@@ -666,11 +719,24 @@ export function AskActionBlock({
           pushDevice.id,
           (fetched as PushDevicesRes).publicKey,
         );
+      setAsked(null);
       setPhase("ran");
     } catch (err) {
       running.current = false;
       setPhase("idle");
       setPreview(null);
+      const cost = changesOf(err);
+      setAsked(cost && { of: stepKey, changes: cost });
+      if (cost) return;
+      // Read again: the owner decides on the values of now.
+      if (officeSignInPath(step, (id) => id)) {
+        setStale(true);
+        setReads((n) => n + 1);
+        if (err instanceof ApiError && err.code === "changed") {
+          setError(t("asks.action.companyChanged"));
+          return;
+        }
+      }
       // The setting may have changed since the card read it.
       if (step.kind === "browser-access") {
         setStale(true);
@@ -910,6 +976,15 @@ export function AskActionBlock({
         return pushDeviceOffView(ctx, step);
       case "room-order":
         return roomOrderView(ctx, step);
+      case "email-sign-in":
+      case "mail-settings":
+      case "mail-remove":
+      case "company-sign-in":
+      case "company-accounts-only":
+      case "company-access":
+      case "company-account-remove":
+      case "company-account-mark":
+        return officeSignInView(ctx, step);
     }
   })();
 
@@ -1032,7 +1107,14 @@ export function AskActionBlock({
     ) : view.gone !== null && !covered ? (
       goneLine
     ) : view.noApply ||
-      (step.kind === "office-update" && phase === "ran") ? null : (
+      (step.kind === "office-update" && phase === "ran") ? null : changes ? (
+      <CompanyChangesQuestion
+        changes={changes}
+        busy={phase === "running"}
+        onConfirm={() => void apply(changes)}
+        onCancel={() => setAsked(null)}
+      />
+    ) : (
       applyControl
     );
 

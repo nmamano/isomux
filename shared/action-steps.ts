@@ -3,7 +3,9 @@
 
 import type {
   BackupSettingsReq,
+  CompanyAccessChangeWire,
   LogRetentionReq,
+  MailTls,
   OfficeSettingsReq,
   PreferencesReq,
   PruneTarget,
@@ -235,7 +237,60 @@ export type ActionStepRequest =
       scope: "personal" | "office";
       ownerUserId?: string;
       secretCreatedAt: number;
-    };
+    }
+  // The office's sign-in settings (task 2f2a947a, server/step-asks-sign-in.ts).
+  // Only an office owner applies them. Sign-in by email code, on or off.
+  | { kind: "email-sign-in"; enabled: boolean }
+  // Values of the office's mail account: each key set to its value. Never the
+  // server, the account or the password.
+  | { kind: "mail-settings"; set: MailSettingsSet }
+  | { kind: "mail-remove" }
+  // Company sign-in that is set up, on or off (CompanySignInStepRun), and its
+  // second switch, "Only company accounts".
+  | { kind: "company-sign-in"; enabled: boolean }
+  | { kind: "company-accounts-only"; on: boolean }
+  // Who may come in with a company account (CompanyAccessStepRun).
+  | { kind: "company-access"; set: CompanyAccessSet }
+  // A member's company account disconnected, and the mark "Signs in without a
+  // company account".
+  | { kind: "company-account-remove"; userId: string }
+  | { kind: "company-account-mark"; userId: string; on: boolean };
+
+export interface MailSettingsSet {
+  port?: number;
+  tls?: MailTls;
+  from?: string;
+}
+
+// The keys change over the values of the run. A whole list (allowedGroups,
+// newMembers.rooms) never goes with an add or a remove of the same list: the
+// agent cannot read what the list holds. allowedGroups null: everyone the
+// provider lets in; ownersGroup null: none; pack null: full access.
+export interface CompanyAccessSet {
+  allowedGroups?: string[] | null;
+  addGroups?: string[];
+  removeGroups?: string[];
+  ownersGroup?: string | null;
+  autoMembers?: boolean;
+  newMembers?: {
+    rooms?: string[];
+    addRooms?: string[];
+    removeRooms?: string[];
+    pack?: MemberPack | null;
+  };
+}
+
+// The body of POST /api/asks/:askId/action for a company-sign-in step, once the
+// member saw what the change does to the members (409 "changes_access").
+export interface CompanySignInStepRun {
+  confirm?: CompanyAccessChangeWire;
+}
+
+// The same for a company-access step: the version of the values that the card
+// showed (409 "changed" when they are others now).
+export interface CompanyAccessStepRun extends CompanySignInStepRun {
+  version: string;
+}
 
 export type MessagingDisconnectStep =
   | { kind: "messaging-disconnect"; app: "whatsapp" | "telegram" }
@@ -408,6 +463,14 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "browser-access",
   "app-public",
   "secret-delete",
+  "email-sign-in",
+  "mail-settings",
+  "mail-remove",
+  "company-sign-in",
+  "company-accounts-only",
+  "company-access",
+  "company-account-remove",
+  "company-account-mark",
 ]);
 
 // Whether a step is one the member runs from the card.

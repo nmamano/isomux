@@ -2843,6 +2843,7 @@ export const zh: Catalog = {
   "asks.action.button.roomRemove": "移除访问权限",
   "asks.action.button.makeOwner": "设为所有者",
   "asks.action.button.makeMember": "设为成员",
+  "asks.action.button.companyAccountRemove": "取消关联公司账号",
   "asks.action.button.memberRemove": "移除成员",
   "asks.action.button.memberRestore": "恢复成员",
   "asks.action.button.memberPurge": "删除成员",
@@ -2905,6 +2906,34 @@ export const zh: Catalog = {
   "asks.action.roomTabs": "你的房间标签",
   "asks.action.roomTabsGone": "这些房间已不在你的标签栏上。",
   "asks.action.routeOtherMember": "只有 {member} 可以应用。",
+  "asks.action.emailSignInOff": "邮件验证码将失效。已登录的设备保持登录。",
+  "asks.action.mailCheck":
+    "如果某个值有误，办公室将无法发送邮件。更改后，请在“设置 → 办公室 → 邮件”中发送测试邮件。",
+  "asks.action.mailRemove":
+    "在你从头重新设置邮件之前，不会通过邮件发送登录验证码和链接。",
+  "asks.action.companyOnlyOff":
+    "没有公司账号的成员可以重新用链接和邮件验证码登录。",
+  "asks.action.companyNone": "无",
+  "asks.action.companyOwnersGroup": "所有者组",
+  "asks.action.companyOwnersGroupNote": "所有者组中的人会成为所有者。",
+  "asks.action.companyNewRooms": "新成员的房间",
+  "asks.action.companyNewAccess": "新成员的权限",
+  "asks.action.companyGroupsAdded": "添加的组：{names}",
+  "asks.action.companyGroupsRemoved": "移除的组：{names}",
+  "asks.action.companyRoomsAdded": "添加的房间：{names}",
+  "asks.action.companyRoomsRemoved": "移除的房间：{names}",
+  "asks.action.companyDisconnect":
+    "服务商不再决定 {name} 能否进入。其使用链接和邮件验证码登录。",
+  "asks.action.companyDisconnectYou":
+    "服务商不再决定你能否进入。你使用链接和邮件验证码登录。",
+  "asks.action.companyDraft":
+    "服务商有尚未使用的新信息。请先在“设置 → 办公室 → 登录”中使用或放弃新的信息。",
+  "asks.action.companyDraftOff":
+    "服务商有尚未使用的新信息。要使用新的信息，请在“设置 → 办公室 → 登录”中开启公司登录。",
+  "asks.action.companyAutoOff":
+    "新用户会在“设置 → 办公室 → 登录”中等待，直到所有者允许其进入。",
+  "asks.action.companyOwnersToo": "该组中的人还必须在可以登录的某个组中。",
+  "asks.action.companyChanged": "这些设置已更改。卡片现在显示新的设置。",
   "asks.action.browserMembers": "你选择的成员",
   "asks.action.browserAgentsNow": "代理：{agents}",
   "asks.action.browserOthers": "其他成员的代理可以在此浏览器中以你的身份操作。",
@@ -5034,6 +5063,21 @@ export const zh: Catalog = {
     "已移除办公室 {provider} 的 Bedrock 或 Vertex AI。",
   "systemEntries.stepAsk.pushDeviceOff": "已关闭一台设备的通知。",
   "systemEntries.stepAsk.roomOrderSet": "已调整房间标签的顺序。",
+  "systemEntries.stepAsk.emailSignInOn": "已开启邮箱登录。",
+  "systemEntries.stepAsk.emailSignInOff": "已关闭邮箱登录。",
+  "systemEntries.stepAsk.mailSettingsSet": "已更改邮件设置。",
+  "systemEntries.stepAsk.mailRemoved": "已关闭邮件。",
+  "systemEntries.stepAsk.companySignInOn": "已开启公司登录。",
+  "systemEntries.stepAsk.companySignInOff": "已关闭公司登录。",
+  "systemEntries.stepAsk.companyOnlyOn": "已开启“仅限公司账号”。",
+  "systemEntries.stepAsk.companyOnlyOff": "已关闭“仅限公司账号”。",
+  "systemEntries.stepAsk.companyAccessSet": "已更改公司登录的权限。",
+  "systemEntries.stepAsk.companyAccountRemoved":
+    "已取消关联 {member} 的公司账号。",
+  "systemEntries.stepAsk.companyMarkOn":
+    "已为 {member} 设置“不用公司账号登录”。",
+  "systemEntries.stepAsk.companyMarkOff":
+    "已取消 {member} 的“不用公司账号登录”。",
   "systemEntries.stepAsk.storageRetentionSet": "已更改自动清理。",
   "systemEntries.stepAsk.instructionsLineAdded": "已将这一行添加到指令中。",
   "systemEntries.stepAsk.discordRouted":

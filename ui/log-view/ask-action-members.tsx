@@ -29,6 +29,7 @@ import { getThemeById } from "../themes.ts";
 import { isVoiceOutput, resolveVoice } from "../../shared/voice.ts";
 import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import type { MemberPack } from "../../shared/pack-fit.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
 import {
   LEVEL_LABEL,
@@ -222,11 +223,48 @@ export function memberRoleView(
   };
 }
 
+// The areas of a permission pack, each with its level.
+export function PackAreas({
+  pack,
+  ctx: { small, t },
+}: {
+  pack: MemberPack;
+  ctx: Pick<ActionContext, "small" | "t">;
+}) {
+  const areas = Object.keys(pack.areas) as (keyof typeof PACK_AREA_LABEL)[];
+  if (areas.length === 0) return null;
+  return (
+    <div
+      data-ask-action-pack=""
+      style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
+    >
+      {areas.map((area) => (
+        <span
+          key={area}
+          style={{
+            display: "inline-flex",
+            gap: 4,
+            padding: "1px 6px",
+            borderRadius: 6,
+            background: "var(--bg-surface)",
+            fontSize: small,
+          }}
+        >
+          <span>{t(PACK_AREA_LABEL[area])}</span>
+          <span style={{ color: "var(--text-muted)" }}>
+            {t(LEVEL_LABEL[pack.areas[area]!])}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function memberPackView(
   ctx: ActionContext,
   s: Step<"member-pack">,
 ): ActionView {
-  const { memberById, muted, small, t } = ctx;
+  const { memberById, muted, t } = ctx;
   const member = memberById(s.userId);
   const packValue = (
     pack: { agentCeiling: keyof typeof STOP_LABEL } | null | undefined,
@@ -241,40 +279,12 @@ export function memberPackView(
       : { value: "none", label: t("asks.action.packNone") };
   // A member's pack is in the full record only (an owner's view).
   const known = member && member.allowedRooms !== undefined;
-  const areas = s.pack
-    ? (Object.keys(s.pack.areas) as (keyof typeof PACK_AREA_LABEL)[])
-    : [];
   return {
     name: member?.name ?? s.userId,
     ...(known ? { current: packValue(member.pack) } : {}),
     requested: packValue(s.pack),
     lines: [
-      areas.length > 0 && (
-        <div
-          key="pack"
-          data-ask-action-pack=""
-          style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
-        >
-          {areas.map((area) => (
-            <span
-              key={area}
-              style={{
-                display: "inline-flex",
-                gap: 4,
-                padding: "1px 6px",
-                borderRadius: 6,
-                background: "var(--bg-surface)",
-                fontSize: small,
-              }}
-            >
-              <span>{t(PACK_AREA_LABEL[area])}</span>
-              <span style={{ color: "var(--text-muted)" }}>
-                {t(LEVEL_LABEL[s.pack!.areas[area]!])}
-              </span>
-            </span>
-          ))}
-        </div>
-      ),
+      s.pack && <PackAreas key="pack" pack={s.pack} ctx={ctx} />,
       s.pack && (
         <div key="hint" style={muted}>
           {t("settings.memberPack.hint")}

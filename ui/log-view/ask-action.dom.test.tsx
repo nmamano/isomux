@@ -522,6 +522,23 @@ const BUTTON_CASES: Record<
     sets: false,
     steps: [step({ kind: "storage-compress" })],
   },
+  "email-sign-in": { sets: true, steps: [step({ kind: "email-sign-in" })] },
+  "mail-settings": { sets: true, steps: [step({ kind: "mail-settings" })] },
+  "mail-remove": { sets: false, steps: [step({ kind: "mail-remove" })] },
+  "company-sign-in": { sets: true, steps: [step({ kind: "company-sign-in" })] },
+  "company-accounts-only": {
+    sets: true,
+    steps: [step({ kind: "company-accounts-only" })],
+  },
+  "company-access": { sets: true, steps: [step({ kind: "company-access" })] },
+  "company-account-remove": {
+    sets: false,
+    steps: [step({ kind: "company-account-remove" })],
+  },
+  "company-account-mark": {
+    sets: true,
+    steps: [step({ kind: "company-account-mark" })],
+  },
   // Task 4088f164: turning a member's OS user on and off differ.
   "member-os-user": {
     sets: false,
@@ -539,7 +556,7 @@ it("a step that sets values keeps Apply; each step that makes or ends something 
   const setters = cases.filter((c) => c.sets).flatMap((c) => c.steps);
   const actions = cases.filter((c) => !c.sets).flatMap((c) => c.steps);
   // The enabling condition: both sides hold steps.
-  expect([setters.length, actions.length]).toEqual([15, 28]);
+  expect([setters.length, actions.length]).toEqual([21, 30]);
   expect(
     setters
       .filter((s) => actionButtonKey(s) !== "asks.action.apply")

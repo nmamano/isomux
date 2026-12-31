@@ -66,6 +66,8 @@ export interface MemberEmailDeps {
   unknownEmailCardKeyFor(askId: string, userId: string): string | null;
   // Part 6: this is a Hosted office, which may use the mail relay.
   hosted(): boolean;
+  // The mail account or the email sign-in switch changed: it may do a step ask.
+  settingsChanged(): void;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
@@ -331,11 +333,13 @@ export function memberEmailHandlers(
         hosted,
       });
       if (!saved.ok) return fail(422, saved.code, saved.message);
+      deps.settingsChanged();
       return ok(toMailSettingsWire(saved.settings, mailLastError(), hosted));
     },
 
     "mailSettings.remove": () => {
       clearMailSettings();
+      deps.settingsChanged();
       return noContent();
     },
 
@@ -353,6 +357,7 @@ export function memberEmailHandlers(
         if (blocker) return fail(409, blocker, BLOCKER_MESSAGES[blocker]);
       }
       saveEmailSignIn({ enabled });
+      deps.settingsChanged();
       return ok(emailSignInWire(ctx.identity.userId));
     },
 

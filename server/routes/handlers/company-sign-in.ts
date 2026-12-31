@@ -124,6 +124,8 @@ export interface CompanySignInDeps {
   // The switch turned, or the groups changed: the open pages hear it
   // (settings.ts companyContextFor).
   switched(): void;
+  // A draft was saved or dropped. As `switched`, it may do a step ask.
+  draftChanged(): void;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
@@ -486,9 +488,11 @@ export function companySignInHandlers(
         if (body.draft !== null) return fail(422, "invalid_request");
         dropCompanyDraft();
         noteStandings();
+        deps.draftChanged();
         return wire(ctx);
       }
       const saved = saveCompanyDraft(body as CompanySignInReq);
+      if (saved.ok) deps.draftChanged();
       return saved.ok
         ? wire(ctx)
         : fail(422, saved.code, DRAFT_MESSAGES[saved.code]);

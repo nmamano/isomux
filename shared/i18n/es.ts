@@ -3194,6 +3194,7 @@ Cosas que puedes hacer por él:
   "asks.action.button.roomRemove": "Quitar el acceso",
   "asks.action.button.makeOwner": "Hacer propietario",
   "asks.action.button.makeMember": "Hacer miembro",
+  "asks.action.button.companyAccountRemove": "Desconectar cuenta de empresa",
   "asks.action.button.memberRemove": "Quitar el miembro",
   "asks.action.button.memberRestore": "Restaurar el miembro",
   "asks.action.button.memberPurge": "Borrar el miembro",
@@ -3262,6 +3263,38 @@ Cosas que puedes hacer por él:
   "asks.action.roomTabsGone":
     "Estas salas ya no están en tu barra de pestañas.",
   "asks.action.routeOtherMember": "Solo {member} puede aplicar.",
+  "asks.action.emailSignInOff":
+    "Los códigos por correo dejan de funcionar. Los dispositivos con la sesión iniciada la mantienen.",
+  "asks.action.mailCheck":
+    "Si un valor es incorrecto, la oficina no puede enviar correo. Después del cambio, envía un correo de prueba en Ajustes → Oficina → Correo.",
+  "asks.action.mailRemove":
+    "No se envían códigos ni enlaces de inicio de sesión por correo hasta que vuelvas a configurar el correo desde el principio.",
+  "asks.action.companyOnlyOff":
+    "Los miembros sin cuenta de empresa pueden volver a iniciar sesión con enlaces y códigos por correo.",
+  "asks.action.companyNone": "Ninguno",
+  "asks.action.companyOwnersGroup": "Grupo de propietarios",
+  "asks.action.companyOwnersGroupNote":
+    "Las personas del grupo de propietarios pasan a ser propietarias.",
+  "asks.action.companyNewRooms": "Salas de los miembros nuevos",
+  "asks.action.companyNewAccess": "Acceso de los miembros nuevos",
+  "asks.action.companyGroupsAdded": "Grupos añadidos: {names}",
+  "asks.action.companyGroupsRemoved": "Grupos quitados: {names}",
+  "asks.action.companyRoomsAdded": "Salas añadidas: {names}",
+  "asks.action.companyRoomsRemoved": "Salas quitadas: {names}",
+  "asks.action.companyDisconnect":
+    "Tu proveedor ya no decide si {name} puede entrar. Inicia sesión con enlaces y códigos por correo.",
+  "asks.action.companyDisconnectYou":
+    "Tu proveedor ya no decide si puedes entrar. Inicias sesión con enlaces y códigos por correo.",
+  "asks.action.companyDraft":
+    "El proveedor tiene valores nuevos que no están en uso. Primero úsalos o descártalos en Ajustes → Oficina → Inicio de sesión.",
+  "asks.action.companyDraftOff":
+    "El proveedor tiene valores nuevos que no están en uso. Para usarlos, activa el inicio de sesión de empresa en Ajustes → Oficina → Inicio de sesión.",
+  "asks.action.companyAutoOff":
+    "Las personas nuevas esperan en Ajustes → Oficina → Inicio de sesión hasta que un propietario las deje entrar.",
+  "asks.action.companyOwnersToo":
+    "Quienes están en él también deben estar en un grupo que pueda iniciar sesión.",
+  "asks.action.companyChanged":
+    "Estos ajustes han cambiado. La tarjeta muestra ahora los nuevos.",
   "asks.action.browserMembers": "Miembros que eliges",
   "asks.action.browserAgentsNow": "Agentes: {agents}",
   "asks.action.browserOthers":
@@ -5649,6 +5682,27 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.pushDeviceOff":
     "Notificaciones desactivadas en un dispositivo.",
   "systemEntries.stepAsk.roomOrderSet": "Pestañas de salas reordenadas.",
+  "systemEntries.stepAsk.emailSignInOn":
+    "Inicio de sesión por correo activado.",
+  "systemEntries.stepAsk.emailSignInOff":
+    "Inicio de sesión por correo desactivado.",
+  "systemEntries.stepAsk.mailSettingsSet": "Ajustes de correo cambiados.",
+  "systemEntries.stepAsk.mailRemoved": "Correo desactivado.",
+  "systemEntries.stepAsk.companySignInOn":
+    "Inicio de sesión de empresa activado.",
+  "systemEntries.stepAsk.companySignInOff":
+    "Inicio de sesión de empresa desactivado.",
+  "systemEntries.stepAsk.companyOnlyOn": "«Solo cuentas de empresa» activado.",
+  "systemEntries.stepAsk.companyOnlyOff":
+    "«Solo cuentas de empresa» desactivado.",
+  "systemEntries.stepAsk.companyAccessSet":
+    "Acceso con cuenta de empresa cambiado.",
+  "systemEntries.stepAsk.companyAccountRemoved":
+    "Cuenta de empresa de {member} desconectada.",
+  "systemEntries.stepAsk.companyMarkOn":
+    "Marca «Inicia sesión sin cuenta de empresa» puesta a {member}.",
+  "systemEntries.stepAsk.companyMarkOff":
+    "Marca «Inicia sesión sin cuenta de empresa» quitada a {member}.",
   "systemEntries.stepAsk.storageRetentionSet": "Limpieza automática cambiada.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Línea añadida a las instrucciones.",

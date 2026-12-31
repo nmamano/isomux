@@ -78,6 +78,8 @@ export const AGENT_REFERENCE_TOPICS = {
     "You read which of your manager's rooms are shown, tucked, or have sound or push on, or ask to change that or the order of their room tabs",
   "account-asks":
     "You need a Claude or Codex sign-in, API key or cloud entry removed, or push turned off for one of your manager's devices",
+  "office-sign-in-asks":
+    "Only an office owner can change email sign-in, the office's mail account or company sign-in",
   "browser-files":
     "You upload a server file into a page, or save a file from a tab on the server",
   "variable-requests":
@@ -122,6 +124,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "os-user-asks": "asks",
   "room-view-asks": "asks",
   "account-asks": "asks",
+  "office-sign-in-asks": "asks",
   "browser-files": "browser",
   "variable-requests": "connections",
   "ask-edits": "asks",

@@ -54,7 +54,8 @@ import { ENTERPRISE_DETAILS_URL } from "./EnterpriseContractSection.tsx";
 import { LEVEL_LABEL } from "./MemberAccessControl.tsx";
 import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 
-const ENTRA = /^https:\/\/login\.(microsoftonline|partner\.microsoftonline)\./i;
+export const ENTRA =
+  /^https:\/\/login\.(microsoftonline|partner\.microsoftonline)\./i;
 const LEVELS = [
   "readOnly",
   "workWithAgents",

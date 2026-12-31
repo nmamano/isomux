@@ -56,7 +56,30 @@ import type { SecretStore } from "./secret-store.ts";
 import { loadBackupSettings } from "./backup.ts";
 import { loadLogRetentionSettings } from "./storage-retention.ts";
 import { wouldDeleteLeaveNoOwner } from "./open-owners.ts";
-import { companyAllows } from "./company-sign-in/accounts.ts";
+import {
+  companyAccountsUnreadable,
+  companyAllows,
+  getCompanyAccount,
+} from "./company-sign-in/accounts.ts";
+import { membersWithoutAccount } from "./company-sign-in/marks.ts";
+import {
+  companyAccessWire,
+  companySignInBlockers,
+  loadCompanySignIn,
+  readCompanyAccess,
+} from "./company-sign-in/settings.ts";
+import { companySignInReady } from "../shared/company-sign-in.ts";
+import {
+  emailSignInBlockers,
+  loadEmailSignIn,
+} from "./mail/email-sign-in-settings.ts";
+import {
+  isLoopbackSmtpHost,
+  loadMailSettings,
+  mailSettingsStored,
+  readMailSettings,
+} from "./mail/mail-settings.ts";
+import type { SignInReads } from "./step-asks-sign-in.ts";
 import { isRoleByGroup } from "./company-sign-in/group-roles.ts";
 import { getUser, getUserById } from "./users.ts";
 import { officeVoiceForMember } from "./office-voice.ts";
@@ -113,6 +136,52 @@ function agentIdentityNow(agentId: string): Identity | null {
   const identity = raw ? resolveToken(raw) : null;
   return identity ? withMemberPack(identity, getUserById) : null;
 }
+
+const ordinaryRoomIds = () =>
+  agentManager.getOrdinaryRooms().map((room) => room.id);
+
+// The office's sign-in settings (task 2f2a947a), as their routes read them.
+const signInReads: SignInReads = {
+  emailSignIn: () => loadEmailSignIn().enabled,
+  emailBlocker: (userId) => emailSignInBlockers(userId)[0] ?? null,
+  mail: () => {
+    if (!mailSettingsStored()) return "none";
+    const mail = loadMailSettings();
+    if (!mail) return "unreadable";
+    if (mail.mode === "relay") return "relay";
+    const { host, port, tls, user, from } = mail;
+    return { host, port, tls, user, from, local: isLoopbackSmtpHost(host) };
+  },
+  mailRefusal: (req) => {
+    const read = readMailSettings(req, { hosted: false });
+    return read.ok ? null : read.message;
+  },
+  companyOffered: companySignInReady,
+  company: () => {
+    const now = loadCompanySignIn();
+    if (now === "unreadable") return now;
+    return {
+      enabled: now.enabled,
+      onlyCompany: now.onlyCompany,
+      provider: now.live !== null,
+      draft: now.draft !== null,
+      blocker: companySignInBlockers(now)[0] ?? null,
+      access: companyAccessWire(ordinaryRoomIds()),
+    };
+  },
+  companyRecordsUnreadable: companyAccountsUnreadable,
+  companyMembersWithoutAccount: () => membersWithoutAccount().length > 0,
+  companyAccount: (userId) => {
+    const record = getCompanyAccount(userId);
+    return { connected: !!record?.account, marked: record?.exempt === true };
+  },
+  companyAccessRefusal: (access) => {
+    const read = readCompanyAccess({ ...access }, ordinaryRoomIds());
+    return read.ok
+      ? null
+      : { code: read.code, message: "these values cannot be saved" };
+  },
+};
 
 export function officeStepRuns(deps: {
   guardDeps: () => GuardDeps;
@@ -332,6 +401,7 @@ export function officeStepRuns(deps: {
         (d) => ({ id: d.id, label: d.label }),
       ),
     pushRemovals: (userId) => [...webPushStore.removals(userId)],
+    signIn: signInReads,
     secret: (scope, name) =>
       deps.secrets.list(scope).find((row) => row.name === name) ?? null,
     app: (askingAgentId, name) => {

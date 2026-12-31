@@ -31,6 +31,7 @@ import {
   companyAccountsUnreadable,
   companyStanding,
   notePausesTold,
+  onStandingsMayChange,
 } from "./accounts.ts";
 import { COMPANY_SIGN_IN_ACTOR, COMPANY_SIGN_IN_OFFICE } from "./card-keys.ts";
 import { companyCardLines, createCardLinesSender } from "./card-lines.ts";
@@ -222,13 +223,15 @@ export function companyNoticeOn(page: OpenPage): Partial<SessionContext> {
 
 // What the handlers of company sign-in need from the office. `send`: the
 // session context of an open page, again. `sendAsk`: an ask as it is, again to
-// the pages that show it.
+// the pages that show it. `stepsChanged`: a change may do a step ask.
 export function companySignInDeps<P extends OpenPage>(
   pages: ReadonlySet<P>,
   send: (page: P) => void,
   sendAsk: (entry: AskEntry) => void,
+  stepsChanged: () => void,
 ): CompanySignInDeps {
   sendCard = sendAsk;
+  onStandingsMayChange(stepsChanged);
   // Only to a page whose notice is another one by now.
   tellPages = () => {
     for (const page of pages) {
@@ -236,7 +239,14 @@ export function companySignInDeps<P extends OpenPage>(
       if (shown.get(page) !== now) send(page);
     }
   };
-  return { ...officeReads, switched: () => pages.forEach(send) };
+  return {
+    ...officeReads,
+    switched: () => {
+      pages.forEach(send);
+      stepsChanged();
+    },
+    draftChanged: stepsChanged,
+  };
 }
 const officeReads = {
   userIdForUsername: (username: string) => getUser(username)?.id ?? null,

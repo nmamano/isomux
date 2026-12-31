@@ -129,7 +129,18 @@ export function saveMailSettings(
   req: MailSettingsReq,
   opts: { hosted: boolean } = { hosted: false },
 ): SaveMailSettingsResult {
-  if (req.mode === "relay") return saveRelay(req, opts.hosted);
+  const read = readMailSettings(req, opts);
+  if (read.ok) write(read.settings);
+  return read;
+}
+
+// The settings that a save of this request would store, or its refusal. Saves
+// nothing.
+export function readMailSettings(
+  req: MailSettingsReq,
+  opts: { hosted: boolean },
+): SaveMailSettingsResult {
+  if (req.mode === "relay") return readRelay(req, opts.hosted);
   if (req.mode !== undefined && req.mode !== "smtp")
     return refuse("Choose how the office sends mail.");
   const host = typeof req.host === "string" ? req.host.trim() : "";
@@ -166,11 +177,11 @@ export function saveMailSettings(
     from,
     preset,
   };
-  return write(settings);
+  return { ok: true, settings };
 }
 
 // The relay key only. A save with no key keeps a stored relay key.
-function saveRelay(req: MailRelayReq, hosted: boolean): SaveMailSettingsResult {
+function readRelay(req: MailRelayReq, hosted: boolean): SaveMailSettingsResult {
   if (!hosted) return refuse("The mail relay is only for Hosted offices.");
   const typed = typeof req.key === "string" ? req.key.trim() : "";
   const stored = loadMailSettings();
@@ -180,18 +191,20 @@ function saveRelay(req: MailRelayReq, hosted: boolean): SaveMailSettingsResult {
     return refuse(
       "That is not a whole mail relay key. Copy it again from your office's page on the Hosted Isomux dashboard.",
     );
-  return write({ mode: "relay", key });
+  return { ok: true, settings: { mode: "relay", key } };
 }
 
-function write(settings: MailSettings): SaveMailSettingsResult {
+function write(settings: MailSettings): void {
   ensureMailDir();
   atomicWriteFileSync(
     MAIL_SETTINGS_FILE,
     JSON.stringify(settings, null, 2),
     0o600,
   );
-  return { ok: true, settings };
 }
+
+// Whether there is a file, readable or not.
+export const mailSettingsStored = (): boolean => existsSync(MAIL_SETTINGS_FILE);
 
 export function clearMailSettings(): void {
   rmSync(MAIL_SETTINGS_FILE, { force: true });

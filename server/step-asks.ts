@@ -21,8 +21,8 @@
 //
 // Each kind's checks are in its family's module (STEP_FAMILY in
 // server/step-asks-common.ts): step-asks-links.ts, step-asks-members.ts,
-// step-asks-credentials.ts, step-asks-office.ts and
-// step-asks-messaging.ts. This module checks the shape, dispatches by
+// step-asks-credentials.ts, step-asks-office.ts, step-asks-messaging.ts and
+// step-asks-sign-in.ts. This module checks the shape, dispatches by
 // kind, and runs the create and reconcile.
 
 import type { PolicyFailure } from "./policy/core.ts";
@@ -91,6 +91,7 @@ import { createMemberSteps } from "./step-asks-members.ts";
 import { createCredentialSteps } from "./step-asks-credentials.ts";
 import { createOfficeSteps } from "./step-asks-office.ts";
 import { createMessagingSteps } from "./step-asks-messaging.ts";
+import { createSignInSteps, type SignInReads } from "./step-asks-sign-in.ts";
 
 export interface StepAskDeps {
   asks: AskStore;
@@ -339,6 +340,8 @@ export interface StepRunDeps {
   // turned off since the server started, with when.
   pushDevices(userId: string): { id: string; label: string }[];
   pushRemovals(userId: string): { label: string; at: number }[];
+  // The office's sign-in settings (task 2f2a947a).
+  signIn: SignInReads;
   // The secret of this name in the scope, or null when there is none. Throws
   // SecretStoreUnreadableError: an unreadable file never reads as deleted.
   secret(scope: SecretScope, name: string): { createdAt: number } | null;
@@ -473,6 +476,14 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   "app-public": ["kind", "name"],
   // The server fills ownerUserId and secretCreatedAt (task 07fddc2a).
   "secret-delete": ["kind", "name", "scope"],
+  "email-sign-in": ["kind", "enabled"],
+  "mail-settings": ["kind", "set"],
+  "mail-remove": ["kind"],
+  "company-sign-in": ["kind", "enabled"],
+  "company-accounts-only": ["kind", "on"],
+  "company-access": ["kind", "set"],
+  "company-account-remove": ["kind", "username"],
+  "company-account-mark": ["kind", "username", "on"],
 } satisfies Record<AskStep["kind"], readonly (keyof AskStepReq)[]>;
 
 // The longest a create waits for the clock to pass a stored stamp.
@@ -490,6 +501,7 @@ export function createStepAsks(deps: StepAskDeps) {
     credentials: createCredentialSteps(deps),
     office: createOfficeSteps(deps),
     messaging: createMessagingSteps(deps),
+    "sign-in": createSignInSteps(deps),
   };
 
   // The family of a kind this server knows: STEP_FAMILY names the family

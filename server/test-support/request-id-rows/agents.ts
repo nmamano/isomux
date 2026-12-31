@@ -332,6 +332,9 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
           "step.set.members[]",
           "step.limits.rooms[]",
           "step.rooms[]",
+          "step.set.newMembers.rooms[]",
+          "step.set.newMembers.addRooms[]",
+          "step.set.newMembers.removeRooms[]",
         ].map((field) => [
           field,
           { status: [400, 409, 422], why: "a step names no item of Carol's" },
@@ -441,6 +444,19 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
           any: { status: 409, why: "an app in a test has no sandbox" },
         },
       },
+      ...["rooms", "addRooms", "removeRooms"].map((list) => ({
+        build: (b: Build) => ({
+          ...text,
+          member: b.w.owner.name,
+          step: {
+            kind: "company-access",
+            set: { newMembers: { [list]: [b.bob.room] } },
+          },
+        }),
+        own: {
+          any: { status: 409, why: "company sign-in is not set up in a test" },
+        },
+      })),
     ],
   },
   "agents.askHistory": {
@@ -474,6 +490,9 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
           "step.set.members[]",
           "step.limits.rooms[]",
           "step.rooms[]",
+          "step.set.newMembers.rooms[]",
+          "step.set.newMembers.addRooms[]",
+          "step.set.newMembers.removeRooms[]",
         ],
         body: async (b) => ({
           step: {

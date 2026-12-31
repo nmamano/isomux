@@ -1,10 +1,11 @@
 // The office that the member's own settings steps run in (task e45ae707),
 // through the real server: Morgan owns it, Casey is a member with its first
-// room, and an agent of either asks. Shared by
-// routes-action-asks-messaging-remove and routes-action-asks-own-settings.
+// room, and an agent of either asks. Shared by the routes-action-asks-*
+// files.
 //
 // Call actionAskOffice() at the top of a test file: it stops the server after
-// each test.
+// each test. An office that another fixture started goes in as `on`, and that
+// fixture stops it.
 
 import { afterEach, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
@@ -14,6 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   startTestServer,
+  type SeededIdentity,
   type StartTestServerOpts,
   type TestServer,
 } from "./harness.ts";
@@ -26,6 +28,13 @@ export interface Res {
   body: unknown;
 }
 export type StepBody = Record<string, unknown>;
+// An office of another fixture: its owner Morgan, and the session of a member
+// Casey when it has one.
+export interface StartedOffice {
+  srv: TestServer;
+  owner: SeededIdentity;
+  casey?: string;
+}
 
 const codeOf = (res: Res) =>
   (res.body as { error?: { code?: string } } | null)?.error?.code;
@@ -50,10 +59,15 @@ export function actionAskOffice() {
     for (const dir of folders.splice(0)) rmSync(dir, { recursive: true });
   });
 
-  return async function office(opts: StartTestServerOpts = {}) {
-    const srv = (server = await startTestServer(opts));
-    const morgan = await srv.seedOwner("Morgan");
-    const casey = await srv.seedMember("Casey");
+  return async function office(
+    opts: StartTestServerOpts = {},
+    on?: StartedOffice,
+  ) {
+    const srv = on?.srv ?? (server = await startTestServer(opts));
+    const morgan = on?.owner ?? (await srv.seedOwner("Morgan"));
+    const casey = on?.casey
+      ? { username: "Casey", rawSessionId: on.casey }
+      : await srv.seedMember("Casey");
     const room = srv.agentManager.getRooms()[0].id;
 
     const asSession = async (

@@ -1,5 +1,9 @@
 // Asks request and wire shapes. Re-exported by shared/contract-shapes.ts.
-import type { MemberViewList, ProviderCredential } from "../action-steps.ts";
+import type {
+  CompanyAccessSet,
+  MemberViewList,
+  ProviderCredential,
+} from "../action-steps.ts";
 import type { AgentAccess } from "../agent-access.ts";
 import type { ApiTokenLimits } from "../api-token-limits.ts";
 import type { MemberPack } from "../pack-fit.ts";
@@ -31,8 +35,12 @@ export interface AskStepReq {
   // An MCP server, an app or a new API token.
   name?: string;
   // The changed fields; a messaging-route step's name an agent, a
-  // browser-access step's name members.
-  set?: { agentId?: string; members?: string[] } & Record<string, unknown>;
+  // browser-access step's name members, a company-access step's name rooms.
+  set?: {
+    agentId?: string;
+    members?: string[];
+    newMembers?: CompanyAccessSet["newMembers"];
+  } & Record<string, unknown>;
   limits?: ApiTokenLimits;
   access?: AgentAccess;
   pack?: MemberPack | null;
@@ -44,6 +52,7 @@ export interface AskStepReq {
   list?: MemberViewList;
   allRooms?: true;
   on?: boolean;
+  enabled?: boolean;
   agents?: boolean;
   externalAccess?: boolean;
   publicOrigin?: string;

@@ -136,7 +136,7 @@ export function firstRoute<S extends AskStep>(
 }
 
 export type StepFamilyName =
-  "links" | "members" | "credentials" | "office" | "messaging";
+  "links" | "members" | "credentials" | "office" | "messaging" | "sign-in";
 
 // The module that holds each kind's checks. A new kind goes here, in
 // STEP_KEYS (server/step-asks.ts) and in its family's module: the type
@@ -185,6 +185,14 @@ export const STEP_FAMILY = {
   "messaging-route": "messaging",
   "messaging-route-delete": "messaging",
   "messaging-disconnect": "messaging",
+  "email-sign-in": "sign-in",
+  "mail-settings": "sign-in",
+  "mail-remove": "sign-in",
+  "company-sign-in": "sign-in",
+  "company-accounts-only": "sign-in",
+  "company-access": "sign-in",
+  "company-account-remove": "sign-in",
+  "company-account-mark": "sign-in",
 } as const satisfies Record<AskStep["kind"], StepFamilyName>;
 
 // The steps of one family.

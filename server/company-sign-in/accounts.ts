@@ -102,10 +102,14 @@ let tokens: Record<string, KeptToken> | null = null;
 // What is in memory and not in the file (flushCompanyRecords).
 const unsaved = { records: false, tokens: false };
 
-// check.ts hears of each write that can change a standing.
-let standingsMayChange: () => void = () => {};
+// Each write that can change a standing, or that gives or takes an account or
+// a mark: check.ts hears of it, and the step asks, which it may do.
+const standingListeners = new Set<() => void>();
 export function onStandingsMayChange(cb: () => void): void {
-  standingsMayChange = cb;
+  standingListeners.add(cb);
+}
+function standingsMayChange(): void {
+  for (const listener of standingListeners) listener();
 }
 
 const text = (v: unknown): v is string | null =>
@@ -706,5 +710,5 @@ export function _testResetCompanyAccounts(): void {
   tokens = null;
   unsaved.records = unsaved.tokens = false;
   failing.clear();
-  standingsMayChange = () => {};
+  standingListeners.clear();
 }
