@@ -39,11 +39,11 @@ Once in 24 hours, one line with totals. Each kind of error once an hour, as Appl
 
 The folder of the keys has:
 
-| File                   | What                                                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `apple.p8`             | Apple's push key: Production only, for the app's topic only.                                                        |
-| `apple.json`           | `{ "keyId": "…", "teamId": "…" }`. Add `"isTest": true` for Apple's test service, which development builds need.    |
-| `address-<number>.pem` | The key of the wake addresses: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out address-1.pem`. |
+| File                   | What                                                                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apple.p8`             | Apple's push key: Production only, for the app's topic only.                                                                                                                                          |
+| `apple.json`           | `{ "keyId": "…", "teamId": "…", "topic": "com.isomux.app" }`. The topic is the id of the one app that the server wakes. Add `"isTest": true` for Apple's test service, which development builds need. |
+| `address-<number>.pem` | The key of the wake addresses: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out address-1.pem`.                                                                                   |
 
 The app has the public half built in: `openssl pkey -in address-1.pem -pubout -outform DER | tail -c 65 | base64`. A new key gets the next number, and the old one stays while versions of the app with it are in use.
 

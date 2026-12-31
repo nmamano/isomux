@@ -38,7 +38,11 @@ writeFileSync(
 );
 writeFileSync(
   join(keys, "apple.json"),
-  JSON.stringify({ keyId: "KEYKEYKEY1", teamId: "TEAMTEAM01" }),
+  JSON.stringify({
+    keyId: "KEYKEYKEY1",
+    teamId: "TEAMTEAM01",
+    topic: "com.example.app",
+  }),
 );
 
 // Only what the image has: a file that the Dockerfile forgets is missing here too.
@@ -192,6 +196,10 @@ it("runs from the files of its image, tells nobody what it was asked, and ends w
   answer();
   expect(said(await last)).toEqual([202, "taken"]);
   expect(await server.exited).toBe(0);
+
+  expect(
+    new Set(apple.pushes.map(({ headers }) => headers["apns-topic"])),
+  ).toEqual(new Set(["com.example.app"]));
 
   await read;
   const all =

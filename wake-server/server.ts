@@ -1,15 +1,14 @@
 // The wake-up server for iPhone notifications (README.md).
 //   bun wake-server/server.ts <folder of the keys> <address:port> <address:port>
 // The first port is for the proxy, the second for the machine only: how it does.
-// The folder has apple.p8, apple.json ({ keyId, teamId }, and "isTest": true for Apple's
-// test service) and address-<number>.pem for each key of the wake addresses.
+// The folder has apple.p8, apple.json ({ keyId, teamId, topic }, and "isTest": true for
+// Apple's test service) and address-<number>.pem for each key of the wake addresses.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addressKey, type AddressKey } from "./address.ts";
 import { Apple } from "./apple.ts";
 import { later, MOST_BYTES, Wake } from "./wake.ts";
 
-const TOPIC = "com.isomux.app";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** No phone has it. Apple says so only when our key is good. */
@@ -19,14 +18,19 @@ export function readKeys(folder: string) {
   const {
     keyId = "",
     teamId = "",
+    topic = "",
     isTest = false,
   } = JSON.parse(readFileSync(join(folder, "apple.json"), "utf8")) as {
     keyId?: string;
     teamId?: string;
+    topic?: string;
     isTest?: boolean;
   };
   if (![keyId, teamId].every((id) => /^[A-Z0-9]{10}$/.test(id)))
     throw new Error("apple.json needs keyId and teamId");
+  // The id of the one app that this server wakes.
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(topic))
+    throw new Error("apple.json needs topic");
   const keys = new Map<string, AddressKey>();
   for (const file of readdirSync(folder)) {
     const number = /^address-([1-9][0-9]{0,2})\.pem$/.exec(file)?.[1];
@@ -40,7 +44,7 @@ export function readKeys(folder: string) {
       origin: isTest
         ? "https://api.sandbox.push.apple.com"
         : "https://api.push.apple.com",
-      topic: TOPIC,
+      topic,
       keyId,
       teamId,
       key: readFileSync(join(folder, "apple.p8"), "utf8"),
