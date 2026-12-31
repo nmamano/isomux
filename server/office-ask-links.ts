@@ -6,6 +6,7 @@
 
 import type { AskEntry } from "../shared/types.ts";
 import { BACKUPS_OFFICE } from "./backup-space-page.ts";
+import { DISK_SPACE_OFFICE } from "./disk-space-warning.ts";
 import { CLAUDE_SIGN_IN_OFFICE } from "./claude-sign-in-end.ts";
 import {
   COMPANY_SIGN_IN_OFFICE,
@@ -31,6 +32,7 @@ export function officeAskLink({
     case "telegram":
       return "/integrations/messages";
     case BACKUPS_OFFICE.feature:
+    case DISK_SPACE_OFFICE.feature:
       return "/settings/storage";
     case CLAUDE_SIGN_IN_OFFICE.feature:
       return "/integrations/providers";

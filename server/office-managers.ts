@@ -12,6 +12,12 @@ import {
   createOfficeClaudeSignInEnds,
   type OfficeClaudeSignInEnds,
 } from "./office-claude-sign-in-ends.ts";
+import { DISK_SPACE_OFFICE } from "./disk-space-warning.ts";
+import {
+  createOfficeDiskSpaceWarnings,
+  readFolderDisk,
+  type OfficeDiskSpaceWarnings,
+} from "./office-disk-space.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { join } from "path";
 import {
@@ -148,7 +154,7 @@ import { ExtensionBrowserSessions } from "./browser-extension-session";
 import { translatorForUserId } from "./i18n.ts";
 import { getUserById, listUsers } from "./users.ts";
 import { buildPublicOrigin } from "./auth.ts";
-import type { StorageRoots } from "./storage-usage.ts";
+import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
 import {
   scheduleLimitBreach,
@@ -256,6 +262,7 @@ export interface ManagersDeps {
     ctx?: EmitContext,
   ) => void;
   stepsChanged: () => void;
+  agentsRestored: () => boolean;
   mayUseExtension: (member: string, agentId: string) => boolean;
   mayReachExtension: (member: string, agentId: string) => boolean;
   // Delivers a page the member shared from the browser extension.
@@ -368,6 +375,7 @@ export let providerAccountManager: ProviderAccountManager;
 // The Inbox cards for the end of a Claude sign-in (task e37cfbbf);
 // startServer starts its checks.
 export let claudeSignInEnds: OfficeClaudeSignInEnds;
+export let diskSpaceWarnings: OfficeDiskSpaceWarnings;
 // The app supervisor is injectable for one specific reason: systemd is
 // MACHINE-GLOBAL. Every other collaborator a test injects is about determinism
 // or cost; this one is about a test run being unable to write a unit file, stop
@@ -420,7 +428,8 @@ export let computerPrompts: ComputerPrompts | undefined;
 export function officePager(
   store: AskStore,
   office: { feature: string; name: string },
-  { ring = true }: { ring?: boolean } = {},
+  // keepUnsaved: the card opens also when it cannot be saved (AskStore.create).
+  { ring = true, keepUnsaved }: { ring?: boolean; keepUnsaved?: true } = {},
 ) {
   return {
     // Closes the open page of `userId` with this key, if any.
@@ -454,6 +463,7 @@ export function officePager(
           prompt,
           priority: ring ? "P1" : "P2",
           page: { recipients: ring ? [userId] : [], key },
+          ...(keepUnsaved ? { keepUnsaved } : {}),
         });
         if (!made.ok)
           console.error(
@@ -1076,6 +1086,22 @@ export function createManagers(
   claudeSignInEnds = createOfficeClaudeSignInEnds(providerAccountManager, {
     soon: officePager(asks, CLAUDE_SIGN_IN_OFFICE, { ring: false }),
     ended: officePager(asks, CLAUDE_SIGN_IN_OFFICE),
+  });
+  diskSpaceWarnings = createOfficeDiskSpaceWarnings({
+    agentFolders: () =>
+      deps.agentsRestored()
+        ? agentManager.getAllAgents().map((agent) => agent.cwd)
+        : null,
+    read: startOpts.readFolderDisk ?? readFolderDisk,
+    usage: () => measureStorageCached(storageRoots()),
+    pagers: {
+      low: officePager(asks, DISK_SPACE_OFFICE, {
+        ring: false,
+        keepUnsaved: true,
+      }),
+      critical: officePager(asks, DISK_SPACE_OFFICE, { keepUnsaved: true }),
+    },
+    cardsSaved: () => asks.saveKept(),
   });
   // What both delivery channels send: the paged asks. A page is one; the
   // old pager store's pages become paged asks at boot (startServer).

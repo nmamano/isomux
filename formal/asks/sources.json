@@ -36,7 +36,7 @@
     {
       "path": "server/asks.ts",
       "symbols": {
-        "createAskStore": "6e9a2165a1a460368c493ccfcf5d51be80a547d3c372ff78768f7e4a5f7c7fa9"
+        "createAskStore": "08d574488d77181f151a371a22ae88b026c5f4463ff6679b375e8872578cadfe"
       }
     },
     {

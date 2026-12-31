@@ -55,7 +55,6 @@ import {
   readdirSync,
   readlinkSync,
   renameSync,
-  statfsSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -70,6 +69,7 @@ import {
 import { errMessage } from "../shared/errors.ts";
 import { OFFICE_DATABASE } from "./audit-store.ts";
 import { pacer } from "./backup-pacer.ts";
+import { diskSpaceSync } from "./disk-space.ts";
 import {
   COPY_MANIFEST,
   COPY_MARKER,
@@ -548,46 +548,14 @@ interface Subprocess {
 const DEFAULT_DEPS: Required<BackupDeps> = {
   now: () => Date.now(),
   spawn: (argv) => Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" }),
-  availableBytes: (dir) => {
-    const fs = statfsSync(dir);
-    // Bun 1.3.11 on Intel macOS returns statfs with its fields shifted
-    // (bsize 0), checked 2026-09-26. df gives the same number portably.
-    if (Number(fs.bsize) > 0) return Number(fs.bavail) * Number(fs.bsize);
-    return dfAvailableBytes(dir);
-  },
-  diskBytes: (dir) => {
-    const fs = statfsSync(dir);
-    // The same Intel macOS fallback as availableBytes.
-    if (Number(fs.bsize) > 0) return Number(fs.blocks) * Number(fs.bsize);
-    return dfDiskBytes(dir);
-  },
+  availableBytes: (dir) => diskSpaceSync(dir).availableBytes,
+  diskBytes: (dir) => diskSpaceSync(dir).sizeBytes,
   link: (existing, newPath) => linkSync(existing, newPath),
   // A reflink where the filesystem has them (btrfs, XFS), else a copy.
   copyFile: (src, dst) => fsp.copyFile(src, dst, fsConstants.COPYFILE_FICLONE),
   cleanDatabase: (source, target) => cleanOpenCodeDatabase(source, target),
   afterPlan: () => {},
 };
-
-export function dfAvailableBytes(dir: string): number {
-  return dfKiB(dir, 3, "free space") * 1024;
-}
-
-export function dfDiskBytes(dir: string): number {
-  return dfKiB(dir, 1, "the disk size") * 1024;
-}
-
-// One column of `df -Pk`: 1 is the size, 3 the space available.
-function dfKiB(dir: string, column: number, what: string): number {
-  const df = Bun.spawnSync(["df", "-Pk", dir], { stderr: "pipe" });
-  const kib = Number(
-    df.stdout.toString().trim().split("\n").at(-1)?.split(/\s+/)[column],
-  );
-  if (df.exitCode !== 0 || !Number.isFinite(kib))
-    throw new Error(
-      `could not read ${what}: df exit ${df.exitCode}: ${df.stderr.toString().trim()}`,
-    );
-  return kib;
-}
 
 interface VerifiedBackup {
   kind: "folder" | "tar";

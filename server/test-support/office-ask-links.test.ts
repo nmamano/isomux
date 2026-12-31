@@ -18,6 +18,7 @@ import {
   SEATS_CARD_KEY,
   UNCHECKED_CARD_KEY,
 } from "../company-sign-in/card-keys.ts";
+import { DISK_SPACE_OFFICE, diskSpaceCardKey } from "../disk-space-warning.ts";
 import { failurePageKey } from "../cronjob-failure-notice.ts";
 import { openEmailCapPage } from "../mail/email-sign-in.ts";
 import { openMailFailurePage } from "../mail/mail-failure-page.ts";
@@ -48,6 +49,8 @@ it("each office ask that names a page links to it, on the wire and not in the fi
   officePagers.discord.raise(id, `discord:${id}:b1:token`, "discord", "");
   officePagers.apiTokens.raise(id, apiTokenPageKey("t1"), "api token", "");
   backupSpaceNotice(officePagers.backups, listUsers).refused(1, 2);
+  const disk = officePager(store, DISK_SPACE_OFFICE);
+  disk.raise(id, diskSpaceCardKey("low", "/"), "disk", "");
   openMailFailurePage(store, "refused");
   openEmailCapPage(store, 5);
   const claude = officePager(store, CLAUDE_SIGN_IN_OFFICE);
@@ -80,6 +83,7 @@ it("each office ask that names a page links to it, on the wire and not in the fi
     [`whatsapp:${id}:dead`]: "/integrations/messages",
     [`discord:${id}:b1:token`]: "/integrations/messages",
     "backup:space": "/settings/storage",
+    [diskSpaceCardKey("low", "/")]: "/settings/storage",
     "mail:failures": "/settings/mail",
     "claude:1": "/integrations/providers",
     [PAUSED_CARD_KEY]: "/settings/sign-in",

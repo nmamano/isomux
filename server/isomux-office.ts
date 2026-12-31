@@ -759,6 +759,7 @@ import {
   uiBuildTracker,
   providerAccountManager,
   claudeSignInEnds,
+  diskSpaceWarnings,
   appSupervisor,
   extensionService,
   extensionSessions,
@@ -816,6 +817,7 @@ import {
 } from "./office-webhooks.ts";
 import { noticeApiTokenRefusal } from "./api-token-refusal-notice.ts";
 import { createRemovedMembers } from "./office-removed-members.ts";
+import type { ReadFolderDisk } from "./disk-space-warning.ts";
 import { backupSpaceNotice } from "./backup-space-page.ts";
 import {
   createOfficeOnboarding,
@@ -7069,6 +7071,7 @@ function runBackgroundBoot(
     askRings.start();
     githubSync.start();
     claudeSignInEnds.start();
+    diskSpaceWarnings.start();
     startOfficeCompanyChecks();
   }
 
@@ -7211,6 +7214,9 @@ export interface StartServerOpts {
   // Inject the GitHub issue sync's HTTP calls (task 7fc83592). Tests pass a
   // fake GitHub: no test calls api.github.com.
   githubSyncFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  // Inject the read of the disk that holds a folder (office-disk-space.ts):
+  // no test fills a real disk.
+  readFolderDisk?: ReadFolderDisk;
   // The same for Web Push: no test sends to a push service.
   webPushFetch?: (url: string, init: RequestInit) => Promise<Response>;
   // From an ask's opening to its ring (server/ask-rings.ts). Tests shorten it.
@@ -7326,6 +7332,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   officeExportJobs?.stop();
   endMcpOAuthRefresh();
   claudeSignInEnds?.stop();
+  diskSpaceWarnings?.stop();
   officeLoginSync()?.close();
   await server.stop(true);
   // Editor file-watches are keyed by connectionId in editorWatchers; the WS
@@ -7474,6 +7481,7 @@ export async function startServer(
     createManagers(opts, {
       liveEmit,
       stepsChanged,
+      agentsRestored: () => agentsRestored,
       mayUseExtension,
       mayReachExtension,
       shareWithAgent,

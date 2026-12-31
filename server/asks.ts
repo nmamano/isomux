@@ -13,7 +13,9 @@
 //   - unreadable (EACCES...)  → the store refuses every operation
 //
 // Every mutation writes the file first and changes memory after, so a failed
-// write leaves both as they were.
+// write leaves both as they were. One exception: a create with keepUnsaved
+// opens in memory also when the write fails, and the next write that works
+// (any mutation's, or saveKept) puts it in the file.
 //
 // LEAF: imports only shared types, ask-persistence.ts and the history's type.
 
@@ -226,9 +228,15 @@ export interface AskStore {
       delivery: PagerDelivery;
       acked?: { byUserId: string; at: number };
     };
+    // The office's low-disk card (disk-space-warning.ts): when the save
+    // fails, the entry stays in memory and goes out all the same (saveKept).
+    keepUnsaved?: true;
   }):
     | { ok: true; entry: AskEntry }
     | { ok: false; code: "too_many" | "too_many_pages" };
+  // True when every entry is on the disk. Tries the save again when a
+  // keepUnsaved create could not make it. Never throws.
+  saveKept(): boolean;
   // link, options, recommended, each affordance list and priority: undefined
   // keeps the ask's value, null removes it. Removing the options removes the
   // mark.
@@ -620,8 +628,29 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
   const nextVersion = (prev: AskEntry, at: number): number =>
     Math.max(at, prev.updatedAt + 1);
 
-  function commit(next: AskEntry[], changes: AskChange[]): void {
+  // A keepUnsaved create is in memory only. The next save that works writes
+  // it, as every save writes all entries.
+  let unsaved = false;
+
+  function save(next: AskEntry[]): void {
     deps.persistence.save(next);
+    unsaved = false;
+  }
+
+  function commit(
+    next: AskEntry[],
+    changes: AskChange[],
+    keepUnsaved = false,
+  ): void {
+    try {
+      save(next);
+    } catch (err) {
+      if (!keepUnsaved) throw err;
+      unsaved = true;
+      console.error(
+        `[asks] an ask is open but could not be saved: ${errMessage(err)}`,
+      );
+    }
     entries = next;
     for (const change of changes) {
       try {
@@ -963,6 +992,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       page,
       office,
       migrated,
+      keepUnsaved,
     }) {
       check();
       // An ask with no agent counts toward no agent's cap. A migrated page
@@ -1044,7 +1074,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
           : {}),
       };
       if (!isAskEntry(entry)) throw new Error("not a valid ask");
-      commit([...entries, entry], [{ kind: "upserted", entry }]);
+      commit([...entries, entry], [{ kind: "upserted", entry }], keepUnsaved);
       recordPageRow(entry);
       // A migrated page keeps its send schedule: the delivery engines arm it
       // from its send record when they start.
@@ -1059,6 +1089,16 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       });
       return { ok: true, entry: { ...entry } };
     },
+    saveKept() {
+      if (!unsaved) return true;
+      try {
+        save(entries);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     edit(
       id,
       prompt,
@@ -1419,7 +1459,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
           if (e.page && needsId(e))
             next[i] = { ...e, page: { ...e.page, pageId: freshPageId(next) } };
         });
-        deps.persistence.save(next);
+        save(next);
         entries = next;
       }
       if (!deps.history) return;
@@ -1452,7 +1492,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       if (prev.prompt === prompt) {
         const entry: AskEntry = { ...prev, page };
         const next = entries.map((e) => (e.id === id ? entry : e));
-        deps.persistence.save(next);
+        save(next);
         entries = next;
         return { outcome: "unchanged", entry: { ...entry } };
       }
@@ -1514,7 +1554,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         },
       };
       const next = entries.map((e) => (e.id === id ? entry : e));
-      deps.persistence.save(next);
+      save(next);
       entries = next;
       return { ...entry };
     },

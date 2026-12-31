@@ -11,7 +11,6 @@ import {
   backupStatusForTest,
   DEFAULT_BACKUP_SETTINGS,
   defaultBackupDir,
-  dfAvailableBytes,
   getBackupStatus,
   isBackupPartialForTest,
   loadBackupSettings,
@@ -1494,15 +1493,6 @@ describe("older tar.gz copies", () => {
     expect(name).toBe("isomux-2026-08-13-2");
     expect(fs.existsSync(`${empty}.invalid.json`)).toBe(true);
     expect(read(inCopy(f, name, "state.txt"))).toBe("state");
-  });
-
-  test("df reads free space for the statfs fallback", () => {
-    const available = dfAvailableBytes(os.tmpdir());
-    const statfs = fs.statfsSync(os.tmpdir());
-    const expected = Number(statfs.bavail) * Number(statfs.bsize);
-    expect(available).toBeGreaterThan(0);
-    if (expected > 0)
-      expect(Math.abs(available - expected)).toBeLessThan(expected / 10 + 1e8);
   });
 });
 

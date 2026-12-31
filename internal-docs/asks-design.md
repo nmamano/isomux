@@ -8,7 +8,7 @@ An ask is a prompt from an agent to one member, for what the agent needs from th
 
 - `server/asks.ts` keeps the open entries in `~/.isomux/asks.json`, an array of `{id, agentId, memberUserId?, prompt, createdAt, updatedAt, link?, options?, recommended?, priority?, commands?, editFiles?, readFiles?, runs?, secret?, step?, stepAt?, app?, simplifyRequestedAt?, originalPrompt?, recommendedTag?, recommendedText?, automateText?, automateScope?, automateRequest?}`. `server/ask-persistence.ts` loads, checks and saves the file. The load check admits three shapes: a plain ask and a personal secret request name one member; an office secret request names none, even when it is for one owner (see "Secret requests"). A reply, a dismiss or a postpone (except one with "... and automate", which waits for its rule; below), a step done, a secret request's save or decline, the agent's delete, or the agent's removal deletes the entry from the file; the closed ask is kept in the history (below).
 - A missing file is an empty list, so an office from before this feature boots unchanged. A corrupt file is moved aside; an unreadable one makes the store refuse every call (the pager store's posture).
-- Every change writes the file first and changes memory after.
+- Every change writes the file first and changes memory after. One exception: a create with `keepUnsaved` (the disk cards, below) opens in memory also when the write fails, and the next write that works, any change's or `saveKept()`, puts it in the file.
 - Bounds: a prompt is at most 4000 characters; an agent has at most 500 open.
 
 ## Shared asks
@@ -41,6 +41,8 @@ A failing schedule with no live maker agent (task 323bc273), a webhook whose sen
 An office ask whose text names a page gets its `link` on the wire only (`server/office-ask-links.ts`, tasks e37cfbbf, aecb79f9), from its feature and page key: the load check of every release refuses a stored link on an ask with no agent.
 
 A backup run refused for free space (task ba85a430) opens the same ring-nobody shape (feature `backups`, key `backup:space`) for each owner, and a successful run closes it for every member.
+
+A disk the office uses that gets full (task 520f054c, `server/disk-space-warning.ts`) opens a card for each owner: feature `disk`, key `disk:low:<mount point>` in the ring-nobody shape when it is low, and `disk:critical:<mount point>`, which rings, when it is almost full. A disk that leaves a level closes the card of that level for every member. Both open with `keepUnsaved`, as a full disk takes no save.
 
 - Load check: an ask with `agentId: ""` has one member, a page and exactly one of `office` and `app`, and none of room, member list, options, link, affordances, step, secret, sudo or reply draft; `office` is never on an agent's ask. An older server loads it (its check wants a string `agentId`) and shows it to nobody, since no room has agent "".
 - Audience: its member only (`askVisibleTo`, no room). Office owners see an app's ask with no agent as another member's; nobody else sees an office ask, also on `GET /api/asks/:askId` and the socket's removal push.
