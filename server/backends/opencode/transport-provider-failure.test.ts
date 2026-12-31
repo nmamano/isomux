@@ -8,7 +8,15 @@ import {
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
 } from "./transport-failures.ts";
-import { fixtureTurn, modelRow, type FakeTurn } from "./fake-opencode-v2.ts";
+import { discoverOpenCodeModels } from "./catalog.ts";
+import {
+  drivenClock,
+  FAKE_CWD,
+  fixtureTurn,
+  modelRow,
+  settleUntil,
+  type FakeTurn,
+} from "./fake-opencode-v2.ts";
 import { providerRefusal } from "../provider-text.ts";
 import {
   editedTurn,
@@ -482,6 +490,69 @@ describe("OpenCode 2 failures (T10)", () => {
           stops: [],
         });
       });
+  });
+
+  // Task 5b1032b7: the picker and the daily check replace the kept list, and
+  // the failure still goes by what the server had before.
+  describe("a free model that a newer list no longer has", () => {
+    const zen = (id: string) =>
+      modelRow("opencode", id, {
+        cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+      });
+    async function failAfterRefresh(
+      error: Parameters<typeof failingTurn>[0],
+      launchVariables: string[],
+    ) {
+      let rows = [zen("wanted"), zen("free-model")];
+      const h = setup({
+        fake: {
+          models: () => rows,
+          providers: () => [{ id: "opencode", activation: "enabled" }],
+          turns: [failingTurn(error)],
+        },
+        lease: { launchVariables },
+        transport: { model: "opencode/wanted" },
+      });
+      const { supervisor } = h.lease;
+      await discoverOpenCodeModels(supervisor, FAKE_CWD);
+      rows = [zen("free-model")];
+      const clock = drivenClock();
+      let listed: string[] | undefined;
+      void discoverOpenCodeModels(supervisor, FAKE_CWD, {
+        currentOnly: true,
+        scheduler: clock.scheduler,
+      }).then((models) => (listed = models.map((model) => model.id)));
+      for (let step = 0; step < 60 && !listed; step++) {
+        await settleUntil(() => listed !== undefined, 8);
+        clock.advance(250);
+      }
+      // The condition: the kept list has lost the model.
+      expect(listed).toEqual(["opencode/free-model"]);
+      return h.turn();
+    }
+
+    for (const launchVariables of [["OPENCODE_API_KEY"], []])
+      it(`is gone, ${launchVariables.length ? "with" : "without"} a key`, async () => {
+        const { end } = await failAfterRefresh(
+          { type: "provider.no-route", message: "Model unavailable" },
+          launchVariables,
+        );
+        expect(end).toMatchObject({
+          status: "failed",
+          goneModel: "opencode/wanted",
+          outage: { reason: "model_gone" },
+        });
+      });
+
+    it("needs no key", async () => {
+      const { events, end } = await failAfterRefresh(
+        { type: "provider.auth", status: 401, message: "Refused canary." },
+        [],
+      );
+      expect(end?.status).toBe("failed");
+      expect(events.filter((e) => e.kind === "auth_needed")).toHaveLength(0);
+      expect(english(end!.error!)).toContain("Refused canary.");
+    });
   });
 
   // Task 10a09ec8: the sign-in line and its OPENCODE_API_KEY guidance only

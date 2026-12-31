@@ -1,7 +1,7 @@
 // The model catalog the transport reads for the picker and for each turn (E4a).
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { discoverOpenCodeModels } from "./catalog.ts";
+import { discoverOpenCodeModels, keptCatalog } from "./catalog.ts";
 import { OpenCodeTransport } from "./transport.ts";
 import { OPENCODE_EFFORT_CATALOG_UNAVAILABLE } from "./transport-failures.ts";
 import {
@@ -200,10 +200,14 @@ describe("OpenCode 2 model catalog (E4a)", () => {
         (m) => m.id,
       ),
     ).toEqual(["provider/model"]);
-    // A kept load serves the next caller.
-    await discoverOpenCodeModels(lease.supervisor, FAKE_CWD);
+    // The load that worked serves the next turn.
+    await keptCatalog(
+      lease.supervisor,
+      await lease.supervisor.acquire(),
+      FAKE_CWD,
+    );
     expect(loads).toBe(2);
-    expect(lease.releases()).toBe(3);
+    expect(lease.releases()).toBe(2);
   });
 
   it("releases the discovery lease when the request fails", async () => {
@@ -217,10 +221,11 @@ describe("OpenCode 2 model catalog (E4a)", () => {
     expect(lease.releases()).toBe(1);
   });
 
-  it("loads one catalog per server and folder, and loads again after a replacement", async () => {
+  it("loads one catalog per server and folder for the turns, and again for a listing and after a replacement", async () => {
     let serverKey = "server-1";
     const fake = fakeOpenCode({
       turns: [
+        fixtureTurn("text-reasoning"),
         fixtureTurn("text-reasoning"),
         fixtureTurn("text-reasoning"),
         fixtureTurn("text-reasoning"),
@@ -244,16 +249,19 @@ describe("OpenCode 2 model catalog (E4a)", () => {
       );
       await until(() => events.some((e) => e.kind === "turn_completed"));
     };
+    const loads = () =>
+      fake
+        .calls("GET", /^\/api\/model$/)
+        .map((r) => r.query.get("location[directory]"));
     await send("/a");
+    await send("/a");
+    expect(loads()).toEqual(["/a"]);
     await discoverOpenCodeModels(lease.supervisor, "/a");
+    expect(loads()).toEqual(["/a", "/a"]);
     await send("/b");
     serverKey = "server-2";
     await send("/a");
-    expect(
-      fake
-        .calls("GET", /^\/api\/model$/)
-        .map((r) => r.query.get("location[directory]")),
-    ).toEqual(["/a", "/b", "/a"]);
+    expect(loads()).toEqual(["/a", "/a", "/b", "/a"]);
   });
 
   it("runs a turn at the model's default effort with a notice when the catalog is empty, and loads again next turn", async () => {

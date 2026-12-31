@@ -85,9 +85,13 @@ describe("OpenCode 2 model list: provider origin", () => {
       FAKE_CWD,
     );
     expect(JSON.stringify(listed)).not.toContain(CANARY);
-    // The same kept catalog, without the option (a turn, the one-shot
-    // path): no field, and no provider read.
-    const plain = await discoverOpenCodeModels(lease.supervisor, FAKE_CWD);
+    // The catalog that this listing kept, as a turn reads it: no field, and
+    // no read.
+    const plain = await keptCatalog(
+      lease.supervisor,
+      await lease.supervisor.acquire(),
+      FAKE_CWD,
+    );
     expect(origin(plain)).toEqual({
       "own/llama": "absent",
       "openai/gpt": "absent",
@@ -95,7 +99,7 @@ describe("OpenCode 2 model list: provider origin", () => {
     });
     expect(providerReads(fake)).toHaveLength(1);
     expect(fake.calls("GET", /^\/api\/model$/)).toHaveLength(1);
-    expect(lease.releases()).toBe(2);
+    expect(lease.releases()).toBe(1);
   });
 
   const failures: [string, FakeOptions][] = [

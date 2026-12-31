@@ -39,7 +39,6 @@ function isRecord(value: unknown): value is OutageRecord {
     Array.isArray(r.freeModels) &&
     r.freeModels.every((id) => typeof id === "string") &&
     (r.key === null || typeof r.key === "string") &&
-    typeof r.proved === "boolean" &&
     typeof r.told === "boolean" &&
     typeof r.onCard === "boolean"
   );

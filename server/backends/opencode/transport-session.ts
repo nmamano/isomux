@@ -18,6 +18,7 @@ import { DEFAULT_EFFORT, type EffortLevel } from "../../../shared/types.ts";
 import {
   currentCatalog,
   keptCatalog,
+  listedCatalog,
   OPENCODE_EVENT_STREAM_DEADLINE_MS,
   pauseFor,
   realDeadlineScheduler,
@@ -169,13 +170,26 @@ export class OpenCodeSession {
     );
   }
 
+  // Every model that this server has listed for the folder.
+  async listedCatalog(): Promise<DiscoveredOpenCodeModel[]> {
+    await this.catalog();
+    return this.lease
+      ? listedCatalog(this.supervisor, this.lease, this.cwd)
+      : [];
+  }
+
   // The list of now, which the kept one can be older than.
   currentCatalog(): Promise<DiscoveredOpenCodeModel[]> {
     if (!this.lease)
       return Promise.reject(
         new Error("OpenCode transport is not initialized."),
       );
-    return currentCatalog(this.lease, this.cwd, this.deadlineScheduler);
+    return currentCatalog(
+      this.supervisor,
+      this.lease,
+      this.cwd,
+      this.deadlineScheduler,
+    );
   }
 
   // The variant for the chosen effort on the server that receives the

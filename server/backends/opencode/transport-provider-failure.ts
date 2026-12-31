@@ -31,9 +31,9 @@ export interface ProviderAccess {
   stopped: () => boolean;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   pause: (ms: number, signal?: AbortSignal) => Promise<void>;
-  // The kept model list and the server's list of now, each within the
-  // catalog's wait.
-  catalog: () => Promise<DiscoveredOpenCodeModel[]>;
+  // Every model that the server has listed, also one that went since, and the
+  // server's list of now, each within the catalog's wait.
+  listedCatalog: () => Promise<DiscoveredOpenCodeModel[]>;
   currentCatalog: () => Promise<DiscoveredOpenCodeModel[]>;
 }
 
@@ -94,7 +94,7 @@ export async function classifyProviderFailure(
 
 // A model that a connected provider cannot route. OpenCode's own providers
 // can hide their paid models (openCodePaidModelsHidden), also while the server
-// runs, so the kept list still has what the server had at its start.
+// runs, so what the server listed before tells more than its list of now.
 async function unlistedModelFailure(
   at: ProviderAccess,
   provider: string,
@@ -106,21 +106,21 @@ async function unlistedModelFailure(
 > {
   if (!OPENCODE_KEY_PROVIDERS.has(provider)) return "model_gone";
   // A list that does not load says nothing about the model.
-  const [kept, current] = await Promise.all([
-    at.catalog().catch(() => []),
+  const [listed, current] = await Promise.all([
+    at.listedCatalog().catch(() => []),
     at.currentCatalog().catch(() => []),
   ]);
   const isWanted = (row: DiscoveredOpenCodeModel) => row.id === at.model;
   // No key brings a free model back.
-  if ([...kept, ...current].some((row) => isWanted(row) && row.isFree))
+  if ([...listed, ...current].some((row) => isWanted(row) && row.isFree))
     return "model_gone";
   // It came back after the prompt, for example after a top-up.
   if (current.some(isWanted)) return "model_unroutable";
   if (!openCodePaidModelsHidden(at.model, current)) return "model_gone";
   if (at.lease?.hasLaunchVariable("OPENCODE_API_KEY") !== true)
-    // Paid models at the start: the server has access that its env does not
-    // show, such as a sign-in.
-    return openCodePaidModelsHidden(at.model, kept)
+    // Paid models before: the server has access that its env does not show,
+    // such as a sign-in.
+    return openCodePaidModelsHidden(at.model, listed)
       ? "model_unlisted_without_key"
       : "model_unroutable";
   return current.some((row) =>
@@ -175,7 +175,7 @@ async function needsOpenCodeKey(
   if (!OPENCODE_KEY_PROVIDERS.has(provider)) return false;
   if (at.lease?.hasLaunchVariable("OPENCODE_API_KEY") === true) return false;
   // A catalog that does not load, or a model it does not list, is not free.
-  const models = await at.catalog().catch(() => []);
+  const models = await at.listedCatalog().catch(() => []);
   return models.find((model) => model.id === at.model)?.isFree !== true;
 }
 

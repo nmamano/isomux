@@ -387,7 +387,8 @@ OC1 server added a newly authenticated provider to `provider.connected` on the
 same PID, but its model registry did not reload. A prompt on that PID still
 failed with the same selected-model-not-found error. Provider variables changed
 in an environment file also cannot affect a process that already inherited the
-old environment. Both routes require server replacement.
+old environment. Both routes require server replacement. OpenCode 2 does change
+its model list while it runs (`catalog.ts`, below).
 
 The same probes found that pinned `opencode auth login` against a profile with
 a live server produced no prompt for more than 40 seconds. The cause was not
@@ -673,9 +674,10 @@ server runs: OpenCode reads its Console's config at the start, every 5 to 6
 minutes and after a 401 or 403 (`core/src/plugin/provider/opencode.ts`), and
 builds its list again. Measured on 2.6.6 with a fake Console that disabled the
 paid models: the same process went from 89 models to 9. So a failed turn reads
-the current list next to the kept catalog. The model is gone only when one of
-the two has it as a free model, when the current list has another paid model of
-its provider, or when the office seeded the agent on it as a free model.
+the current list next to all that this server listed before for the folder. The
+model is gone only when one of the two has it as a free model, when the current
+list has another paid model of its provider, or when the office seeded the
+agent on it as a free model.
 Otherwise there is no gone-model mark, and the chat line offers the model
 picker and says what the lists show:
 
@@ -689,6 +691,28 @@ picker and says what the lists show:
 It sends no `auth_needed`: the agent stays in error, so the Inbox shows it, and
 a seeded agent can move to another free model (tasks 462b9891 and 54416fed).
 
+Isomux keeps one list per server process and folder (`catalog.ts`). A turn
+reads the kept list for the effort and the context limit and never waits for a
+newer one. A listing (the picker, the daily check, a one-shot) asks for the
+list of now, and so does a failed turn; that list then replaces the kept one.
+The picker gets the kept list when the new one fails or takes over 3 seconds.
+
+A list can also be a part. When a plugin file changes, OpenCode loads its
+plugins again, and meanwhile the models from the config are missing, with every
+row of `/api/plugin` still active. Measured on 2.6.6: 0.3 s plus the plugin's
+own setup time, and the paid models of `opencode` too when its key is in
+`opencode.json`. So a missing model counts only after 10 seconds. The exception
+is a server with `OPENCODE_API_KEY` in its env whose list lost only models of
+`opencode` or `opencode-go` and has no paid model of them left: a plugin reload
+does not do that. Known limits:
+
+- A plugin whose setup takes over 10 seconds.
+- The first list of a server, which has nothing to compare with.
+- A paid model that the config adds to `opencode`, on a server whose env key
+  cannot pay.
+
+The next listing repairs each of them.
+
 A listed model the provider refuses with "Model is unavailable" quotes the
 provider and offers the picker too; the agent is not flagged as gone.
 
@@ -698,8 +722,11 @@ an agent whose provider is listed without its model (`AgentInfo.goneModel`, in
 memory only; a model change clears it). A list with no paid model of `opencode`
 or `opencode-go` flags only an agent the office seeded on a free model of it.
 The check reads that from the list, since the env can be newer than the server.
-It uses the kept catalog, so it can miss a later change of the list.
-A failed turn on a gone model flags it too. The header shows a mark that opens
+It takes only the list of now: when that fails, the check says nothing. A model
+counts as listed again when every folder of the member's agents and schedules
+on it lists it, so one agent in a deleted folder keeps its card open until a
+turn on the model works. The check does not undo what a turn found after the
+check started. A failed turn on a gone model flags it too. The header shows a mark that opens
 the agent settings. A new gone model on the lobby agent, which faces visitors,
 pages its manager. Nothing switches the model (task 73951c9f). A server the
 check starts stops when its listing ends, so the check does not hold one for 10
@@ -973,7 +1000,7 @@ mistyped models from producing false login cards.
 A `ProviderAuthError`, a 401, or a model-not-found with the provider not
 connected is a sign-in failure only when `OPENCODE_API_KEY` would fix it: the
 model is of `opencode` or `opencode-go`, the server process started without
-that key, and the kept catalog does not list the model as free (task
+that key, and the server never listed the model as free (task
 10a09ec8). Only then does the transport send `auth_needed`. Otherwise the
 member reads OpenCode's message as the provider's words, under the "model
 unavailable" line for a provider that is not connected; with no message, a

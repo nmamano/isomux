@@ -5,7 +5,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   checkOpenCodeModels,
+  goneMarkChange,
+  modelFindings,
   type OpenCodeModelCheckAgent,
+  type OpenCodeModelStatus,
 } from "./opencode-model-check.ts";
 
 const agent = (
@@ -129,5 +132,59 @@ describe("checkOpenCodeModels", () => {
       "other-provider": "gone",
       "paid-listed": "gone",
     });
+  });
+});
+
+// One card per member and model covers every folder, and a project's
+// opencode.json can add or take a model in one folder only.
+describe("modelFindings", () => {
+  const found = (
+    ...agents: [status: OpenCodeModelStatus, userId?: string][]
+  ) => {
+    const items = agents.map(([, userId = "ana"], n) =>
+      agent(`a${n}`, "opencode/model", userId, `/${n}`),
+    );
+    const statuses = new Map(
+      agents.map(([status], n) => [`a${n}`, status] as const),
+    );
+    return modelFindings(items, statuses).map(
+      ({ userId, status }) => `${userId} ${status}`,
+    );
+  };
+
+  it("says gone when one folder says it, and listed only when all do", () => {
+    expect(found(["listed"], ["listed"])).toEqual(["ana listed"]);
+    expect(found(["gone"], ["listed"])).toEqual(["ana gone"]);
+    expect(found(["listed"], ["gone"])).toEqual(["ana gone"]);
+    expect(found(["unknown"], ["gone"])).toEqual(["ana gone"]);
+    expect(found(["gone"], ["unknown"])).toEqual(["ana gone"]);
+    expect(found(["listed"], ["unknown"])).toEqual([]);
+    expect(found(["unknown"], ["listed"])).toEqual([]);
+  });
+
+  it("keeps members and models apart, and says nothing on an item with no status", () => {
+    expect(found(["gone", "ana"], ["listed", "ben"]).sort()).toEqual([
+      "ana gone",
+      "ben listed",
+    ]);
+    expect(
+      modelFindings(
+        [agent("one", "opencode/one"), agent("two", "opencode/two")],
+        new Map([["two", "listed"]]),
+      ),
+    ).toEqual([{ userId: "user-a", model: "opencode/two", status: "listed" }]);
+  });
+});
+
+describe("goneMarkChange", () => {
+  it("clears only a mark from before the check: a turn that failed since knows better", () => {
+    const MARK = "opencode/model";
+    expect(goneMarkChange("listed", MARK)).toBe("clear");
+    expect(goneMarkChange("listed", null)).toBeNull();
+    for (const mark of [MARK, null]) {
+      expect(goneMarkChange("gone", mark)).toBe("set");
+      expect(goneMarkChange("unknown", mark)).toBeNull();
+      expect(goneMarkChange(undefined, mark)).toBeNull();
+    }
   });
 });

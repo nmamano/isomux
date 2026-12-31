@@ -537,7 +537,8 @@ describe("the daily check", () => {
     f: Fixture,
     status: "listed" | "gone",
     userId: string | null = "ana",
-  ) => f.out().checked({ userId, model: PAID, status });
+    startedAt = f.s.now + 1,
+  ) => f.out().checked({ userId, model: PAID, status, startedAt });
 
   it("opens a card for a model that is gone, and closes it when the model is back", () => {
     const f = fixture({ agents: [], schedules: [schedule("s1", PAID)] });
@@ -551,18 +552,26 @@ describe("the daily check", () => {
     expect(f.cards()).toEqual({});
   });
 
-  // It reads the list of the OpenCode server's start, which still has a model
-  // that went since.
-  it("does not end a cause that a failed turn proved, before or after its own finding", () => {
-    for (const first of ["the turn", "the check"]) {
-      const f = fixture();
-      if (first === "the check") found(f, "gone");
-      f.gone();
-      if (first === "the turn") found(f, "gone");
-      f.restart();
-      found(f, "listed");
-      expect([first, Object.keys(f.cards())]).toEqual([first, [MODEL_CARD]]);
-    }
+  it("closes the card of a failed turn when the model is listed again, also after a restart", () => {
+    const f = fixture();
+    f.gone();
+    expect(Object.keys(f.cards())).toEqual([MODEL_CARD]);
+    f.restart();
+    found(f, "listed");
+    expect(f.cards()).toEqual({});
+  });
+
+  // The check reads one folder after the other and tells its results at the
+  // end, so its list can be older than the failure.
+  it("keeps the card of a turn that failed after the check started, until the next check", () => {
+    const f = fixture();
+    const startedAt = f.s.now;
+    f.s.now += 5;
+    f.gone();
+    found(f, "listed", "ana", startedAt);
+    expect(Object.keys(f.cards())).toEqual([MODEL_CARD]);
+    found(f, "listed");
+    expect(f.cards()).toEqual({});
   });
 
   it("brings the free models up to date, but not from a list that did not load", () => {

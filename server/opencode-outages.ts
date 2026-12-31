@@ -64,8 +64,6 @@ export interface OutageRecord {
   // The key reasons: OpenCodeKeys.key at the failure, so null for
   // key_missing.
   key: string | null;
-  // A failed turn or run found it, not only the daily check.
-  proved: boolean;
   // A card told it: open, or dismissed since.
   told: boolean;
   // The open card lists it. False after a dismissal.
@@ -128,11 +126,13 @@ export interface OpenCodeOutages {
     model: string;
     startedAt: number;
   }): void;
-  // What the daily check found on a model of a member's agent or schedule.
+  // What the daily check found on a model of a member's agents and schedules.
   checked(found: {
     userId: string | null;
     model: string;
     status: "listed" | "gone";
+    // When the check started.
+    startedAt: number;
   }): void;
   // The free models of a list that the daily check loaded for a member.
   freeModelsListed(userId: string | null, freeModels: string[]): void;
@@ -340,13 +340,11 @@ export function createOpenCodeOutages(
         since: deps.now(),
         freeModels: [],
         key: recordKey,
-        proved: true,
         told: false,
         onCard: false,
       };
       records = [...records.filter((other) => !isIt(other)), record];
     }
-    record.proved = true;
     if (freeModels) record.freeModels = freeModels;
     tryMove();
     if (!record.told || !records.includes(record)) return false;
@@ -380,7 +378,7 @@ export function createOpenCodeOutages(
       records = left;
       tryMove();
     },
-    checked({ userId, model, status }) {
+    checked({ userId, model, status, startedAt }) {
       if (userId === null) return;
       const isIt = same({ userId, reason: "model_gone", subject: model });
       const record = records.find(isIt);
@@ -395,15 +393,13 @@ export function createOpenCodeOutages(
             since: deps.now(),
             freeModels: [],
             key: null,
-            proved: false,
             told: false,
             onCard: false,
           },
         ];
       } else {
-        // The list can be from before a failed turn's: only a turn disproves
-        // that.
-        if (!record || record.proved) return;
+        // A turn that failed during the check can be newer than its list.
+        if (!record || record.since >= startedAt) return;
         records = records.filter((other) => other !== record);
       }
       tryMove();

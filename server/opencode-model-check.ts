@@ -24,15 +24,14 @@ interface ListedModel {
 export type OpenCodeModelStatus = "listed" | "gone" | "unknown";
 
 // Above the OpenCode server's start limit (60 s). A catalog load that takes
-// longer goes on, and the next check reads what it kept.
+// longer goes on.
 export const OPENCODE_MODEL_LISTING_LIMIT_MS = 3 * 60_000;
 
 // The listing holds only connected providers' models, so a model is gone only
 // when the listing has a model of its provider and not this id, and could
-// list it (openCodePaidModelsHidden). A listing comes from the OpenCode server
-// of the agent's environment: the list kept since that server's start, so the
-// check can miss a later change. One listing at a time, so a
-// boot check does not start every environment's OpenCode server at once.
+// list it (openCodePaidModelsHidden). A listing is what the OpenCode server of
+// the agent's environment lists now. One at a time, so a boot check does not
+// start every environment's OpenCode server at once.
 export async function checkOpenCodeModels(
   agents: readonly OpenCodeModelCheckAgent[],
   listModels: (
@@ -94,4 +93,45 @@ function modelStatus(
   return !knownFree && openCodePaidModelsHidden(model, listed)
     ? "unknown"
     : "gone";
+}
+
+// What the check says about a model for all of a member's agents and schedules
+// on it, which can be in many folders: gone when one folder lost it, listed
+// only when every folder has it.
+export interface OpenCodeModelFinding {
+  userId: string | null;
+  model: string;
+  status: "listed" | "gone";
+}
+
+export function modelFindings(
+  items: readonly { id: string; userId: string | null; modelFamily: string }[],
+  statuses: ReadonlyMap<string, OpenCodeModelStatus>,
+): OpenCodeModelFinding[] {
+  const found = new Map<
+    string,
+    { userId: string | null; model: string; status: OpenCodeModelStatus }
+  >();
+  for (const { id, userId, modelFamily: model } of items) {
+    const status = statuses.get(id) ?? "unknown";
+    const key = JSON.stringify([userId, model]);
+    const finding = found.get(key);
+    if (!finding) found.set(key, { userId, model, status });
+    else if (finding.status !== "gone" && status !== "listed")
+      finding.status = status;
+  }
+  return [...found.values()].flatMap(({ status, ...finding }) =>
+    status === "unknown" ? [] : [{ ...finding, status }],
+  );
+}
+
+// What the check does with an agent's mark (AgentInfo.goneModel).
+// markAtStart: the mark when the check started. A mark that came during the
+// check is from a failed turn, which can be newer than the check's list.
+export function goneMarkChange(
+  status: OpenCodeModelStatus | undefined,
+  markAtStart: string | null,
+): "set" | "clear" | null {
+  if (status === "gone") return "set";
+  return status === "listed" && markAtStart !== null ? "clear" : null;
 }

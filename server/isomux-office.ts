@@ -196,7 +196,11 @@ import {
 import { errMessage } from "../shared/errors.ts";
 import type { FreeModelProbeTiming } from "./welcome-opencode-model.ts";
 import { openCodeFreeModels } from "./backends/opencode/transport-failures.ts";
-import { checkOpenCodeModels } from "./opencode-model-check.ts";
+import {
+  checkOpenCodeModels,
+  goneMarkChange,
+  modelFindings,
+} from "./opencode-model-check.ts";
 import {
   buildProductionGuardDeps,
   type GuardDepsLiveReaders,
@@ -2487,15 +2491,17 @@ function resolveAndValidateEnv(
 // The check of each OpenCode agent's model against the list the model picker
 // reads (task 73951c9f). Lazy agents count too: listing wakes no session.
 async function checkOpenCodeAgentModels(): Promise<void> {
+  const startedAt = Date.now();
   const checked = agentManager
     .getAllAgents()
     .filter((agent) => agent.agentType === "opencode")
-    .map(({ id, userId, cwd, modelFamily, officeFreeModel }) => ({
+    .map(({ id, userId, cwd, modelFamily, officeFreeModel, goneModel }) => ({
       id,
       userId,
       cwd,
       modelFamily,
       knownFree: officeFreeModel === modelFamily,
+      mark: goneModel ?? null,
     }));
   // The schedules too: they have no mark, only the manager's card.
   const jobs = cronjobManager
@@ -2516,6 +2522,7 @@ async function checkOpenCodeAgentModels(): Promise<void> {
       userId,
       // No member waits on the check: a server it starts stops at its end.
       stopIfStarted: true,
+      currentOnly: true,
     });
     if (!listed.ok) throw new Error(listed.error);
     openCodeOutages?.freeModelsListed(
@@ -2524,20 +2531,19 @@ async function checkOpenCodeAgentModels(): Promise<void> {
     );
     return listed.models;
   });
-  for (const { id, userId, modelFamily: model } of all) {
-    const status = statuses.get(id);
-    if (status === "gone" || status === "listed")
-      openCodeOutages?.checked({ userId, model, status });
-  }
+  for (const finding of modelFindings(all, statuses))
+    openCodeOutages?.checked({ ...finding, startedAt });
   for (const agent of checked) {
     const now = agentManager.getAgent(agent.id);
     // The model changed during the check: the result is about the old one.
     if (now?.agentType !== "opencode" || now.modelFamily !== agent.modelFamily)
       continue;
-    const status = statuses.get(agent.id);
-    if (status === "gone")
-      agentManager.setGoneModel(agent.id, agent.modelFamily);
-    else if (status === "listed") agentManager.setGoneModel(agent.id, null);
+    const change = goneMarkChange(statuses.get(agent.id), agent.mark);
+    if (change)
+      agentManager.setGoneModel(
+        agent.id,
+        change === "set" ? agent.modelFamily : null,
+      );
   }
 }
 
@@ -2548,6 +2554,7 @@ interface ListModelsInput {
   userId: string | null;
   signal?: AbortSignal;
   stopIfStarted?: boolean;
+  currentOnly?: boolean;
   // The backend to list with; default the office's (getBackend).
   backend?: Backend;
 }
@@ -2623,6 +2630,7 @@ async function listModelsOnHost(
       includeHidden: input.includeHidden,
       signal,
       stopIfStarted: input.stopIfStarted,
+      currentOnly: input.currentOnly,
     });
     const wire: BackendModelWire[] = models.map((m) => ({
       id: m.id,

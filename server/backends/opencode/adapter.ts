@@ -816,6 +816,7 @@ export function createOpenCodeBackend(
       const models = await discoverOpenCodeModels(supervisor, opts.cwd, {
         stopIfStarted: opts.stopIfStarted,
         providerOrigin: true,
+        currentOnly: opts.currentOnly,
         signal: opts.signal,
       });
       return models.map(({ contextLimit: _contextLimit, ...entry }) => ({

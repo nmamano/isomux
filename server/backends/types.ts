@@ -774,6 +774,9 @@ export interface ListModelsOptions {
   // OpenCode: a server this listing starts stops when it ends, instead of
   // after the idle wait. For a listing no member waits on (the model check).
   stopIfStarted?: boolean;
+  // OpenCode: reject when the list of now does not load, in place of the last
+  // one that did (the model check).
+  currentOnly?: boolean;
   // Abort stops the request and the process behind it; listModels rejects.
   signal?: AbortSignal;
 }

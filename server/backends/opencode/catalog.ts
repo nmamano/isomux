@@ -3,6 +3,7 @@
 import type { OpenCodeLease, OpenCodeSupervisor } from "./supervisor.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../../../shared/types.ts";
 import { asRecord, listData, positiveNumber, stringField } from "./records.ts";
+import { openCodePaidModelsHidden } from "./transport-failures.ts";
 
 // OpenCode 2.1.4 sends an SSE comment ": heartbeat" on /api/event every
 // 15.000 s (measured 2026-10-25), and no data frame. 45 s is three missed
@@ -16,6 +17,15 @@ export const OPENCODE_EVENT_STREAM_DEADLINE_MS = 45_000;
 // goes on so a late success is kept. This bound only frees the slot of a
 // load that never answers, so a later caller can try again.
 export const OPENCODE_CATALOG_LOAD_LIMIT_MS = 5 * 60_000;
+
+// A new list that lacks a kept model can be a part of the full one, so the
+// loss counts only after this time, with a new read each poll.
+export const OPENCODE_CATALOG_LOSS_CONFIRM_MS = 10_000;
+export const OPENCODE_CATALOG_LOSS_POLL_MS = 1_000;
+
+// How long a listing for a member waits for the list of now before it takes
+// the kept one.
+export const OPENCODE_CATALOG_PATIENCE_MS = 3_000;
 
 // How often a turn asks again for a list that 2.1.4 fills a moment after a
 // start or a folder open: the plugin rows of a folder, and the providers.
@@ -85,45 +95,218 @@ function openCodeModelIsFree(rawCost: unknown): boolean {
   });
 }
 
-// One catalog per OpenCode server process and directory (/api/model takes
-// the folder, and a project config can add models). Every change that Isomux
-// makes to the model list replaces the server, so the server key is the
-// invalidation. Callers share one load; only a success is kept. With a key,
-// OpenCode can change its list while the server runs
-// (internal-docs/opencode-oc1-scope.md): the kept one is then older than
-// currentCatalog.
-const keptCatalogs = new WeakMap<
+// One folder's model list on one OpenCode server process (/api/model takes the
+// folder, and a project config can add models). A new process starts again
+// from nothing. OpenCode can also change its list while it runs
+// (internal-docs/opencode-oc1-scope.md), so there are two readers: a turn
+// takes the kept list and never waits for a newer one, and a listing asks for
+// the list of now, which then replaces the kept one.
+interface FolderCatalog {
+  serverKey: string;
+  // The kept list, or its first load. A failed load is not kept.
+  kept: Promise<DiscoveredOpenCodeModel[]> | null;
+  // The kept list once it is there.
+  models: DiscoveredOpenCodeModel[] | null;
+  // The read in flight, and the refresh around one or more reads.
+  reading: Promise<DiscoveredOpenCodeModel[]> | null;
+  refreshing: Promise<DiscoveredOpenCodeModel[]> | null;
+  // Every model that a read listed, by id.
+  listed: Map<string, DiscoveredOpenCodeModel>;
+}
+
+const catalogs = new WeakMap<
   OpenCodeSupervisor,
-  {
-    serverKey: string;
-    byCwd: Map<string, Promise<DiscoveredOpenCodeModel[]>>;
-  }
+  { serverKey: string; byCwd: Map<string, FolderCatalog> }
 >();
 
+function folderCatalog(
+  supervisor: OpenCodeSupervisor,
+  lease: OpenCodeLease,
+  cwd: string,
+): FolderCatalog {
+  const serverKey = lease.serverKey;
+  let server = catalogs.get(supervisor);
+  if (!server || server.serverKey !== serverKey) {
+    server = { serverKey, byCwd: new Map() };
+    catalogs.set(supervisor, server);
+  }
+  let folder = server.byCwd.get(cwd);
+  if (!folder) {
+    folder = {
+      serverKey,
+      kept: null,
+      models: null,
+      reading: null,
+      refreshing: null,
+      listed: new Map(),
+    };
+    server.byCwd.set(cwd, folder);
+  }
+  return folder;
+}
+
+// One read of the list, shared by all who ask while it runs. A lease names
+// the server of now, also one that replaced the folder's: that answer is not
+// this folder's.
+function readList(
+  folder: FolderCatalog,
+  lease: OpenCodeLease,
+  cwd: string,
+  scheduler: OpenCodeDeadlineScheduler,
+): Promise<DiscoveredOpenCodeModel[]> {
+  folder.reading ??= (async () => {
+    try {
+      const models = await loadCatalog(lease, cwd, scheduler);
+      if (lease.serverKey !== folder.serverKey)
+        throw new Error("OpenCode was replaced while it listed its models.");
+      for (const model of models) folder.listed.set(model.id, model);
+      return models;
+    } finally {
+      folder.reading = null;
+    }
+  })();
+  return folder.reading;
+}
+
+// The list for a turn: the kept one, or the first load.
 export function keptCatalog(
   supervisor: OpenCodeSupervisor,
   lease: OpenCodeLease,
   cwd: string,
   scheduler: OpenCodeDeadlineScheduler = realDeadlineScheduler,
 ): Promise<DiscoveredOpenCodeModel[]> {
-  const serverKey = lease.serverKey;
-  let kept = keptCatalogs.get(supervisor);
-  if (!kept || kept.serverKey !== serverKey) {
-    kept = { serverKey, byCwd: new Map() };
-    keptCatalogs.set(supervisor, kept);
-  }
-  const byCwd = kept.byCwd;
-  const existing = byCwd.get(cwd);
-  if (existing) return existing;
-  const load = currentCatalog(lease, cwd, scheduler);
-  byCwd.set(cwd, load);
-  load.catch(() => {
-    if (byCwd.get(cwd) === load) byCwd.delete(cwd);
-  });
+  const folder = folderCatalog(supervisor, lease, cwd);
+  if (folder.kept) return folder.kept;
+  const load = readList(folder, lease, cwd, scheduler);
+  folder.kept = load;
+  load.then(
+    (models) => {
+      folder.models = models;
+    },
+    () => {
+      folder.kept = null;
+    },
+  );
   return load;
 }
 
-// The list of now, read from the server; the kept one stays as it is.
+// Asks the server for the list of now and replaces the kept one with it.
+// Rejects, and leaves the kept one, when that list does not load.
+export function refreshCatalog(
+  supervisor: OpenCodeSupervisor,
+  lease: OpenCodeLease,
+  cwd: string,
+  scheduler: OpenCodeDeadlineScheduler = realDeadlineScheduler,
+): Promise<DiscoveredOpenCodeModel[]> {
+  const folder = folderCatalog(supervisor, lease, cwd);
+  const kept = folder.models;
+  // The first load is the list of now.
+  if (!kept) return keptCatalog(supervisor, lease, cwd, scheduler);
+  folder.refreshing ??= (async () => {
+    try {
+      const models = await confirmedList(kept, lease, scheduler, () =>
+        readList(folder, lease, cwd, scheduler),
+      );
+      folder.models = models;
+      folder.kept = Promise.resolve(models);
+      return models;
+    } finally {
+      folder.refreshing = null;
+    }
+  })();
+  return folder.refreshing;
+}
+
+// Reads until a list can replace `kept`: it has every kept model, or the same
+// ones stay missing for the confirm time.
+//
+// While OpenCode loads a changed plugin again it lists only a part, and
+// GET /api/plugin shows no sign of it. Measured on 2.6.6: the models of the
+// config are missing for 0.3 s, plus the plugin's own setup time, and so are
+// the paid models of an opencode provider whose key is in the config.
+async function confirmedList(
+  kept: readonly DiscoveredOpenCodeModel[],
+  lease: OpenCodeLease,
+  scheduler: OpenCodeDeadlineScheduler,
+  read: () => Promise<DiscoveredOpenCodeModel[]>,
+): Promise<DiscoveredOpenCodeModel[]> {
+  let limitTimer: unknown;
+  const limit = new Promise<never>((_, reject) => {
+    limitTimer = scheduler.setTimeout(
+      () => reject(new Error("OpenCode's model list did not settle.")),
+      OPENCODE_CATALOG_LOAD_LIMIT_MS,
+    );
+  });
+  let confirmTimer: unknown;
+  let confirmed = false;
+  let missing = new Set<string>();
+  try {
+    for (;;) {
+      const models = await Promise.race([read(), limit]);
+      const listed = new Set(models.map(({ id }) => id));
+      const lost = kept.map(({ id }) => id).filter((id) => !listed.has(id));
+      if (lost.length === 0 || keyHidesThem(lease, lost, models)) return models;
+      if (lost.some((id) => !missing.has(id))) {
+        if (confirmTimer !== undefined) scheduler.clearTimeout(confirmTimer);
+        confirmed = false;
+        confirmTimer = scheduler.setTimeout(() => {
+          confirmed = true;
+        }, OPENCODE_CATALOG_LOSS_CONFIRM_MS);
+      } else if (confirmed) return models;
+      missing = new Set(lost);
+      await Promise.race([
+        pauseFor(scheduler, OPENCODE_CATALOG_LOSS_POLL_MS),
+        limit,
+      ]);
+    }
+  } finally {
+    scheduler.clearTimeout(limitTimer);
+    if (confirmTimer !== undefined) scheduler.clearTimeout(confirmTimer);
+  }
+}
+
+// A key in the server's env stays through a plugin reload, so paid models that
+// all went are hidden by OpenCode's Console: the key cannot pay.
+function keyHidesThem(
+  lease: OpenCodeLease,
+  lost: readonly string[],
+  models: readonly DiscoveredOpenCodeModel[],
+): boolean {
+  return (
+    lease.hasLaunchVariable("OPENCODE_API_KEY") &&
+    lost.every((id) => openCodePaidModelsHidden(id, models))
+  );
+}
+
+// Every model that this server process has listed for the folder, each with
+// its last row: what the server had before the list of now.
+export function listedCatalog(
+  supervisor: OpenCodeSupervisor,
+  lease: OpenCodeLease,
+  cwd: string,
+): DiscoveredOpenCodeModel[] {
+  return [...folderCatalog(supervisor, lease, cwd).listed.values()];
+}
+
+// The list of now for a failed turn: one read, with no wait for a loss. The
+// refresh it starts brings the kept list up to date.
+export function currentCatalog(
+  supervisor: OpenCodeSupervisor,
+  lease: OpenCodeLease,
+  cwd: string,
+  scheduler: OpenCodeDeadlineScheduler = realDeadlineScheduler,
+): Promise<DiscoveredOpenCodeModel[]> {
+  const read = readList(
+    folderCatalog(supervisor, lease, cwd),
+    lease,
+    cwd,
+    scheduler,
+  );
+  refreshCatalog(supervisor, lease, cwd, scheduler).catch(() => {});
+  return read;
+}
+
+// One load of the list from the server.
 //
 // OpenCode 2.4.4 answers GET /api/model before a folder's plugins are
 // active (upstream #63814): first no model, then the models of the plugins
@@ -136,7 +319,7 @@ export function keptCatalog(
 // in does not wait. A 503 ("service_starting" just after a start) is asked
 // again. Both waits end at the wait a turn gives the catalog, each with its
 // own error.
-export async function currentCatalog(
+async function loadCatalog(
   lease: OpenCodeLease,
   cwd: string,
   scheduler: OpenCodeDeadlineScheduler,
@@ -236,6 +419,8 @@ export function pauseFor(
 
 // stopIfStarted: a server this listing starts stops when it ends, instead of
 // after the idle wait (OpenCodeLease.releaseAndStopIfStarted).
+// The list of now. Without currentOnly the kept one stands in when that fails
+// or takes longer than the patience; the load goes on.
 // providerOrigin: each model also says whether its provider is set up in
 // config (providerFromConfig), from one more read; without that answer the
 // models come back without the field.
@@ -245,12 +430,21 @@ export async function discoverOpenCodeModels(
   options: {
     stopIfStarted?: boolean;
     providerOrigin?: boolean;
+    // Never the kept list: rejects when the list of now does not load.
+    currentOnly?: boolean;
     signal?: AbortSignal;
+    scheduler?: OpenCodeDeadlineScheduler;
   } = {},
 ): Promise<DiscoveredOpenCodeModel[]> {
+  const { scheduler = realDeadlineScheduler } = options;
   const lease = await supervisor.acquire();
   try {
-    const models = await keptCatalog(supervisor, lease, cwd);
+    const kept = folderCatalog(supervisor, lease, cwd).models;
+    const load = refreshCatalog(supervisor, lease, cwd, scheduler);
+    const models =
+      options.currentOnly || !kept
+        ? await load
+        : await withinPatience(load, kept, scheduler);
     if (!options.providerOrigin) return models;
     const activations = await readProviderActivations(
       lease,
@@ -258,7 +452,7 @@ export async function discoverOpenCodeModels(
       options.signal,
     );
     if (!activations) return models;
-    // Copies: the kept catalog serves turns, which do not read the field.
+    // Copies: the kept list serves turns, which do not read the field.
     return models.map((model) => {
       const activation = activations.get(model.id.split("/")[0]);
       return activation === undefined
@@ -268,6 +462,24 @@ export async function discoverOpenCodeModels(
   } finally {
     if (options.stopIfStarted) lease.releaseAndStopIfStarted();
     else lease.release();
+  }
+}
+
+async function withinPatience(
+  load: Promise<DiscoveredOpenCodeModel[]>,
+  kept: DiscoveredOpenCodeModel[],
+  scheduler: OpenCodeDeadlineScheduler,
+): Promise<DiscoveredOpenCodeModel[]> {
+  const ended = new AbortController();
+  try {
+    return await Promise.race([
+      load.catch(() => kept),
+      pauseFor(scheduler, OPENCODE_CATALOG_PATIENCE_MS, ended.signal).then(
+        () => kept,
+      ),
+    ]);
+  } finally {
+    ended.abort();
   }
 }
 
