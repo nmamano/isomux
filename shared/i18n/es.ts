@@ -6576,10 +6576,11 @@ Cosas que puedes hacer por él:
   "mobile.push.unreadable": "Mensaje nuevo en Isomux",
   "mobile.share.copying": "Preparando…",
   "mobile.share.office": "Elige una oficina",
-  "mobile.share.failed": "No se ha podido compartir.",
+  "mobile.share.failed":
+    "Isomux no ha recibido lo que has compartido. Guárdalo como archivo en este teléfono y comparte el archivo.",
   "mobile.share.many": "Puedes compartir hasta {count} archivos a la vez.",
   "mobile.share.tooOld":
-    "Esta oficina necesita una actualización de Isomux antes de que puedas compartir con ella.",
+    "Esta oficina usa una versión anterior de Isomux que no puede recibir lo que compartes. Pide al propietario de la oficina que la actualice y vuelve a compartirlo.",
   "mobile.share.waits": "Lo que has compartido irá a la oficina que abras.",
   "mobile.share.openApp": "Abre Isomux para elegir el agente.",
   "mobile.file.saving": "Guardando en Descargas…",

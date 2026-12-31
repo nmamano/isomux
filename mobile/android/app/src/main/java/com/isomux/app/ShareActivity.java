@@ -1,10 +1,18 @@
 package com.isomux.app;
 
 import android.content.Intent;
+import android.content.res.TypedArray;
 import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.util.Log;
 import android.widget.ProgressBar;
 import androidx.appcompat.app.AlertDialog;
@@ -153,19 +161,31 @@ public class ShareActivity extends AppCompatActivity {
             return;
         }
         dialog.dismiss();
-        dialog = new AlertDialog.Builder(this)
+        AlertDialog.Builder question = new AlertDialog.Builder(this);
+        // Only the dialog's own context has its colors.
+        TypedArray look = question.getContext().obtainStyledAttributes(new int[] { android.R.attr.textColorSecondary });
+        int gray = look.getColor(0, Color.GRAY);
+        look.recycle();
+        dialog = question
             .setTitle(R.string.share_office)
-            // The name comes from a server that anyone can run, so the address stands beside it.
             .setItems(
-                offices
-                    .stream()
-                    .map((office) -> office.name() == null ? office.address() : office.name() + "\n" + office.address())
-                    .toArray(String[]::new),
+                offices.stream().map((office) -> row(office, gray)).toArray(CharSequence[]::new),
                 (shown, at) -> send(share, offices.get(at).origin())
             )
             .setNegativeButton(R.string.cancel, (shown, button) -> drop())
             .setOnCancelListener((shown) -> drop())
             .show();
+    }
+
+    /** The name comes from a server that anyone can run, so the address stands under it. */
+    private static CharSequence row(PushStore.Office office, int gray) {
+        SpannableStringBuilder row = new SpannableStringBuilder();
+        String first = office.name() == null ? office.address() : office.name();
+        row.append(first, new StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (office.name() == null) return row;
+        row.append("\n").append(office.address(), new ForegroundColorSpan(gray), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        row.setSpan(new RelativeSizeSpan(0.85f), first.length() + 1, row.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return row;
     }
 
     private void send(Share share, Origin office) {

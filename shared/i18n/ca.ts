@@ -6581,10 +6581,11 @@ Coses que pots fer per ell:
   "mobile.push.unreadable": "Missatge nou a Isomux",
   "mobile.share.copying": "S'està preparant…",
   "mobile.share.office": "Tria una oficina",
-  "mobile.share.failed": "No s'ha pogut compartir.",
+  "mobile.share.failed":
+    "Isomux no ha rebut el que has compartit. Desa-ho com a fitxer en aquest telèfon i comparteix el fitxer.",
   "mobile.share.many": "Pots compartir fins a {count} fitxers alhora.",
   "mobile.share.tooOld":
-    "Aquesta oficina necessita una actualització d'Isomux abans que hi puguis compartir res.",
+    "Aquesta oficina fa servir una versió anterior d'Isomux que no pot rebre el que comparteixes. Demana al propietari de l'oficina que l'actualitzi i torna-ho a compartir.",
   "mobile.share.waits": "El que has compartit anirà a l'oficina que obris.",
   "mobile.share.openApp": "Obre Isomux per triar l'agent.",
   "mobile.file.saving": "S'està desant a Baixades…",

@@ -5860,9 +5860,11 @@ export const zh: Catalog = {
   "mobile.push.unreadable": "Isomux 中有新消息",
   "mobile.share.copying": "正在准备…",
   "mobile.share.office": "选择办公室",
-  "mobile.share.failed": "无法分享。",
+  "mobile.share.failed":
+    "Isomux 没有收到你分享的内容。请先将其作为文件保存到这部手机，然后分享该文件。",
   "mobile.share.many": "一次最多可以分享 {count} 个文件。",
-  "mobile.share.tooOld": "这个办公室需要更新 Isomux，之后才能向它分享内容。",
+  "mobile.share.tooOld":
+    "这个办公室使用的 Isomux 版本较旧，无法接收你分享的内容。请让办公室所有者更新，然后再次分享。",
   "mobile.share.waits": "你分享的内容会发送到你打开的办公室。",
   "mobile.share.openApp": "打开 Isomux，选择智能体。",
   "mobile.file.saving": "正在保存到“下载”…",

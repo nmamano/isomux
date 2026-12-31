@@ -6401,10 +6401,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   // What the person shares from another app (ShareActivity on Android, ShareExtension on the iPhone).
   "mobile.share.copying": "Preparing…",
   "mobile.share.office": "Choose an office",
-  "mobile.share.failed": "This could not be shared.",
+  "mobile.share.failed":
+    "Isomux did not get what you shared. Save it as a file on this phone, then share the file.",
   "mobile.share.many": "You can share up to {count} files at a time.",
   "mobile.share.tooOld":
-    "This office needs an Isomux update before you can share with it.",
+    "This office runs an older Isomux that cannot take what you share. Ask the office owner to update it, then share again.",
   "mobile.share.waits": "What you shared goes to the office that you open.",
   "mobile.share.openApp": "Open Isomux to choose the agent.",
   // A file that the person saves from an office.
