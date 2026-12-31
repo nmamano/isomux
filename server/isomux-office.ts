@@ -195,6 +195,7 @@ import {
 } from "../shared/types.ts";
 import { errMessage } from "../shared/errors.ts";
 import type { FreeModelProbeTiming } from "./welcome-opencode-model.ts";
+import { openCodeFreeModels } from "./backends/opencode/transport-failures.ts";
 import { checkOpenCodeModels } from "./opencode-model-check.ts";
 import {
   buildProductionGuardDeps,
@@ -769,6 +770,7 @@ import {
   claudeSignInEnds,
   diskSpaceWarnings,
   mcpSignInLost,
+  openCodeOutages,
   appSupervisor,
   extensionService,
   extensionSessions,
@@ -1121,7 +1123,9 @@ onOAuthTokensChanged(() => mcpSignInLost?.check());
 // a step calls stepsChanged; before the restore no agent could hear the close.
 let stepAsks: StepAsks | undefined;
 function stepsChanged(): void {
-  if (agentsRestored) void stepAsks?.reconcile();
+  if (!agentsRestored) return;
+  void stepAsks?.reconcile();
+  openCodeOutages?.check();
 }
 // The office settings as office.getSettings answers them.
 function officeSettingsNow(): OfficeSettingsRes {
@@ -2493,7 +2497,18 @@ async function checkOpenCodeAgentModels(): Promise<void> {
       modelFamily,
       knownFree: officeFreeModel === modelFamily,
     }));
-  const statuses = await checkOpenCodeModels(checked, async (userId, cwd) => {
+  // The schedules too: they have no mark, only the manager's card.
+  const jobs = cronjobManager
+    .listCronjobs()
+    .filter((job) => job.agentType === "opencode" && job.enabled && !job.target)
+    .map(({ id, userId, cwd, modelFamily }) => ({
+      id: `schedule:${id}`,
+      userId: userId ?? null,
+      cwd,
+      modelFamily,
+    }));
+  const all = [...checked, ...jobs];
+  const statuses = await checkOpenCodeModels(all, async (userId, cwd) => {
     const listed = await listBackendModels({
       agentType: "opencode",
       cwd,
@@ -2503,8 +2518,17 @@ async function checkOpenCodeAgentModels(): Promise<void> {
       stopIfStarted: true,
     });
     if (!listed.ok) throw new Error(listed.error);
+    openCodeOutages?.freeModelsListed(
+      userId,
+      openCodeFreeModels(listed.models),
+    );
     return listed.models;
   });
+  for (const { id, userId, modelFamily: model } of all) {
+    const status = statuses.get(id);
+    if (status === "gone" || status === "listed")
+      openCodeOutages?.checked({ userId, model, status });
+  }
   for (const agent of checked) {
     const now = agentManager.getAgent(agent.id);
     // The model changed during the check: the result is about the old one.
@@ -5052,8 +5076,10 @@ function buildExecutorDeps(
     writeManagedUserEnvNotes(userId, nextNotes);
     // The member's agents get the new variables: idle ones now, busy ones
     // at the end of their turn.
-    if (managedEnvValuesDiffer(before, readManagedUserEnv(userId)))
+    if (managedEnvValuesDiffer(before, readManagedUserEnv(userId))) {
       agentManager.envChanged([{ kind: "user", userId }]);
+      openCodeOutages?.check();
+    }
     // Agents first: a client that sees the new session_context has the
     // agent records that go with it.
     agentManager.refreshLimitedClaudeFamilies(userId);
@@ -5071,8 +5097,10 @@ function buildExecutorDeps(
     const before = readManagedOfficeEnv();
     writeManagedOfficeEnv(values);
     writeManagedOfficeEnvNotes(nextNotes);
-    if (managedEnvValuesDiffer(before, readManagedOfficeEnv()))
+    if (managedEnvValuesDiffer(before, readManagedOfficeEnv())) {
       agentManager.envChanged([{ kind: "office" }]);
+      openCodeOutages?.check();
+    }
     // The office variables can change which account (or billing) the
     // office sign-in is: drop the usage cap's readings for both.
     memberUsageCap().invalidate("claude");
@@ -7454,6 +7482,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   claudeSignInEnds?.stop();
   diskSpaceWarnings?.stop();
   mcpSignInLost?.stop();
+  openCodeOutages?.stop();
   officeLoginSync()?.close();
   await server.stop(true);
   // Editor file-watches are keyed by connectionId in editorWatchers; the WS
@@ -8043,6 +8072,7 @@ export async function runOfficeMain(): Promise<void> {
     } catch (err) {
       console.error("[users] the removed-member purge failed:", err);
     }
+    openCodeOutages?.check();
     // Strangers' addresses and seen hashes go after 30 days, with no other
     // trigger (task 3be8a01f part 4).
     sweepUnknownEmails(askStore);

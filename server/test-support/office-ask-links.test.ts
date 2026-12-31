@@ -27,6 +27,10 @@ import {
   MCP_SIGN_IN_CARD_KEY,
   MCP_SIGN_IN_OFFICE,
 } from "../mcp-sign-in-lost.ts";
+import {
+  OPENCODE_KEY_OFFICE,
+  OPENCODE_MODEL_OFFICE,
+} from "../opencode-outages.ts";
 import { SIGN_IN_LINKS_OFFICE } from "../sign-in-link-key.ts";
 import { UNKNOWN_EMAIL_OFFICE } from "../unknown-email-key.ts";
 import { getUserByName, listUsers } from "../users.ts";
@@ -61,6 +65,13 @@ it("each office ask that names a page links to it, on the wire and not in the fi
   claude.raise(id, "claude:1", "claude", "");
   const mcp = officePager(store, MCP_SIGN_IN_OFFICE, { ring: false });
   mcp.raise(id, MCP_SIGN_IN_CARD_KEY, "mcp", "");
+  for (const office of [OPENCODE_KEY_OFFICE, OPENCODE_MODEL_OFFICE])
+    officePager(store, office, { ring: false }).raise(
+      id,
+      office.feature,
+      "opencode",
+      "",
+    );
   const company = officePager(store, COMPANY_SIGN_IN_OFFICE);
   company.raise(id, PAUSED_CARD_KEY, "paused", "");
   company.raise(id, UNCHECKED_CARD_KEY, "unchecked", "");
@@ -93,10 +104,12 @@ it("each office ask that names a page links to it, on the wire and not in the fi
     "mail:failures": "/settings/mail",
     "claude:1": "/integrations/providers",
     [MCP_SIGN_IN_CARD_KEY]: "/integrations/mcp",
+    [OPENCODE_KEY_OFFICE.feature]: "/integrations/variables",
     [PAUSED_CARD_KEY]: "/settings/sign-in",
     [UNCHECKED_CARD_KEY]: "/settings/sign-in",
     [SEATS_CARD_KEY]: "/settings/enterprise",
-    // These name no page.
+    // These name no page. A gone model: the fix is in each agent's chat.
+    [OPENCODE_MODEL_OFFICE.feature]: null,
     "mail:email-cap": null,
     [apiTokenPageKey("t1")]: null,
     k1: null,

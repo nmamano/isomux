@@ -299,13 +299,17 @@ Send(b, r, okN) ==
   ELSE [b EXCEPT !.un = IF Bug("noticeNotKept") THEN 0 ELSE r,
           !.due = @ \ ({b.un} \ {r})]
 
-\* afterRunEnd for run r, whose row now says st. A completed run drops a
-\* waiting notice (the member's ask would be closed now).
-After(b, r, st, tg, okN) ==
-  IF st = "completed" THEN [b EXCEPT !.un = 0, !.due = @ \ {b.un}]
-  ELSE IF st = "failed" /\ tg[r] \in UNATTENDED
-          /\ NoticeDue(StreakAt([p \in Runs |-> b.rows[p].st], tg))
-       THEN Send(b, r, okN) ELSE b
+\* afterRunEnd for run r, whose row now says st. card: the member's shared
+\* card (server/opencode-outages.ts) tells this failure. A completed run and
+\* a failure on the card drop a waiting notice (the member's ask would be
+\* closed now). A notice on the card opens no ask, so it never waits.
+After(b, r, st, tg, okN, card) ==
+  LET b1 == IF st = "completed" \/ card
+            THEN [b EXCEPT !.un = 0, !.due = @ \ {b.un}] ELSE b
+  IN IF st = "failed" /\ tg[r] \in UNATTENDED
+        /\ NoticeDue(StreakAt([p \in Runs |-> b.rows[p].st], tg))
+        /\ ~(card /\ Bug("cardNotSent"))
+     THEN Send(b1, r, okN \/ card) ELSE b1
 
 \* The waiting ends, first to last, each saved and then told (saveEnds).
 RECURSIVE SaveEnds(_, _, _)
@@ -313,7 +317,7 @@ SaveEnds(b, tg, okN) ==
   IF b.q = <<>> THEN b
   ELSE LET e == Head(b.q)
            b1 == [b EXCEPT !.q = Tail(@), !.rows[e.r].st = e.st]
-       IN SaveEnds(After(b1, e.r, e.st, tg, okN), tg, okN)
+       IN SaveEnds(After(b1, e.r, e.st, tg, okN, e.card), tg, okN)
 TrySave(b, tg, okR, okN) ==
   IF okR THEN SaveEnds(b, tg, okN)
   ELSE IF Bug("endNotRetried") THEN [b EXCEPT !.q = <<>>] ELSE b
@@ -329,15 +333,20 @@ Lost(b) ==
 
 \* The end of run r with status st, in phase ph (endRun). A row that is not
 \* on disk takes no update, and then no notice and no wait follow. The
-\* usage-limit wait does not wait for the save of the row.
+\* usage-limit wait does not wait for the save of the row. Whether the shared
+\* card tells a failed session run is read at the end, not at the save, and
+\* left open here.
+Cards(st) == IF Kind = "session" /\ st = "failed" THEN BOOLEAN ELSE {FALSE}
 EndRunAs(r, st, limitAt, ph) ==
   LET has == rowOf[r].st = "running"
       b1 == RealEnd(Book, r, st, trig)
-      b2 == [b1 EXCEPT !.q = Append(@, [r |-> r, st |-> st])]
+      Told(card) ==
+        [b1 EXCEPT !.q = Append(@, [r |-> r, st |-> st, card |-> card])]
   IN
   /\ phase' = [phase EXCEPT ![r] = ph]
   /\ IF has
-     THEN \E okR, okN \in Oks : SetBook(TrySave(b2, trig, okR, okN))
+     THEN \E okR, okN \in Oks, card \in Cards(st) :
+            SetBook(TrySave(Told(card), trig, okR, okN))
      ELSE SetBook(Book)
   /\ UNCHANGED <<stuck, late>>
   \* recordLimitStop (a limit stop of a session that had a row): of the
@@ -397,7 +406,7 @@ FireAs(tg, sl, w, crash) ==
              THEN \E okN \in Oks :
                     LET b1 == IF okN THEN b0 ELSE b0N
                         b2 == RealEnd(Put(b1, "failed"), New, "failed", tg2)
-                    IN Fin(After(b2, New, "failed", tg2, okN))
+                    IN Fin(After(b2, New, "failed", tg2, okN, FALSE))
              ELSE SetBook(Book)
           /\ phase' = [phase EXCEPT ![New] = "done"]
           /\ refusedSeen' = TRUE
@@ -610,7 +619,7 @@ EndAll(b, r) ==
   IF r > MaxRuns THEN b
   ELSE EndAll(IF Ended(r) /\ rowOf[r].st = "running"
               THEN [RealEnd(b, r, "failed", trig) EXCEPT
-                      !.q = Append(@, [r |-> r, st |-> "failed"])]
+                      !.q = Append(@, [r |-> r, st |-> "failed", card |-> FALSE])]
               ELSE b, r + 1)
 Change ==
   /\ UNCHANGED cover
@@ -839,6 +848,14 @@ W_Refused == ~refusedSeen
 W_Notice == ~(\E r \in Runs : notices[r] = 1)
 W_LateEnd == "end" \notin late
 W_LateNotice == "notice" \notin late
+\* A later failure on the shared card dropped the waiting notice of the only
+\* unattended failure.
+W_CardDrops ==
+  ~(restarts = 0 /\ \E r \in Runs :
+      /\ rowOf[r].st = "failed" /\ trig[r] \in UNATTENDED
+      /\ notices[r] = 0 /\ r # unsent
+      /\ \A p \in Runs \ {r} : endSt[p] # "completed"
+            /\ ~(endSt[p] = "failed" /\ trig[p] \in UNATTENDED))
 W_CatchUp == ~caught
 W_Wait == ~(jm.wait # Null)
 W_WaitOver == ~waitOver

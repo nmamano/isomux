@@ -59,7 +59,7 @@ ${between(manager, "          managed.sessionManager.adoptSessionId(sessionId);\
 }
 // turn_completed: the parts that touch the queue, the record and the turn. The desk state between them is the model's.
 function onTurnEnd(agentId: string, ev: any, sessionGone: boolean, isProviderCapacity: boolean, isProviderNoAnswer: boolean, settleDesk: () => void) {
-${between(manager, "        {\n          // A completed turn ends a failure streak", "m.failedTurnRecoveryUsed = false;\n        }")}
+${between(manager, "        {\n          // A completed turn ends a failure streak", "startedAt: m.turnStartedAt,\n            });\n        }")}
 ${between(manager, "        {\n          const m = agents.get(agentId);\n          if (\n            m &&\n            !sessionGone &&\n            clearUnsaved", "            persistQueueState(agentId, m);\n        }")}
         {
           const m = agents.get(agentId);

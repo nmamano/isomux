@@ -320,6 +320,8 @@ const start = () => {
   turns = createTurnQueue({
     ...queue,
     agents,
+    // The shared card of an OpenCode outage (deps.openCodeOutages) is not here: the agent is a Claude agent.
+    deps: {},
     getBackend: () => backend,
     officeState: { updateAgent },
     // A step of its own runs it (recover).

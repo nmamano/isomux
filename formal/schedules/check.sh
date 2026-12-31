@@ -154,6 +154,7 @@ witnesses=(
   RunNone:W_Webhook RunWait:W_OnThenRan
   RunCover:W_Lifted RunCover:W_DueHeld
   RunSaveNotice:W_LateEnd RunSaveNotice:W_LateNotice
+  RunSaveNotice:W_CardDrops
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -192,6 +193,7 @@ mutants=(
   'noticeNotKept:"noticeNotKept":RunSaveNotice:NoticeRule'
   'rowBeforeEnds:"rowBeforeEnds":RunSaveNotice:NoticeRule'
   'noRetryAfterRestart:"noRetryAfterRestart":RunSaveNotice:NoticeRule'
+  'cardNotSent:"cardNotSent":RunNotice:NoticeRule'
   'noCheck:"noCheck":RunOffice:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunMemberSession:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunOfficeWait:MakerLimitsAtStart'

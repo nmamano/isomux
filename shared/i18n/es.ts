@@ -4457,6 +4457,29 @@ Cosas que puedes hacer por él:
     "Hasta entonces, los agentes no tienen sus herramientas.",
   "mcpSignInAsk.officeBody.other":
     "Hasta entonces, los agentes no tienen sus herramientas.",
+  "openCodeOutageAsk.gone.title.one":
+    "OpenCode ya no ofrece un modelo que usas",
+  "openCodeOutageAsk.gone.title.other":
+    "OpenCode ya no ofrece modelos que usas",
+  "openCodeOutageAsk.gone.body":
+    "Elige otro modelo para los agentes y las programaciones de abajo. Hasta entonces, fallarán.",
+  "openCodeOutageAsk.keyMissing.title": "OpenCode necesita una clave de API",
+  "openCodeOutageAsk.keyMissing.body":
+    "Los agentes y las programaciones de abajo usan modelos de pago. Hasta que añadas `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables), fallarán. Si un modelo era gratuito, OpenCode lo ha retirado: elige otro.",
+  "openCodeOutageAsk.cannotPay.title":
+    "Puede que tu clave de API de OpenCode ya no tenga saldo o plan",
+  "openCodeOutageAsk.cannotPay.body":
+    "Revísala en opencode.ai o elige otro modelo para los agentes y las programaciones de abajo. Hasta entonces, fallarán. Si un modelo era gratuito, OpenCode lo ha retirado.",
+  "openCodeOutageAsk.cannotPayOffice.title":
+    "Puede que la clave de API de OpenCode de la oficina ya no tenga saldo o plan",
+  "openCodeOutageAsk.cannotPayOffice.body":
+    "Un propietario de la oficina puede revisarla en opencode.ai. También puedes añadir tu propia `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables) o elegir otro modelo para los agentes y las programaciones de abajo. Hasta entonces, fallarán. Si un modelo era gratuito, OpenCode lo ha retirado.",
+  "openCodeOutageAsk.room": "{room}: {names}",
+  "openCodeOutageAsk.schedules": "Programaciones: {names}",
+  "openCodeOutageAsk.moreAgents.one": "y {count} agente más",
+  "openCodeOutageAsk.moreAgents.other": "y {count} agentes más",
+  "openCodeOutageAsk.moreSchedules.one": "y {count} programación más",
+  "openCodeOutageAsk.moreSchedules.other": "y {count} programaciones más",
   "webhookAsk.signature.title": 'El webhook "{name}" rechaza sus entregas',
   "webhookAsk.signature.body":
     "A varias entregas seguidas les faltaba la firma o era incorrecta. Si conoces al remitente, vuelve a pegar en él el secreto del webhook. El secreto está en la pestaña Webhooks de la página Automatizaciones.",

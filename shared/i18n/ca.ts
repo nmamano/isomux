@@ -4457,6 +4457,29 @@ Coses que pots fer per ell:
     "Fins aleshores, els agents no en tenen les eines.",
   "mcpSignInAsk.officeBody.other":
     "Fins aleshores, els agents no en tenen les eines.",
+  "openCodeOutageAsk.gone.title.one":
+    "OpenCode ja no ofereix un model que fas servir",
+  "openCodeOutageAsk.gone.title.other":
+    "OpenCode ja no ofereix models que fas servir",
+  "openCodeOutageAsk.gone.body":
+    "Tria un altre model per als agents i les programacions de sota. Fins aleshores, fallaran.",
+  "openCodeOutageAsk.keyMissing.title": "OpenCode necessita una clau d'API",
+  "openCodeOutageAsk.keyMissing.body":
+    "Els agents i les programacions de sota fan servir models de pagament. Fins que no afegeixis `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables), fallaran. Si un model era gratuït, OpenCode l'ha retirat: tria'n un altre.",
+  "openCodeOutageAsk.cannotPay.title":
+    "Potser la teva clau d'API d'OpenCode ja no té saldo o pla",
+  "openCodeOutageAsk.cannotPay.body":
+    "Revisa-la a opencode.ai o tria un altre model per als agents i les programacions de sota. Fins aleshores, fallaran. Si un model era gratuït, OpenCode l'ha retirat.",
+  "openCodeOutageAsk.cannotPayOffice.title":
+    "Potser la clau d'API d'OpenCode de l'oficina ja no té saldo o pla",
+  "openCodeOutageAsk.cannotPayOffice.body":
+    "Un propietari de l'oficina la pot revisar a opencode.ai. També pots afegir la teva pròpia `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables) o triar un altre model per als agents i les programacions de sota. Fins aleshores, fallaran. Si un model era gratuït, OpenCode l'ha retirat.",
+  "openCodeOutageAsk.room": "{room}: {names}",
+  "openCodeOutageAsk.schedules": "Programacions: {names}",
+  "openCodeOutageAsk.moreAgents.one": "i {count} agent més",
+  "openCodeOutageAsk.moreAgents.other": "i {count} agents més",
+  "openCodeOutageAsk.moreSchedules.one": "i {count} programació més",
+  "openCodeOutageAsk.moreSchedules.other": "i {count} programacions més",
   "webhookAsk.signature.title":
     'El webhook "{name}" rebutja els seus lliuraments',
   "webhookAsk.signature.body":

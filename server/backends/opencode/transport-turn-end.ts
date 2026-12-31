@@ -1,6 +1,6 @@
 // The end of a turn's busy period, mapped to the turn's end.
 import type { KeyCannotPay } from "../../provider-fallback.ts";
-import type { NormalizedEvent } from "../types.ts";
+import type { NormalizedEvent, TurnOutage } from "../types.ts";
 import { authSignal } from "../auth-signal.ts";
 import {
   openCodeErrorMessage,
@@ -121,6 +121,14 @@ export async function endTurn(
   } catch {
     /* Logging cannot end a turn. */
   }
+  // A key that stops the turn stops every paid model. Which ones are free
+  // only a list tells: one that did not load gives no outage.
+  const keyOutage = async (
+    reason: "key_missing" | "key_cannot_pay",
+  ): Promise<{ outage?: TurnOutage }> => {
+    const freeModels = await at.freeModels();
+    return freeModels.length > 0 ? { outage: { reason, freeModels } } : {};
+  };
   const refusal = openCodeProviderRefusal(error, splitModel(model)[0]);
   const failure =
     refusal === null
@@ -134,14 +142,15 @@ export async function endTurn(
         status: "failed",
         error: signIn.error,
         ...(signIn.pickModel ? { pickModel: true as const } : {}),
+        ...(signIn.authNeeded ? await keyOutage("key_missing") : {}),
       },
       { authNeeded: signIn.authNeeded },
     );
     return true;
   }
-  const refused = openCodeKeyCannotPay(error, model)
-    ? { keyCannotPay: "refused" as const }
-    : {};
+  const cannotPay = openCodeKeyCannotPay(error, model);
+  const refused = cannotPay ? { keyCannotPay: "refused" as const } : {};
+  const refusedOutage = cannotPay ? await keyOutage("key_cannot_pay") : {};
   // The key or another model fixes this turn. No auth_needed: the agent stays
   // in error, and a seeded agent can move to another free model.
   if (
@@ -163,6 +172,13 @@ export async function endTurn(
         pickModel: true,
         unlistedModel: model,
         modelUnavailable: true,
+        ...(failure === "model_unroutable"
+          ? {}
+          : await keyOutage(
+              failure === "model_unlisted_with_key"
+                ? "key_cannot_pay"
+                : "key_missing",
+            )),
       },
       failure === "model_unlisted_with_key" ? { keyCannotPay: "hidden" } : {},
     );
@@ -179,7 +195,9 @@ export async function endTurn(
             ? openCodeModelGoneFailure(model)
             : openCodeModelUnavailableFailure(model),
         pickModel: true,
-        ...(failure === "model_gone" ? { goneModel: model } : {}),
+        ...(failure === "model_gone"
+          ? { goneModel: model, outage: { reason: "model_gone" as const } }
+          : refusedOutage),
         modelUnavailable: true,
       },
       refused,
@@ -195,6 +213,7 @@ export async function endTurn(
       ...(refusal !== null && openCodeModelUnavailableRefusal(error)
         ? { modelUnavailable: true as const, pickModel: true as const }
         : {}),
+      ...refusedOutage,
     },
     {
       usageLimit: refusal !== null && openCodePlanLimit(error, model),

@@ -15,6 +15,14 @@ import {
 import { DISK_SPACE_OFFICE } from "./disk-space-warning.ts";
 import { MCP_SIGN_IN_OFFICE } from "./mcp-sign-in-lost.ts";
 import {
+  OPENCODE_KEY_OFFICE,
+  OPENCODE_MODEL_OFFICE,
+} from "./opencode-outages.ts";
+import {
+  createOfficeOpenCodeOutages,
+  type OfficeOpenCodeOutages,
+} from "./office-opencode-outages.ts";
+import {
   createOfficeMcpSignInLost,
   type OfficeMcpSignInLost,
 } from "./office-mcp-sign-in-lost.ts";
@@ -50,6 +58,7 @@ import type { CronjobManagerDeps } from "./cronjob-manager-deps.ts";
 import type { CronjobManager } from "./cronjob-manager.ts";
 import {
   failurePageKey,
+  type FailureRouteDeps,
   routeFailureNotice,
 } from "./cronjob-failure-notice.ts";
 import {
@@ -386,6 +395,14 @@ export let claudeSignInEnds: OfficeClaudeSignInEnds;
 export let diskSpaceWarnings: OfficeDiskSpaceWarnings;
 // The Inbox card for lost sign-ins to MCP servers (task f4c08421).
 export let mcpSignInLost: OfficeMcpSignInLost | undefined;
+// The Inbox cards for an OpenCode model or key that stops many agents and
+// schedules (task 454d4d15).
+export let openCodeOutages: OfficeOpenCodeOutages | undefined;
+// The managers are made before it.
+const outageReports: Pick<OfficeOpenCodeOutages, "failed" | "works"> = {
+  failed: (failure) => openCodeOutages?.failed(failure) ?? false,
+  works: (turn) => openCodeOutages?.works(turn),
+};
 // The app supervisor is injectable for one specific reason: systemd is
 // MACHINE-GLOBAL. Every other collaborator a test injects is about determinism
 // or cost; this one is about a test run being unable to write a unit file, stop
@@ -677,6 +694,7 @@ export function createManagers(
         console.error("[step-asks] access change reconcile threw", err);
       }
     },
+    openCodeOutages: outageReports,
     // A route whose agent stops fitting is dead at once (task d6e8b37e).
     onAgentFitChanged: (agentId) => {
       for (const routes of fitRoutes) {
@@ -921,10 +939,12 @@ export function createManagers(
     deliverToAgent: deliverCronjobToAgent,
     // A failing schedule tells the agent that made it, else its member with
     // an ask (cronjob-failure-notice.ts).
-    reportFailure: (job, notice) => {
-      const told = routeFailureNotice(job, notice, {
+    openCodeOutages: outageReports,
+    reportFailure: (job, notice, onCard) => {
+      const route: FailureRouteDeps = {
         messageAgent: (agentId, current, text) => {
           if (agentManager.getAgent(agentId) === undefined) return false;
+          if (openCodeOutages?.isDown(agentId)) return false;
           const sent = agentManager.enqueueMessage(agentId, {
             sender: {
               kind: "cronjob",
@@ -942,7 +962,8 @@ export function createManagers(
           console.error(
             `[cron] schedule ${current.id} failed, and it has no member or agent to tell`,
           ),
-      });
+      };
+      const told = routeFailureNotice(job, notice, route, onCard);
       return told !== "unsaved";
     },
     clearFailure: (job) => {
@@ -1119,6 +1140,18 @@ export function createManagers(
     asks,
     officePager(asks, MCP_SIGN_IN_OFFICE, { ring: false }),
   );
+  openCodeOutages = createOfficeOpenCodeOutages({
+    ready: deps.agentsRestored,
+    agents: () => agentManager.getAllAgents(),
+    schedules: () => cronjobManager.listCronjobs(),
+    keys: (userId) => agentManager.openCodeKeys(userId),
+    roomName: (roomId) => agentManager.roomById(roomId)?.name ?? null,
+    isLobbyRoom,
+    pagers: {
+      key: officePager(asks, OPENCODE_KEY_OFFICE, { ring: false }),
+      model: officePager(asks, OPENCODE_MODEL_OFFICE, { ring: false }),
+    },
+  });
   diskSpaceWarnings = createOfficeDiskSpaceWarnings({
     agentFolders: () =>
       deps.agentsRestored()
@@ -1219,6 +1252,8 @@ export function createManagers(
             (e.page === undefined || ringsNobody(e)) &&
             // Nothing waits: the agents work on without the server.
             e.office?.feature !== MCP_SIGN_IN_OFFICE.feature &&
+            // A gone model rings nobody (Nil, 2026-12-30). A key card rings.
+            e.office?.feature !== OPENCODE_MODEL_OFFICE.feature &&
             // The member answered it: it waits for its agent.
             e.simplifyRequestedAt === undefined &&
             e.automateRequest === undefined &&

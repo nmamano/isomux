@@ -314,6 +314,8 @@ describe("OpenCode 2 failures (T10)", () => {
       return {
         gone: end!.goneModel,
         unlisted: end!.unlistedModel,
+        // What other agents of the member can share (task 454d4d15).
+        outage: end!.outage,
         saysGone: error === openCodeModelGoneFailure(model),
         namesKey: error.includes("OPENCODE_API_KEY"),
         // Only a member who has a key goes to OpenCode's site, where its
@@ -335,6 +337,7 @@ describe("OpenCode 2 failures (T10)", () => {
     const goneEnd = (model: string) => ({
       gone: model,
       unlisted: undefined,
+      outage: { reason: "model_gone" as const },
       saysGone: true,
       namesKey: false,
       namesSite: false,
@@ -385,15 +388,28 @@ describe("OpenCode 2 failures (T10)", () => {
         expect(await noRoute(row)).toEqual(goneEnd(row.model ?? WANTED));
       });
 
-    const withoutKeyCases: Case[] = [
-      { name: "the list has only free models", start: [zenFree] },
-      // The list says nothing, so it cannot say that the model is gone.
-      { name: "the list does not load", start: [] },
+    // The free models of a list that loaded. Not those of OpenCode Go, which
+    // needs its subscription for them too.
+    const keyOutage = (reason: "key_missing" | "key_cannot_pay") => ({
+      reason,
+      freeModels: ["opencode/free-model"],
+    });
+
+    const withoutKeyCases: (Case & { shares: boolean })[] = [
+      {
+        name: "the list has only free models",
+        start: [zenFree, free("opencode-go", "free-model")],
+        shares: true,
+      },
+      // The list says nothing, so it cannot say that the model is gone, nor
+      // which other models need the key.
+      { name: "the list does not load", start: [], shares: false },
     ];
     for (const row of withoutKeyCases)
       it(`names the missing key, with no gone model, when ${row.name}`, async () => {
         expect(await noRoute(row)).toEqual({
           ...unlistedEnd(WANTED),
+          outage: row.shares ? keyOutage("key_missing") : undefined,
           namesKey: true,
           namesSite: false,
           stops: [],
@@ -423,6 +439,7 @@ describe("OpenCode 2 failures (T10)", () => {
       it(`sends the member to check the key, with no gone model, when ${row.name}`, async () => {
         expect(await noRoute({ ...row, launchVariables: KEY })).toEqual({
           ...unlistedEnd(row.model ?? WANTED),
+          outage: keyOutage("key_cannot_pay"),
           namesKey: true,
           namesSite: true,
           stops: ["hidden"],
@@ -459,6 +476,7 @@ describe("OpenCode 2 failures (T10)", () => {
       it(`blames neither the key nor OpenCode's list when ${row.name}`, async () => {
         expect(await noRoute(row)).toEqual({
           ...unlistedEnd(WANTED),
+          outage: undefined,
           namesKey: false,
           namesSite: false,
           stops: [],
@@ -518,6 +536,10 @@ describe("OpenCode 2 failures (T10)", () => {
         expect(result.error).toContain(OPENCODE_AUTH_FAILURE);
         expect(result.error).toContain(invalidKey);
         expect(result.end.pickModel).toBeUndefined();
+        expect(result.end.outage).toEqual({
+          reason: "key_missing",
+          freeModels: ["opencode/free-model"],
+        });
       }
     });
 
@@ -529,6 +551,7 @@ describe("OpenCode 2 failures (T10)", () => {
         expect(result.error).toContain(
           english(providerRefusal(model.split("/")[0], invalidKey)),
         );
+        expect(result.end.outage).toBeUndefined();
       }
     });
 
@@ -538,6 +561,8 @@ describe("OpenCode 2 failures (T10)", () => {
       ]);
       expect(result.signIns).toBe(0);
       expect(result.error).toContain(invalidKey);
+      // A wrong key is no key without a balance.
+      expect(result.end.outage).toBeUndefined();
     });
 
     it("offers the picker for a refusal that needs no key and has no words", async () => {

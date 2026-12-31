@@ -3,7 +3,7 @@
 // is server/ask-rings.test.ts.
 //
 // Pins: the asks a member has as their own ring them, also one that rings
-// nobody as a page does, but not the card for lost MCP sign-ins; a paged ask
+// nobody as a page does, but not the cards for lost MCP sign-ins and gone OpenCode models; a paged ask
 // keeps its own alarm; one that is seen,
 // that waits for its agent, or that is another member's stays silent; the
 // default rings once, P0 always, and PATCH pager-settings changes it; a
@@ -21,6 +21,10 @@ import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import * as managers from "../office-managers.ts";
 import { MCP_SIGN_IN_OFFICE } from "../mcp-sign-in-lost.ts";
+import {
+  OPENCODE_KEY_OFFICE,
+  OPENCODE_MODEL_OFFICE,
+} from "../opencode-outages.ts";
 import type { PushPayload } from "../web-push-delivery.ts";
 import { browserDevice, decrypt } from "./web-push-receiver.ts";
 
@@ -205,10 +209,11 @@ describe("the asks of an office", () => {
         })
       ).status,
     ).toBe(204);
-    // The one office card that never rings (task f4c08421).
-    managers
-      .officePager(managers.askStore!, MCP_SIGN_IN_OFFICE, { ring: false })
-      .raise(w.pat.id, "k0", "mail needs a new sign-in", "");
+    // The office cards that never ring (tasks f4c08421 and 454d4d15).
+    for (const office of [MCP_SIGN_IN_OFFICE, OPENCODE_MODEL_OFFICE])
+      managers
+        .officePager(managers.askStore!, office, { ring: false })
+        .raise(w.pat.id, "k0", "mail needs a new sign-in", "");
     const officeAsk = (feature: string) =>
       managers
         .askStore!.listAll()
@@ -216,15 +221,17 @@ describe("the asks of an office", () => {
           (e) => e.memberUserId === w.pat.id && e.office?.feature === feature,
         )!.id;
     const signIn = officeAsk(MCP_SIGN_IN_OFFICE.feature);
+    const goneModel = officeAsk(OPENCODE_MODEL_OFFICE.feature);
     // The pager's ask that rings nobody as a page: it is an ask like others.
     managers
       .officePager(
         managers.askStore!,
-        { feature: "backups", name: "Backups" },
+        // The other OpenCode card does ring.
+        OPENCODE_KEY_OFFICE,
         { ring: false },
       )
-      .raise(w.pat.id, "k1", "The disk is full", "Free some space.");
-    const quiet = officeAsk("backups");
+      .raise(w.pat.id, "k1", "A key is missing", "Save it.");
+    const quiet = officeAsk(OPENCODE_KEY_OFFICE.feature);
     await untilRung(w.pat, `ring:${quiet}`);
     const room = await w.open({ text: "Anyone?", room: true });
     await sleep(20);
@@ -240,7 +247,7 @@ describe("the asks of an office", () => {
       `ring:${quiet}`,
       `ring:${fence}`,
     ]);
-    for (const id of [paged, seen, rewrite, closed, ruled, signIn])
+    for (const id of [paged, seen, rewrite, closed, ruled, signIn, goneModel])
       expect(rung).not.toContain(`ring:${id}`);
 
     const last = got.at(-1)!;

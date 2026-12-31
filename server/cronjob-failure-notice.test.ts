@@ -309,6 +309,27 @@ describe("routeFailureNotice", () => {
     expect(r.paged.map((p) => p.userId)).toEqual(["u-1"]);
   });
 
+  // Task 454d4d15: the card replaces the member's ask, not the maker's message.
+  it("opens no ask for a failure on the member's shared card, whether the maker takes the message or not", () => {
+    for (const [takes, to] of [
+      [true, "agent"],
+      [false, "card"],
+      ["unsaved", "card"],
+    ] as const) {
+      const r = rig(takes);
+      expect(
+        routeFailureNotice(
+          job({ createdByAgentId: "agent-maker" }),
+          notice,
+          r.deps,
+          true,
+        ),
+      ).toBe(to);
+      expect(r.messaged.length).toBe(1);
+      expect(r.paged.length).toBe(0);
+    }
+  });
+
   it("tells nobody about a job with no member whose maker cannot take it", () => {
     for (const over of [
       { userId: null },

@@ -10,7 +10,12 @@
 // transport-provider-failure.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import { OpenCodeTransport } from "./transport.ts";
-import { FAKE_CWD, fakeOpenCode, fakeSupervisor } from "./fake-opencode-v2.ts";
+import {
+  FAKE_CWD,
+  fakeOpenCode,
+  fakeSupervisor,
+  modelRow,
+} from "./fake-opencode-v2.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { failingTurn } from "../../test-support/opencode-turn-edits.ts";
 import { providerRefusal } from "../provider-text.ts";
@@ -41,12 +46,17 @@ async function failedTurn(
   {
     safeErrorSink,
     launchVariables = [],
+    models,
   }: {
     safeErrorSink?: (error: unknown) => void;
     launchVariables?: string[];
+    models?: unknown[];
   } = {},
 ) {
-  const fake = fakeOpenCode({ turns: [failingTurn(error)] });
+  const fake = fakeOpenCode({
+    turns: [failingTurn(error)],
+    ...(models ? { models: () => models } : {}),
+  });
   cleanups.push(fake.restore);
   const lease = fakeSupervisor({ launchVariables });
   const transport = new OpenCodeTransport({
@@ -300,6 +310,15 @@ describe("an OpenCode key with no plan or no balance", () => {
     ...extra,
   });
 
+  const FREE = "opencode/free-model";
+  const models = [
+    modelRow("opencode", "paid-model"),
+    modelRow("opencode-go", "kimi-k2"),
+    modelRow("opencode", "free-model", {
+      cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+    }),
+  ];
+
   const marks = (stops: { keyCannotPay?: string }[]) =>
     stops.map((s) => s.keyCannotPay ?? "a usage limit");
 
@@ -321,8 +340,14 @@ describe("an OpenCode key with no plan or no balance", () => {
     it(`marks the stop on ${name}, in the provider's words`, async () => {
       const { events, end, stops } = await failedTurn(model, error, {
         launchVariables: ["OPENCODE_API_KEY"],
+        models,
       });
       expect(marks(stops)).toEqual(["refused"]);
+      // Every other paid model of the provider fails too (task 454d4d15).
+      expect(end?.outage).toEqual({
+        reason: "key_cannot_pay",
+        freeModels: [FREE],
+      });
       // No reset: nothing may wait for one.
       expect(stops[0]).not.toHaveProperty("resetsAtMs");
       // The orchestrator reads the stop at the turn's end.
@@ -435,9 +460,11 @@ describe("an OpenCode key with no plan or no balance", () => {
     it(`does not mark ${name}`, async () => {
       const { end, stops } = await failedTurn(model, error, {
         launchVariables: ["OPENCODE_API_KEY"],
+        models,
       });
       expect(end?.status).toBe("failed");
       expect(marks(stops)).toEqual(expected);
+      expect(end?.outage).toBeUndefined();
     });
 
   it("lets no text of the body out", async () => {

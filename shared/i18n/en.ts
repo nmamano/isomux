@@ -4306,6 +4306,29 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mcpSignInAsk.body.other": "Your agents have no tools from them until then.",
   "mcpSignInAsk.officeBody.one": "Agents have no tools from it until then.",
   "mcpSignInAsk.officeBody.other": "Agents have no tools from them until then.",
+  "openCodeOutageAsk.gone.title.one":
+    "OpenCode no longer lists a model you use",
+  "openCodeOutageAsk.gone.title.other":
+    "OpenCode no longer lists models you use",
+  "openCodeOutageAsk.gone.body":
+    "Pick another model for the agents and schedules below. Until then, they fail.",
+  "openCodeOutageAsk.keyMissing.title": "OpenCode needs an API key",
+  "openCodeOutageAsk.keyMissing.body":
+    "The agents and schedules below use paid models. Until you add `OPENCODE_API_KEY` on the Integrations page (Variables tab), they fail. If a model was free, OpenCode removed it: pick another.",
+  "openCodeOutageAsk.cannotPay.title":
+    "Your OpenCode API key may have no balance or plan left",
+  "openCodeOutageAsk.cannotPay.body":
+    "Check it at opencode.ai, or pick another model for the agents and schedules below. Until then, they fail. If a model was free, OpenCode removed it.",
+  "openCodeOutageAsk.cannotPayOffice.title":
+    "The office's OpenCode API key may have no balance or plan left",
+  "openCodeOutageAsk.cannotPayOffice.body":
+    "An office owner can check it at opencode.ai. Or add your own `OPENCODE_API_KEY` on the Integrations page (Variables tab), or pick another model for the agents and schedules below. Until then, they fail. If a model was free, OpenCode removed it.",
+  "openCodeOutageAsk.room": "{room}: {names}",
+  "openCodeOutageAsk.schedules": "Schedules: {names}",
+  "openCodeOutageAsk.moreAgents.one": "and {count} more agent",
+  "openCodeOutageAsk.moreAgents.other": "and {count} more agents",
+  "openCodeOutageAsk.moreSchedules.one": "and {count} more schedule",
+  "openCodeOutageAsk.moreSchedules.other": "and {count} more schedules",
   "webhookAsk.signature.title": 'Webhook "{name}" refuses its deliveries',
   "webhookAsk.signature.body":
     "Several deliveries in a row had a missing or wrong signature. If you know the sender, paste the webhook's secret into it again. The secret is on the Webhooks tab of the Automations page.",

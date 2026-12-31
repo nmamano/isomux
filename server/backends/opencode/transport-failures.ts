@@ -314,6 +314,16 @@ export function openCodeKeyCannotPay(
 // The providers OPENCODE_API_KEY signs in to: OpenCode Zen and OpenCode Go.
 export const OPENCODE_KEY_PROVIDERS = new Set(["opencode", "opencode-go"]);
 
+// The models of a list that need no OPENCODE_API_KEY. Not those of OpenCode
+// Go: it refuses its free models without a subscription (measured 2026-09-26).
+export function openCodeFreeModels(
+  listed: readonly { id: string; isFree?: boolean }[],
+): string[] {
+  return listed.flatMap(({ id, isFree }) =>
+    isFree && id.startsWith("opencode/") ? [id] : [],
+  );
+}
+
 // Whether `listed`, a list without `model`, has no paid model of its provider,
 // for a provider that the key serves. OpenCode hides them all from a server
 // without the key (2.6.6), and with a key that cannot pay (reported in GitHub

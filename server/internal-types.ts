@@ -490,6 +490,9 @@ export interface ManagedAgent {
   // ephemeral), for the failure record (server/agent-failure.ts). Cleared at
   // every turn start, so it never names an earlier turn's error.
   lastErrorText?: { content: string; message?: LogPart[]; at: number } | null;
+  // The member whose shared card covers this turn's failure
+  // (server/opencode-outages.ts), for the same record. Cleared with it.
+  failureOnCard?: string | null;
   pendingInteractionRemoved?: { interactionId: string; agentId: string } | null;
   // Auto-mode permission prompt two-step state. Carries the approvalId for
   // routing plus enough to interpret the reply; the backend holds the

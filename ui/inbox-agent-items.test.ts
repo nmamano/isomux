@@ -123,6 +123,26 @@ describe("agentInboxItems", () => {
     expect(agentInboxItems(agents, [], null, [])).toHaveLength(0);
   });
 
+  it("leaves out a failure that a shared card tells, for that member only", () => {
+    const told = (id: string, userId: string, toldOnCard: string) =>
+      agent(id, {
+        userId,
+        failure: { ...failure(10, [ME, OTHER]), toldOnCard },
+      });
+    const agents = [
+      told("mine", ME, ME),
+      // The manager's card is not in the Inbox of who started the turn.
+      told("theirs", OTHER, OTHER),
+      // The agent has another manager since.
+      told("moved", ME, OTHER),
+      agent("alone", { userId: ME, failure: failure(9) }),
+    ];
+    const seen = (me: string) =>
+      agentInboxItems(agents, [], me, []).map((i) => i.agentId);
+    expect(seen(ME)).toEqual(["theirs", "moved", "alone"]);
+    expect(seen(OTHER)).toEqual(["mine"]);
+  });
+
   it("leaves out a dismissed failure until the agent fails again", () => {
     const agents = [agent("a1", { userId: ME, failure: failure(10) })];
     const dismissed = [failureKey("a1", 10)];

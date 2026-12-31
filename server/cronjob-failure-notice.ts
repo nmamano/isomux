@@ -142,12 +142,14 @@ export function failurePageKey(jobId: string): string {
 
 // Sends `notice` to the agent that made `job`, else to the job's member.
 // Returns who got it, or "unsaved" when nobody did and a save failed: the
-// same notice can go out later.
+// same notice can go out later. onCard: the member's shared card tells it
+// (server/opencode-outages.ts), so the member gets no ask of its own.
 export function routeFailureNotice(
   job: Pick<Cronjob, "id" | "userId" | "createdByAgentId">,
   notice: FailureNotice,
   deps: FailureRouteDeps,
-): "agent" | "member" | "nobody" | "unsaved" {
+  onCard = false,
+): "agent" | "member" | "card" | "nobody" | "unsaved" {
   if (job.createdByAgentId) {
     let taken: boolean | "unsaved" = false;
     try {
@@ -162,6 +164,7 @@ export function routeFailureNotice(
     if (taken === true) return "agent";
     if (taken === "unsaved" && !job.userId) return "unsaved";
   }
+  if (onCard) return "card";
   if (job.userId) {
     const paged = deps.pageMember(
       job.userId,

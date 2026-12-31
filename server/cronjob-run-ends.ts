@@ -86,6 +86,8 @@ export interface RunNotice {
   streak: number;
   // The next run waits for a reset or uses another sign-in (afterLimit).
   limited: boolean;
+  // The member's shared card tells this failure.
+  onCard: boolean;
 }
 
 // The failure notices of the jobs. One that could not be saved waits, one per
@@ -96,7 +98,11 @@ export function createRunNotices(deps: {
   // What the next run of a job that a limit stopped does (failureNotice).
   afterLimit: (job: Cronjob) => AfterLimit;
   // False: the notice could not be saved.
-  report: (job: Cronjob, notice: FailureNotice) => boolean | void;
+  report: (
+    job: Cronjob,
+    notice: FailureNotice,
+    onCard: boolean,
+  ) => boolean | void;
 }) {
   const waiting = new Map<string, RunNotice>();
 
@@ -105,7 +111,7 @@ export function createRunNotices(deps: {
     waiting.delete(jobId);
     const job = deps.job(jobId);
     if (!job) return;
-    const { run, streak, limited } = notice;
+    const { run, streak, limited, onCard } = notice;
     try {
       const sent = deps.report(
         job,
@@ -116,6 +122,7 @@ export function createRunNotices(deps: {
           limited ? deps.afterLimit(job) : null,
           timeZoneForUserId(job.userId),
         ),
+        onCard,
       );
       if (sent === false) waiting.set(jobId, notice);
     } catch (err) {

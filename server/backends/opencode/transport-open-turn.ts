@@ -78,4 +78,6 @@ export interface TurnAccess {
     error: SafeOpenCodeError,
     failure: "authentication" | "provider_not_connected",
   ) => Promise<SignInFailure>;
+  // The models of the kept list that need no key. Empty when it did not load.
+  freeModels: () => Promise<string[]>;
 }

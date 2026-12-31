@@ -13,6 +13,7 @@ import {
   SEATS_CARD_KEY,
 } from "./company-sign-in/card-keys.ts";
 import { MCP_SIGN_IN_OFFICE } from "./mcp-sign-in-lost.ts";
+import { OPENCODE_KEY_OFFICE } from "./opencode-outages.ts";
 import {
   MAIL_FAILURE_PAGE_KEY,
   MAIL_OFFICE,
@@ -39,6 +40,8 @@ export function officeAskLink({
       return "/integrations/providers";
     case MCP_SIGN_IN_OFFICE.feature:
       return "/integrations/mcp";
+    case OPENCODE_KEY_OFFICE.feature:
+      return "/integrations/variables";
     case COMPANY_SIGN_IN_OFFICE.feature:
       return page?.key === SEATS_CARD_KEY
         ? "/settings/enterprise"

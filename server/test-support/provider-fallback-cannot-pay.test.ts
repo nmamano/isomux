@@ -22,6 +22,7 @@ import {
   type KeyCannotPay,
 } from "../provider-fallback.ts";
 import { getBackend } from "../backends/index.ts";
+import type { OutageFailure } from "../opencode-outages.ts";
 import { setTestManagedOfficeEnv } from "./managed-office-env.ts";
 import { resetStateRoot } from "./temp-state.ts";
 import { type FakeSession } from "./fake-backend.ts";
@@ -70,9 +71,22 @@ const NEW_KEY = "new-member-opencode-key";
 const PAID = "opencode/paid-model";
 const REFUSAL = "Refused by OpenCode.";
 
-const openCodeHarness = () =>
+const FREE = "opencode/free-model";
+
+// `heard`: the failures that the shared cards got (opencode-outages.ts); they
+// cover each one.
+const openCodeHarness = (heard: OutageFailure[] = []) =>
   makeHarness(makeOffice(), [], {
     capabilities: getBackend("opencode").capabilities,
+    deps: {
+      openCodeOutages: {
+        failed: (failure) => {
+          heard.push(failure);
+          return true;
+        },
+        works: () => {},
+      },
+    },
   });
 
 type Stop = { keyCannotPay?: KeyCannotPay; resetsAtMs?: number };
@@ -85,6 +99,9 @@ function refuse(s: FakeSession, stop: Stop): void {
     kind: "turn_completed",
     status: "failed",
     error: REFUSAL,
+    ...(stop.keyCannotPay
+      ? { outage: { reason: "key_cannot_pay" as const, freeModels: [FREE] } }
+      : {}),
     ...(stop.keyCannotPay === "hidden"
       ? {
           pickModel: true as const,
@@ -275,6 +292,75 @@ describe("an OpenCode key that cannot pay", () => {
     expect(entryOf(h)?.cannotPay).toBeUndefined();
     expect(sentTo(h, id).flatMap(blocksIn)).toEqual([
       SIGN_IN_NOTICE_TEXT.office_key_cannot_pay,
+    ]);
+  });
+});
+
+// Task 454d4d15.
+describe("the manager's shared card", () => {
+  it("hears nothing while the agent goes on with the office key, and of the office key's refusal", async () => {
+    const heard: OutageFailure[] = [];
+    const h = openCodeHarness(heard);
+    const keys = () => h.mgr.openCodeKeys(aliceId());
+    const both = {
+      key: keyFingerprint(MEMBER_KEY),
+      office: false,
+      fallback: keyFingerprint(OFFICE_KEY),
+    };
+    expect(keys()).toEqual(both);
+    const { id, after } = await onOfficeKey(h, { keyCannotPay: "refused" });
+    expect(heard).toEqual([]);
+    // The move is no change of her key.
+    expect(keys()).toEqual(both);
+
+    refuse(after, { keyCannotPay: "refused" });
+    await waitUntil(() => stateOf(h, id) === "error", "refused again");
+    expect(heard).toEqual([
+      {
+        reason: "key_cannot_pay",
+        freeModels: [FREE],
+        userId: aliceId(),
+        item: { kind: "agent", id },
+        model: PAID,
+        key: keyFingerprint(OFFICE_KEY),
+      },
+    ]);
+    expect(h.mgr.getAgent(id)?.failure?.toldOnCard).toBe(aliceId());
+  });
+
+  it("knows the office key of a member with no key, and a member with none", () => {
+    const h = openCodeHarness();
+    // The server's own env counts as the office's key.
+    const ownKey = process.env.OPENCODE_API_KEY;
+    delete process.env.OPENCODE_API_KEY;
+    try {
+      writeManagedUserEnv(aliceId(), {});
+      expect(h.mgr.openCodeKeys(aliceId()).key).toBeNull();
+    } finally {
+      if (ownKey !== undefined) process.env.OPENCODE_API_KEY = ownKey;
+    }
+    setTestManagedOfficeEnv({ OPENCODE_API_KEY: OFFICE_KEY });
+    expect(h.mgr.openCodeKeys(aliceId())).toEqual({
+      key: keyFingerprint(OFFICE_KEY),
+      office: true,
+      fallback: null,
+    });
+    // An empty variable of hers hides the office's.
+    writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: "" });
+    expect(h.mgr.openCodeKeys(aliceId()).key).toBeNull();
+  });
+
+  // The office seeded the model as a free one: no key brings it back.
+  it("hears of a gone model, not of her key, from an agent on the office's free model", async () => {
+    const heard: OutageFailure[] = [];
+    const h = openCodeHarness(heard);
+    h.mgr.setRefusedFreeModelReplacer(() => Promise.resolve(null));
+    const info = await spawn(h, "opencode", { modelFamily: "opencode/seeded" });
+    h.mgr.setOfficeFreeModel(info.id, "opencode/seeded");
+    refuse(await turn(h, info.id, "work"), { keyCannotPay: "hidden" });
+    await waitUntil(() => stateOf(h, info.id) === "error", "no other model");
+    expect(heard.map((f) => [f.reason, f.model])).toEqual([
+      ["model_gone", "opencode/seeded"],
     ]);
   });
 });

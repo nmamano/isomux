@@ -27,6 +27,7 @@ import type { OfficeState } from "../shared/office-state.ts";
 import { errMessage } from "../shared/errors.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import type { LimitResumeClock, ManagerDeps } from "./agent-manager.ts";
+import type { OpenCodeKeys } from "./opencode-outages.ts";
 import { providerDisplayName } from "./agent-auth.ts";
 import { officeAgentHost } from "./agent-host.ts";
 import { isClaudeCodeAuthenticated } from "./backends/claude-install-check.ts";
@@ -508,6 +509,21 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
 
   const keyOf = (account: FallbackAccount): string | undefined =>
     "apiKey" in account ? keyFingerprint(account.apiKey) : undefined;
+
+  // The OPENCODE_API_KEY of the member's work, before the fallback, and the
+  // office key it can go to (server/opencode-outages.ts). Throws when the
+  // member's variables cannot be read.
+  function openCodeKeys(userId: string): OpenCodeKeys {
+    const env = buildEnvForUserId(userId) ?? officeAgentHost().baseEnv();
+    const source = envSourceForUserId(userId, "OPENCODE_API_KEY");
+    const key = env.OPENCODE_API_KEY;
+    const office = fallbackPair(userId, "opencode")?.office;
+    return {
+      key: key ? keyFingerprint(key) : null,
+      office: source !== "member_variable" && source !== "member_secret",
+      fallback: (office && keyOf(office)) ?? null,
+    };
+  }
 
   // Whether a Codex thread may be in either home.
   function fallbackInPlay(managed: ManagedAgent): boolean {
@@ -1317,6 +1333,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     nextAccountStamp,
     fallbackStop,
     scheduleFallback,
+    openCodeKeys,
     queueFallbackContinue,
     refreshLimitedClaudeFamilies,
     prepareOfficeLogin,

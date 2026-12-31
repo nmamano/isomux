@@ -189,6 +189,15 @@ export interface SessionPluginReload {
   // Plugins or plugin parts that did not load.
   errorCount: number;
 }
+// A cause of failed OpenCode turns that other agents and schedules of the same
+// member can share (server/opencode-outages.ts).
+export type OutageReason = "model_gone" | "key_missing" | "key_cannot_pay";
+export interface TurnOutage {
+  reason: OutageReason;
+  // The two key reasons: the models that need no key. Never empty: a list
+  // that did not load gives no outage.
+  freeModels?: string[];
+}
 
 export type NormalizedEvent =
   // First event from a fresh or resumed session/thread. Carries the backend-
@@ -354,6 +363,9 @@ export type NormalizedEvent =
       // list, refused, or "Model is unavailable". Not set for a provider
       // that is not connected or a free usage limit.
       modelUnavailable?: true;
+      // OpenCode only: why every turn on this model or key fails until a
+      // member acts.
+      outage?: TurnOutage;
       // A failed turn whose engine has no stored conversation for the id the
       // session resumed: that id.
       sessionNotFound?: string;

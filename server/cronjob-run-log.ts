@@ -249,6 +249,8 @@ export function createRunLog(ctx: {
           // finalizes the run.
           writeLog(active, "error", ev.error ?? turnStoppedText(ev.status));
         }
+        if (ev.status === "failed" && !ev.engineInput)
+          active.outage = ev.outage;
         break;
       }
       case "usage_limit_stop": {

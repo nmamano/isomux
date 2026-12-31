@@ -437,6 +437,9 @@ export interface AgentFailure {
   // turnMemberIds at the failure. turnMemberIds is not persisted, so the
   // failure keeps its own copy of who started the failed turn.
   memberIds: string[];
+  // The member whose Inbox has one card for this failure and others with the
+  // same cause (server/opencode-outages.ts): they get no Failed card.
+  toldOnCard?: string;
 }
 
 export interface AgentInfo {

@@ -2,6 +2,7 @@
 import type { OfficeLoginSync } from "./office-login-sync.ts";
 import type { LogText } from "../shared/i18n/log-message.ts";
 import type { FailureNotice } from "./cronjob-failure-notice.ts";
+import type { OpenCodeOutages } from "./opencode-outages.ts";
 import type { AgentMcpServer } from "./mcp-servers.ts";
 import type {
   AgentBackendType,
@@ -147,9 +148,17 @@ export interface CronjobManagerDeps {
   // An unattended run failed and a notice is due (cronjob-failure-notice.ts):
   // production sends it to the agent that made the job, else opens an ask
   // for its member. False: the notice could not be saved, and the manager
-  // tries it again at the next tick. Omitted: nobody is told.
-  reportFailure?: (job: Cronjob, notice: FailureNotice) => boolean | void;
-  // A run of the job completed: production closes the member's failure
-  // ask. Omitted: nothing.
+  // tries it again at the next tick. onCard: the member's shared card tells
+  // this failure, so no ask opens. Omitted: nobody is told.
+  reportFailure?: (
+    job: Cronjob,
+    notice: FailureNotice,
+    onCard: boolean,
+  ) => boolean | void;
+  // A run of the job completed, or the member's shared card tells its
+  // failure: production closes the member's failure ask. Omitted: nothing.
   clearFailure?: (job: Cronjob) => void;
+  // The shared cards for OpenCode causes that stop many schedules at once
+  // (server/opencode-outages.ts). Omitted: each schedule tells its own.
+  openCodeOutages?: Pick<OpenCodeOutages, "failed" | "works">;
 }

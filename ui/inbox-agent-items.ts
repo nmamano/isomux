@@ -34,7 +34,8 @@ export function failureKey(agentId: string, since: number): string {
  * The items `me` sees, permission items first (agent list order), then the
  * failed items, newest first. A permission item shows for every agent the
  * member can see; a failed item only to the agent's manager and the members
- * who started the failed turn, until they dismiss it.
+ * who started the failed turn, until they dismiss it, and not to a member
+ * whose shared card tells it (AgentFailure.toldOnCard).
  */
 export function agentInboxItems(
   agents: readonly AgentInfo[],
@@ -66,6 +67,7 @@ export function agentInboxItems(
     if (
       failure &&
       me !== null &&
+      failure.toldOnCard !== me &&
       (agent.userId === me || failure.memberIds.includes(me))
     ) {
       const key = failureKey(agent.id, failure.since);

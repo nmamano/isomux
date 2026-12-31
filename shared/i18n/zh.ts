@@ -3988,6 +3988,27 @@ export const zh: Catalog = {
   "mcpSignInAsk.body.other": "在此之前，你的智能体无法使用相关工具。",
   "mcpSignInAsk.officeBody.one": "在此之前，智能体无法使用相关工具。",
   "mcpSignInAsk.officeBody.other": "在此之前，智能体无法使用相关工具。",
+  "openCodeOutageAsk.gone.title.one": "OpenCode 不再提供你使用的模型",
+  "openCodeOutageAsk.gone.title.other": "OpenCode 不再提供你使用的模型",
+  "openCodeOutageAsk.gone.body":
+    "请为以下智能体和定时任务选择其他模型。在此之前，它们会运行失败。",
+  "openCodeOutageAsk.keyMissing.title": "OpenCode 需要 API 密钥",
+  "openCodeOutageAsk.keyMissing.body":
+    "以下智能体和定时任务使用付费模型。在你到「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY` 之前，它们会运行失败。如果某个模型原本免费，则 OpenCode 已将其移除，请选择其他模型。",
+  "openCodeOutageAsk.cannotPay.title":
+    "你的 OpenCode API 密钥可能已没有余额或套餐",
+  "openCodeOutageAsk.cannotPay.body":
+    "请在 opencode.ai 检查，或为以下智能体和定时任务选择其他模型。在此之前，它们会运行失败。如果某个模型原本免费，则 OpenCode 已将其移除。",
+  "openCodeOutageAsk.cannotPayOffice.title":
+    "办公室的 OpenCode API 密钥可能已没有余额或套餐",
+  "openCodeOutageAsk.cannotPayOffice.body":
+    "办公室所有者可以在 opencode.ai 检查它。你也可以在「集成」页面（「变量」标签页）添加自己的 `OPENCODE_API_KEY`，或为以下智能体和定时任务选择其他模型。在此之前，它们会运行失败。如果某个模型原本免费，则 OpenCode 已将其移除。",
+  "openCodeOutageAsk.room": "{room}：{names}",
+  "openCodeOutageAsk.schedules": "定时任务：{names}",
+  "openCodeOutageAsk.moreAgents.one": "以及另外 {count} 个智能体",
+  "openCodeOutageAsk.moreAgents.other": "以及另外 {count} 个智能体",
+  "openCodeOutageAsk.moreSchedules.one": "以及另外 {count} 个定时任务",
+  "openCodeOutageAsk.moreSchedules.other": "以及另外 {count} 个定时任务",
   "webhookAsk.signature.title": "Webhook“{name}”拒绝了投递",
   "webhookAsk.signature.body":
     "连续多次投递的签名缺失或错误。如果你认识发送方，请将该 Webhook 的密钥重新粘贴到发送方。密钥在「自动化」页面的 Webhook 标签页中。",

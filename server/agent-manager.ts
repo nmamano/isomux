@@ -336,6 +336,7 @@ import {
 import { createAgentRestore } from "./agent-restore.ts";
 import { createAgentAffordances } from "./agent-affordances.ts";
 import {
+  keyFingerprint,
   type FallbackAccount,
   type FallbackProvider,
   type ProviderFallback,
@@ -383,6 +384,7 @@ import type {
   BackendSession,
   CreateSessionOptions,
   NormalizedEvent,
+  TurnOutage,
   StoredSessionState,
 } from "./backends/types.ts";
 import type {
@@ -467,6 +469,7 @@ import {
 } from "./edit-target.ts";
 import { FAILED_EDIT_TEXT_KEY } from "../shared/failed-edit.ts";
 import { createUserSendDedupe } from "./user-send-dedupe.ts";
+import type { OpenCodeOutages } from "./opencode-outages.ts";
 import type { RefusedFreeModelReplacer } from "./welcome-opencode-model.ts";
 import { memberPackOf } from "./identity/member-pack.ts";
 import {
@@ -577,6 +580,9 @@ export interface ManagerDeps {
   // An access stop or pack changed, by any path: an action ask may be done.
   // Never throws (the office's listener catches).
   onAccessChanged?: () => void;
+  // The shared cards for OpenCode causes that stop many agents at once
+  // (server/opencode-outages.ts). Omitted: each agent has its Failed card.
+  openCodeOutages?: Pick<OpenCodeOutages, "failed" | "works">;
   // An agent was killed, or its manager, access stop or room changed, by any
   // path: a messaging route to it may stop fitting. Runs after the change, so
   // getAgent shows the new state. A throw is caught.
@@ -1358,6 +1364,7 @@ export function createAgentManager(deps: ManagerDeps) {
     nextAccountStamp,
     fallbackStop,
     scheduleFallback,
+    openCodeKeys,
     queueFallbackContinue,
     refreshLimitedClaudeFamilies,
     prepareOfficeLogin,
@@ -2131,6 +2138,26 @@ export function createAgentManager(deps: ManagerDeps) {
         key: `opencode-model-gone:${model}`,
       },
     });
+  }
+
+  // A failed turn's cause that other agents of the same manager can share
+  // (server/opencode-outages.ts).
+  function reportOutage(managed: ManagedAgent, outage: TurnOutage): void {
+    const { id, userId, modelFamily, officeFreeModel } = managed.info;
+    // No key brings back a free model that is not in the list.
+    const reason =
+      officeFreeModel === modelFamily ? "model_gone" : outage.reason;
+    const covered = deps.openCodeOutages?.failed({
+      ...outage,
+      reason,
+      userId,
+      item: { kind: "agent", id },
+      model: modelFamily,
+      key: managed.launchedOpenCodeKey
+        ? keyFingerprint(managed.launchedOpenCodeKey)
+        : null,
+    });
+    managed.failureOnCard = covered ? userId : null;
   }
 
   // Best-effort system note into an agent's chat (a plain log entry: member-
@@ -3162,6 +3189,7 @@ export function createAgentManager(deps: ManagerDeps) {
       dropLimitResume(agentId, managed, { turnStarts: true });
       // A new turn: an error entry from before it is not this turn's.
       managed.lastErrorText = null;
+      managed.failureOnCard = null;
     }
     const prev = managed.info.state;
     // A turn was live: busy, or parked on a prompt with its deferred open.
@@ -4266,6 +4294,16 @@ export function createAgentManager(deps: ManagerDeps) {
           // A completed turn ends a failure streak (recoverQueueAfterFailedTurn).
           const m = agents.get(agentId);
           if (m && ev.status === "completed") m.failedTurnRecoveryUsed = false;
+          if (
+            m?.info.agentType === "opencode" &&
+            ev.status === "completed" &&
+            m.turnStartedAt !== 0
+          )
+            deps.openCodeOutages?.works({
+              userId: m.info.userId,
+              model: m.info.modelFamily,
+              startedAt: m.turnStartedAt,
+            });
         }
         // The engine ended the turn, so it saved what it accepted, unless
         // the turn was interrupted (clearUnsavedDeliveryOnTurnEnd), or it
@@ -4475,6 +4513,17 @@ export function createAgentManager(deps: ManagerDeps) {
                 managed.sessionManager.lastBackendFailure = failure.id;
               if (!isAuthError)
                 flushPendingFreshRecoveryNotice(agentId, managed);
+              // Before the state below: the failure record says whose card
+              // covers it.
+              if (
+                managed &&
+                ev.outage &&
+                ev.status === "failed" &&
+                !isHotAbortDirty &&
+                !fallbackContinues &&
+                !freeLimitNotice
+              )
+                reportOutage(managed, ev.outage);
               // Auth-failed turns: leave the agent in waiting_for_response so
               // the desk reads "member needs to sign in," not "agent crashed."
               // Non-auth failures still flip to "error" so genuine failures
@@ -11784,6 +11833,7 @@ export function createAgentManager(deps: ManagerDeps) {
     agentUsageAccounts,
     officeClaudeMembers,
     scheduleFallback,
+    openCodeKeys,
     holdMember,
     releaseMember,
     memberAgents,
@@ -12006,6 +12056,7 @@ export function createProductionAgentManager(overrides?: {
   ) => EffectiveProviderAccountTarget;
   storageRoots?: ManagerDeps["storageRoots"];
   onAccessChanged?: ManagerDeps["onAccessChanged"];
+  openCodeOutages?: ManagerDeps["openCodeOutages"];
   onAgentFitChanged?: ManagerDeps["onAgentFitChanged"];
   canAccess?: ManagerDeps["canAccess"];
   isLobbyRoom?: ManagerDeps["isLobbyRoom"];
@@ -12044,6 +12095,7 @@ export function createProductionAgentManager(overrides?: {
     effectiveProviderAccountTarget: overrides?.effectiveProviderAccountTarget,
     storageRoots: overrides?.storageRoots ?? (() => productionStorageRoots()),
     onAccessChanged: overrides?.onAccessChanged,
+    openCodeOutages: overrides?.openCodeOutages,
     onAgentFitChanged: overrides?.onAgentFitChanged,
     canAccess: overrides?.canAccess,
     isLobbyRoom: overrides?.isLobbyRoom,

@@ -178,6 +178,8 @@ export function createRunFollowUps(ctx: {
       runId: run.id,
       streamId,
       agentType: run.agentTypeSnapshot,
+      model: run.modelFamilySnapshot,
+      activatedAt: clock.now(),
       ...(run.agentTypeSnapshot === "claude" ? { claudeEnvOwner: owner } : {}),
       session,
       account,

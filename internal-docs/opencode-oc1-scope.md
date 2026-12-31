@@ -705,6 +705,11 @@ pages its manager. Nothing switches the model (task 73951c9f). A server the
 check starts stops when its listing ends, so the check does not hold one for 10
 minutes after each boot (task 256e3cee).
 
+A gone model, a missing key and a key that cannot pay give the manager one
+Inbox card for all agents and schedules they stop, in place of a Failed item
+for each (task 454d4d15; "An OpenCode model that is gone" in `asks-design.md`).
+The daily check lists the models of schedules for it too.
+
 `opencode/fake` remains only in the deterministic tracer. New production
 agents require an explicit discovered model. A legacy tracer record remains
 truthful in history, killed-agent, and revive projections, but production

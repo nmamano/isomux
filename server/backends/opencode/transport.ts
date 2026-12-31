@@ -36,6 +36,7 @@ import {
   OpenCodeFolderSetupFailure,
   OpenCodeTurnFailure,
   OpenCodeTurnStopped,
+  openCodeFreeModels,
   splitModel,
 } from "./transport-failures.ts";
 import {
@@ -1287,6 +1288,10 @@ export class OpenCodeTransport {
       classifyProviderFailure: (error, signal) =>
         this.classifyProviderFailure(error, signal),
       signInFailure: (error, failure) => this.signInFailure(error, failure),
+      freeModels: () =>
+        this.providerAccess()
+          .catalog()
+          .then(openCodeFreeModels, () => []),
     };
   }
 

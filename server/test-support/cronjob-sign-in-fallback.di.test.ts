@@ -43,9 +43,11 @@ import {
 import type { OfficeAuth, OfficeLoginSync } from "../office-login-sync.ts";
 import { WEEK_MS } from "../office-usage.ts";
 import {
+  keyFingerprint,
   OPENCODE_FALLBACK_RETRY_MS,
   OPENCODE_KEY_RETRY_MS,
 } from "../provider-fallback.ts";
+import type { OutageFailure } from "../opencode-outages.ts";
 import { effectiveProviderDirectory } from "../provider-folders.ts";
 import { getUserByName } from "../users.ts";
 import { writeManagedUserEnv } from "../user-env.ts";
@@ -958,6 +960,9 @@ describe("OpenCode", () => {
       kind: "turn_completed",
       status: "failed",
       error: "Quota exceeded for this plan.",
+      ...(keyCannotPay
+        ? { outage: { reason: "key_cannot_pay", freeModels: ["f"] } }
+        : {}),
     });
   };
 
@@ -1053,15 +1058,26 @@ describe("OpenCode", () => {
         expect(notice).toEqual(ordinary.map((n) => n + 1));
       });
 
-    it("the office key too: the notice promises nothing about it, and no slot is held", async () => {
+    it("the office key too: the notice promises nothing about it, no slot is held, and only now the shared card hears of it", async () => {
       const h = makeHarness();
-      const c = schedules(h);
+      const heard: OutageFailure[] = [];
+      const c = schedules(h, {
+        openCodeOutages: {
+          failed: (failure) => {
+            heard.push(failure);
+            return false;
+          },
+          works: () => {},
+        },
+      });
       const first = c.add(every(10 * 60));
       const own = await nextRun(c, first, "opencode");
       refuse(own.session, undefined, "refused");
       await ended(c, first, own.id);
       const entry = h.office.store.entry(aliceId(), "opencode");
       expect(entry).not.toBeNull();
+      // The next runs go to the office key: nothing is down.
+      expect(heard).toEqual([]);
 
       const id = c.add(every(20));
       const office = await nextRun(c, id, "opencode");
@@ -1075,6 +1091,16 @@ describe("OpenCode", () => {
       expect(c.job(id).nextFireAt).toBe(slot);
       expect(h.office.store.entry(aliceId(), "opencode")).toEqual(entry);
       expect(notice).toEqual(await ordinaryNotice(c));
+      expect(heard).toEqual([
+        {
+          reason: "key_cannot_pay",
+          freeModels: ["f"],
+          userId: aliceId(),
+          item: { kind: "schedule", id },
+          model: c.job(id).modelFamily,
+          key: keyFingerprint(OFFICE_KEY),
+        },
+      ]);
     });
 
     it("a new key of hers is used from the next run", async () => {

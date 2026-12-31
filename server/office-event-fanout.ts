@@ -27,9 +27,24 @@ import {
   cronjobManager,
   extensionService,
   officePagers,
+  openCodeOutages,
   turnEndWatch,
 } from "./office-managers.ts";
 import { type WsPushKind } from "./ws-push-area.ts";
+
+// An event that can change whom a card of server/opencode-outages.ts lists.
+function movesOutages(event: AgentEvent): boolean {
+  if (event.type !== "agent_updated")
+    return (
+      event.type === "agent_added" ||
+      event.type === "agent_removed" ||
+      event.type === "room_renamed"
+    );
+  const { modelFamily, name, userId, roomId, officeFreeModel } = event.changes;
+  return [modelFamily, name, userId, roomId, officeFreeModel].some(
+    (value) => value !== undefined,
+  );
+}
 
 // What the event fan-out reads from server/isomux-office.ts.
 export interface EventFanoutDeps {
@@ -496,6 +511,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
       // bridge - carried roomId → room-ACL).
       emitAgentEvent(event);
       turnEndWatch?.observe(event);
+      if (movesOutages(event)) openCodeOutages?.check();
       // Any mutation of the global rooms list also refreshes the owner-only
       // admin view of all rooms (used by UserSettingsView). Done here
       // (rather than inside routeAgentEvent) so the all_rooms_list message
@@ -517,6 +533,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
         // Cronjob records are per-recipient: who sees a job, and how much of
         // it, depends on the socket (server/events/cronjob-delta.ts).
         case "cronjob_added":
+          openCodeOutages?.check();
           pushCronjobDeltaToEachWs({
             kind: "added",
             cronjob: event.cronjob,
@@ -524,6 +541,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
           });
           break;
         case "cronjob_updated":
+          openCodeOutages?.check();
           pushCronjobDeltaToEachWs({
             kind: "updated",
             cronjob: event.cronjob,
@@ -536,6 +554,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
           );
           break;
         case "cronjob_deleted":
+          openCodeOutages?.check();
           pushCronjobDeltaToEachWs({
             kind: "deleted",
             id: event.id,

@@ -130,6 +130,7 @@ export function createStopHolds(deps: StopHoldsDeps) {
       current: managed.info.failure ?? null,
       nextState,
       lastError: managed.lastErrorText ?? null,
+      toldOnCard: managed.failureOnCard ?? null,
       now: Date.now(),
     });
   }

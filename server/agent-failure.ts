@@ -17,6 +17,9 @@ export interface NextFailureInput {
   // every turn start), or null when the turn wrote none.
   lastError: { content: string; message?: LogPart[]; at: number } | null;
   turnMemberIds: readonly string[];
+  // The member whose shared card covers this turn's failure
+  // (AgentFailure.toldOnCard), or null.
+  toldOnCard?: string | null;
   now: number;
 }
 
@@ -41,6 +44,7 @@ export function nextFailure(input: NextFailureInput): AgentFailure | null {
     content: text.content,
     ...(text.message !== undefined ? { message: text.message } : {}),
     memberIds: [...input.turnMemberIds],
+    ...(input.toldOnCard ? { toldOnCard: input.toldOnCard } : {}),
   };
 }
 
@@ -63,5 +67,6 @@ export function persistedFailure(value: unknown): AgentFailure | undefined {
     content: v.content,
     ...(Array.isArray(v.message) ? { message: v.message as LogPart[] } : {}),
     memberIds: [...v.memberIds],
+    ...(typeof v.toldOnCard === "string" ? { toldOnCard: v.toldOnCard } : {}),
   };
 }

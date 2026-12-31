@@ -173,7 +173,11 @@ import {
   hasLimitWait,
   limitHold,
 } from "./cronjob-limit-wait.ts";
-import type { ScheduleFallback, ScheduleSignIn } from "./provider-fallback.ts";
+import {
+  keyFingerprint,
+  type ScheduleFallback,
+  type ScheduleSignIn,
+} from "./provider-fallback.ts";
 import { createRunFollowUps } from "./cronjob-run-follow-ups.ts";
 import { sentTimeStamp } from "./sent-time.ts";
 import {
@@ -279,7 +283,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         (signIn.kind === "office" ? "office" : null)
       );
     },
-    report: (job, notice) => deps.reportFailure?.(job, notice),
+    report: (job, notice, onCard) => deps.reportFailure?.(job, notice, onCard),
   });
 
   // Ends the row of a running run, or gives it back its end after a refused
@@ -519,27 +523,28 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // completed run, and a failure notice when one is due
   // (cronjob-failure-notice.ts). firstEnd: the run's own end, not the end of
   // a follow-up into it. limited: a usage limit, or a member's key that
-  // cannot pay, stopped the run. A deleted
-  // job gets nothing. Never throws: run ends happen in stream consumers and
-  // timers.
+  // cannot pay, stopped the run. onCard: the member's shared card tells this
+  // failure, so an earlier ask of the job closes. A deleted job gets nothing.
+  // Never throws: run ends happen in stream consumers and timers.
   function afterRunEnd(
     row: CronjobRun,
     firstEnd: boolean,
     limited = false,
+    onCard = false,
   ): void {
     try {
       const job = cronjobs.find((c) => c.id === row.cronjobId);
       if (!job) return;
-      if (row.status === "completed") {
+      if (row.status === "completed" || onCard) {
         notices.drop(job.id);
         deps.clearFailure?.(job);
-        return;
       }
+      if (row.status === "completed") return;
       if (!firstEnd || !unattended(row.trigger)) return;
       if (row.status !== "failed" && row.status !== "timed_out") return;
       const streak = failureStreak(loadRuns(job.id));
       if (!noticeDue(streak)) return;
-      notices.send(job.id, { run: row, streak, limited });
+      notices.send(job.id, { run: row, streak, limited, onCard });
     } catch (err) {
       console.error(
         `[cron] after the end of run ${row.id} of ${row.cronjobId}: ${errMessage(err)}`,
@@ -1134,12 +1139,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const limitStop = owner.kind === "session" ? owner.limitStop : undefined;
     const job = cronjobs.find((c) => c.id === owner.jobId);
     let limited = limitStop !== undefined;
+    let fallsBack = false;
     if (job && owner.kind === "session" && limitStop) {
       try {
         const whose = recordLimitStop(job, owner, limitStop);
         // The next runs stay on the office key, which cannot pay either: the
         // notice does not offer it as the way out.
         if (limitStop.keyCannotPay && whose === "office") limited = false;
+        fallsBack = whose === "member" && signInOf(job).kind === "office";
       } catch (err) {
         console.error(
           `[cron] the usage-limit wait of ${job.id} failed: ${errMessage(err)}`,
@@ -1147,11 +1154,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       }
     }
     const firstEnd = !(owner.kind === "session" && owner.isResume);
+    const onCard = job !== undefined && tellOutages(job, owner, end, fallsBack);
     endRow(
       owner.jobId,
       owner.runId,
       { kind: "end", end },
-      (row) => afterRunEnd(row, firstEnd, limited),
+      (row) => afterRunEnd(row, firstEnd, limited, onCard),
       {
         ...(owner.kind === "session"
           ? {
@@ -1166,6 +1174,37 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     );
     // A scheduled fire set lastFireAt and nextFireAt right after its row
     // (FireSlot.commit) - no further schedule update needed here.
+  }
+
+  // What the end of any OpenCode run says about the causes that others share
+  // (server/opencode-outages.ts). fallsBack: the next runs go to the office
+  // sign-in, so nothing is down. True: the member's card covers this failure.
+  function tellOutages(
+    job: Cronjob,
+    owner: RunOwner,
+    end: RunEnd,
+    fallsBack: boolean,
+  ): boolean {
+    if (owner.kind !== "session" || owner.agentType !== "opencode")
+      return false;
+    const { model, activatedAt, outage, account } = owner;
+    const { userId } = job;
+    if (end.status === "completed") {
+      deps.openCodeOutages?.works({ userId, model, startedAt: activatedAt });
+      return false;
+    }
+    if (!outage || fallsBack) return false;
+    const key =
+      account && "apiKey" in account ? keyFingerprint(account.apiKey) : null;
+    return (
+      deps.openCodeOutages?.failed({
+        ...outage,
+        userId,
+        item: { kind: "schedule", id: job.id },
+        model,
+        key,
+      }) ?? false
+    );
   }
 
   // A session turn's cleanup when its run ends, whatever the row write does.
@@ -1613,6 +1652,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       runId,
       streamId,
       agentType: job.agentType,
+      model: job.modelFamily,
+      activatedAt: clock.now(),
       session,
       account: sessionAccount(job.agentType, opts.env),
       sessionId: null,
@@ -2185,6 +2226,7 @@ export function createProductionCronjobManager(overrides?: {
   deliverToAgent?: CronjobManagerDeps["deliverToAgent"];
   reportFailure?: CronjobManagerDeps["reportFailure"];
   clearFailure?: CronjobManagerDeps["clearFailure"];
+  openCodeOutages?: CronjobManagerDeps["openCodeOutages"];
   resolveOpenCodeSkillPaths?: CronjobManagerDeps["resolveOpenCodeSkillPaths"];
   resolveSkillFolder?: CronjobManagerDeps["resolveSkillFolder"];
   resolveOpenCodeLaunch?: CronjobManagerDeps["resolveOpenCodeLaunch"];
@@ -2211,6 +2253,9 @@ export function createProductionCronjobManager(overrides?: {
       : {}),
     ...(overrides?.clearFailure
       ? { clearFailure: overrides.clearFailure }
+      : {}),
+    ...(overrides?.openCodeOutages
+      ? { openCodeOutages: overrides.openCodeOutages }
       : {}),
     resolveBackend: overrides?.resolveBackend ?? defaultResolveBackend,
     resolveEnv: defaultResolveEnv,

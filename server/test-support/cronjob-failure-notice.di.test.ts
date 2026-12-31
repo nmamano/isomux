@@ -56,7 +56,7 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 // What each prompt send of the fake does, in order. A send with no step
 // left stays in flight.
-type Step = "fail" | "ok" | { limitResetsAt: number };
+type Step = "fail" | "gone" | "ok" | { limitResetsAt: number };
 
 function fakeScheduler() {
   const intervals: (() => void)[] = [];
@@ -115,6 +115,13 @@ function office(opts: {
         if (step === "ok") s.completeTurn({ text: "done" });
         else if (step === "fail")
           s.completeTurn({ status: "failed", error: "boom" });
+        else if (step === "gone")
+          s.push({
+            kind: "turn_completed",
+            status: "failed",
+            error: "boom",
+            outage: { reason: "model_gone" },
+          });
         else {
           s.push({ kind: "usage_limit_stop", resetsAtMs: step.limitResetsAt });
           s.completeTurn({ status: "failed" });
@@ -328,6 +335,63 @@ describe("every way a run fails at its start reports", () => {
     expect(run.status).toBe("failed");
     expect(run.commandSnapshot).toBe("true");
     expect(o.reports.map((r) => r.jobId)).toEqual([job.id]);
+  });
+});
+
+// Task 454d4d15 (opencode-outages.ts).
+describe("the shared card of an OpenCode cause", () => {
+  it("hears of each run's cause, also of a manual run and one with no notice due, and of a good turn with its own start", async () => {
+    const heard: unknown[] = [];
+    const onCard: boolean[] = [];
+    let covers = false;
+    const o = office({
+      steps: ["gone", "gone", "gone", "fail", "ok"],
+      over: {
+        openCodeOutages: {
+          failed: ({ item, model, reason }) => {
+            heard.push([reason, item, model]);
+            return covers;
+          },
+          works: ({ model, startedAt }) =>
+            heard.push(["works", model, startedAt]),
+        },
+        reportFailure: (_job, _notice, covered) => {
+          onCard.push(covered);
+        },
+      },
+    });
+    const model = "opencode/paid-model";
+    const job = o.mgr.addCronjob(
+      jobInput({ agentType: "opencode", modelFamily: model }),
+    );
+    const item = { kind: "schedule", id: job.id };
+    const gone = ["model_gone", item, model];
+    await o.fireScheduled(job.id);
+    await o.fireScheduled(job.id);
+    expect(heard).toEqual([gone, gone]);
+    const manual = o.mgr.runCronjobNow(job.id, "Nil")!;
+    await waitFor(
+      () => o.mgr.findRun(job.id, manual.id)?.status === "failed",
+      "manual run failed",
+    );
+    expect(heard).toEqual([gone, gone, gone]);
+    // A failure of the run's own says nothing of the model.
+    const run = await o.fireScheduled(job.id);
+    expect(heard).toHaveLength(3);
+
+    o.clock.t += HOUR;
+    const sent = await o.mgr.sendRunMessage(job.id, run.id, "again", "Nil");
+    expect(sent.ok).toBe(true);
+    await waitFor(() => o.lastRun(job.id).status === "completed", "follow-up");
+    expect(heard.slice(3)).toEqual([["works", model, o.clock.t]]);
+    expect(run.startedAt).toBeLessThan(o.clock.t);
+
+    // The answer reaches the notice.
+    expect(onCard).toEqual([false]);
+    covers = true;
+    o.steps.push("gone");
+    await o.fireScheduled(job.id);
+    expect(onCard).toEqual([false, true]);
   });
 });
 
