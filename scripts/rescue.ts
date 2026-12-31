@@ -641,7 +641,7 @@ class Rescue {
         );
       else if (!current)
         this.out.log(
-          `Isomux cannot read whether this office moved, so the office stays closed. To start it here, delete ${join(stateRoot, MOVE_STATE_FILE)} and restart the office. If the office already moved, it then runs on both machines.`,
+          `Isomux cannot read whether this office moved, so the office stays closed. If it moved, leave it closed, or it runs on both machines. If it did not move, delete ${join(stateRoot, MOVE_STATE_FILE)} and restart the office.`,
         );
     } catch (err) {
       this.out.err(
