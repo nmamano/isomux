@@ -19,6 +19,7 @@ import {
   SHARED_EXCLUDED,
   STALL_LINE,
   STALL_MARK,
+  UPDATER_FILE,
   WAITING_CPU_LIMIT,
   WAITING_FILES,
   byCost,
@@ -415,6 +416,34 @@ ${padding}`,
   const { code, out, err } = await runner(root, ["taskset", "-c", "0"]);
   expect(code, out + err).toBe(0);
   expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["z 1", "a 1"]);
+});
+
+it("starts an updater test before a somewhat larger file that is not one", async () => {
+  const root = scratch();
+  const log = join(root, "order.log");
+  mkdirSync(join(root, "scripts"));
+  const file = (name: string, padding: number) =>
+    writeFileSync(
+      join(root, `scripts/${name}.test.ts`),
+      `import { appendFileSync } from "node:fs";
+import { test } from "bun:test";
+appendFileSync(${JSON.stringify(log)}, "${name}\\n");
+test("t", () => {});
+// ${"x".repeat(padding)}
+`,
+    );
+  file("larger", 5_000);
+  file("update-sh-x", 4_000);
+  file("largest", 12_000);
+  const { code, out, err } = await runner(root, ["taskset", "-c", "0"]);
+  expect(code, out + err).toBe(0);
+  expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+    "largest",
+    "update-sh-x",
+    "larger",
+  ]);
+  // A renamed updater test would start late again.
+  expect(testFiles(process.cwd()).some((f) => UPDATER_FILE.test(f))).toBe(true);
 });
 
 it("exits 1 when it finds no test files, as bun test does", async () => {

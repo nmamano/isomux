@@ -100,16 +100,36 @@ export const WAITING_FILES: Record<string, string> = {
   "deploy/install-github-retry.test.ts": "curl retries",
   "scripts/ci.test.ts": "stage and retry limits",
   "scripts/test-shards.test.ts": "a box stall",
+  "server/agent-host-run-limit.test.ts": "run limits",
+  "server/agent-runner/process-stops.test.ts": "the pauses between tries",
+  "server/app-call-limit.test.ts": "calls that hang",
   "server/backends/codex/client-stop.test.ts": "stop graces",
   "server/backends/codex/launch-gate.test.ts": "start limits",
   "server/backends/opencode/nested-subagents.test.ts": "wake limits",
+  "server/backends/opencode/supervisor-host-change.test.ts":
+    "stops that fail; 28% CPU with its orphans (2026-12-31)",
+  "server/browser-challenge.test.ts": "settle and probe limits",
   "server/browser-extension-session-navigation.test.ts": "navigation retries",
   "server/browser-extension-session-timeouts.test.ts": "call timeouts",
+  "server/browser-frames.test.ts": "call timeouts",
+  "server/container-app-supervisor.test.ts":
+    "apps that ignore SIGTERM; 37% CPU with its orphans (2026-12-31)",
+  "server/discord/gateway.test.ts": "heartbeats and reconnects",
+  "server/office-move-in.test.ts": "batches that stall",
+  "server/server-stop.test.ts": "stop graces",
+  "server/test-support/app-boot-limit.test.ts": "a systemctl that hangs",
+  "server/test-support/cronjob-restart.di.test.ts": "restarts of the office",
+  "server/test-support/member-switch-work.test.ts": "held work",
+  "server/test-support/preview-capture-host.test.ts": "capture limits",
+  "server/test-support/restart-wake.test.ts": "restarts of the office",
+  "server/test-support/schedule-host-change.test.ts": "engine stop limits",
 };
 /**
  * The most CPU a waiting file uses, as a share of its time. A child that the
- * file does not wait for is not counted (FileResult.cpuSeconds), so a file
- * that starts a detached one does not belong in WAITING_FILES.
+ * file does not wait for is not counted (FileResult.cpuSeconds), and the
+ * warning cannot see its CPU: measure a file that starts a detached one with
+ * its orphans counted (a child subreaper, or a cgroup) before you add it.
+ * Two OpenCode supervisor files showed 13 and 25% here and used over 100%.
  */
 export const WAITING_CPU_LIMIT = 0.6;
 const MAX_WAITING_PLACES = 2;
@@ -225,8 +245,6 @@ export const FILE_TIMES_ENV = "ISOMUX_FILE_TIMES";
  * behind it.
  */
 export const SHARED_EXCLUDED: Record<string, string> = {
-  "server/container-app-supervisor.test.ts": "slow: 20 s (2026-12-22)",
-  "server/office-move-in.test.ts": "slow: 7 s (2026-12-22)",
   "server/backends/codex/safety-hook-install.test.ts": "slow: 7 s (2026-12-22)",
   "server/backends/opencode/supervisor-load.test.ts": "slow: 6 s (2026-12-22)",
   "server/backends/opencode/supervisor-migration.test.ts":
@@ -337,11 +355,19 @@ export function byCost(
     .map(({ files }) => files);
 }
 
-// A file that cannot be read (a broken link) counts as empty: its process
-// fails in bun test.
+/**
+ * The updater's tests start many processes in each line of test, so they take
+ * longer than other files of their size. By their bytes alone, one of them
+ * starts late and ends the stage with nothing beside it.
+ */
+export const UPDATER_FILE = /^scripts\/update-sh.*\.test\.ts$/;
+
+// The size that byCost orders by: a file's bytes, twice for UPDATER_FILE. A
+// file that cannot be read (a broken link) counts as empty: its process fails
+// in bun test.
 function fileBytes(file: string): number {
   try {
-    return statSync(file).size;
+    return statSync(file).size * (UPDATER_FILE.test(file) ? 2 : 1);
   } catch {
     return 0;
   }
