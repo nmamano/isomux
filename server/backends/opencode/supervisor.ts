@@ -94,7 +94,8 @@ function recordedServerRuns(record: ServerRecord): boolean {
 }
 
 // The record file is agent space: its pid becomes a path under /proc in this
-// process, and its port part of a URL.
+// process, and its port part of a URL. startTicks is digits on Linux and
+// "<seconds>.<6 digits>" on macOS (process-identity.ts).
 function isServerRecord(value: unknown): value is ServerRecord {
   const { pid, port, startTicks } = (value ?? {}) as Partial<ServerRecord>;
   return (
@@ -104,7 +105,7 @@ function isServerRecord(value: unknown): value is ServerRecord {
     port! > 0 &&
     port! <= 65_535 &&
     (startTicks === undefined ||
-      (typeof startTicks === "string" && /^\d+$/.test(startTicks)))
+      (typeof startTicks === "string" && /^\d+(\.\d{6})?$/.test(startTicks)))
   );
 }
 

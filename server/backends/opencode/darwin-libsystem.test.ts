@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { localAgentHost, setOfficeAgentHost } from "../../agent-host.ts";
 import {
   DARWIN_ABI,
   parsePeerPid,
@@ -10,6 +11,7 @@ import {
   readDarwinProcessHop,
 } from "./darwin-libsystem.ts";
 import { readProcessHop } from "./process-identity.ts";
+import { makeSupervisor, root, stopSupervisors } from "./supervisor-fixture.ts";
 
 const { PROC_BSDINFO_SIZE, XUCRED_SIZE } = DARWIN_ABI;
 
@@ -73,6 +75,61 @@ describe("macOS process info parsing", () => {
       expect(
         parseProcBsdInfo(bsdInfo(fields), PROC_BSDINFO_SIZE, 4242),
       ).toBeNull();
+  });
+});
+
+// A stand-in for the start helper writes the record and starts nothing, so
+// the start identity of either system can be given on any host.
+describe("the start identity in the OpenCode server record", () => {
+  afterEach(async () => {
+    await stopSupervisors();
+    setOfficeAgentHost(localAgentHost);
+  });
+
+  async function serverKeyOf(startTicks: unknown): Promise<string | null> {
+    setOfficeAgentHost({
+      ...localAgentHost,
+      run: async (_argv, options) => {
+        const env = options!.env!;
+        if (env.OPENCODE_SERVER_ACTION !== "stop")
+          writeFileSync(
+            env.OPENCODE_SERVER_RECORD!,
+            JSON.stringify({ pid: 4242, port: 1, password: "x", startTicks }),
+          );
+        return { exitCode: 0, stdout: "{}", stderr: "" };
+      },
+    });
+    const supervisor = makeSupervisor(await root(), undefined, 1000, {}, "/x");
+    return supervisor.acquire().then(
+      (lease) => {
+        lease.release();
+        return lease.serverKey;
+      },
+      () => null,
+    );
+  }
+
+  it("is taken as the macOS reader gives it, and as Linux ticks", async () => {
+    const mac = parseProcBsdInfo(bsdInfo(), PROC_BSDINFO_SIZE, 4242)!;
+    expect(await serverKeyOf("424242")).toBe("4242:424242:1");
+    expect(await serverKeyOf(undefined)).toBe("4242::1");
+    expect(await serverKeyOf(mac.startTicks)).toBe(`4242:${mac.startTicks}:1`);
+  });
+
+  it("is refused in any other form", async () => {
+    for (const other of [
+      "",
+      "1.",
+      ".123456",
+      "1.12345",
+      "1.1234567",
+      "1.123456.1",
+      "1.123456 ",
+      "x1.123456",
+      "1x123456",
+      1.123456,
+    ])
+      expect([other, await serverKeyOf(other)]).toEqual([other, null]);
   });
 });
 
