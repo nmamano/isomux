@@ -37,6 +37,7 @@ import type {
   UnknownEmailCardRes,
   PushDevice,
   PushDeviceReq,
+  PushPhoneReq,
   PushDevicesRes,
   PushTestRes,
   InviteMintReq,
@@ -363,6 +364,17 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     path: "/api/users/:username/push-devices/:id/test",
     auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "pager", level: "write" },
+    emits: [],
+  }),
+
+  // This iPhone, for the session that asks. A cookie session only.
+  defineRoute<PushPhoneReq, PushDevice>({
+    opId: "pushPhones.add",
+    tokenArea: "always",
+    audit: { owner: "executor", targets: createdResource("pushDevice", "id") },
+    method: "POST",
+    path: "/api/me/push-phone",
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
 

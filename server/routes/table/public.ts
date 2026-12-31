@@ -290,6 +290,22 @@ export const PUBLIC_ROUTES: readonly PublicRouteDef[] = [
       emits: [],
     }),
   ),
+  // An iPhone asks what is new (server/phone-news.ts). The secret that its app
+  // made is the only gate; before the auth wall.
+  takes(
+    ["phone"],
+    defineRoute({
+      opId: "phones.news",
+      audit: {
+        owner: "none",
+        reason: "The phone reads its notifications and says which it has.",
+      },
+      method: "POST",
+      path: "/phone-news",
+      auth: pub,
+      emits: [],
+    }),
+  ),
   // The public webhook delivery route (internal-docs/webhooks-design.md
   // section 1). The signature over the raw body is the only gate; buildServer
   // answers it before the auth wall, on the office host only.

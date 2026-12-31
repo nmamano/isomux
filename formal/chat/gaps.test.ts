@@ -11,9 +11,10 @@
 // evictSessionsForUserId closes the member's sockets: a dm_* push, and the
 // removal's own pushes to a removed owner.
 // DM_WEB_PUSH_PACK_CUT: the web push of a new 1:1 message skips a recipient
-// whose pack has no 1:1 chat area.
+// whose pack has no 1:1 chat area. An iPhone asks later, and then skips it too.
 
 import { afterEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -28,6 +29,7 @@ import {
   getUserByName,
   setUserRoleById,
 } from "../../server/users.ts";
+import type { PhoneNewsRes } from "../../shared/contract-shapes.ts";
 import type { MembersChatMessage } from "../../shared/types.ts";
 import { parseConformanceBlock, str } from "../tla-literal.ts";
 
@@ -318,6 +320,23 @@ describe("Chat.tla gap flags", () => {
       );
       expect({ endpoint, status: r.status }).toEqual({ endpoint, status: 200 });
     }
+    // Mia's iPhone gets the same messages, but only when it asks. With no
+    // address, the office never wakes it.
+    const secret = "s".repeat(43);
+    const secretHash = createHash("sha256").update(secret).digest("base64url");
+    const added = await call(srv, mia, "POST", "/api/me/push-phone", {
+      secretHash,
+    });
+    expect(added.status).toBe(200);
+    const phoneHears = async () => {
+      const res = await srv.http("/phone-news", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ have: [] }),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as PhoneNewsRes).items.map((i) => i.body);
+    };
     const waitPushes = async (n: number, label: string) => {
       const end = Date.now() + 3000;
       while (pushed.length < n) {
@@ -331,6 +350,7 @@ describe("Chat.tla gap flags", () => {
     ).toBe(201);
     await waitPushes(1, "the push before the pack");
     expect(pushed).toEqual([MIA]);
+    expect(await phoneHears()).toEqual(["one"]);
 
     // Nil gives Mia a pack without the 1:1 chat area.
     const room = srv.agentManager.getRooms()[0].id;
@@ -345,6 +365,8 @@ describe("Chat.tla gap flags", () => {
       },
     );
     expect(access.status).toBe(200);
+    // The office still has the first message for the iPhone.
+    const heard = await phoneHears();
     // Pau's next message to Mia, then a marker: Pau's message to Nil, who
     // has no pack. Once the marker's push is out, a push to Mia that was
     // queued before it has had the same time; a short grace covers the
@@ -365,5 +387,7 @@ describe("Chat.tla gap flags", () => {
     while (miaCount() < 2 && Date.now() < grace) await Bun.sleep(5);
     const reached = miaCount() >= 2;
     expect(TF(!reached)).toBe(flag("DM_WEB_PUSH_PACK_CUT"));
+    heard.push(...(await phoneHears()));
+    expect(TF(heard.length === 0)).toBe(flag("DM_WEB_PUSH_PACK_CUT"));
   });
 });

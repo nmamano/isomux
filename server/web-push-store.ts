@@ -34,6 +34,20 @@ export interface PushDeviceRecord {
   lastFailure?: PushDeviceFailure;
 }
 
+// An iPhone with our app (server/phone-notifications.ts). It belongs to one
+// session: the phone gets nothing after it.
+export interface PhoneRecord {
+  id: string;
+  userId: string;
+  sessionIdHash: string;
+  secretHash: string;
+  label: string;
+  createdAt: number;
+  // Sealed: only our server can open it.
+  address?: string;
+  lastFailure?: PushDeviceFailure;
+}
+
 // A member's rings (server/ask-rings.ts).
 export interface RingState {
   // Asks opened before this time never ring and hold no other ask back: when
@@ -47,6 +61,9 @@ export interface RingState {
 interface WebPushFile {
   vapid?: VapidKeys & { createdAt: number };
   devices: PushDeviceRecord[];
+  // An older release keeps it unread. In `devices` it would take an entry with
+  // no endpoint for a broken file.
+  phones?: PhoneRecord[];
   // By member id. An older release keeps it unread.
   rings?: Record<string, RingState>;
 }
@@ -125,7 +142,49 @@ export function parsePushDeviceInput(
   };
 }
 
-export function toPushDevice(r: PushDeviceRecord): PushDevice {
+// "<number of the key>.<sealed>": wake-server/address.ts.
+const WAKE_ADDRESS = /^[1-9][0-9]{0,2}\.[A-Za-z0-9_-]{40,900}$/;
+
+export interface PhoneInput {
+  secretHash: string;
+  address?: string;
+  label: string;
+}
+
+// Validate { secretHash, address?, label? }.
+export function parsePhoneInput(
+  raw: unknown,
+): { ok: true; input: PhoneInput } | { ok: false; message: string } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, message: "body must be an object" };
+  }
+  const { secretHash, address, label = "" } = raw as Record<string, unknown>;
+  if (
+    typeof secretHash !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/.test(secretHash)
+  ) {
+    return { ok: false, message: "secretHash must be a SHA-256 in base64url" };
+  }
+  if (
+    address !== undefined &&
+    (typeof address !== "string" || !WAKE_ADDRESS.test(address))
+  ) {
+    return { ok: false, message: "address must be a wake address of the app" };
+  }
+  if (typeof label !== "string") {
+    return { ok: false, message: "label must be a string" };
+  }
+  return {
+    ok: true,
+    input: {
+      secretHash,
+      ...(address ? { address } : {}),
+      label: label.trim().slice(0, LABEL_MAX),
+    },
+  };
+}
+
+export function toPushDevice(r: PushDeviceRecord | PhoneRecord): PushDevice {
   return {
     id: r.id,
     label: r.label,
@@ -145,6 +204,20 @@ function isDevice(v: unknown): v is PushDeviceRecord {
     typeof d.auth === "string" &&
     typeof d.label === "string" &&
     typeof d.createdAt === "number"
+  );
+}
+
+function isPhone(v: unknown): v is PhoneRecord {
+  if (typeof v !== "object" || v === null) return false;
+  const p = v as Record<string, unknown>;
+  return (
+    typeof p.id === "string" &&
+    typeof p.userId === "string" &&
+    typeof p.sessionIdHash === "string" &&
+    typeof p.secretHash === "string" &&
+    typeof p.label === "string" &&
+    typeof p.createdAt === "number" &&
+    (p.address === undefined || typeof p.address === "string")
   );
 }
 
@@ -273,6 +346,22 @@ export interface WebPushStore {
   removeMember(userId: string): void;
   // The members with a device.
   memberIds(): string[];
+  phones(userId: string): PhoneRecord[];
+  phone(id: string): PhoneRecord | null;
+  phoneOfSecret(secretHash: string): PhoneRecord | null;
+  // Saves the phone of this session. It takes the place of an older one of the
+  // same session, or with the same secret.
+  savePhone(
+    userId: string,
+    sessionIdHash: string,
+    input: PhoneInput,
+    stillAllowed?: () => boolean,
+  ): Promise<PhoneRecord>;
+  // Our server said that the app is gone from the phone.
+  dropPhoneAddress(id: string): void;
+  setPhoneFailure(id: string, failure: PushDeviceFailure | null): void;
+  // The phones whose session is over.
+  dropPhones(isOver: (phone: PhoneRecord) => boolean): void;
   // Null for a member with no entry.
   ring(userId: string): RingState | null;
   // The ring that went out. Nothing for a member with no entry.
@@ -302,7 +391,13 @@ export function createWebPushStore(
     available = persistence.quarantine();
   } else if (loaded.kind === "data") {
     if (isFile(loaded.value))
-      file = { ...loaded.value, rings: ringsOf(loaded.value.rings) };
+      file = {
+        ...loaded.value,
+        phones: Array.isArray(loaded.value.phones)
+          ? loaded.value.phones.filter(isPhone)
+          : [],
+        rings: ringsOf(loaded.value.rings),
+      };
     else available = persistence.quarantine();
   }
 
@@ -317,6 +412,22 @@ export function createWebPushStore(
 
   const ringOf = (userId: string): RingState | null =>
     file.rings && Object.hasOwn(file.rings, userId) ? file.rings[userId] : null;
+
+  const phonesNow = () => file.phones ?? [];
+
+  // The member's first device or phone: their rings start now.
+  const ringsFrom = (userId: string, since: number) =>
+    file.devices.some((d) => d.userId === userId) ||
+    phonesNow().some((p) => p.userId === userId)
+      ? {}
+      : { rings: { ...file.rings, [userId]: { since } } };
+
+  const changePhone = (id: string, change: Partial<PhoneRecord>) => {
+    write({
+      ...file,
+      phones: phonesNow().map((p) => (p.id === id ? { ...p, ...change } : p)),
+    });
+  };
 
   const withDevices = (devices: PushDeviceRecord[]) => {
     if (devices.length !== file.devices.length) write({ ...file, devices });
@@ -368,25 +479,25 @@ export function createWebPushStore(
         label: input.label,
         createdAt: now(),
       };
-      // The member's first device: their rings start now.
-      const first = !file.devices.some((d) => d.userId === userId);
       write({
         ...file,
         devices: [...file.devices.filter((d) => d.id !== id), record],
-        ...(first
-          ? { rings: { ...file.rings, [userId]: { since: record.createdAt } } }
-          : {}),
+        ...ringsFrom(userId, record.createdAt),
       });
       return record;
     },
 
     remove(userId, id) {
       ensureAvailable();
-      const device = file.devices.find(
-        (d) => d.id === id && d.userId === userId,
-      );
+      const mine = (d: { id: string; userId: string }) =>
+        d.id === id && d.userId === userId;
+      const device = file.devices.find(mine) ?? phonesNow().find(mine);
       if (!device) return false;
-      withDevices(file.devices.filter((d) => d !== device));
+      write({
+        ...file,
+        devices: file.devices.filter((d) => d !== device),
+        phones: phonesNow().filter((p) => p !== device),
+      });
       removals.set(userId, [
         ...(removals.get(userId) ?? []),
         { label: device.label, at: now() },
@@ -401,15 +512,83 @@ export function createWebPushStore(
       ensureAvailable();
       const devices = file.devices.filter((d) => d.userId !== userId);
       const { [userId]: ring, ...rings } = file.rings ?? {};
-      const had = devices.length !== file.devices.length;
-      if (ring || had) write({ ...file, devices, rings });
+      const phones = phonesNow().filter((p) => p.userId !== userId);
+      const had =
+        devices.length !== file.devices.length ||
+        phones.length !== phonesNow().length;
+      if (ring || had) write({ ...file, devices, phones, rings });
       removals.delete(userId);
       if (had) devicesGone();
     },
 
     memberIds() {
       ensureAvailable();
-      return [...new Set(file.devices.map((d) => d.userId))];
+      return [
+        ...new Set([...file.devices, ...phonesNow()].map((d) => d.userId)),
+      ];
+    },
+
+    phones(userId) {
+      ensureAvailable();
+      return phonesNow().filter((p) => p.userId === userId);
+    },
+
+    phone(id) {
+      ensureAvailable();
+      return phonesNow().find((p) => p.id === id) ?? null;
+    },
+
+    phoneOfSecret(secretHash) {
+      ensureAvailable();
+      return phonesNow().find((p) => p.secretHash === secretHash) ?? null;
+    },
+
+    async savePhone(userId, sessionIdHash, input, stillAllowed) {
+      ensureAvailable();
+      const id = await pushDeviceId(input.secretHash);
+      assertMemberOpen(userId);
+      if (stillAllowed && !stillAllowed()) throw new PushDeviceRefusedError();
+      const before = phonesNow().find((p) => p.id === id);
+      const record: PhoneRecord = {
+        id,
+        userId,
+        sessionIdHash,
+        secretHash: input.secretHash,
+        label: input.label,
+        createdAt: before?.createdAt ?? now(),
+        ...(input.address ? { address: input.address } : {}),
+      };
+      write({
+        ...file,
+        phones: [
+          ...phonesNow().filter(
+            (p) => p.id !== id && p.sessionIdHash !== sessionIdHash,
+          ),
+          record,
+        ],
+        ...ringsFrom(userId, record.createdAt),
+      });
+      return record;
+    },
+
+    dropPhoneAddress(id) {
+      ensureAvailable();
+      changePhone(id, { address: undefined });
+    },
+
+    setPhoneFailure(id, failure) {
+      ensureAvailable();
+      const current = phonesNow().find((p) => p.id === id);
+      if (!current || (current.lastFailure ?? null) === failure) return;
+      changePhone(id, { lastFailure: failure ?? undefined });
+    },
+
+    dropPhones(isOver) {
+      ensureAvailable();
+      const phones = phonesNow().filter((p) => !isOver(p));
+      if (phones.length === phonesNow().length) return;
+      write({ ...file, phones });
+      devicesGone();
     },
 
     ring(userId) {
@@ -434,7 +613,7 @@ export function createWebPushStore(
       ensureAvailable();
       const since = now();
       const added = Object.fromEntries(
-        file.devices
+        [...file.devices, ...phonesNow()]
           .filter((d) => !ringOf(d.userId))
           .map((d) => [d.userId, { since }]),
       );

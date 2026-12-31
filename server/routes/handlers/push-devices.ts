@@ -20,6 +20,7 @@ import type {
   PushTestRes,
 } from "../../../shared/contract-shapes.ts";
 import {
+  parsePhoneInput,
   parsePushDeviceInput,
   toPushDevice,
   WebPushUnavailableError,
@@ -59,7 +60,9 @@ export function pushDevicesHandlers(
       const userId = memberIdOf(ctx);
       const res: PushDevicesRes = {
         publicKey: (await deps.store.vapid()).publicKey,
-        devices: deps.store.list(userId).map(toPushDevice),
+        devices: [...deps.store.list(userId), ...deps.store.phones(userId)].map(
+          toPushDevice,
+        ),
       };
       return ok(res);
     },
@@ -75,6 +78,28 @@ export function pushDevicesHandlers(
       try {
         const record = await deps.store.upsert(
           userId,
+          parsed.input,
+          atWrite.stillAllowed,
+        );
+        return ok(toPushDevice(record));
+      } catch (err) {
+        const refused = atWrite.refusal();
+        if (refused) return refused;
+        throw err;
+      }
+    },
+
+    "pushPhones.add": async (ctx) => {
+      const userId = memberIdOf(ctx);
+      const parsed = parsePhoneInput(ctx.body ?? {});
+      if (!parsed.ok) return fail(422, "invalid_request", parsed.message);
+      const session = ctx.callerSessionIdHash;
+      if (!session) return fail(403, "session_only");
+      const atWrite = authorizeAtWrite(ctx);
+      try {
+        const record = await deps.store.savePhone(
+          userId,
+          session,
           parsed.input,
           atWrite.stillAllowed,
         );

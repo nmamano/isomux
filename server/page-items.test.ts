@@ -219,6 +219,13 @@ function world() {
   );
   push = createWebPushDelivery({
     store: pushStore,
+    phones: {
+      add: () => false,
+      test: () => Promise.resolve(null),
+      flush: () => Promise.resolve(),
+      stop: () => {},
+    },
+    ringWaits: () => true,
     pages: source,
     repeatMinutes: (userId) => settings[userId]?.repeatMinutes ?? null,
     pushRooms: () => [],

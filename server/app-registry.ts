@@ -144,6 +144,7 @@ export const RESERVED_APP_NAMES: ReadonlySet<string> = new Set([
   "icons",
   "katex",
   "mcp",
+  "phone-news",
 ]);
 
 // Every refusal and every failure the registry can raise, carrying the wire

@@ -26,6 +26,8 @@ export type AccessKind =
   | "live-socket"
   | "editor-watch"
   | "agent-token"
+  // What the iPhone app asks for notifications with (server/phone-news.ts).
+  | "phone"
   // Of a run of a schedule.
   | "run-token"
   | "app"
@@ -74,6 +76,11 @@ export const ACCESS_ENDS = {
     "office-copied": gone,
   },
   "app-session": {
+    "office-locked": endsWith("session"),
+    "backup-restored": endsWith("session"),
+    "office-copied": endsWith("session"),
+  },
+  phone: {
     "office-locked": endsWith("session"),
     "backup-restored": endsWith("session"),
     "office-copied": endsWith("session"),

@@ -472,5 +472,42 @@ export interface PushDeviceReq {
   label?: string;
 }
 
+// The iPhone app (server/phone-notifications.ts). The app makes a secret for
+// each office and gives the page only its SHA-256 (base64url).
+export interface PushPhoneReq {
+  secretHash: string;
+  // Where our server wakes the phone, sealed by the app. Missing: the phone asks
+  // only when iOS starts the app.
+  address?: string;
+  label?: string;
+}
+
+// POST /phone-news: the phone asks what is new, with its secret and no cookie.
+export interface PhoneNewsReq {
+  // The ids that it showed or counted.
+  have: string[];
+  // It asks nothing, it only says what it has.
+  last?: boolean;
+}
+
+export interface PhoneNewsItem {
+  id: string;
+  // A newer item with the same tag takes the place of the older one.
+  tag: string;
+  title: string;
+  body: string;
+  // A path in the office.
+  url: string;
+  sound: boolean;
+}
+
+export interface PhoneNewsRes {
+  items: PhoneNewsItem[];
+  // Items whose text is gone: the phone shows how many.
+  more: string[];
+  // The tags of lines that go from the phone.
+  gone: string[];
+}
+
 export type PushTestRes =
   { delivered: true } | { delivered: false; failure: PushDeviceFailure };

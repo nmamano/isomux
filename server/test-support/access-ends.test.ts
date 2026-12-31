@@ -17,6 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -324,6 +325,34 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
       },
     },
   ],
+  phone: [
+    {
+      name: "the iPhone app of a session",
+      make: async (o) => {
+        const secret = randomBytes(32).toString("base64url");
+        await ok(
+          api(o.srv, "/api/me/push-phone", {
+            method: "POST",
+            session: await anotherSession("Anna"),
+            body: {
+              secretHash: createHash("sha256")
+                .update(secret)
+                .digest("base64url"),
+            },
+          }),
+        );
+        return request(async () => {
+          const res = await o.srv.http("/phone-news", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${secret}` },
+            body: JSON.stringify({ have: [] }),
+          });
+          await res.arrayBuffer();
+          return res.status;
+        });
+      },
+    },
+  ],
   terminal: "its frames come over the socket of an open page",
   "editor-watch": "its frames come over the socket of an open page",
   "sign-in-link": [
@@ -580,6 +609,7 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
               senderId: idOf("Morgan"),
               title: "Morgan",
               preview: "hello",
+              mayGet: () => true,
             }),
         );
       },

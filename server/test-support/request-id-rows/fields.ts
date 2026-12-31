@@ -211,6 +211,8 @@ const PLAIN = [
   "endpoint",
   "keys.p256dh",
   "keys.auth",
+  "secretHash",
+  "address",
   "avatarColor",
   "osUser",
   "actorKind",

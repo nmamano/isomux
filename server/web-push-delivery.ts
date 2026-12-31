@@ -35,7 +35,8 @@
 //
 // 1:1 chat messages (onDirectMessage): every device of the recipient, with no
 // room gate and no repeat, one tag per sender. The caller skips a recipient
-// whose pack has no 1:1 chats.
+// whose pack has no 1:1 chats, and an iPhone's question asks the same rule
+// again (mayGet).
 //
 // A push service that answers 401, 403, 404 or 410 refuses or no longer
 // knows the subscription, so the device is removed. Not for a 404 or 410 in
@@ -44,6 +45,9 @@
 // again; other messages are lost. Any other failure stays on the device record for
 // the settings list. Log lines are fixed text: an error may quote the
 // endpoint.
+//
+// An iPhone with our app gets the same items another way: the phone asks for
+// them (deps.phones, server/phone-notifications.ts).
 //
 // LEAF: the stores, the settings, the translator, fetch, the clock and the
 // timers are injected.
@@ -58,6 +62,10 @@ import {
   type PageItem,
   type PageItemSource,
 } from "./page-items.ts";
+import type {
+  PhoneItem,
+  PhoneNotificationsService,
+} from "./phone-notifications.ts";
 import type { PushDeviceRecord, WebPushStore } from "./web-push-store.ts";
 import { encryptPushPayload, vapidAuthorization } from "./web-push-crypto.ts";
 
@@ -80,6 +88,9 @@ type Handle = unknown;
 
 export interface WebPushDeliveryDeps {
   store: WebPushStore;
+  phones: Pick<PhoneNotificationsService, "add" | "test" | "flush" | "stop">;
+  // Whether the item of a ring is still open and unseen.
+  ringWaits: (userId: string, tag: string) => boolean;
   // Every page and every recipient of a paged ask (server/page-items.ts).
   pages: Pick<PageItemSource, "list" | "get">;
   // Minutes between repeats of an open page, or null for never. May throw.
@@ -126,6 +137,8 @@ export interface WebPushDeliveryService {
     senderId: string;
     title: string;
     preview: string;
+    // Whether the recipient may still get it. An iPhone asks up to a day later.
+    mayGet: () => boolean;
   }): void;
   // A ring (server/ask-rings.ts). True when a device accepted it.
   sendRing(userId: string, payload: PushPayload): Promise<boolean>;
@@ -244,7 +257,7 @@ export function createWebPushDelivery(
   const timers = new Map<string, Handle>();
   // When each open page last went out (or, after a boot, the boot).
   const lastPushAt = new Map<string, number>();
-  const inflight = new Set<Promise<void>>();
+  const inflight = new Set<Promise<unknown>>();
   // The waits of the tests: each timer with the end of its wait.
   const waits = new Map<Handle, () => void>();
   let stopped = false;
@@ -332,23 +345,51 @@ export function createWebPushDelivery(
     return failure;
   };
 
+  // To every device and phone of the member. True when one took it.
+  const sendToAll = async (
+    userId: string,
+    make: () => PushPayload,
+    item: Omit<PhoneItem, "payload">,
+  ): Promise<boolean> => {
+    if (deps.paused?.(userId)) return false;
+    const devices = deps.store.list(userId);
+    if (devices.length === 0 && deps.store.phones(userId).length === 0)
+      return false;
+    const payload = make();
+    let kept = false;
+    try {
+      kept = deps.phones.add(userId, { payload, ...item });
+    } catch {
+      log("cannot keep an item for the phones");
+    }
+    const bytes = encodePayload(payload);
+    const results = await Promise.all(devices.map((d) => deliver(d, bytes)));
+    return kept || results.includes(null);
+  };
+
   const sendPage = async (entry: PageItem, kind: MessageKind) => {
     const userId = entry.targetUserId;
     // A gone member has no settings; a page ignores the room filter.
     if (deps.notifRooms(userId) === null) return;
-    const devices = devicesOf(userId);
-    if (devices.length === 0) return;
-    const payload = encodePayload(
-      buildPagePayload(entry, kind, {
-        t: deps.translator(userId),
-        roomName: entry.roomId === null ? null : deps.roomName(entry.roomId),
-      }),
+    await sendToAll(
+      userId,
+      () =>
+        buildPagePayload(entry, kind, {
+          t: deps.translator(userId),
+          roomName: entry.roomId === null ? null : deps.roomName(entry.roomId),
+        }),
+      kind === "resolved"
+        ? // It repeats only a title that the phone has already.
+          { waits: () => true, isEnd: true }
+        : {
+            waits: () => deps.pages.get(entry.id)?.state === "open",
+            isUrgent: true,
+          },
     );
-    await Promise.all(devices.map((d) => deliver(d, payload)));
   };
 
-  const track = (work: Promise<void>) => {
-    const run: Promise<void> = work
+  const track = (work: Promise<unknown>) => {
+    const run: Promise<unknown> = work
       .catch(() => log("a send failed unexpectedly"))
       .finally(() => inflight.delete(run));
     inflight.add(run);
@@ -372,18 +413,19 @@ export function createWebPushDelivery(
     agent: { id: string; name: string },
     roomId: string,
   ) => {
-    const devices = devicesOf(userId);
-    if (devices.length === 0) return;
-    const payload = encodePayload({
-      title: deps.translator(userId)("push.turnEnd.title", {
-        agent: agent.name,
+    await sendToAll(
+      userId,
+      () => ({
+        title: deps.translator(userId)("push.turnEnd.title", {
+          agent: agent.name,
+        }),
+        body: deps.roomName(roomId) ?? "",
+        tag: `turn-end:${agent.id}`,
+        url: "/",
+        renotify: true,
       }),
-      body: deps.roomName(roomId) ?? "",
-      tag: `turn-end:${agent.id}`,
-      url: "/",
-      renotify: true,
-    });
-    await Promise.all(devices.map((d) => deliver(d, payload)));
+      { waits: () => deps.roomAudience(roomId).includes(userId) },
+    );
   };
 
   const clearTimer = (pageId: string) => {
@@ -459,28 +501,29 @@ export function createWebPushDelivery(
     onDirectMessage(message) {
       guard(() => {
         if (stopped) return;
-        const devices = devicesOf(message.recipientId);
-        if (devices.length === 0) return;
-        const payload = encodePayload({
-          title: message.title,
-          body: message.preview,
-          tag: `dm:${message.senderId}`,
-          url: `/chats/${encodeURIComponent(message.senderId)}`,
-          renotify: true,
-        });
         track(
-          Promise.all(devices.map((d) => deliver(d, payload))).then(() => {}),
+          sendToAll(
+            message.recipientId,
+            () => ({
+              title: message.title,
+              body: message.preview,
+              tag: `dm:${message.senderId}`,
+              url: `/chats/${encodeURIComponent(message.senderId)}`,
+              renotify: true,
+            }),
+            { waits: message.mayGet },
+          ),
         );
       });
     },
 
     async sendRing(userId, payload) {
       if (stopped) return false;
-      const devices = devicesOf(userId);
-      if (devices.length === 0) return false;
-      const bytes = encodePayload(payload);
-      const results = await Promise.all(devices.map((d) => deliver(d, bytes)));
-      return results.includes(null);
+      const { tag = "" } = payload;
+      return sendToAll(userId, () => payload, {
+        waits: () => deps.ringWaits(userId, tag),
+        isUrgent: true,
+      });
     },
 
     onTurnEnd(agent) {
@@ -524,16 +567,18 @@ export function createWebPushDelivery(
     },
 
     async sendTest(userId, deviceId) {
-      const device = deps.store.get(deviceId);
-      if (!device || device.userId !== userId || deps.paused?.(userId))
-        return null;
-      if (stopped) return { delivered: false, failure: "unreachable" };
-      const payload = encodePayload({
+      if (deps.paused?.(userId)) return null;
+      const test: PushPayload = {
         title: deps.translator(userId)("push.test"),
         body: "",
         url: "/",
         renotify: true,
-      });
+      };
+      const device = deps.store.get(deviceId);
+      if (!device) return deps.phones.test(userId, deviceId, test);
+      if (device.userId !== userId) return null;
+      if (stopped) return { delivered: false, failure: "unreachable" };
+      const payload = encodePayload(test);
       for (let tries = 0; ; tries++) {
         const failure = await deliver(device, payload);
         if (!failure) return { delivered: true };
@@ -548,10 +593,12 @@ export function createWebPushDelivery(
 
     async flush() {
       while (inflight.size > 0) await Promise.all([...inflight]);
+      await deps.phones.flush();
     },
 
     stop() {
       stopped = true;
+      deps.phones.stop();
       for (const id of [...timers.keys()]) clearTimer(id);
       for (const [handle, end] of waits) {
         deps.scheduler.clearTimeout(handle);

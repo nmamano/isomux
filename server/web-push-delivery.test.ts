@@ -139,6 +139,8 @@ async function setup(
     pages?: PagerEntry[];
     // The members whom company sign-in paused, now.
     paused?: Set<string>;
+    // The iPhones (server/phone-notifications.ts).
+    addToPhones?: () => boolean;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "web-push-delivery-"));
@@ -158,6 +160,13 @@ async function setup(
   // hands them over; the tests hold pages.
   const engine = createWebPushDelivery({
     store,
+    phones: {
+      add: opts.addToPhones ?? (() => false),
+      test: () => Promise.resolve(null),
+      flush: () => Promise.resolve(),
+      stop: () => {},
+    },
+    ringWaits: () => true,
     pages: {
       list: () => [...pages.values()].map(pagerPageItem),
       get: (id) => {
@@ -198,6 +207,29 @@ async function setup(
   time.setDrain(() => engine.flush());
   return { store, time, calls, pages, service };
 }
+
+describe("web push delivery: beside the iPhones", () => {
+  it("reaches the browsers also when the phones' part fails", async () => {
+    const { store, calls, service, time } = await setup({
+      addToPhones: () => {
+        throw new Error("the disk is full");
+      },
+    });
+    const d1 = await browserDevice(1);
+    await store.upsert("u-morgan", d1.input);
+    service.onRaised(page(), "created");
+    await time.advance(0);
+    expect(calls.map(({ url }) => url)).toEqual([d1.input.endpoint]);
+    const ring = {
+      title: "Ask",
+      body: "",
+      tag: "ring",
+      url: "/",
+      renotify: true,
+    };
+    expect(await service.sendRing("u-morgan", ring)).toBe(true);
+  });
+});
 
 describe("web push delivery: a new page", () => {
   it("goes to each of the member's devices, encrypted and signed", async () => {
@@ -500,6 +532,7 @@ describe("web push delivery: 1:1 chat messages", () => {
       senderId,
       title,
       preview,
+      mayGet: () => true,
     });
     service.onDirectMessage(message("u-mia", "Mia", "lunch at 1?"));
     await time.advance(0);
@@ -605,6 +638,7 @@ describe("web push delivery: a device that was turned on a moment ago", () => {
           senderId: "u-mia",
           title: "Mia",
           preview: "hi",
+          mayGet: () => true,
         });
         await ctx.time.advance(0);
       },
@@ -898,6 +932,7 @@ describe("web push delivery: a paused member", () => {
           senderId: "u-peer",
           title: "Peer",
           preview: "hello",
+          mayGet: () => true,
         });
       }
       service.onTurnEnd({

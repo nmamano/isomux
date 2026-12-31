@@ -11,6 +11,7 @@
 // no push service.
 
 import { describe, it, expect, afterEach, spyOn } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -18,6 +19,7 @@ import { mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
 import { evictSessionsForUserId } from "../auth.ts";
 import { webPushStore } from "../office-managers.ts";
+import { WAKE_URL } from "../phone-notifications.ts";
 import * as webPushCrypto from "../web-push-crypto.ts";
 import { base64UrlDecode, base64UrlEncode } from "../../shared/web-push.ts";
 import type {
@@ -269,6 +271,146 @@ describe("push devices REST: delivery", () => {
     await waitFor(() => pushed.length > 0);
     expect(pushed).toEqual([ENDPOINT]);
     expect(discord).toHaveLength(0);
+  });
+});
+
+describe("push devices REST: an iPhone with our app", () => {
+  const secret = "s".repeat(43);
+  const ADDRESS = `1.${"A".repeat(279)}`;
+  const row = {
+    secretHash: createHash("sha256").update(secret).digest("base64url"),
+    address: ADDRESS,
+    label: "iPhone",
+  };
+  const asks = (srv: TestServer, body: unknown, bearer = secret) =>
+    api(srv, "/phone-news", { method: "POST", bearer, body });
+
+  it("hears of a page with its secret and no cookie, and of nothing after the end of its session", async () => {
+    const { srv, morgan, mia, botToken, path, pushed } = await office();
+    const minted = await api(srv, "/api/me/api-tokens", {
+      method: "POST",
+      rawSessionId: morgan.rawSessionId,
+      body: { name: "Laptop", expiresInDays: 30 },
+    });
+    const { token } = minted.body as ApiTokenCreateRes;
+    // The row belongs to a session, so only a session makes it.
+    for (const bearer of [token, botToken])
+      expect(
+        (
+          await api(srv, "/api/me/push-phone", {
+            method: "POST",
+            bearer,
+            body: row,
+          })
+        ).status,
+      ).toBe(403);
+    expect((await asks(srv, { have: [] })).status).toBe(401);
+
+    const added = await api(srv, "/api/me/push-phone", {
+      method: "POST",
+      rawSessionId: morgan.rawSessionId,
+      body: row,
+    });
+    expect(added.status).toBe(200);
+    const listed = await api(srv, path, { rawSessionId: morgan.rawSessionId });
+    expect((listed.body as PushDevicesRes).devices).toEqual([
+      added.body as PushDevice,
+    ]);
+    for (const hidden of [row.secretHash, ADDRESS])
+      expect(listed.text + added.text).not.toContain(hidden);
+
+    await api(srv, "/api/pager", {
+      method: "POST",
+      bearer: botToken,
+      body: { title: "Disk full" },
+    });
+    await waitFor(() => pushed.length > 0);
+    expect(pushed).toEqual([WAKE_URL]);
+
+    // No other key opens it, and it opens nothing else.
+    for (const bearer of [token, botToken, "t".repeat(43), row.secretHash])
+      expect((await asks(srv, { have: [] }, bearer)).status).toBe(401);
+    const other = await api(srv, "/phone-news", {
+      method: "POST",
+      rawSessionId: mia.rawSessionId,
+      body: { have: [] },
+    });
+    expect(other.status).toBe(401);
+    expect((await api(srv, path, { bearer: secret })).status).toBe(401);
+    expect((await api(srv, "/phone-news", { bearer: secret })).status).toBe(
+      405,
+    );
+    for (const body of [{}, { have: [1] }, { have: "x" }, null])
+      expect((await asks(srv, body)).status).toBe(422);
+
+    const news = await asks(srv, { have: [] });
+    expect(news).toMatchObject({
+      status: 200,
+      body: { items: [{ title: "Disk full" }], more: [], gone: [] },
+    });
+
+    await evictSessionsForUserId(getUserByName("Morgan")!.id);
+    expect((await asks(srv, { have: [] })).status).toBe(401);
+  });
+
+  it("hears nothing when it is removed, or signed out, while its question comes", async () => {
+    for (const how of ["removed", "signed out"]) {
+      const { srv, morgan, botToken, path, pushed } = await office();
+      const added = await api(srv, "/api/me/push-phone", {
+        method: "POST",
+        rawSessionId: morgan.rawSessionId,
+        body: row,
+      });
+      await api(srv, "/api/pager", {
+        method: "POST",
+        bearer: botToken,
+        body: { title: "Disk full" },
+      });
+      await waitFor(() => pushed.length > 0);
+      const rest = Promise.withResolvers<void>();
+      const looked = Promise.withResolvers<void>();
+      const { phoneOfSecret } = webPushStore;
+      const look = spyOn(webPushStore, "phoneOfSecret").mockImplementation(
+        (hash) => {
+          looked.resolve();
+          return phoneOfSecret(hash);
+        },
+      );
+      try {
+        const encoder = new TextEncoder();
+        const answer = srv.http("/phone-news", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          duplex: "half",
+          body: new ReadableStream({
+            async start(body) {
+              body.enqueue(encoder.encode('{"have":'));
+              await rest.promise;
+              body.enqueue(encoder.encode("[]}"));
+              body.close();
+            },
+          }),
+        } as Parameters<TestServer["http"]>[1]);
+        await looked.promise;
+        if (how === "removed") {
+          const { id } = added.body as PushDevice;
+          const gone = await api(srv, `${path}/${id}`, {
+            method: "DELETE",
+            rawSessionId: morgan.rawSessionId,
+          });
+          expect(gone.status).toBe(204);
+        } else {
+          await evictSessionsForUserId(getUserByName("Morgan")!.id);
+        }
+        rest.resolve();
+        expect([how, (await answer).status]).toEqual([how, 401]);
+      } finally {
+        rest.resolve();
+        look.mockRestore();
+        await srv.stop();
+        server = null;
+      }
+    }
   });
 });
 

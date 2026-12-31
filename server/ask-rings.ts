@@ -93,6 +93,8 @@ export interface AskRingsService {
   refresh(userIds: readonly string[]): void;
   // What the agent waits for now, or null when it waits for no permission.
   setPermissionWait(agentId: string, wait: PermissionWait | null): void;
+  // Whether the item with this ring tag is still open and unseen.
+  waits(userId: string, tag: string): boolean;
   // Resolves when every check started so far has ended (tests).
   flush(): Promise<void>;
   stop(): void;
@@ -346,6 +348,9 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
       });
       refresh(wait.memberIds);
     },
+
+    waits: (userId, tag) =>
+      openItems(userId).some((i) => !i.seen && RING_TAG_PREFIX + i.key === tag),
 
     async flush() {
       while (inflight.size > 0) await Promise.all([...inflight]);

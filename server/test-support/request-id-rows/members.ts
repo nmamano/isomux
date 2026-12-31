@@ -43,6 +43,13 @@ export const MEMBER_ROWS: Record<string, RequestRow> = {
       label: "walk",
     }),
   },
+  "pushPhones.add": {
+    body: () => ({
+      secretHash: "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+      address: `1.${"A".repeat(279)}`,
+      label: "walk",
+    }),
+  },
   "apiTokens.mint": {
     copies: {
       "limits.areas": "an area that the office does not know is refused",

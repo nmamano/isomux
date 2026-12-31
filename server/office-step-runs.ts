@@ -328,7 +328,9 @@ export function officeStepRuns(deps: {
         : "unknown";
     },
     pushDevices: (userId) =>
-      webPushStore.list(userId).map((d) => ({ id: d.id, label: d.label })),
+      [...webPushStore.list(userId), ...webPushStore.phones(userId)].map(
+        (d) => ({ id: d.id, label: d.label }),
+      ),
     pushRemovals: (userId) => [...webPushStore.removals(userId)],
     secret: (scope, name) =>
       deps.secrets.list(scope).find((row) => row.name === name) ?? null,

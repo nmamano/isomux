@@ -4919,12 +4919,14 @@ function buildExecutorDeps(
         ),
       // The web push follows the socket push's pack rule.
       notify: (recipientId, message) => {
-        if (!memberPushAllowed(recipientId, "dm_message")) return;
+        const mayGet = () => memberPushAllowed(recipientId, "dm_message");
+        if (!mayGet()) return;
         webPushDelivery.onDirectMessage({
           recipientId,
           senderId: message.userId,
           title: message.userName,
           preview: membersChatExcerpt(message.content, message.attachments),
+          mayGet,
         });
       },
     }),

@@ -70,7 +70,8 @@ export const signOutEnds: Pick<
     let devices = 0;
     let pageWebhook = false;
     const devicesEnded = done("the devices with notifications", () => {
-      devices = webPushStore.list(userId).length;
+      devices =
+        webPushStore.list(userId).length + webPushStore.phones(userId).length;
       webPushStore.removeMember(userId);
     });
     const webhookEnded = done("the page webhook", () => {

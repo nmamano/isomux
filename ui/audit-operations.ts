@@ -227,6 +227,7 @@ export const AUDIT_OPERATIONS = [
   "pushDevices.add",
   "pushDevices.remove",
   "pushDevices.test",
+  "pushPhones.add",
   "prefs.update",
   "providerAccounts.callback",
   "providerAccounts.cancel",

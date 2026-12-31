@@ -100,6 +100,11 @@ import {
   type WebPushDeliveryService,
 } from "./web-push-delivery.ts";
 import {
+  createPhoneNotifications,
+  type PhoneNotificationsService,
+} from "./phone-notifications.ts";
+import type { PhoneRecord } from "./web-push-store.ts";
+import {
   createGithubLinkStore,
   createGithubSync,
   type GithubLinkStore,
@@ -169,7 +174,7 @@ import {
 import { ExtensionBrowserSessions } from "./browser-extension-session";
 import { translatorForUserId } from "./i18n.ts";
 import { getUserById, listUsers } from "./users.ts";
-import { buildPublicOrigin } from "./auth.ts";
+import { buildPublicOrigin, isSessionGone, isSessionHashLive } from "./auth.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
 import {
@@ -340,7 +345,18 @@ export let pagerSettings: PagerSettingsStore;
 export let pagerDelivery: PagerDeliveryService;
 export let webPushStore: WebPushStore;
 export let webPushDelivery: WebPushDeliveryService;
+export let phoneNotifications: PhoneNotificationsService;
 export let askRings: AskRingsService;
+// Whether this iPhone may ask what is new.
+export function phoneStanding({
+  userId,
+  sessionIdHash,
+}: PhoneRecord): "live" | "held" | "over" {
+  if (isSessionGone(sessionIdHash) || !getUserById(userId)) return "over";
+  return isSessionHashLive(sessionIdHash) && companyAllows(userId, "push")
+    ? "live"
+    : "held";
+}
 // One WhatsApp bridge per linked member (server/whatsapp/, task d03a61d8),
 // the members' contact rows, and the path from a routed chat to its agent.
 export let whatsappSupervisor: WhatsAppSupervisor;
@@ -1226,8 +1242,18 @@ export function createManagers(
     () => stepsChanged(),
   );
   uiBuildTracker = trackUiBuild(UI_DIST, broadcast);
+  phoneNotifications = createPhoneNotifications({
+    store: webPushStore,
+    isOver: (phone) => phoneStanding(phone) === "over",
+    isHeld: (phone) => phoneStanding(phone) === "held",
+    fetch: startOpts.webPushFetch ?? ((url, init) => fetch(url, init)),
+    now: () => Date.now(),
+    scheduler: { setTimeout, clearTimeout },
+  });
   webPushDelivery = createWebPushDelivery({
     store: webPushStore,
+    phones: phoneNotifications,
+    ringWaits: (userId, tag) => askRings.waits(userId, tag),
     pages: pageItems,
     paused: (userId) => !companyAllows(userId, "push"),
     repeatMinutes: (userId) => pagerSettings.get(userId).repeatMinutes,

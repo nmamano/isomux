@@ -21,8 +21,10 @@ import { join } from "path";
 import {
   createWebPushFilePersistence,
   createWebPushStore,
+  parsePhoneInput,
   parsePushDeviceInput,
   WebPushUnavailableError,
+  type PhoneInput,
   type PushDeviceInput,
 } from "./web-push-store.ts";
 import { pushDeviceId } from "../shared/web-push.ts";
@@ -86,6 +88,86 @@ describe("web push store: devices", () => {
     await store.upsert("u-b", device(1));
     expect(store.list("u-a")).toHaveLength(0);
     expect(store.list("u-b")).toHaveLength(1);
+  });
+});
+
+describe("web push store: iPhones", () => {
+  const phone = (letter: string, over: Partial<PhoneInput> = {}) => ({
+    secretHash: letter.repeat(43),
+    address: `1.${letter.repeat(279)}`,
+    label: `iPhone ${letter}`,
+    ...over,
+  });
+
+  it("keeps one phone for a session and one for a secret, across a reload", async () => {
+    const path = tmp();
+    const store = createWebPushStore(createWebPushFilePersistence(path));
+    const first = await store.savePhone("u-a", "s-1", phone("a"));
+    expect(first.id).toBe(await pushDeviceId("a".repeat(43)));
+    await store.savePhone("u-a", "s-2", phone("b"));
+    // The app made a new secret; another member signed in on the same phone.
+    await store.savePhone("u-a", "s-1", phone("c", { address: undefined }));
+    await store.savePhone("u-b", "s-3", phone("b"));
+    const again = createWebPushStore(createWebPushFilePersistence(path));
+    const rows = (userId: string) =>
+      again
+        .phones(userId)
+        .map(({ label, sessionIdHash, address }) => [
+          label,
+          sessionIdHash,
+          address !== undefined,
+        ]);
+    expect(rows("u-a")).toEqual([["iPhone c", "s-1", false]]);
+    expect(rows("u-b")).toEqual([["iPhone b", "s-3", true]]);
+    expect(again.phoneOfSecret("a".repeat(43))).toBeNull();
+    expect(again.phoneOfSecret("b".repeat(43))?.userId).toBe("u-b");
+    expect(again.memberIds().sort()).toEqual(["u-a", "u-b"]);
+    expect(again.ring("u-b")).not.toBeNull();
+
+    const [{ id }] = again.phones("u-b");
+    expect(again.remove("u-a", id)).toBe(false);
+    expect(again.remove("u-b", id)).toBe(true);
+    again.removeMember("u-a");
+    const last = createWebPushStore(createWebPushFilePersistence(path));
+    expect([last.memberIds(), last.phone(id)]).toEqual([[], null]);
+  });
+
+  it("does not lose the browsers for a phone's row that it cannot read", async () => {
+    const path = tmp();
+    const store = createWebPushStore(createWebPushFilePersistence(path));
+    await store.upsert("u-a", device(1));
+    await store.savePhone("u-a", "s-1", phone("a"));
+    const file = JSON.parse(readFileSync(path, "utf8")) as {
+      phones: unknown[];
+    };
+    for (const phones of ["none", [null, { id: 1 }, file.phones[0]]]) {
+      writeFileSync(path, JSON.stringify({ ...file, phones }));
+      const again = createWebPushStore(createWebPushFilePersistence(path));
+      expect(again.list("u-a")).toHaveLength(1);
+      expect(again.phones("u-a")).toHaveLength(Array.isArray(phones) ? 1 : 0);
+    }
+  });
+
+  it("takes only a hash of a secret and a sealed address", () => {
+    const good = phone("a");
+    expect(parsePhoneInput({ secretHash: good.secretHash })).toEqual({
+      ok: true,
+      input: { secretHash: good.secretHash, label: "" },
+    });
+    expect(parsePhoneInput(good)).toEqual({ ok: true, input: good });
+    for (const bad of [
+      null,
+      [],
+      {},
+      { ...good, secretHash: "a".repeat(42) },
+      { ...good, secretHash: `${"a".repeat(42)}=` },
+      { ...good, address: null },
+      { ...good, address: "https://example.com" },
+      { ...good, address: `${good.address}\n` },
+      { ...good, address: `1.${"a".repeat(901)}` },
+      { ...good, label: 1 },
+    ])
+      expect([bad, parsePhoneInput(bad).ok]).toEqual([bad, false]);
   });
 });
 

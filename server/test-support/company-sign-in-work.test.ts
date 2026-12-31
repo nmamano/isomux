@@ -189,6 +189,7 @@ const KINDS: Kind[] = [
             senderId: idOf("Morgan"),
             title: "Morgan",
             preview: "hello",
+            mayGet: () => true,
           }),
         done: () => o.sent.push,
       };

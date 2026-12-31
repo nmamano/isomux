@@ -738,6 +738,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   "pushDevices.remove": { caps: ["user:env"], emits: [] },
   "pushDevices.test": { caps: ["user:env"], emits: [] },
   "apiTokens.list": { caps: ["user:self"], emits: [] },
+  "pushPhones.add": { caps: ["user:self"], emits: [] },
   "apiTokens.mint": { caps: ["user:self"], emits: [] },
   "apiTokens.revoke": { caps: ["user:self"], emits: [] },
   "apiTokens.adminList": { caps: ["user:admin"], emits: [] },

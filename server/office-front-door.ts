@@ -133,7 +133,11 @@ import {
   appSupervisor,
   extensionService,
   computerService,
+  phoneNotifications,
+  phoneStanding,
+  webPushStore,
 } from "./office-managers.ts";
+import { PHONE_NEWS_PATH, phoneNewsResponse } from "./phone-news.ts";
 import type { UserPublicWire } from "../shared/contract-shapes.ts";
 import type { Identity } from "./identity/index.ts";
 import type { OfficeOutbox } from "./office-ws-outbox.ts";
@@ -509,6 +513,15 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             // credential is the only gate.
             if (url.pathname === COMPANION_UPDATE_PATH)
               return computerService!.updateResponse(req);
+
+            // An iPhone asks what is new (PUBLIC_ROUTES carries phones.news).
+            // Before the auth wall: the phone's own secret is the only gate.
+            if (url.pathname === PHONE_NEWS_PATH)
+              return phoneNewsResponse(req, {
+                store: webPushStore,
+                phones: phoneNotifications,
+                standing: phoneStanding,
+              });
 
             if (url.pathname === EXTENSION_SOCKET_PATH) {
               if (!extensionUpgradeAllowed(req, buildPublicOrigin().origin))

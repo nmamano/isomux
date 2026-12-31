@@ -322,6 +322,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "pushDevices.add",
       "pushDevices.remove",
       "pushDevices.test",
+      "pushPhones.add",
       "integrationChanges.list",
       "copySetup.get",
       "copySetup.skip",
