@@ -1266,7 +1266,8 @@ Cosas que puedes hacer por él:
   "settings.mail.lastError": "Último error, {when}: {message}",
   "settings.mail.loadFailed": "No se pudo cargar la configuración del correo.",
   "settings.mail.yourEmailHint":
-    "El correo de prueba va a tu correo de inicio de sesión, en <link>Tú → Inicio de sesión</link>.",
+    "El correo de prueba va a tu correo de inicio de sesión.",
+  "settings.mail.openYourEmail": "Abrir Tú → Inicio de sesión",
   "settings.emailSignIn.title": "Inicio de sesión por correo",
   "settings.emailSignIn.hint":
     "Los miembros escriben su correo en la página de inicio de sesión y reciben un código por correo.",

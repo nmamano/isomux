@@ -1239,8 +1239,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mail.stateOff": "Mail is off.",
   "settings.mail.lastError": "Last error, {when}: {message}",
   "settings.mail.loadFailed": "Could not load the mail settings.",
-  "settings.mail.yourEmailHint":
-    "The test mail goes to your sign-in email, in <link>You → Sign-in</link>.",
+  "settings.mail.yourEmailHint": "The test mail goes to your sign-in email.",
+  "settings.mail.openYourEmail": "Open You → Sign-in",
   "settings.emailSignIn.title": "Email sign-in",
   "settings.emailSignIn.hint":
     "Members type their email on the sign-in page and get a sign-in code by mail.",

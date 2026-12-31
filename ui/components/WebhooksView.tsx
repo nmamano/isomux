@@ -1261,7 +1261,7 @@ function DeliveryRows({
             {!isMobile && (
               <th style={th}>{t("webhooks.deliveries.col.args")}</th>
             )}
-            <th style={th}></th>
+            {!isMobile && <th style={th}></th>}
           </tr>
         </thead>
         <tbody>
@@ -1278,7 +1278,7 @@ function DeliveryRows({
               link = (
                 <button
                   type="button"
-                  style={linkBtn}
+                  style={isMobile ? smallBtn : rowBtn}
                   onClick={() => onOpenRun(target.cronjobId, runId)}
                   data-delivery-open-run={runId}
                 >
@@ -1293,7 +1293,7 @@ function DeliveryRows({
               link = (
                 <button
                   type="button"
-                  style={linkBtn}
+                  style={isMobile ? smallBtn : rowBtn}
                   onClick={() => onFocusAgent(target.agentId)}
                 >
                   {t("webhooks.deliveries.openChat")}
@@ -1342,7 +1342,7 @@ function DeliveryRows({
                       {tn("webhooks.deliveries.duplicates", row.duplicates)}
                     </div>
                   )}
-                  {/* No room for the rule and args columns: they go here. */}
+                  {/* No room for the rule, args and button columns: they go here. */}
                   {isMobile && row.ruleIndex !== null && (
                     <div
                       style={{ color: "var(--text-secondary)" }}
@@ -1361,6 +1361,9 @@ function DeliveryRows({
                     >
                       {argsText}
                     </div>
+                  )}
+                  {isMobile && link && (
+                    <div style={{ marginTop: 6 }}>{link}</div>
                   )}
                 </td>
                 {!isMobile && (
@@ -1385,7 +1388,9 @@ function DeliveryRows({
                     {argsText ?? "-"}
                   </td>
                 )}
-                <td style={{ ...td, whiteSpace: "nowrap" }}>{link}</td>
+                {!isMobile && (
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{link}</td>
+                )}
               </tr>
             );
           })}
@@ -1517,14 +1522,5 @@ const smallBtn: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-const linkBtn: React.CSSProperties = {
-  background: "none",
-  border: "none",
-  padding: 0,
-  color: "var(--accent-text)",
-  fontSize: 12,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-};
+// In a delivery's row: level with the row's text, and the row keeps its height.
+const rowBtn: React.CSSProperties = { ...smallBtn, margin: "-5px 0" };

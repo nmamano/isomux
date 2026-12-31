@@ -15,6 +15,8 @@ import {
   dialogInput,
   dialogLabel,
   dialogSaveBtn,
+  filledDangerBtn,
+  filledSecondaryBtn,
 } from "./dialog-styles.ts";
 import type {
   WebhookCreateReq,
@@ -666,8 +668,10 @@ export function WebhookDialog({
                 style={{
                   padding: "7px 16px",
                   borderRadius: 8,
-                  border: `1px solid ${confirmDelete ? "var(--red)" : "var(--border)"}`,
-                  background: confirmDelete ? "var(--red-text)" : "transparent",
+                  border: "1px solid var(--red)",
+                  background: confirmDelete
+                    ? "var(--red-text)"
+                    : filledDangerBtn.background,
                   color: confirmDelete ? "var(--bg-base)" : "var(--red-text)",
                   fontSize: 12,
                   fontWeight: 600,
@@ -780,12 +784,10 @@ const subLabel: React.CSSProperties = {
   marginBottom: 4,
 };
 const addBtn: React.CSSProperties = {
-  background: "none",
-  border: "none",
-  padding: "2px 0",
-  color: "var(--accent-text)",
+  ...filledSecondaryBtn,
+  padding: "4px 10px",
+  borderRadius: 6,
   fontSize: 11,
-  cursor: "pointer",
 };
 const dangerBtn: React.CSSProperties = {
   padding: "6px 12px",

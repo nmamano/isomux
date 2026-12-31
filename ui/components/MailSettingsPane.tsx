@@ -21,7 +21,7 @@ import type {
   MailTestRes,
   MailTls,
 } from "../../shared/contract-shapes.ts";
-import { formatSince, SettingsLink } from "./access-shared.tsx";
+import { formatSince } from "./access-shared.tsx";
 import {
   armedConfirmLook,
   cardActionBtn,
@@ -29,6 +29,7 @@ import {
   dialogInput,
   dialogLabel,
 } from "./dialog-styles.ts";
+import { Btn, hintWithBtn } from "../integrations/kit.tsx";
 import { MaskedInput } from "./MaskedInput.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
@@ -585,16 +586,11 @@ export function MailSettingsPane({
                     )}
                   </button>
                 </div>
-                <p style={{ ...dialogHint, margin: "8px 0 0" }}>
-                  {rich("settings.mail.yourEmailHint", {
-                    link: (chunk) => (
-                      <SettingsLink
-                        label={chunk}
-                        onGo={onOpenOwnEmail}
-                        marker="data-mail-own-email-link"
-                      />
-                    ),
-                  })}
+                <p style={{ ...dialogHint, ...hintWithBtn, margin: "8px 0 0" }}>
+                  {t("settings.mail.yourEmailHint")}
+                  <Btn small onClick={onOpenOwnEmail} data-mail-own-email-link>
+                    {t("settings.mail.openYourEmail")}
+                  </Btn>
                 </p>
               </>
             )}

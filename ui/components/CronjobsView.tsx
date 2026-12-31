@@ -907,10 +907,12 @@ function CronjobsTable({
                         style={{
                           padding: "3px 10px",
                           borderRadius: 4,
-                          border: `1px solid ${justStarted.has(c.id) ? "var(--green)" : "var(--border)"}`,
+                          border: justStarted.has(c.id)
+                            ? "1px solid var(--green)"
+                            : secondaryBorder,
                           background: justStarted.has(c.id)
                             ? "rgba(80,200,120,0.15)"
-                            : "transparent",
+                            : secondaryFill,
                           color: justStarted.has(c.id)
                             ? "var(--green-text)"
                             : "var(--text-dim)",

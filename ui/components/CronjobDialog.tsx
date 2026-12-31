@@ -30,6 +30,7 @@ import {
   dialogCancelBtn,
   dialogSaveBtn,
   dialogChip,
+  filledDangerBtn,
 } from "./dialog-styles.ts";
 import { shortenCwd } from "../cwd-display.ts";
 import { noTranslate } from "../no-translate.ts";
@@ -1373,8 +1374,10 @@ export function CronjobDialog({
                 style={{
                   padding: "7px 16px",
                   borderRadius: 8,
-                  border: `1px solid ${confirmDelete ? "var(--red)" : "var(--border)"}`,
-                  background: confirmDelete ? "var(--red-text)" : "transparent",
+                  border: "1px solid var(--red)",
+                  background: confirmDelete
+                    ? "var(--red-text)"
+                    : filledDangerBtn.background,
                   color: confirmDelete ? "var(--bg-base)" : "var(--red-text)",
                   fontSize: 12,
                   fontWeight: 600,

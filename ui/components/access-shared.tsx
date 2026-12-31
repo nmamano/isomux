@@ -32,10 +32,12 @@ import {
   dialogHint,
   dialogLabel,
   dialogSaveBtn,
+  filledDangerBtn,
   secondaryBorder,
   secondaryFill,
   armedConfirmLook,
 } from "./dialog-styles.ts";
+import { Cross, iconBtn } from "./RowIcons.tsx";
 import { noTranslate } from "../no-translate.ts";
 
 // Lazily seed the invites + active-sessions lists via GET. The
@@ -526,22 +528,28 @@ export function BlockedNoteBanner({
     >
       <span style={{ flex: 1 }}>{note}</span>
       <button
+        type="button"
         onClick={onDismiss}
-        style={{
-          background: "transparent",
-          border: "none",
-          color: "var(--red-text)",
-          cursor: "pointer",
-          fontSize: 14,
-          padding: 0,
-        }}
+        style={bannerCloseBtn}
         title={t("common.dismiss")}
       >
-        ×
+        <Cross />
       </button>
     </div>
   );
 }
+
+// The note's own colour. The negative margin keeps the banner at the height
+// of its text.
+const bannerCloseBtn: React.CSSProperties = {
+  ...iconBtn(false),
+  width: 20,
+  height: 20,
+  margin: "-2px 0",
+  border: filledDangerBtn.border,
+  background: filledDangerBtn.background,
+  color: filledDangerBtn.color,
+};
 
 // Auto-clear the blocked banner on any successful active-session change: the
 // user fixed whatever the rejection was about (typically by minting an extra
@@ -618,44 +626,6 @@ export const subsectionHeader: React.CSSProperties = {
 };
 export const subLabel: React.CSSProperties = { ...dialogLabel, marginTop: 8 };
 export const hint: React.CSSProperties = dialogHint;
-
-// A pointer from one settings section to another, inline in a sentence. It is
-// a button (the page moves the detail pane itself, it is not a route), and
-// plain bold text when the caller has no handler to give - so the sentence
-// still reads wherever the pane is mounted without one.
-export function SettingsLink({
-  label,
-  onGo,
-  marker,
-}: {
-  // A node, not a string: rich() hands this the chunk between a <link> pair,
-  // so the whole sentence stays one catalog entry (ruling 16).
-  label: ReactNode;
-  onGo?: () => void;
-  // A data attribute that names this link for tests.
-  marker?: `data-${string}`;
-}) {
-  if (!onGo) return <strong>{label}</strong>;
-  return (
-    <button
-      type="button"
-      data-settings-link
-      {...(marker ? { [marker]: "" } : {})}
-      onClick={onGo}
-      style={{
-        font: "inherit",
-        background: "none",
-        border: "none",
-        padding: 0,
-        color: "var(--accent-text)",
-        cursor: "pointer",
-        textDecoration: "underline",
-      }}
-    >
-      {label}
-    </button>
-  );
-}
 export const cardStyle: React.CSSProperties = {
   border: "1px solid var(--border)",
   borderRadius: 8,

@@ -5,11 +5,11 @@
 // every part (ui/test-support/save-footer-contract.ts), Cancel puts the saved
 // account back, a save error shows in the footer, leaving with an edit asks
 // first, and "Send test mail" tests the saved account, so it waits while the
-// form holds an edit. Your own sign-in email is not in this pane; a link
+// form holds an edit. Your own sign-in email is not in this pane; a button
 // opens it in You > Sign-in (UserSettingsView.own-email.dom.test.tsx).
 //
 // DOM contract: the mail fields are in [data-mail-form]; "Send test mail" is
-// [data-mail-test]; the link to your sign-in email is
+// [data-mail-test]; the button to your sign-in email is
 // [data-mail-own-email-link].
 
 import { afterAll, beforeEach, expect, it } from "bun:test";

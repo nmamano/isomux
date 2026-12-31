@@ -18,6 +18,7 @@ import type {
 import {
   dialogInput,
   dialogLabel,
+  filledDangerBtn,
   filledSecondaryBtn,
   secondaryBorder,
   secondaryEdge,
@@ -884,8 +885,10 @@ function TaskDetailPanel({
               style={{
                 padding: "9px 14px",
                 borderRadius: 8,
-                border: `1px solid ${confirmDelete ? "var(--red)" : "var(--border)"}`,
-                background: confirmDelete ? "var(--red-text)" : "transparent",
+                border: "1px solid var(--red)",
+                background: confirmDelete
+                  ? "var(--red-text)"
+                  : filledDangerBtn.background,
                 color: confirmDelete ? "var(--bg-base)" : "var(--red-text)",
                 fontSize: 12,
                 fontWeight: 600,

@@ -25,6 +25,7 @@ import {
   dialogHint,
 } from "./dialog-styles.ts";
 import { cardStyle } from "./access-shared.tsx";
+import { Btn } from "../integrations/kit.tsx";
 import { SavedMark, useSavedMark } from "./SavedMark.tsx";
 import { onShellHello, useShellTakes } from "../app-channel.ts";
 import {
@@ -385,10 +386,10 @@ export function PushDevicesBlock({ username }: { username: string }) {
       )}
       {others.length > 0 && (
         <div style={{ marginTop: 12 }}>
-          <button
-            type="button"
+          <Btn
+            small
             data-testid="push-others"
-            aria-expanded={othersOpen}
+            ariaExpanded={othersOpen}
             onClick={() => setOthersOpen(!othersOpen)}
             style={disclosure}
           >
@@ -410,7 +411,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
               />
             </svg>
             {t("push.settings.otherDevices", { count: others.length })}
-          </button>
+          </Btn>
           {othersOpen &&
             others.map((d) => (
               <div
@@ -511,10 +512,4 @@ const disclosure: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
   gap: 6,
-  padding: 0,
-  border: "none",
-  background: "transparent",
-  color: "var(--text-secondary)",
-  fontSize: 12,
-  cursor: "pointer",
 };

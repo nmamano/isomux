@@ -96,6 +96,7 @@ export function Btn({
   small,
   disabled,
   style,
+  ariaExpanded,
   confirmProps,
   ...data
 }: {
@@ -107,6 +108,8 @@ export function Btn({
   small?: boolean;
   disabled?: boolean;
   style?: CSSProperties;
+  // For a button that opens and closes a part below it.
+  ariaExpanded?: boolean;
   // A confirm step's bindings (useConfirmStep), for a destructive action.
   confirmProps?: ConfirmBindings;
   [data: `data-${string}`]: string | boolean | undefined;
@@ -154,6 +157,7 @@ export function Btn({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-expanded={ariaExpanded}
       {...data}
       {...confirmProps}
       style={full}

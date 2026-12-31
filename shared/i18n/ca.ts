@@ -1263,7 +1263,8 @@ Coses que pots fer per ell:
   "settings.mail.loadFailed":
     "No s'ha pogut carregar la configuració del correu.",
   "settings.mail.yourEmailHint":
-    "El correu de prova va al teu correu d'inici de sessió, a <link>Tu → Inici de sessió</link>.",
+    "El correu de prova va al teu correu d'inici de sessió.",
+  "settings.mail.openYourEmail": "Obre Tu → Inici de sessió",
   "settings.emailSignIn.title": "Inici de sessió per correu",
   "settings.emailSignIn.hint":
     "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un codi per correu.",

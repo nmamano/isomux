@@ -1127,8 +1127,8 @@ export const zh: Catalog = {
   "settings.mail.stateOff": "邮件已关闭。",
   "settings.mail.lastError": "上次错误，{when}：{message}",
   "settings.mail.loadFailed": "无法加载邮件设置。",
-  "settings.mail.yourEmailHint":
-    "测试邮件会发送到你的登录邮箱，在<link>你 → 登录</link>中设置。",
+  "settings.mail.yourEmailHint": "测试邮件会发送到你的登录邮箱。",
+  "settings.mail.openYourEmail": "打开“你 → 登录”",
   "settings.emailSignIn.title": "邮箱登录",
   "settings.emailSignIn.hint":
     "成员在登录页输入邮箱，就会收到一封带验证码的邮件。",
