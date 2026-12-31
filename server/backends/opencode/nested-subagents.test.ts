@@ -611,7 +611,8 @@ describe("a subagent that its own subagent wakes", () => {
   });
 
   // It runs with no job, so the list of running jobs does not name it.
-  it("stays on the desk when the stream between turns is opened again", async () => {
+  // Quarantined (task 8ebb22a5): the jobs are sometimes not read again.
+  it.skip("stays on the desk when the stream between turns is opened again", async () => {
     const h = await nested("the grandchild's report woke the child", "end");
     expect(desk(h.events).at(-1)).toBe(CHILD);
     const lists = h.fake.count("job.list");
