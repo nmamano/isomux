@@ -21,7 +21,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "1bb06e237807d806d514aae9ee15fadc36fbf69dcaf1ddb349fe4cf8e2ddf093",
+        "transferAgentManager": "eced9439aff1da3949ed298797b59defd1a37112a539bc46ed25d18495c876b0",
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705"
       }
     },

@@ -141,7 +141,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "1bb06e237807d806d514aae9ee15fadc36fbf69dcaf1ddb349fe4cf8e2ddf093",
+        "transferAgentManager": "eced9439aff1da3949ed298797b59defd1a37112a539bc46ed25d18495c876b0",
         "transferOnOneHost": "93f4e56b6ba4807ee3195b4d3d55979b25ba601f37853f12551d4a2509e94a7a",
         "madeRecordsMove": "8660dd74434b9374f79d83ad00f7b2abd6538b76026ff114cd8a6dfb6747e562",
         "registerBootHooks": "b7d0d31875b14e4adb2546b2910e0935bb4f6b6b04cae47a6b66db2efc02db46"
@@ -159,7 +159,7 @@
     },
     {
       "path": "server/member-removal.ts",
-      "file": "416ae59fc287e516256d773f1f4677be67c9838a24492d4f9b3d22cc25034501"
+      "file": "f91ce35af01d5bf02de49c8cf3c05d84c8bbc0b11240a7afa628f35c5442c9a8"
     },
     {
       "path": "server/office-users-routes.ts",

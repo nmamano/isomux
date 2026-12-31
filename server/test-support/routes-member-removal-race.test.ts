@@ -401,6 +401,64 @@ describe("a member who works on while their removal runs", () => {
   });
 });
 
+// The removal gives the member's agents to the heir one by one and stops when
+// one is refused. A change that an owner begins meanwhile would make it stop
+// with a part of them given away.
+describe("an owner who gives away an agent of the member during the removal", () => {
+  for (const [whom, to] of [
+    ["a third member", "Cleo"],
+    ["the heir", "Morgan"],
+  ] as const)
+    it(`is refused, and the removal ends whole: to ${whom}`, async () => {
+      const { srv, asMorgan, miaId, morganId } = await office();
+      await srv.seedMember("Cleo");
+      const agents = [
+        await spawn(srv, "First", "Mia"),
+        await spawn(srv, "Second", "Mia"),
+      ];
+      const give = (agentId: string) =>
+        api(srv, "PUT", `/api/agents/${agentId}/manager`, asMorgan, {
+          userId: idOf(to),
+        });
+
+      // During the transfer of one, the other still waits for its own. A
+      // change that is let through stays in its wait, as one whose
+      // conversation does not end.
+      const real = srv.agentManager.setManager;
+      const late = wait();
+      let given: Res | "let through" | null = null;
+      let pending: Promise<Res> | null = null;
+      srv.agentManager.setManager = async (agentId, ...rest) => {
+        if (pending) {
+          if (given === null) await late.hold();
+          return real.call(srv.agentManager, agentId, ...rest);
+        }
+        const waiting = agents.find((agent) => agent.id !== agentId)!;
+        expect(srv.agentManager.getAgent(waiting.id)?.userId).toBe(miaId);
+        pending = give(waiting.id);
+        given = await Promise.race([
+          pending,
+          late.reached.then(() => "let through" as const),
+        ]);
+        return real.call(srv.agentManager, agentId, ...rest);
+      };
+      restores.push(() => (srv.agentManager.setManager = real));
+
+      const removed = await remove(srv, asMorgan);
+      late.end();
+      await pending;
+      expect(given).not.toBe("let through");
+      expect(answer(given as unknown as Res)).toEqual({
+        status: 409,
+        code: "move_in_progress",
+      });
+      expect(removed.status).toBe(204);
+      expect(getUserById(miaId)).toBeUndefined();
+      expect(ownedBy(srv, miaId)).toEqual(NOTHING);
+      expect(ownedBy(srv, morganId).agents.sort()).toEqual(["First", "Second"]);
+    });
+});
+
 describe("a request from before the removal that is still waiting", () => {
   for (const [kind, path, body] of [
     [

@@ -186,6 +186,7 @@ export interface UsersRoutesDeps
     agentId: string,
     toUserId: string,
     changedBy: string,
+    opts?: { removal?: boolean },
   ) => Promise<ManagerTransferResult>;
   // Moves `apps` (by name and registration) that `from` owns now to `to`,
   // and releases `from`'s grants on them (app-owner-move.ts moveApps).
@@ -1353,7 +1354,9 @@ export function createUsersRoutes(
         turnOffMemberRecords(target, passed);
         for (const agent of agentManager.getAllAgents())
           if (agent.userId === target.id) {
-            const moved = await transferAgentManager(agent.id, heir.id, actor);
+            const moved = await transferAgentManager(agent.id, heir.id, actor, {
+              removal: true,
+            });
             // The agent stays the member's, so the member stays.
             if (isHostMoveRefusal(moved))
               return {

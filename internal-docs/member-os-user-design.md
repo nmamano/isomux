@@ -163,7 +163,7 @@ A member with their own OS user cannot be removed: the office refuses (`member_o
 
 ### 2.4 A change of manager
 
-A manager change between hosts moves the agent (task abdb452b, `server/agent-host-move.ts`). The host of a member with a record in `member-os-users.json` (ready, not ready or malformed) is their own; every other member's is the office user. Office user to member, member to office user and member to member move. A change on one host moves no files; it claims both managers until what the agent made has passed, so no enable of theirs starts in it. On the office's host it takes the steps below too, without the files and the apps' stop, when the agent, or an app or a schedule it made, has a folder with an owner that step 1 refuses. Here a folder that cannot be read stays. A folder that becomes such a one during a plain change on one host answers 409 `move_in_progress`, and nothing changed.
+A manager change between hosts moves the agent (task abdb452b, `server/agent-host-move.ts`). The host of a member with a record in `member-os-users.json` (ready, not ready or malformed) is their own; every other member's is the office user. Office user to member, member to office user and member to member move. A change on one host moves no files; it claims both managers until what the agent made has passed, so no enable of theirs starts in it, and the agent, so no other manager change of it does (`withManagerChange`; it refuses nothing else). On the office's host it takes the steps below too, without the files and the apps' stop, when the agent, or an app or a schedule it made, has a folder with an owner that step 1 refuses. Here a folder that cannot be read stays. A folder that becomes such a one during a plain change on one host answers 409 `move_in_progress`, and nothing changed.
 
 `PUT /api/agents/:id/manager` (and a restore, through `transferAgentManager`) runs `moveAgentHost`:
 
@@ -177,6 +177,8 @@ A manager change between hosts moves the agent (task abdb452b, `server/agent-hos
 A failure before the fields undoes the files, puts the apps back up on the old host, releases the agent and answers 500 `host_move_failed`; one chat line tells it too, since a long move outlives the request. A conversation that did not move is told in the agent's chat, with the reason. While the move runs, a change of the agent's folder, engine or access, a kill, another manager change, and the enable, disable or removal of the old or the new manager answer 409 `move_in_progress`. A stop during a move leaves the agent with its old manager and the old copies; files placed on the new side stay and a rerun takes them as placed.
 
 A removal of a member passes their agents one by one. It can stop with 500 `host_move_failed` after a minute, when something of an agent does not end: the agents before it have the heir then, the member stays, and the same removal goes on from there.
+
+While the removal runs, any other manager change of the member's agents answers 409 `move_in_progress`.
 
 Killed agents keep the refusal (`reassignKilledAgents`): their manager never changes to one on another host. On one host nothing looks at their folder then: the revive asks the rule of step 1 and gives the agent the home, with a line in the chat. A resume of an old conversation whose folder fails the rule is refused, unless the agent works in that folder now, since a person chose it. The writers (`OfficeState.updateAgent` for a live agent's `userId`, the killed-agent history write) throw on a change between hosts outside a host move.
 
