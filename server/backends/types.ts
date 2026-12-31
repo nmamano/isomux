@@ -7,8 +7,8 @@ import type { IsolationForm } from "../process-isolation.ts";
 import type { FallbackFamily, KeyCannotPay } from "../provider-fallback.ts";
 // Backend abstraction shared by Claude (claude-agent-sdk) and Codex (App Server).
 //
-// SessionManager holds the session lifecycle; agent-manager.ts holds queue / abort / fork / topic-gen
-// in backend-agnostic form; engines implement this contract under
+// SessionManager holds the session lifecycle; agent-manager.ts holds queue / abort / fork
+// and agent-one-shots.ts topic-gen, both in backend-agnostic form; engines implement this contract under
 // server/backends/{claude,codex}/ and the dispatch lives in
 // server/backends/index.ts (`getBackend(agentType)`).
 //

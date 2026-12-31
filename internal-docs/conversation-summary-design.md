@@ -2,7 +2,7 @@
 
 Status: implemented (task ac41c60e). Nil chose no backfill (2026-10-20).
 
-Code: server/session-summary.ts (the prompt, the chunks and the write loop, behind injected seams), its wiring in server/agent-manager.ts (sessionSummarizer, countSummaryEntry, maybeRollSummary, summarizeEndedSession), persistSessionSummary in server/persistence.ts, and summaryHits and the index pages in server/log-search.ts.
+Code: server/session-summary.ts (the prompt, the chunks and the write loop, behind injected seams), its wiring in server/agent-one-shots.ts (sessionSummarizer, countSummaryEntry, maybeRollSummary, summarizeEndedSession), persistSessionSummary in server/persistence.ts, and summaryHits and the index pages in server/log-search.ts.
 
 ## Goal
 
@@ -26,7 +26,7 @@ A write that finishes after the agent's log directory is gone (agent deleted, st
 
 ## How a paragraph is written
 
-One one-shot call per write, through `backend.oneShotPrompt`, with the same model choice, account, sign-in check and `topicGen` capability gate as the topic. The account is the office sign-in while the agent's turns run there or the member's fallback covers the one-shot's model (`oneShotEnv` in server/session-accounts.ts), else the member's own; the sign-in check reads that account (`generateTopic` in server/agent-manager.ts). OpenCode follows the topic's routing rule (task 6c517c76). The failure backoff uses the same policy as the topic (10 min, doubling to 24 h, per model and account) but its own state: a summary call has much more input and times out more often, and a shared state would let one summary timeout stop topics for up to 24 h.
+One one-shot call per write, through `backend.oneShotPrompt`, with the same model choice, account, sign-in check and `topicGen` capability gate as the topic. The account is the office sign-in while the agent's turns run there or the member's fallback covers the one-shot's model (`oneShotEnv` in server/session-accounts.ts), else the member's own; the sign-in check reads that account (`generateTopic` in server/agent-one-shots.ts). OpenCode follows the topic's routing rule (task 6c517c76). The failure backoff uses the same policy as the topic (10 min, doubling to 24 h, per model and account) but its own state: a summary call has much more input and times out more often, and a shared state would let one summary timeout stop topics for up to 24 h.
 
 Entry source: the session's own JSONL file only (persistence.loadLog), never the in-memory log cache. After a fork the cache also holds the parent's entries (loadLogWithAncestors), so a count or a marker taken from it could point into the parent's file. Search scans the same branch-local entries, so the paragraph describes what search finds. A fork does not copy the parent's paragraph; the 4 and 40 counts below are branch-local too.
 
