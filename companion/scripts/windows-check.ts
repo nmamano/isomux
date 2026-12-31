@@ -33,7 +33,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appId, createCore, installedIdentity } from "../core";
+import { appId, installedIdentity } from "../app-list";
+import { createCore } from "../core";
 import { DRIVER_ENV, DRIVER_MCP_ARGS, ensureDriver } from "../driver";
 import { GrantStore, NEVER_LIST, appKey } from "../grants";
 import { createResolver, loadWin32 } from "../identity";

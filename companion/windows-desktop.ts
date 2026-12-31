@@ -26,7 +26,7 @@ export interface TopWindow {
   rect: ScreenRect;
 }
 
-// One key press: a character, or a named key of parseKeys (core.ts) with its
+// One key press: a character, or a named key of parseKeys (keys.ts) with its
 // modifiers (ctrl, alt, shift), pressed in their order and released in the
 // other one.
 export type KeyStroke =

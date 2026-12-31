@@ -6,13 +6,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { COMPUTER_CALL_MS } from "../server/computer-service";
+import { appId, installedIdentity } from "./app-list";
 import {
   CLICK_FOCUS_MS,
   PROMPT_WAIT_MS,
   SCROLL_SETTLE,
-  appId,
   createCore,
-  installedIdentity,
   type CoreDeps,
   type PromptAnswer,
 } from "./core";

@@ -26,14 +26,8 @@ import {
 import { createConnection } from "node:net";
 import { homedir, hostname, release } from "node:os";
 import { join } from "node:path";
-import {
-  appId,
-  createCore,
-  promptAppName,
-  installedIdentity,
-  plainLine,
-  type Core,
-} from "./core";
+import { appId, installedIdentity } from "./app-list";
+import { createCore, promptAppName, plainLine, type Core } from "./core";
 import { activityLog, createActivity, oldLogPath } from "./activity";
 import {
   DRIVER_ENV,

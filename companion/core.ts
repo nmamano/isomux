@@ -2,37 +2,51 @@
 // and a drag also read the window before and after, for their check, and an
 // input at a place on a web page reads it before; on Windows a scroll of a
 // web page is one input call for each screen, page-scroll.ts). Every check
-// lives here: field validation (only the fixed fields of the action), the
-// window's own app (resolved by the companion, never taken from the office),
-// the grant decision and prompt, and the driver args.
+// runs from here: field validation (only the fixed fields of the action; also
+// fields.ts and keys.ts), the window's own app (resolved by the companion,
+// never taken from the office), the grant decision and prompt, and the driver
+// args.
 import { randomBytes } from "node:crypto";
 import {
   COMPUTER_ACTION_FIELDS,
   COMPUTER_ACTIONS,
   COMPUTER_PROMPT_ANSWERS,
-  type ComputerApp,
   type ComputerCall,
   type ComputerPromptAnswer,
   type ComputerPromptClosed,
   type ComputerPromptOpened,
   type ComputerResult,
 } from "../shared/computer-protocol";
+import { createAppList } from "./app-list";
 import {
   NEVER_LIST,
   appKey,
   decide,
-  neverGrantable,
   reachesWholeComputer,
   type AppIdentity,
   type GrantStore,
   type AppList,
 } from "./grants";
+import {
+  DRIVER_TEXT_MAX,
+  driverAnswer,
+  joinReasons,
+  ownScrollWords,
+} from "./driver-answer";
+import {
+  CONTROL_CHARS,
+  furtherOf,
+  isCoord,
+  isWindow,
+  point,
+  screenshotOf,
+} from "./fields";
 import { createHold } from "./hold";
-import { isPopupOf, POPUP_LIST_MS, POPUP_SCAN_MS } from "./identity";
+import { isPopupOf, POPUP_LIST_MS } from "./identity";
+import { isSystemChord, parseKeys, textStrokes } from "./keys";
 import {
   FIND_CUT,
   FIND_MANY,
-  FIND_MAX,
   FIND_NONE,
   FIND_SESSION,
   LARGE_FAILED,
@@ -45,25 +59,23 @@ import {
   MORE_KEPT_MS,
   MORE_NONE,
   MORE_SESSION,
-  NO_ANSWER_DETAIL,
   TREE_ROWS,
   type Tail,
   degradedReason,
   newRows,
-  noAnswer,
   rowKey,
 } from "./more-rows";
 import type { ToolResult } from "./mcp";
 import { launchBlocked, OPEN_BLOCKED, openedWindows } from "./open-app";
-import { cropPng, pngSize, type PixelRect } from "./png-crop";
+import { cropPng, pngSize } from "./png-crop";
 import {
-  keysInstead,
   SCROLL_TIMED_OUT,
   SCROLL_TOO_LATE,
   scrolled,
   scrollOnWindows,
   type ScrollView,
 } from "./page-scroll";
+import { refuse, Refusal } from "./refusal";
 import {
   sameRows,
   scrollEffect,
@@ -79,7 +91,6 @@ import {
   NO_PAGE_DETAIL,
   NO_POSITION,
   OUT_OF_VIEW,
-  pagesDetail,
   POINTER_OVER_LIST,
   POPUP_DETAIL,
   REPLACE_WITH_KEYS,
@@ -91,6 +102,7 @@ import {
   PRESS_INSTEAD,
   showsAlone,
 } from "./mac-field";
+import { type Base, PAST_PAGES, stateRead } from "./state-read";
 import { centreShows, SCROLL_TIME, type Frame } from "./scroll-target";
 import {
   isListRow,
@@ -107,7 +119,6 @@ import {
   withFrames,
 } from "./snapshot";
 import {
-  cutTree,
   findRows,
   rowLines,
   treeRows,
@@ -161,22 +172,9 @@ const CHECK_READ_MS = 5_000;
 // clicks as they are (Cua Driver snapshot_store.rs, per-session snapshots).
 export const CHECK_SESSION = "isomux-scroll-check";
 
-// The driver stops a read at 250 elements and 1000 ms by default, and the
-// pages behind come first. These limits reach the shown page; the time is
-// below CHECK_READ_MS.
-const PAST_PAGES = { max_elements: 5000, timeout_ms: 4000 };
-// The driver session of the agent's second read: in the agent's own session
-// it would end the ids of the first one, and the first one can still be the
-// answer. A click takes ids of any session.
-const PAST_PAGES_SESSION = "isomux-past-pages";
 // The driver session of the read before a scroll on Windows: the reads that
 // check the scroll would end its ids in their own session.
 const SCROLL_SESSION = "isomux-scroll-target";
-
-const pictureSize = (result: ToolResult | undefined) => {
-  const png = result?.images.find((i) => i.mimeType === "image/png")?.data;
-  return png ? pngSize(png) : undefined;
-};
 
 // Windows. Chrome ignores a click on a popup that is younger than this.
 export const POPUP_READY_MS = 500;
@@ -283,93 +281,13 @@ export interface Core {
   openPrompts(): ComputerPromptOpened[];
 }
 
-// Keys the agent may press: named keys, and chords of Ctrl, Alt or Shift
-// with one key. A key that types a character (a letter, a digit, Shift with
-// one) is not a key press: text goes through `type`. No Win key: it
-// reaches the shell, not the window. No paste
-// (Ctrl+V; Shift+Insert is not a named key): it puts the member's clipboard
-// in a field the agent can then read.
-const NAMED_KEYS = new Set([
-  "return",
-  "tab",
-  "escape",
-  "space",
-  "delete",
-  "up",
-  "down",
-  "left",
-  "right",
-  "home",
-  "end",
-  "pageup",
-  "pagedown",
-  ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`),
-]);
-const MODIFIERS = new Set(["ctrl", "alt", "shift"]);
-const MAC_MODIFIERS = new Set(["ctrl", "alt", "shift", "cmd"]);
-
-// platform: on win32 "cmd" is the Win key and is refused; on darwin "cmd"
-// is the Command key (Mac shortcuts are Cmd+letter). Cua Driver posts a
-// background key to the window's own process, so a system shortcut does not
-// reach the system; the Mac rules below keep them out anyway: no paste in
-// any form, no Cmd+Tab or Cmd+Space, no Cmd with Ctrl (lock) or with
-// Alt+Shift (log out).
-export function parseKeys(
-  keys: unknown,
-  platform: NodeJS.Platform,
-): { key: string; modifiers: string[] } | undefined {
-  if (typeof keys !== "string" || keys.length > 40) return undefined;
-  const parts = keys.toLowerCase().split("+");
-  const key = parts.pop()!;
-  const modifiers = parts;
-  const allowed = platform === "darwin" ? MAC_MODIFIERS : MODIFIERS;
-  if (
-    new Set(modifiers).size !== modifiers.length ||
-    modifiers.some((m) => !allowed.has(m))
-  )
-    return undefined;
-  const has = (m: string) => modifiers.includes(m);
-  if (key === "v" && (has("ctrl") || has("cmd"))) return undefined;
-  if (has("cmd")) {
-    if (has("ctrl") || (has("alt") && has("shift"))) return undefined;
-    if (key === "tab" || key === "space") return undefined;
-  }
-  if (NAMED_KEYS.has(key)) return { key, modifiers };
-  // A letter or digit only with Ctrl, Alt or Cmd: a shortcut, not a
-  // character.
-  if (/^[a-z0-9]$/.test(key) && (has("ctrl") || has("alt") || has("cmd")))
-    return { key, modifiers };
-  return undefined;
-}
-
 // Control characters (C0, DEL, C1) in agent and app names would forge
 // lines in the activity log, or items in the tray menu.
 export const plainLine = (line: string) =>
   // eslint-disable-next-line no-control-regex -- control characters are what it removes
   line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 
-// Windows. A posted key stays in the app, but a real one reaches Windows and
-// other programs first: these switch the window, open a menu of Windows or
-// start another program's shortcut.
-const isSystemChord = ({
-  key,
-  modifiers,
-}: {
-  key: string;
-  modifiers: string[];
-}) =>
-  (modifiers.includes("alt") && ["tab", "escape", "space"].includes(key)) ||
-  (modifiers.includes("ctrl") &&
-    (key === "escape" || modifiers.includes("alt")));
-
-// The text as key presses: a line break is Enter, a tab is Tab.
-const textStrokes = (text: string): KeyStroke[] =>
-  Array.from(text.replace(/\r\n?/g, "\n"), (c) =>
-    c === "\n" ? { key: "return" } : c === "\t" ? { key: "tab" } : { text: c },
-  );
-
 const TEXT_MAX = 10_000;
-const DRIVER_TEXT_MAX = 2000;
 const SNAPSHOTS_KEPT = 64;
 const ELEMENT = /^(s[0-9a-f]{8}):(\d{1,6})$/;
 
@@ -384,9 +302,6 @@ const DROPDOWN_ROLES = new Set(["AXPopUpButton", "ComboBox"]);
 const SELECT_TOLERANCE = 2;
 // The option of a select: at most this many characters.
 const OPTION_MAX = 1000;
-// eslint-disable-next-line no-control-regex -- control characters are what it finds
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
-
 // The web pages a check read found, and whether it read the whole window.
 type PagesNow = { shown: ShownPage[]; complete: boolean };
 
@@ -417,53 +332,8 @@ function viewChanged(before: View, after: View): boolean | undefined {
   return before.png !== after.png;
 }
 
-const isWindow = (v: unknown): v is number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-const isCoord = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 100_000;
-const isSize = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
-
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-class Refusal extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-const refuse = (code: string, message: string): never => {
-  throw new Refusal(code, message);
-};
-
-// The driver's words for a refused scroll name a way that agents do not have.
-const ownScrollWords = (
-  result: ComputerResult,
-  direction: ScrollDirection,
-): ComputerResult =>
-  !result.ok &&
-  result.code === "driver_refused" &&
-  /delivery_mode|foreground/i.test(result.error)
-    ? {
-        ...result,
-        error: `The app did not take the scroll in the background. ${keysInstead(direction)}`,
-      }
-    : result;
-
-// The window a driver call is for.
-type Base = { pid: number; window_id: number };
-
-// Several driver reasons in one detail of at most DRIVER_TEXT_MAX
-// characters (the office's limit), each cut to its share so none is lost.
-function joinReasons(reasons: string[]): string {
-  const share = Math.floor(
-    (DRIVER_TEXT_MAX - (reasons.length - 1)) / reasons.length,
-  );
-  return reasons.map((r) => r.slice(0, share)).join("\n");
-}
 
 // One prompt of an app: at the computer, and on a card in the member's
 // Inbox while `card` is set. Settled once, by the first answer.
@@ -844,94 +714,6 @@ export function createCore(given: CoreDeps): Core {
     return value as string;
   }
 
-  // What a state call asks to see: no image, the whole window, one element
-  // (from the window's last read) or one region (in pixels of the window's
-  // screenshot, like click x and y).
-  function screenshotOf(
-    args: Record<string, unknown>,
-  ):
-    | { kind: "window" }
-    | { kind: "element"; element: string }
-    | { kind: "region"; region: PixelRect }
-    | undefined {
-    if (args.screenshot !== undefined && typeof args.screenshot !== "boolean")
-      refuse("bad_field", "screenshot must be true or false.");
-    const region = ["x", "y", "width", "height"].filter(
-      (k) => args[k] !== undefined,
-    );
-    if (
-      args.screenshot !== true &&
-      (args.element !== undefined || region.length)
-    )
-      refuse(
-        "bad_field",
-        "element, x, y, width and height need screenshot:true.",
-      );
-    if (args.screenshot !== true) return undefined;
-    if (args.element !== undefined && region.length)
-      refuse("bad_target", "Give element or x, y, width and height, not both.");
-    if (args.element !== undefined) {
-      if (typeof args.element !== "string")
-        refuse(
-          "element_unknown",
-          "That element is not from the last state of this window. Read the window again.",
-        );
-      return { kind: "element", element: args.element as string };
-    }
-    if (!region.length) return { kind: "window" };
-    if (region.length < 4)
-      refuse("bad_target", "A region needs x, y, width and height.");
-    if (!isCoord(args.x) || !isCoord(args.y))
-      refuse("bad_field", "x and y must be window pixel numbers.");
-    if (!isSize(args.width) || !isSize(args.height))
-      refuse(
-        "bad_field",
-        "width and height must be pixel numbers above 0 and below 100000.",
-      );
-    return {
-      kind: "region",
-      region: wholePixels({
-        x: args.x as number,
-        y: args.y as number,
-        w: args.width as number,
-        h: args.height as number,
-      }),
-    };
-  }
-
-  // What a state call asks for past a read's first rows.
-  function furtherOf(
-    args: Record<string, unknown>,
-  ): { more: true } | { find: string } | undefined {
-    if (args.more !== undefined && typeof args.more !== "boolean")
-      refuse("bad_field", "more must be true or false.");
-    const { find } = args;
-    if (
-      find !== undefined &&
-      (typeof find !== "string" ||
-        !find.trim() ||
-        find.length > FIND_MAX ||
-        CONTROL_CHARS.test(find))
-    )
-      refuse(
-        "bad_field",
-        `find must be a text of 1 to ${FIND_MAX} characters, with no control characters.`,
-      );
-    if (args.more !== true && find === undefined) return undefined;
-    if (args.more === true && find !== undefined)
-      refuse("bad_field", "Give more or find, not both.");
-    if (
-      ["screenshot", "element", "x", "y", "width", "height"].some(
-        (k) => args[k] !== undefined && args[k] !== false,
-      )
-    )
-      refuse(
-        "bad_field",
-        "more and find take no screenshot, element, x, y, width or height.",
-      );
-    return typeof find === "string" ? { find } : { more: true };
-  }
-
   // Where an element of the window's last read is, as a drag end: the
   // centre of its frame, in pixels of that read's screenshot (the driver's
   // drag takes pixels of the window's last screenshot).
@@ -1020,13 +802,6 @@ export function createCore(given: CoreDeps): Core {
       );
     return { x: x as number, y: y as number };
   }
-
-  const point = (args: Record<string, unknown>) => {
-    if (args.x === undefined && args.y === undefined) return undefined;
-    if (!isCoord(args.x) || !isCoord(args.y))
-      refuse("bad_point", "x and y must both be window pixel numbers.");
-    return { x: args.x as number, y: args.y as number };
-  };
 
   async function input(
     tool: string,
@@ -1287,93 +1062,6 @@ export function createCore(given: CoreDeps): Core {
     return wrote(
       `The page changed the text: the field shows "${shows.slice(0, 200)}".`,
     );
-  }
-
-  // pid: the target window's process, for a refusal under its own popup.
-  function driverAnswer(result: ToolResult, pid?: number): ComputerResult {
-    const detail = result.text.slice(0, DRIVER_TEXT_MAX);
-    // The driver no longer has the read that the element or the point is
-    // from, and its text names sessions and tools agents do not have.
-    const gone = [
-      result.structured?.code,
-      (result.structured?.refusal as { code?: unknown } | undefined)?.code,
-    ];
-    if (result.isError && gone.includes("stale_element_token"))
-      return {
-        kind: "result",
-        id: "",
-        ok: false,
-        code: "element_unknown",
-        error:
-          "That element is not from the last state of this window. Read the window again.",
-      };
-    if (result.isError && gone.includes("screenshot_context_missing"))
-      return {
-        kind: "result",
-        id: "",
-        ok: false,
-        code: "read_again",
-        error: "x and y need a new read of this window. Read it with state.",
-      };
-    // The Mac driver refuses a background click that would open a web
-    // dropdown's menu (the menu brings the browser in front), and its text
-    // names tools agents do not have.
-    if (
-      result.isError &&
-      result.structured?.code === "select_menu_would_raise_window"
-    )
-      return {
-        kind: "result",
-        id: "",
-        ok: false,
-        code: "use_select",
-        error:
-          "That is a web dropdown: choose its option with select (window, element, option).",
-      };
-    // Windows refuses an input injected at a screen point that another window
-    // covers (the grant prompt included), and its text says to retry in the
-    // foreground, which agents cannot ask for. Raise uncovers the point. A
-    // posted click (a left click in Chrome, for example) goes to the target
-    // window by its handle and is not refused. A value write (type by element,
-    // select) into a Chromium window that is fully covered or minimized is
-    // refused with the same code. 0.68.0 wrote there, and the page got it.
-    if (result.isError && result.structured?.code === "background_occluded")
-      return {
-        kind: "result",
-        id: "",
-        ok: false,
-        code: "window_covered",
-        error:
-          "This window is minimized, or another window covers it: raise it, then try again.",
-      };
-    // The Mac refuses a background input at a point that a popup or menu of
-    // the same app covers (it would land on the window under it), and its
-    // text names tools agents do not have. The popup is a window of its own:
-    // the agent reads it and clicks in it.
-    const covering = result.structured;
-    if (
-      result.isError &&
-      covering?.code === "target_occluded" &&
-      pid !== undefined &&
-      covering.covering_pid === pid &&
-      isWindow(covering.covering_window)
-    )
-      return {
-        kind: "result",
-        id: "",
-        ok: false,
-        code: "popup_covers",
-        error: `A popup or menu of this app covers that point. It is window ${covering.covering_window}: read it with state, then click in it.`,
-      };
-    if (result.isError)
-      return {
-        kind: "result",
-        id: "",
-        ok: false,
-        code: "driver_refused",
-        error: detail,
-      };
-    return { kind: "result", id: "", ok: true, detail };
   }
 
   // Windows: the open windows, front to back. Each look notes the popups
@@ -1778,111 +1466,6 @@ export function createCore(given: CoreDeps): Core {
     if (from?.length) refuseMoved(from, (await checkState(base, false))?.pages);
   }
 
-  // The agent's read. On Windows a web page behind the shown one is left
-  // out, and a read that such a page used up is done again with more room.
-  // details: what the agent is told about it. pastPages: the answer is that
-  // second read.
-  async function stateRead(base: Base): Promise<{
-    result: ToolResult;
-    shown?: ShownPage[];
-    details: string[];
-    tail?: Tail;
-    pastPages?: boolean;
-  }> {
-    // "both" adds each element's frame to the markdown tree.
-    const args = { ...base, tree_format: "both" };
-    // rows: of the read, `cut` when others were left out.
-    const answer = (
-      result: ToolResult,
-      rows: TreeRow[],
-      shown: ShownPage[] | undefined,
-      details: string[],
-      cut = false,
-    ) => {
-      const stopped = cut || result.structured?.truncated === true;
-      const numbered = rows.some((r) => r.index !== undefined);
-      return {
-        result,
-        shown,
-        details: [
-          ...details,
-          ...(noAnswer(result)
-            ? [NO_ANSWER_DETAIL]
-            : stopped && numbered
-              ? [MORE_DETAIL]
-              : []),
-        ],
-        ...(numbered
-          ? {
-              tail: {
-                keys: rows.map(rowKey),
-                whole: !stopped && result.structured?.degraded !== true,
-              },
-            }
-          : {}),
-      };
-    };
-    const first = withoutHints(await readWindow(args));
-    if (first.isError) return { result: first, details: [] };
-    const pages =
-      (deps.platform ?? "win32") === "win32" ? webPages(first) : undefined;
-    const cut = first.structured?.truncated === true;
-    if (!pages || (!pages.behind.length && !(cut && pages.guessed)))
-      return answer(first, treeRows(first).rows, pages?.shown, []);
-    let read = first;
-    let found = pages;
-    if (cut) {
-      let second = await readWindow({
-        ...args,
-        ...PAST_PAGES,
-        session: PAST_PAGES_SESSION,
-      }).catch(() => undefined);
-      // The driver places x,y on the picture of the agent's own session, the
-      // first one. After a resize the second one has other places.
-      const [own, other] = [first, second].map(pictureSize);
-      if (
-        own &&
-        other &&
-        (own.width !== other.width || own.height !== other.height)
-      )
-        second = undefined;
-      // The second read did not find a shown page: the guess stays.
-      if (
-        !pages.behind.length &&
-        (!second || !webPages(second, true)?.shown.length)
-      )
-        return answer(first, treeRows(first).rows, pages.shown, []);
-      if (!second || second.isError)
-        // The first read has only a part of the pages behind. Its picture is
-        // still good.
-        return {
-          result: {
-            ...first,
-            text: "",
-            structured: { ...first.structured, elements: [] },
-          },
-          shown: [],
-          details: [NO_PAGE_DETAIL],
-        };
-      read = withoutHints(second);
-      found = webPages(second, true)!;
-    }
-    const { result, rows, more } = cutTree(read, found, TREE_ROWS);
-    return {
-      ...answer(
-        result,
-        rows,
-        found.shown,
-        [
-          ...(found.shown.length ? [] : [NO_PAGE_DETAIL]),
-          ...(found.behind.length ? [pagesDetail(found.behind.length)] : []),
-        ],
-        more,
-      ),
-      pastPages: cut,
-    };
-  }
-
   // Keeps what the companion knows of a read. before: the open windows at
   // its start. A popup that opened or closed during the read counts too.
   function recordRead(
@@ -2246,148 +1829,12 @@ export function createCore(given: CoreDeps): Core {
     return found.length === 1 && found[0].value ? found[0].value : undefined;
   }
 
-  // Mac: the popups of allowed apps (Chrome's saved-login list, a context
-  // menu) are above layer 0, so the list with no pid leaves them out. One
-  // short read per pid, all within POPUP_SCAN_MS; a failed or late read
-  // drops only that pid's popups.
-  async function addPopups(pids: Map<number, ComputerApp>): Promise<void> {
-    const reads = [...pids].map(async ([pid, app]) => {
-      const result = await deps.driver.call(
-        "list_windows",
-        { pid, on_screen_only: true },
-        POPUP_LIST_MS,
-      );
-      if (result.isError || !Array.isArray(result.structured?.windows)) return;
-      return { app, pid, records: result.structured.windows as unknown[] };
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, POPUP_SCAN_MS);
-    });
-    const answered: Awaited<(typeof reads)[number]>[] = [];
-    await Promise.race([
-      Promise.all(
-        reads.map((read) =>
-          read.then(
-            (answer) => void answered.push(answer),
-            () => {},
-          ),
-        ),
-      ),
-      late,
-    ]);
-    clearTimeout(timer);
-    for (const answer of answered) {
-      if (!answer) continue;
-      const { app, pid, records } = answer;
-      for (const raw of records) {
-        const r = raw as Record<string, unknown>;
-        if (
-          !isWindow(r.window_id) ||
-          !isPopupOf(r as Parameters<typeof isPopupOf>[0], pid) ||
-          app.windows!.some((w) => w.window === r.window_id)
-        )
-          continue;
-        app.windows!.push({
-          window: r.window_id,
-          title: typeof r.title === "string" ? r.title.slice(0, 200) : "",
-        });
-      }
-    }
-  }
-
-  // The process and app of a window that agents may know of. Null when it
-  // cannot be resolved, is the companion's own, or its app is never usable.
-  async function windowApp(window: unknown) {
-    if (!isWindow(window)) return null;
-    const resolved = await deps.resolveWindow(window).catch(() => null);
-    return !resolved ||
-      deps.ownProcess(resolved.pid) ||
-      neverGrantable(resolved.identity, never)
-      ? null
-      : resolved;
-  }
-
-  // Windows: the driver lists no untitled window. A popup counts for its own
-  // app, which must be allowed too: apps can share a process.
-  async function addWindowsPopups(
-    pids: Map<number, ComputerApp>,
-    allowed: (identity: AppIdentity) => ComputerApp | undefined,
-  ): Promise<void> {
-    for (const popup of openWindows()) {
-      if (!pids.has(popup.pid) || !isPopup(popup)) continue;
-      const resolved = await windowApp(popup.window);
-      const app = resolved && allowed(resolved.identity);
-      if (app?.windows?.every((w) => w.window !== popup.window))
-        app.windows.push({ window: popup.window, title: "" });
-    }
-  }
-
-  async function apps(): Promise<ComputerApp[]> {
-    const grants = deps.grants.grants();
-    const byKey = new Map<string, ComputerApp>();
-    // Each pid with a window of an allowed app, and its app.
-    const allowedPids = new Map<number, ComputerApp>();
-    const listed = await deps.driver.call("list_windows", {});
-    const records = Array.isArray(listed.structured?.windows)
-      ? (listed.structured.windows as Record<string, unknown>[])
-      : [];
-    for (const r of records) {
-      if (!isWindow(r.window_id)) continue;
-      const resolved = await windowApp(r.window_id);
-      if (!resolved) continue;
-      const identity = resolved.identity;
-      const key = appKey(identity);
-      const allowed = decide(identity, grants, never) === "allowed";
-      let app = byKey.get(key);
-      if (!app) {
-        app = {
-          app: appId(identity),
-          name: identity.name || identity.exeName,
-          running: true,
-          allowed,
-          ...(allowed ? { windows: [] } : {}),
-        };
-        byKey.set(key, app);
-      }
-      if (allowed) {
-        app.windows!.push({
-          window: r.window_id,
-          title: typeof r.title === "string" ? r.title.slice(0, 200) : "",
-        });
-        allowedPids.set(resolved.pid, app);
-      }
-    }
-    if (deps.platform === "darwin") await addPopups(allowedPids);
-    if (desktop)
-      await addWindowsPopups(allowedPids, (identity) =>
-        decide(identity, grants, never) === "allowed"
-          ? byKey.get(appKey(identity))
-          : undefined,
-      );
-    // Installed apps that are not running, when the driver lists them.
-    try {
-      const installed = await deps.driver.call("list_apps", {});
-      const list = installed.structured?.apps;
-      for (const raw of Array.isArray(list)
-        ? (list as Record<string, unknown>[])
-        : []) {
-        const identity = installedIdentity(raw);
-        if (!identity || neverGrantable(identity, never)) continue;
-        const key = appKey(identity);
-        if (byKey.has(key)) continue;
-        byKey.set(key, {
-          app: appId(identity),
-          name: identity.name,
-          running: false,
-          allowed: decide(identity, grants, never) === "allowed",
-        });
-      }
-    } catch {
-      // The running apps are enough.
-    }
-    return [...byKey.values()];
-  }
+  const { apps, windowApp } = createAppList({
+    deps,
+    never,
+    desktop,
+    openWindows,
+  });
 
   // started: performance.now() at the start of the call.
   async function handle(
@@ -2517,8 +1964,11 @@ export function createCore(given: CoreDeps): Core {
         // last screenshot it took. The image goes to the office only when
         // asked.
         const before = openWindows();
-        const { result, shown, details, tail, pastPages } =
-          await stateRead(base);
+        const { result, shown, details, tail, pastPages } = await stateRead(
+          base,
+          (deps.platform ?? "win32") === "win32",
+          readWindow,
+        );
         if (result.isError) return driverAnswer(result);
         const { snapshot, captured, rows } = recordRead(
           t.window,
@@ -2943,53 +2393,3 @@ export function createCore(given: CoreDeps): Core {
     },
   };
 }
-
-// An installed app from the driver's list_apps record. Cua Driver on
-// Windows: a packaged app is kind "uwp" with launch_path
-// "shell:appsFolder\<AUMID>"; a desktop app is kind "desktop" with its exe
-// path in bundle_id (its launch_path can carry arguments). An aumid or path
-// field is read too.
-export function installedIdentity(
-  raw: Record<string, unknown>,
-): AppIdentity | null {
-  const name = typeof raw.name === "string" ? raw.name.slice(0, 200) : "";
-  const fromShell =
-    typeof raw.launch_path === "string"
-      ? /^shell:appsfolder\\([^\\\s]+![^\\\s]+)$/i.exec(raw.launch_path)?.[1]
-      : undefined;
-  // PackageFamilyName!AppId: the driver starts it as a packaged app, and its
-  // windows resolve to the same packaged AUMID.
-  const aumid =
-    typeof raw.aumid === "string" && raw.aumid.includes("!")
-      ? raw.aumid
-      : fromShell;
-  let path =
-    typeof raw.path === "string"
-      ? raw.path
-      : raw.kind === "desktop" && typeof raw.bundle_id === "string"
-        ? raw.bundle_id
-        : "";
-  // Cua Driver on the Mac: bundle_id is a bundle id, not a path, and
-  // launch_path is the app bundle ("/System/Applications/Messages.app").
-  const macBundle =
-    typeof raw.launch_path === "string" && /^\/.*\.app$/i.test(raw.launch_path)
-      ? raw.launch_path
-      : undefined;
-  let absolute = /^([a-zA-Z]:\\|\/)/.test(path);
-  if (!aumid && !absolute && macBundle) {
-    path = macBundle;
-    absolute = true;
-  }
-  if (!aumid && !absolute) return null;
-  return {
-    ...(aumid ? { aumid, packaged: true } : {}),
-    exePath: absolute ? path : "",
-    exeName: absolute ? path.split(/[\\/]/).pop()!.toLowerCase() : "",
-    name: name || path || aumid!,
-  };
-}
-
-// The id `apps` gives an app and `open` takes: a packaged app's AUMID, else
-// its exe path (an AUMID a desktop window set names nothing open can start).
-export const appId = (identity: AppIdentity) =>
-  identity.packaged && identity.aumid ? identity.aumid : identity.exePath;

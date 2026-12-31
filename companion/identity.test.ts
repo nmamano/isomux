@@ -4,7 +4,7 @@
 // for the same app, or a grant from open would not reach its windows.
 import { test, expect } from "bun:test";
 import { createResolver, raiseWith, type RaiseCalls } from "./identity";
-import { installedIdentity } from "./core";
+import { installedIdentity } from "./app-list";
 import { appKey } from "./grants";
 import { MAC_MESSAGES_RECORD } from "./test-fixtures/apps";
 

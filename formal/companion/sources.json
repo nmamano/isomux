@@ -44,7 +44,7 @@
       "path": "companion/core.ts",
       "symbols": {
         "PROMPT_WAIT_MS": "73c8c432fbc3ffb6e52b68cf330fb3dbee27df2e00217f105c5bfa91e77002b1",
-        "createCore": "b82a3282fc7c26bf2e448ee897ff8938f8cda6ebe58a0089e677c80c447aeaf2"
+        "createCore": "3c665ad3075110f86136c62d9685e3684f7aae8036f27307e35d60c4f3909d17"
       }
     },
     {
