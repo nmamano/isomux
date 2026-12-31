@@ -164,6 +164,12 @@ interface WAMessage {
   key: MessageKey;
   message?: MessageContent | null;
   messageTimestamp?: number | { toNumber(): number } | null;
+  // "peer": a sync message from the member's own phone.
+  category?: string;
+  // CIPHERTEXT: Baileys could not decrypt it. The first parameter is then the
+  // error's text.
+  messageStubType?: number | null;
+  messageStubParameters?: string[] | null;
 }
 type Long = { toNumber(): number };
 // A chat of the history sync. displayName, name and username are the
@@ -239,6 +245,7 @@ interface Baileys {
     HistorySync: {
       HistorySyncType: { INITIAL_BOOTSTRAP: number; RECENT: number };
     };
+    WebMessageInfo: { StubType: { CIPHERTEXT: number } };
   };
 }
 
@@ -281,6 +288,7 @@ function reason(err: unknown): string {
 }
 
 function exit(code: number): void {
+  logUndecrypted();
   // Let stdout drain before the process ends.
   writeOut("", () => process.exit(code));
 }
@@ -341,6 +349,7 @@ function limitKeys(keys: Keys): void {
 limitKeys(state.keys);
 
 const { HistorySyncType } = baileys.proto.HistorySync;
+const { CIPHERTEXT } = baileys.proto.WebMessageInfo.StubType;
 
 // "447700900123:12@s.whatsapp.net" -> "447700900123"
 const phoneOf = (jid: string) => jid.split("@")[0].split(":")[0];
@@ -752,6 +761,71 @@ const timestampMs = (t: WAMessage["messageTimestamp"]): number => {
   return Date.now();
 };
 
+// The messages that could not be decrypted, by id, each under its first reason:
+// Baileys asks for one again, and gives it again when that fails too. After a
+// link problem many can fail, so the log gets one line per reason and window.
+const UNDECRYPTED_WINDOW_MS = 60_000;
+const NEVER_GIVEN = "WhatsApp keeps some messages from linked devices";
+const undecrypted = new Map<string, { why: string; group: boolean }>();
+
+// The parts of a content that are no message. In a group the sender's key is a
+// part of its own: it can arrive when the message fails, and the reverse.
+const NO_MESSAGE_PARTS = new Set([
+  "senderKeyDistributionMessage",
+  "fastRatchetKeySenderKeyDistributionMessage",
+  "messageContextInfo",
+]);
+
+// Why a message was not decrypted, or null for a second delivery of one that
+// arrived. The texts are those of both Baileys releases and their libsignal.
+function whyUndecrypted(params: string[]): string | null {
+  const [text, detail] = params;
+  if (!text) return "no reason given";
+  if (/key used already|duplicated? ?message|old counter/i.test(text))
+    return null;
+  if (text === "Message absent from node")
+    return detail === "sender_drop" || detail === "hosted"
+      ? NEVER_GIVEN
+      : "WhatsApp sent no content";
+  if (
+    /no session|SessionNotFound|no matching sessions|no sender ?key ?record|sender key state missing/i.test(
+      text,
+    )
+  )
+    return "no key for the sender";
+  if (/bad ?mac|authentication failed/i.test(text))
+    return "the key does not match";
+  // It can hold an address, and a short number in it too.
+  return reason(text).replace(/\d+/g, "#");
+}
+
+function noteUndecrypted(m: WAMessage, id: string, group: boolean): void {
+  if (m.messageStubType !== CIPHERTEXT || m.category === "peer") return;
+  const parts = Object.entries(m.message ?? {});
+  if (parts.some(([name, part]) => part != null && !NO_MESSAGE_PARTS.has(name)))
+    return;
+  const why = whyUndecrypted(m.messageStubParameters ?? []);
+  if (why === null || undecrypted.has(id)) return;
+  if (undecrypted.size === 0) setTimeout(logUndecrypted, UNDECRYPTED_WINDOW_MS);
+  undecrypted.set(id, { why, group });
+}
+
+function logUndecrypted(): void {
+  const byReason = Map.groupBy(undecrypted.values(), ({ why }) => why);
+  undecrypted.clear();
+  for (const [why, failed] of byReason) {
+    const groups = failed.filter(({ group }) => group).length;
+    const count =
+      `${failed.length} message${failed.length === 1 ? "" : "s"}` +
+      (groups > 0 ? ` (${groups} in groups)` : "");
+    log(
+      why === NEVER_GIVEN
+        ? `${count} did not come: ${why}`
+        : `${count} could not be decrypted: ${why}. WhatsApp may try again.`,
+    );
+  }
+}
+
 async function onMessage(m: WAMessage, s: Socket): Promise<void> {
   const key = m.key;
   const raw = key.remoteJid;
@@ -761,8 +835,10 @@ async function onMessage(m: WAMessage, s: Socket): Promise<void> {
   let pn: string | null = null;
   if (!group) {
     if (!chat.endsWith("@s.whatsapp.net") && !chat.endsWith("@lid")) return;
-    pn = await pnOf(chat, key.remoteJidAlt, s);
   }
+  // Routed or not: a link that decrypts nothing shows in any chat.
+  noteUndecrypted(m, key.id, group);
+  if (!group) pn = await pnOf(chat, key.remoteJidAlt, s);
   // The Add picker's order: the time of each message, routed or not, under
   // each form of the chat's id (the picker lists a contact under either).
   if (baileys.isRealMessage(m)) {

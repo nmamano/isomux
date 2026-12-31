@@ -54,7 +54,7 @@ export const jidNormalizedUser = (j) => j;
 export const areJidsSameUser = (a, b) => a === b;
 export const normalizeMessageContent = (m) => m;
 export const isRealMessage = (m) => !!m.message;
-export const proto = { HistorySync: { HistorySyncType: { INITIAL_BOOTSTRAP: 0, RECENT: 3 } } };
+export const proto = { HistorySync: { HistorySyncType: { INITIAL_BOOTSTRAP: 0, RECENT: 3 } }, WebMessageInfo: { StubType: { CIPHERTEXT: 2 } } };
 const sc = () => JSON.parse(readFileSync(join(dir, "scenario.json"), "utf8"));
 let calls = 0;
 const waMessage = (c) =>

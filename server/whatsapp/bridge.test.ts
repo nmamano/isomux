@@ -104,7 +104,7 @@ export const isRealMessage = (m) => { const c = normalizeMessageContent(m.messag
 const qr = (ref) => "https://wa.me/settings/linked_devices#" + ref + ",NOISE,IDENT," + creds.advSecretKey + ",1";
 // As WAProto.
 const HistorySyncType = { INITIAL_BOOTSTRAP: 0, INITIAL_STATUS_V3: 1, FULL: 2, RECENT: 3, PUSH_NAME: 4, NON_BLOCKING_DATA: 5, ON_DEMAND: 6 };
-export const proto = { HistorySync: { HistorySyncType } };
+export const proto = { HistorySync: { HistorySyncType }, WebMessageInfo: { StubType: { CIPHERTEXT: 2 } } };
 // A scenario's {long: n} is a protobuf Long, as Baileys gives int64 fields.
 const longs = (chats) => chats.map((c) => c.conversationTimestamp?.long === undefined ? c : { ...c, conversationTimestamp: { low: c.conversationTimestamp.long, high: 0, unsigned: true, toNumber: () => c.conversationTimestamp.long } });
 // A scenario's {bytes: base64} is a bytes field, and {long: n} an int64 one,
@@ -161,6 +161,8 @@ export default function makeSocket(config) {
     },
     paired: () => { creds.me = { id: "447700900123:4@s.whatsapp.net" }; creds.account = {}; ev.emit("creds.update", creds); },
     messages: () => ev.emit("messages.upsert", { messages: decoded(s.messages), type: "notify" }),
+    // One message of the batch at each step.
+    nextMessage: () => ev.emit("messages.upsert", { messages: decoded([s.messages[sent++]]), type: "notify" }),
     // The linked account, as a linked device sees itself: a device suffix on
     // both forms of its id.
     me: () => { creds.me = { id: "447700900123:4@s.whatsapp.net", lid: "999:4@lid" }; },
@@ -169,7 +171,7 @@ export default function makeSocket(config) {
     history: () => ev.emit("messaging-history.set", { ...s.history, chats: longs(s.history.chats), lidPnMappings: [], syncType: HistorySyncType.INITIAL_BOOTSTRAP, progress: 100, isLatest: true }),
     close: () => closed("QR refs attempts ended", 408),
   };
-  let i = 0;
+  let i = 0, sent = 0;
   // done once the last step's work had a moment to settle.
   const next = () => {
     if (i < s.steps.length) { steps[s.steps[i++]](); setTimeout(next, 20); }
@@ -1439,5 +1441,178 @@ describe("whatsapp bridge: messages that are not plain text", () => {
         quotedId: i > 0 ? "QUOTED" : null,
       })),
     );
+  });
+});
+
+// A message that Baileys could not decrypt comes as a stub (task 436bd135).
+describe("whatsapp bridge: messages that could not be decrypted", () => {
+  const PN = "447700900222@s.whatsapp.net";
+  const ABSENT = "Message absent from node";
+  let ids = 0;
+  const stub = (
+    remoteJid: string,
+    params: string[] | undefined,
+    more: Record<string, unknown> = {},
+  ) => ({
+    key: {
+      id: `3EB0${++ids}`,
+      remoteJid,
+      ...(remoteJid.endsWith("@g.us") ? { participant: PN } : {}),
+    },
+    messageTimestamp: 1_700_000_000,
+    pushName: "Secret Name",
+    messageStubType: 2,
+    messageStubParameters: params,
+    ...more,
+  });
+  const inGroup = (text: string, more?: Record<string, unknown>) =>
+    stub("120363000000000001@g.us", [text], more);
+  const direct = (text: string, more?: Record<string, unknown>) =>
+    stub(PN, [text], more);
+
+  // Each line as the numbers in it: the messages, then how many of them are in
+  // groups. An id or an address in a line is one more number.
+  async function failures(scenario: Partial<Scenario>) {
+    const { events, endedByItself } = await run(
+      {
+        steps: ["messages"],
+        versionLatest: true,
+        routes: ["120363000000000001@g.us"],
+        ...scenario,
+      },
+      { method: "qr" },
+    );
+    const logs = events
+      .filter((e) => e.ev === "log")
+      .map((e) => String(e.text));
+    // The first line is the WA Web version; a close has its own.
+    const lines = logs.slice(1).filter((t) => !t.includes("QR refs attempts"));
+    return {
+      lines,
+      counts: lines
+        .map((t) => (t.match(/\d+/g) ?? []).map(Number))
+        .map(([n, groups = 0, ...rest]) => [n, groups, ...rest])
+        .sort(([a], [b]) => a - b),
+      messages: events.filter((e) => e.ev === "message").map((e) => e.text),
+      endedByItself,
+    };
+  }
+
+  // Another count for each reason, so that a message in the wrong line shows.
+  test("each reason gives one line with its messages and how many are in groups, in a routed chat or not, and no id, address or name", async () => {
+    const { lines, counts, messages } = await failures({
+      messages: [
+        // No reason.
+        stub(PN, undefined),
+        // Not given to this device yet. Baileys can put the id of its request
+        // to the phone beside it.
+        direct(ABSENT),
+        stub("120363000000000002@g.us", [ABSENT, "3EB0A1B2C3D4E5"]),
+        // The key does not match.
+        direct("Bad MAC"),
+        direct("BadMac"),
+        inGroup("authentication failed"),
+        // Never given to a linked device.
+        stub(PN, [ABSENT, "sender_drop"]),
+        stub("120363000000000001@g.us", [ABSENT, "sender_drop"]),
+        stub("120363000000000002@g.us", [ABSENT, "sender_drop"]),
+        stub("555@lid", [ABSENT, "hosted"]),
+        // A text this file does not know, with an address.
+        direct("untrusted identity key for 447700900222.0"),
+        direct("untrusted identity key for 555.4"),
+        direct("untrusted identity key for 7.12"),
+        direct("untrusted identity key for 100000000000001.3"),
+        inGroup("untrusted identity key for 81.99"),
+        // No key for the sender, as both releases and their libsignal say it.
+        direct("no session for 447700900222.0"),
+        direct("SessionNotFound(555.4)"),
+        direct("No session record"),
+        direct("No matching sessions found for message"),
+        inGroup("no sender key record for 120363000000000001@g.us::555::4"),
+        inGroup("sender key state missing"),
+        inGroup("No SenderKeyRecord found for decryption"),
+        inGroup("No session found to decrypt message"),
+      ],
+    });
+    expect(counts).toEqual([
+      [1, 0],
+      [2, 1],
+      [3, 1],
+      [4, 2],
+      [5, 1],
+      [8, 4],
+    ]);
+    expect(new Set(lines).size).toBe(6);
+    for (const line of lines) expect(line).not.toMatch(/@|3EB0|Secret/);
+    expect(messages).toEqual([]);
+  });
+
+  // Baileys gives the stub again when a retry fails, also with another reason.
+  test("a message that fails again counts once, under its first reason", async () => {
+    const first = inGroup("No session record");
+    const { counts } = await failures({
+      messages: [
+        first,
+        first,
+        { ...first, messageStubParameters: ["Bad MAC"] },
+        inGroup("No session record"),
+      ],
+    });
+    expect(counts).toEqual([[2, 2]]);
+  });
+
+  // In a group, the key and the message are two parts, and one can fail alone.
+  test("a stub with content gives its message and no line; with a sender key alone it gives a line", async () => {
+    const { counts, messages } = await failures({
+      messages: [
+        inGroup("Bad MAC", { message: { conversation: "it is here" } }),
+        inGroup("Bad MAC", { message: { senderKeyDistributionMessage: {} } }),
+        inGroup("Bad MAC", {
+          message: {
+            senderKeyDistributionMessage: {},
+            messageContextInfo: {},
+            conversation: null,
+          },
+        }),
+      ],
+    });
+    expect(messages).toEqual(["it is here"]);
+    expect(counts).toEqual([[2, 2]]);
+  });
+
+  // Baileys names a second delivery "Key used already" in a direct chat only.
+  test("a second delivery, a sync message of the phone, a status, a channel and another stub give no line", async () => {
+    const { counts } = await failures({
+      messages: [
+        inGroup("duplicate message, chain 12 index 7"),
+        inGroup("DuplicatedMessage(12, 7)"),
+        inGroup("Received message with old counter: 12, 7"),
+        direct("Key used already or never filled"),
+        direct("Bad MAC", { category: "peer" }),
+        stub("status@broadcast", ["Bad MAC"]),
+        stub("120363000000000003@newsletter", ["Bad MAC"]),
+        inGroup("447700900222@s.whatsapp.net", { messageStubType: 27 }),
+        // The run got to the end of the batch.
+        direct("Bad MAC"),
+      ],
+    });
+    expect(counts).toEqual([[1, 0]]);
+  });
+
+  test("failures that go on give a line at the end of each window, and a close writes what waits", async () => {
+    const messages = Array.from({ length: 5 }, () => inGroup("Bad MAC"));
+    const steps = messages.map(() => "nextMessage");
+    const [short, long, closed] = await Promise.all([
+      // The window is 30 ms here and a failure comes every 20 ms.
+      failures({ steps, messages, shortTimers: true }),
+      failures({ steps, messages }),
+      failures({ steps: ["messages", "close"], messages, untilExit: true }),
+    ]);
+    expect(short.counts.length).toBeGreaterThan(1);
+    // Each message is in one line only.
+    expect(short.counts.reduce((sum, [n]) => sum + n, 0)).toBe(5);
+    expect(long.counts).toEqual([[5, 5]]);
+    expect(closed.counts).toEqual([[5, 5]]);
+    expect(closed.endedByItself).toBe(true);
   });
 });
