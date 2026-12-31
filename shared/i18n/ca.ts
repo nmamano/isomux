@@ -5707,6 +5707,14 @@ Coses que pots fer per ell:
     "L'agent no es va aturar a temps. Isomux l'està reiniciant.",
   "systemEntries.deliveryStalled":
     "L'entrega del missatge s'ha encallat; s'està recuperant.",
+  "systemEntries.serverWait.agents":
+    "S'està esperant per canviar les claus d'API d'OpenCode fins que acabin aquests agents: {agents}. Per continuar ara, atura'ls.",
+  "systemEntries.serverWait.schedule":
+    "S'està esperant per canviar les claus d'API d'OpenCode fins que acabi una execució programada. Per continuar ara, atura-la.",
+  "systemEntries.serverWait.agentsAndSchedule":
+    "S'està esperant per canviar les claus d'API d'OpenCode fins que acabin una execució programada i aquests agents: {agents}. Per continuar ara, atura'ls.",
+  "systemEntries.deliveryGaveUp":
+    "Isomux no ha pogut entregar els missatges en cua i ha deixat d'intentar-ho. Envia un missatge per tornar-ho a provar.",
   "systemEntries.freshSessionAfterRestoreFailure":
     "S'ha iniciat una sessió nova (l'anterior no s'ha pogut restaurar).",
   "systemEntries.sessionNotResumable":
@@ -5978,6 +5986,8 @@ Coses que pots fer per ell:
   "systemEntries.scheduleRun.failed": "L'execució ha fallat.",
   "systemEntries.scheduleRun.streamEnded":
     "L'execució ha fallat: la sessió ha acabat abans que acabés el torn.",
+  "systemEntries.scheduleRun.waitedForServer":
+    "Execució aturada: ha esperat {minutes} minuts que acabessin altres agents d'OpenCode.",
   "systemEntries.scheduleRun.timedOut":
     "Execució aturada: ha durat més de {minutes} minuts.",
   "systemEntries.scheduleRun.skippedInFlight":

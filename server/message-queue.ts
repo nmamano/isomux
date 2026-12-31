@@ -37,6 +37,7 @@ import type { BackendSession } from "./backends/types.ts";
 import { getAgentTokenIdentity } from "./identity/tokens.ts";
 import { AGENT_DOES_NOT_FIT, agentPackSender } from "./identity/agent-fit.ts";
 import { settleSend, type UntakenSend } from "./untaken-send.ts";
+import { openAttempt, type DeliveryAttempt } from "./delivery-attempt.ts";
 import { agentSenderLabel, decide } from "./policy/core.ts";
 import {
   agentSenderFacts,
@@ -1334,6 +1335,14 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       return { ok: true, queued: false, deduped: true };
     }
     const state = managed.info.state;
+    // After the queue watchdog gave up, only a member's message starts the
+    // agent again. Messages of agents and apps would each start a round of
+    // recoveries, and a message that the closed session gives back is not new.
+    const onlyQueues =
+      state === "error" &&
+      managed.stall.kind === "gave_up" &&
+      (msg.sender.kind !== "user" || !!msg.resend);
+    const recovers = state === "error" && !onlyQueues;
     if (state === "stopped") {
       return { ok: false, error: `agent_${state}`, status: 409 };
     }
@@ -1358,19 +1367,16 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // nothing; before the push, because a drop clears the chat, a direct
     // send's own entry included.
     const genBeforeResume = managed.contextGen;
-    const autoResumeSessionId =
-      state === "error" ? resumeIdOrDrop(agentId, managed) : null;
+    const autoResumeSessionId = recovers
+      ? resumeIdOrDrop(agentId, managed)
+      : null;
     const echoed =
       msg.resend?.echoed === true && managed.contextGen === genBeforeResume;
     // A continue of a conversation that is gone (a resume after a usage limit
     // or a restart, a continue on the office sign-in) does not go to the
     // fresh session, as the requeue leaves such items out. The fresh session
     // starts only for what else waits.
-    if (
-      state === "error" &&
-      autoResumeSessionId === null &&
-      continuesTurn(msg)
-    ) {
+    if (recovers && autoResumeSessionId === null && continuesTurn(msg)) {
       console.log(
         `[resume] agent ${agentId}: its conversation is gone; the continue is not sent to a fresh session`,
       );
@@ -1467,10 +1473,18 @@ export function createMessageQueue(deps: MessageQueueDeps) {
 
     const steerRequested = opts?.steer === true;
 
+    if (onlyQueues)
+      return {
+        ok: true,
+        queued: true,
+        messageId: id,
+        ...(steerRequested ? { steered: false } : {}),
+      };
+
     // Claim the recovery synchronously with acceptance. The state remains
     // `error` until replaceSession completes, so a second send in the same
     // tick only joins the queue.
-    if (state === "error") {
+    if (recovers) {
       // A new message starts a new failure streak.
       managed.failedTurnRecoveryUsed = false;
       claimAutoResume(agentId, managed, autoResumeSessionId);
@@ -1594,7 +1608,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   function requeueDirectSend(
     agentId: string,
     direct: DirectSend,
-    send: UntakenSend,
+    send: Pick<UntakenSend, "queuedBefore">,
     { echoed }: { echoed: boolean },
   ): void {
     const result = enqueueMessage(agentId, {
@@ -1608,6 +1622,25 @@ export function createMessageQueue(deps: MessageQueueDeps) {
         msg("systemEntries.queueFailed", { error: result.error }),
       );
     }
+  }
+
+  // The delivery attempt of a direct send (delivery-attempt.ts). Its caller
+  // sets its send and ends it. When the queue watchdog lets go of it, the
+  // message goes back in the queue, once. `echoed`: the chat shows it now.
+  function openDirectAttempt(
+    agentId: string,
+    managed: ManagedAgent,
+    direct: DirectSend,
+    echoed: () => boolean,
+  ): DeliveryAttempt {
+    const { contextGen } = managed;
+    const queuedBefore = new Set(managed.messageQueue);
+    const attempt: DeliveryAttempt = openAttempt(managed, "direct", () =>
+      requeueDirectSend(agentId, direct, attempt.send ?? { queuedBefore }, {
+        echoed: echoed() && managed.contextGen === contextGen,
+      }),
+    );
+    return attempt;
   }
 
   // The caller of runAgentTurn is done with its send, and has put back the
@@ -1665,6 +1698,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     endUnsavedConversation,
     requeueSwappedSend,
     requeueDirectSend,
+    openDirectAttempt,
     closeSend,
     reconcileUnsavedDelivery,
     generateQueuedId,

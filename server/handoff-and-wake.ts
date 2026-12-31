@@ -77,6 +77,7 @@ import {
   type TurnInFlightRecord,
 } from "./restart-wake.ts";
 import { flushRunning, heldFor } from "./queue-flush.ts";
+import { endAttempt, openAttempt } from "./delivery-attempt.ts";
 import { serverStopping } from "./server-stop.ts";
 import { limitResumeKey, TIMER_DEDUPE_TTL_MS } from "./queue-dedupe-keys.ts";
 
@@ -996,6 +997,16 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       limitStopped: false,
     };
     managed.autoHandoffCapture = capture;
+    // When the queue watchdog lets go of the brief turn, the handoff fails and
+    // the queue goes on.
+    const attempt = openAttempt(managed, "brief", () => {
+      if (managed.autoHandoffPhase === phase)
+        failAutoHandoff(agentId, managed, phase, {
+          temporary: true,
+          cause: "failed",
+        });
+    });
+    const letGo = () => attempt.state === "let_go";
     let threw = false;
     let temporary = false;
     let failedErr: unknown = null;
@@ -1009,6 +1020,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
         phase.kind === "manual"
           ? {
               managed,
+              attempt,
               sdkText: manualBriefText(phase.manual, running),
               memberIds: memberIdsOf(phase.manual.username),
               starter: "member",
@@ -1017,6 +1029,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
             }
           : {
               managed,
+              attempt,
               sdkText:
                 phase.kind === "setting"
                   ? settingHandoffBriefPrompt(phase.setting, agentId)
@@ -1029,11 +1042,13 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
             },
       );
     } catch (err) {
+      if (letGo()) return;
       threw = true;
       failedErr = err;
       temporary = temporaryBriefTurnError(err);
       if (agents.has(agentId)) briefTurnFailure(agentId, managed, err);
     } finally {
+      endAttempt(managed, attempt, "ended");
       if (managed.autoHandoffCapture === capture)
         managed.autoHandoffCapture = null;
     }

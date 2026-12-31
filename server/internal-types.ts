@@ -21,6 +21,7 @@ import type {
   NormalizedEvent,
 } from "./backends/types.ts";
 import type { SessionManager } from "./session-manager.ts";
+import type { DeliveryAttempt, StallState } from "./delivery-attempt.ts";
 import type { UntakenSend } from "./untaken-send.ts";
 import type { LogMessage, LogPart } from "../shared/i18n/log-message.ts";
 import type { OfficeEvent } from "../shared/office-state.ts";
@@ -548,10 +549,11 @@ export interface ManagedAgent {
   // or an incoming message that claims the recovery clears it.
   failedTurnRecoveryUsed: boolean;
   // The queue's flush state (server/queue-flush.ts): the running flush and the
-  // holds. requestFlush is the only way to start a flush. Only a flush's own
-  // finally clears its run - the queue watchdog recovers a wedged flush by
-  // cancelling it (session replacement), never by clearing the run, so at
-  // most one flush can ever be sending. A conversation change holds the
+  // holds. requestFlush is the only way to start a flush. A flush's own
+  // finally clears its run. The queue watchdog clears the run of a flush that
+  // hangs, after it closed the session: a let-go flush checks the run after
+  // each wait and sends nothing more, so at most one flush can ever be
+  // sending. A conversation change holds the
   // queue while it swaps sessions (one hold per change, released only by
   // that change); a send that failed for a missing or signed-out backend
   // holds it so the flush does not retry in a loop (the next message
@@ -575,11 +577,14 @@ export interface ManagedAgent {
   // The running reconcile of that record: a second caller waits for it and
   // never asks the engine a second time. In memory only.
   unsavedReconcile?: Promise<number> | null;
-  // Date.now() of the watchdog's last forced recovery for this agent. Forced
-  // recovery is rate-limited (cooldown) so a truly unrecoverable wedge (an
-  // adapter that ignores close/send teardown) escalates via logs instead of
-  // replacing sessions every sweep.
+  // Date.now() of the queue watchdog's last recovery for this agent: a pause
+  // follows it, so that each step of the ladder (queue-watchdog.ts) gets a
+  // full try.
   lastForcedRecoveryAt: number;
+  // The deliveries under way (server/delivery-attempt.ts), and where the queue
+  // watchdog stands with them. In memory only.
+  attempts: Set<DeliveryAttempt>;
+  stall: StallState;
   // Date.now() of each agent-initiated steer that actually interrupted a turn
   // of THIS receiver, newest last, pruned to the rate-limit
   // window on each check. Per receiver across all senders: what the limit

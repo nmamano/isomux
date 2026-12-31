@@ -5703,6 +5703,14 @@ Cosas que puedes hacer por él:
     "El agente no se detuvo a tiempo. Isomux lo está reiniciando.",
   "systemEntries.deliveryStalled":
     "La entrega del mensaje se ha atascado; recuperando.",
+  "systemEntries.serverWait.agents":
+    "Esperando para cambiar las claves de API de OpenCode hasta que terminen estos agentes: {agents}. Para continuar ya, detenlos.",
+  "systemEntries.serverWait.schedule":
+    "Esperando para cambiar las claves de API de OpenCode hasta que termine una ejecución programada. Para continuar ya, detenla.",
+  "systemEntries.serverWait.agentsAndSchedule":
+    "Esperando para cambiar las claves de API de OpenCode hasta que terminen una ejecución programada y estos agentes: {agents}. Para continuar ya, detenlos.",
+  "systemEntries.deliveryGaveUp":
+    "Isomux no pudo entregar los mensajes en cola y dejó de intentarlo. Envía un mensaje para intentarlo de nuevo.",
   "systemEntries.freshSessionAfterRestoreFailure":
     "Se inició una sesión nueva (la anterior no se pudo restaurar).",
   "systemEntries.sessionNotResumable":
@@ -5973,6 +5981,8 @@ Cosas que puedes hacer por él:
   "systemEntries.scheduleRun.failed": "La ejecución falló.",
   "systemEntries.scheduleRun.streamEnded":
     "La ejecución falló: la sesión terminó antes de acabar el turno.",
+  "systemEntries.scheduleRun.waitedForServer":
+    "Ejecución detenida: esperó {minutes} minutos a que terminaran otros agentes de OpenCode.",
   "systemEntries.scheduleRun.timedOut":
     "Ejecución detenida: duró más de {minutes} minutos.",
   "systemEntries.scheduleRun.skippedInFlight":

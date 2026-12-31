@@ -154,6 +154,12 @@ export function removeSessionSourceInAgentSpace(
   return inSpace("remove", move);
 }
 
+/** The two steps of a move, which the account check runs. */
+export interface SessionFileMover {
+  copy(move: SessionMove): Promise<void>;
+  remove(move: SessionMove): Promise<void>;
+}
+
 /** The first of `homes` whose sessions/ folder holds the Codex thread's
  *  rollout, or null. */
 export function codexHomeOfThread(

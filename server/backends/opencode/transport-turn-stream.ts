@@ -170,7 +170,10 @@ class TurnStream {
       {
         settle: (event) => this.settle(event),
         end: (frame) => this.end(frame),
-        armProgress: () => this.armProgress(),
+        armProgress: () => {
+          at.turn.progressAt = Date.now();
+          this.armProgress();
+        },
         holdProgress: () => this.holdProgress(),
       },
       cutRuns,
@@ -433,6 +436,7 @@ class TurnStream {
       return;
     }
     if (asRecord(asRecord(active).data)[sessionId] !== undefined) {
+      this.at.turn.progressAt = Date.now();
       this.armProgress();
       return;
     }

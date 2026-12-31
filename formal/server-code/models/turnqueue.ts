@@ -477,6 +477,8 @@ const start = () => {
     sessionManager,
     messageQueue: [],
     untakenSends: new Set(),
+    attempts: new Set(),
+    stall: { kind: "none" },
     autoResumeInProgress: false,
     failedTurnRecoveryUsed: false,
     flush: newFlushState(),

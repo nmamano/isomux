@@ -44,6 +44,12 @@ import {
   type UntakenSend,
 } from "./untaken-send.ts";
 import { setTurnStarter, type TurnStarter } from "./usage-split.ts";
+import {
+  AttemptLetGoError,
+  endAttempt,
+  waitOn,
+  type DeliveryAttempt,
+} from "./delivery-attempt.ts";
 
 export interface RunAgentTurnOpts {
   managed: ManagedAgent;
@@ -85,6 +91,10 @@ export interface RunAgentTurnOpts {
    *  (server/untaken-send.ts). Unset: a handoff's brief turn, which no Send
    *  now cuts. */
   send?: UntakenSend;
+  /** The delivery this turn is part of, which the caller opened and ends. Once
+   *  the queue watchdog let go of it, runAgentTurn throws AttemptLetGoError
+   *  and changes nothing more. */
+  attempt?: DeliveryAttempt;
 }
 
 // Dependency injection: agent-manager owns beginTurn and createTurnDeferred as
@@ -153,8 +163,13 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     );
   }
 
-  const { managed, sdkText, attachments, memberIds, onSendAccepted } = opts;
+  const { managed, sdkText, attachments, memberIds, onSendAccepted, attempt } =
+    opts;
   const agentId = managed.info.id;
+  const checkLetGo = () => {
+    if (attempt?.state === "let_go") throw new AttemptLetGoError();
+  };
+  checkLetGo();
 
   // A Stop or Send now after the caller claimed the agent.
   const cut = opts.send && cutBeforeTurn(managed, opts.send);
@@ -195,6 +210,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   ): SessionSwappedError | null =>
     cancelErrorSince(managed, since, contextGenAtEntry, message);
   const checkCancelled = () => {
+    checkLetGo();
     const cancelled = cancelError();
     if (cancelled) throw cancelled;
   };
@@ -216,6 +232,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     // waits for a cut send (untakenSendsSettled).
     let off = () => {};
     let admission: Admission | null;
+    waitOn(attempt, "usage_cap");
     try {
       admission = await new Promise<Admission | null>((res, rej) => {
         off = managed.sessionManager.onNextCancel(() => res(null));
@@ -236,6 +253,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // The bounded await inside buildContextNoticeBlock caps the added latency
   // (sampleDeadline, and only when a sample is still in flight).
   const native = opts.nativeCommand === true;
+  if (!native) waitOn(attempt, "context_sample");
   const contextNotice = native
     ? null
     : await buildContextNoticeBlock(managed, sampleDeadline);
@@ -368,10 +386,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     if (!sentTo) {
       throw new Error("Cannot send: agent has no session.");
     }
+    waitOn(attempt, "send");
     const receipt = await sentTo.send(
       finalText,
       attachments && attachments.length > 0 ? attachments : undefined,
     );
+    checkLetGo();
     const taken = receipt?.taken !== false;
     if (!taken) {
       // A close, a stop or the end of the process came before the engine got
@@ -391,6 +411,8 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
       }
     }
     if (taken && opts.send) settleSend(managed, opts.send, true);
+    // Untaken with no cancel: the turn's own end follows.
+    if (attempt) endAttempt(managed, attempt, taken ? "taken" : "ended");
     // A notice that no engine got goes out with the next send.
     if (taken) {
       // Send accepted: consume the fullness notice NOW (never before send, so a
@@ -524,6 +546,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
         // Already-rejected deferred - fine.
       }
     }
+    checkLetGo();
     // SessionSwappedError = a swap (abort, /resume, /model, /effort, /clear,
     // editMessage fork install) after the backend took the message. A cancel
     // before the send was thrown by checkCancelled above.

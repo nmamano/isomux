@@ -9,6 +9,17 @@ import {
   releaseHold,
   type FlushRun,
 } from "./queue-flush.ts";
+import {
+  DELIVERY_STEP_LIMIT_MS,
+  endAttempt,
+  openAttempt,
+  waitOn,
+  type DeliveryAttempt,
+  type DeliveryClock,
+  type StallState,
+} from "./delivery-attempt.ts";
+import type { SessionFileMover } from "./session-account-move.ts";
+import { createQueueWatchdog } from "./queue-watchdog.ts";
 import { isDeepStrictEqual } from "node:util";
 import { noteLoopActivity } from "./event-loop-stall.ts";
 import {
@@ -323,7 +334,11 @@ import {
 import { redactLogEntry } from "./log-redaction.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { createHandoffAndWake } from "./handoff-and-wake.ts";
-import { createMessageQueue, logRefsOf } from "./message-queue.ts";
+import {
+  createMessageQueue,
+  logRefsOf,
+  type DirectSend,
+} from "./message-queue.ts";
 import { createOfficePersistence } from "./office-persistence.ts";
 import {
   createAgentFolderChange,
@@ -655,6 +670,12 @@ export interface ManagerDeps {
   // The clock and timers of the wake after a server restart
   // (server/restart-wake.ts). Defaults to the real ones; tests move time.
   restartWakeClock?: LimitResumeClock;
+  // The timers of the limits in server/delivery-attempt.ts. Defaults to the
+  // real ones; tests move time.
+  deliveryClock?: DeliveryClock;
+  // The move of a conversation's files to another account's folder
+  // (server/session-account-move.ts). Tests hold or fail it.
+  sessionFileMover?: SessionFileMover;
   // Where the record of turns in flight lives (default
   // ~/.isomux/turns-in-flight.json). A test that checks the record gives its
   // offices a file of their own, so no other manager that runs writes it.
@@ -1073,6 +1094,7 @@ export function createAgentManager(deps: ManagerDeps) {
     endUnsavedConversation,
     requeueSwappedSend,
     requeueDirectSend,
+    openDirectAttempt,
     closeSend,
     reconcileUnsavedDelivery,
     generateQueuedId,
@@ -1114,6 +1136,27 @@ export function createAgentManager(deps: ManagerDeps) {
     },
     settleClock: () => deathClock,
   });
+  const deliveryClock: DeliveryClock = deps.deliveryClock ?? {
+    setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
+    clearTimeout: (timer) =>
+      clearTimeout(timer as ReturnType<typeof setTimeout>),
+  };
+  // Whether `work` ended within the limit. A failure of it rejects; one that
+  // comes after the limit is not this caller's.
+  async function endsInTime(
+    work: Promise<unknown>,
+    limitMs: number = DELIVERY_STEP_LIMIT_MS,
+  ): Promise<boolean> {
+    let timer: unknown;
+    const limit = new Promise<false>((resolve) => {
+      timer = deliveryClock.setTimeout(() => resolve(false), limitMs);
+    });
+    try {
+      return await Promise.race([work.then(() => true), limit]);
+    } finally {
+      deliveryClock.clearTimeout(timer);
+    }
+  }
   // What runs for each agent on its host (agent-host-work.ts).
   const hostWork = createAgentHostWork(
     (agentId) => agents.get(agentId)?.info.userId,
@@ -1367,6 +1410,8 @@ export function createAgentManager(deps: ManagerDeps) {
       openCodeEnvironmentRevisionForUserId(userId),
     limitResumeClock,
     limitResumeEnabled,
+    endsInTime,
+    sessionFileMover: deps.sessionFileMover,
     providerFallback: deps.providerFallback,
     fallbackOfficeAccount: deps.fallbackOfficeAccount,
     officeLoginSync: () => deps.officeLoginSync ?? sharedOfficeLoginSync(),
@@ -1979,7 +2024,10 @@ export function createAgentManager(deps: ManagerDeps) {
     let pick: { model: BackendModelWire; officeFree: boolean } | undefined;
     if (lister) {
       try {
-        pick = openCodeDefaultModel(await lister({ ...managed.info }));
+        const listing = lister({ ...managed.info });
+        if (!(await endsInTime(listing)))
+          throw new Error("the model list took too long");
+        pick = openCodeDefaultModel(await listing);
       } catch (err) {
         console.warn(
           `[opencode] model discovery failed for ${managed.info.name}, which has no model set:`,
@@ -6312,47 +6360,6 @@ export function createAgentManager(deps: ManagerDeps) {
     return demoted;
   }
 
-  // Self-heal sweep for the invariant "a queued message cannot sit
-  // indefinitely while the agent is idle". Driven by a 30s interval in
-  // isomux-office.ts's runOfficeMain() (tests call it directly, like
-  // sweepIdleAgents). It only ever acts on the stuck SIGNATURE - idle-state
-  // agent, non-empty queue, no multi-step flow - which excludes every
-  // legitimate wait: a running turn holds thinking/tool_executing (busy states
-  // are deliberately never watchdogged: a long turn is indistinguishable from
-  // a hung one), permission/pick flows are inMultiStepFlow, and normal
-  // handoffs/aborts resolve well under the deadline.
-  //
-  // Two actions:
-  //   - No flush in progress + oldest item older than stuckMs: a trigger was
-  //     missed somewhere - just requestFlush() (idempotent, benign).
-  //   - A running flush that started more than stuckMs ago: the
-  //     flush is wedged on some await that never settled. Recovery reuses
-  //     abort's slow-path machinery - a bounded session replacement - which
-  //     settles the zombie through existing channels (turnCancelToken bump for
-  //     pre-send, pendingTurn rejection for handoff/await-turn, session close
-  //     for in-send) so the zombie's OWN catch/finally clears its run
-  //     and re-fires the flush. The run is NEVER force-cleared here:
-  //     that would allow two live flushes and a double-send (review-pinned).
-  //     Residue: an adapter whose send() neither settles nor reacts to
-  //     close() keeps the run held - and later replacements cannot settle it
-  //     either (its pendingTurn was already rejected on the first attempt) -
-  //     so forced recovery is rate-limited per agent and escalates via logs
-  //     rather than replacing sessions every sweep. That terminal behavior is
-  //     deliberate and documented; the 60s guarantee does not cover an
-  //     adapter that violates close/send teardown.
-  const QUEUE_WATCHDOG_STUCK_MS = 60_000;
-  // Busy-turn recovery for the silent Agent SDK async-iterator hangs in
-  // issues #333 and #403 in anthropics/claude-agent-sdk-typescript. Rechecked
-  // 2026-12-05 against 0.3.332: both issues are open and no changelog entry
-  // fixes them. This arm covers only the measured #333-like tool_executing
-  // shape; a silent thinking-state recurrence is observed but never acted on.
-  // Remove this arm when the SDK supplies a reliable terminal event or
-  // transport liveness signal. Its action shares the older forced-recovery
-  // cooldown because both replace the session; warn-only observations never
-  // consume that recovery budget.
-  const BUSY_TURN_WATCHDOG_STUCK_MS = 10 * 60_000;
-  const FORCED_RECOVERY_COOLDOWN_MS = 5 * 60_000;
-
   // The watchdog's forced recovery: a new session on the same conversation.
   function recoverStalled(
     agentId: string,
@@ -6367,109 +6374,28 @@ export function createAgentManager(deps: ManagerDeps) {
     );
   }
 
-  async function sweepStuckFlushes(
-    stuckMs: number = QUEUE_WATCHDOG_STUCK_MS,
-  ): Promise<number> {
-    const now = Date.now();
-    let acted = 0;
-    for (const [agentId, managed] of [...agents.entries()]) {
-      if (agents.get(agentId) !== managed) continue; // killed mid-sweep
-      if (managed.messageQueue.length === 0) continue;
-      const inFlightTurn = inFlightTurnForLogs(agentId);
-      // A turn the engine runs on its own has no pendingTurn, and a hang of
-      // it would hold the queue as long: the same arm covers it, quiet since
-      // its own last event, with none of its own calls open.
-      const engineTurn = engineBusy(managed) ? managed.engineTurn : null;
-      const quiescenceStartedAt = engineTurn
-        ? engineTurn.lastEventAt
-        : managed.lastNormalizedEventAt || managed.turnStartedAt;
-      const busySignature =
-        (engineTurn
-          ? engineTurn.openTools.size === 0
-          : managed.sessionManager.pendingTurn !== null &&
-            inFlightTurn !== null &&
-            inFlightTurn.activeTool === null) &&
-        (managed.info.state === "thinking" ||
-          managed.info.state === "tool_executing") &&
-        !inMultiStepFlow(managed) &&
-        !managed.info.sessionSwapping &&
-        !managed.sessionManager.aborting &&
-        managed.sessionManager.abortPromise === null &&
-        quiescenceStartedAt > 0 &&
-        now - quiescenceStartedAt >= BUSY_TURN_WATCHDOG_STUCK_MS;
-      if (busySignature) {
-        const tailKind = (logCache.get(agentId) ?? []).at(-1)?.kind ?? "none";
-        if (
-          managed.info.state === "thinking" ||
-          managed.info.agentType !== "claude"
-        ) {
-          if (!managed.busyTurnWatchdogObserved) {
-            managed.busyTurnWatchdogObserved = true;
-            const reason =
-              managed.info.state === "thinking"
-                ? "thinking state"
-                : "non-Claude backend";
-            console.warn(
-              `[queue-watchdog] would-act ${managed.info.name} (${agentId}): ${reason} quiescent for ${now - quiescenceStartedAt}ms with ${managed.messageQueue.length} queued message(s), no active tool, tail=${tailKind}; observing without recovery`,
-            );
-          }
-          continue;
-        }
-        if (now - managed.lastForcedRecoveryAt < FORCED_RECOVERY_COOLDOWN_MS)
-          continue;
-        managed.lastForcedRecoveryAt = now;
-        console.error(
-          `[queue-watchdog] ${managed.info.name} (${agentId}): Claude turn quiescent for ${now - quiescenceStartedAt}ms with ${managed.messageQueue.length} queued message(s), no active tool, tail=${tailKind}; forcing recovery via session replacement`,
-        );
-        addLogEntry(agentId, "system", msg("systemEntries.deliveryStalled"));
-        try {
-          await recoverStalled(agentId, managed);
-          acted++;
-        } catch (err) {
-          console.error(
-            `[queue-watchdog] busy-turn recovery failed for ${agentId}:`,
-            errMessage(err),
-          );
-        }
-        continue;
-      }
-      if (!isQueueIdleState(managed.info.state)) continue;
-      if (inMultiStepFlow(managed)) continue;
-      // A swap owns its own retry via the post-swap kick, and a held queue
-      // flushes when its hold is released.
-      if (managed.info.sessionSwapping || queueHeld(managed)) continue;
-      const running = managed.flush.running;
-      if (!running) {
-        const oldest = managed.messageQueue[0]?.queuedAt ?? now;
-        if (now - oldest < stuckMs) continue;
-        console.warn(
-          `[queue-watchdog] ${managed.info.name} (${agentId}): ${managed.messageQueue.length} message(s) queued while idle for ${now - oldest}ms with no flush in progress; re-triggering flush`,
-        );
-        requestFlush(agentId, "watchdog");
-        acted++;
-        continue;
-      }
-      if (now - running.startedAt < stuckMs) continue;
-      if (now - managed.lastForcedRecoveryAt < FORCED_RECOVERY_COOLDOWN_MS)
-        continue;
-      managed.lastForcedRecoveryAt = now;
-      console.error(
-        `[queue-watchdog] ${managed.info.name} (${agentId}): flush stuck for ${now - running.startedAt}ms with ${managed.messageQueue.length} message(s) queued; forcing recovery via session replacement`,
-      );
-      addLogEntry(agentId, "system", msg("systemEntries.deliveryStalled"));
-      try {
-        // Same resume-or-fresh dance as abort's slow path.
-        await recoverStalled(agentId, managed);
-        acted++;
-      } catch (err) {
-        console.error(
-          `[queue-watchdog] forced recovery failed for ${agentId}:`,
-          errMessage(err),
-        );
-      }
-    }
-    return acted;
-  }
+  const { sweepStuckFlushes, openNow, letGoOf } = createQueueWatchdog({
+    agents,
+    getBackend,
+    serverKeyOf: (managed) => ({
+      environmentKey: environmentSourceKeyForUserId(managed.info.userId),
+      access: agentAccessOf(managed.info),
+    }),
+    inFlightTurn: inFlightTurnForLogs,
+    lastEntryKind: (agentId) => logCache.get(agentId)?.at(-1)?.kind,
+    addLogEntry,
+    updateState,
+    requestFlush,
+    recoverStalled,
+    closeSession: (managed) =>
+      managed.sessionManager.closeAndDrainSession(managed, {
+        reason: prepareRelease(managed, "idle"),
+      }),
+    closeSend,
+    drainTimeoutMs: () => consumerDrainTimeoutMs,
+    endsInTime,
+    hostWork: (agentId, what, run) => hostWork.run(agentId, what, run),
+  });
 
   // The integrations page lists each Claude sign-in's claude.ai connectors
   // from sessions that already run: the init that starts a turn, then the
@@ -7438,6 +7364,8 @@ export function createAgentManager(deps: ManagerDeps) {
       freeModelResend: null,
       freeModelRetryTurn: false,
       lastForcedRecoveryAt: 0,
+      attempts: new Set(),
+      stall: { kind: "none" },
       recentSteers: [],
       queueDedupe: new Map(),
       lastActiveAt: Date.now(),
@@ -7573,6 +7501,7 @@ export function createAgentManager(deps: ManagerDeps) {
       persistAll,
       requeueSwappedSend,
       requeueDirectSend,
+      openDirectAttempt,
       closeSend,
       alignAccount,
       mcpWaitOf,
@@ -7646,10 +7575,16 @@ export function createAgentManager(deps: ManagerDeps) {
   // Whether the queue still wants a flush: the agent is there, something
   // waits, no hold is on, and the agent is idle with no multi-step flow. A
   // hold's release, a turn's end and the end of a flow each request a flush,
-  // so a flush that stops here is started again by what it waited for.
-  function flushStillWanted(agentId: string, managed: ManagedAgent): boolean {
+  // so a flush that stops here is started again by what it waited for. `run`:
+  // the flush that asks, which the watchdog can have let go of.
+  function flushStillWanted(
+    agentId: string,
+    managed: ManagedAgent,
+    run: FlushRun | null = null,
+  ): boolean {
     return (
       agents.get(agentId) === managed &&
+      managed.flush.running === run &&
       (managed.messageQueue.length > 0 ||
         handoffWaiting(managed) ||
         unsettledUnsaved(managed)) &&
@@ -7673,6 +7608,7 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!flushStillWanted(agentId, managed)) return;
     const run: FlushRun = {
       startedAt: Date.now(),
+      attempt: openAttempt(managed, "flush"),
       rerun: false,
       restartWake: false,
     };
@@ -7692,6 +7628,7 @@ export function createAgentManager(deps: ManagerDeps) {
     managed: ManagedAgent,
     run: FlushRun,
   ): Promise<void> {
+    const { attempt } = run;
     try {
       // Wait for any in-flight turn to truly end before starting a new one. The
       // trigger from updateState fires synchronously inside processMessage,
@@ -7706,37 +7643,48 @@ export function createAgentManager(deps: ManagerDeps) {
       // the flush's run - the lost-wakeup bug.
       {
         const pending = managed.sessionManager.pendingTurn;
-        if (pending) await pending.promise.catch(() => {});
+        if (pending) {
+          waitOn(attempt, "turn_end");
+          await pending.promise.catch(() => {});
+        }
       }
       // The sample of the turn that just ended may arm the automatic handoff.
       // Give it the same bounded wait the context notice gets, so a batch that
       // should go to the fresh session does not go to the old one.
       {
         const inFlight = managed.contextSampleInFlight;
-        if (inFlight && autoHandoffCanArm(managed) && !managed.autoHandoffPhase)
+        if (
+          inFlight &&
+          autoHandoffCanArm(managed) &&
+          !managed.autoHandoffPhase
+        ) {
+          waitOn(attempt, "context_sample");
           await Promise.race([
             inFlight,
             new Promise<void>((res) => setTimeout(res, sampleWaitMs)),
           ]);
+        }
       }
       // Re-check post-wait - state, queue and holds can change while we
       // waited. The agent check catches a kill() during the wait: kill settles
       // the pendingTurn deferred (waking us) and removes the agent from the map
       // but doesn't update state, so without it the session-recovery branch
       // below would spawn an SDK subprocess for a deleted agent.
-      if (!flushStillWanted(agentId, managed)) return;
+      if (!flushStillWanted(agentId, managed, run)) return;
 
       if (managed.sessionManager.abortPromise) {
+        waitOn(attempt, "abort");
         try {
           await managed.sessionManager.abortPromise;
         } catch {}
         // Re-check again after the abort handoff.
-        if (!flushStillWanted(agentId, managed)) return;
+        if (!flushStillWanted(agentId, managed, run)) return;
       }
       // A cut send that has not ended yet puts its message back first.
       if (managed.untakenSends.size > 0) {
+        waitOn(attempt, "cut_send");
         await untakenSendsSettled(managed, consumerDrainTimeoutMs);
-        if (!flushStillWanted(agentId, managed)) return;
+        if (!flushStillWanted(agentId, managed, run)) return;
       }
       // The account check (server/provider-fallback.ts), before the batch
       // takes the session. A failed move keeps the conversation on the
@@ -7744,16 +7692,20 @@ export function createAgentManager(deps: ManagerDeps) {
       // dropped, and the agent waits for the member's reset instead.
       // An OpenCode agent with no model gets the default before the wake.
       if (!managed.sessionManager.session && modelUnset(managed)) {
+        waitOn(attempt, "model");
         if (!(await fillUnsetModel(agentId, managed))) return;
-        if (!flushStillWanted(agentId, managed)) return;
+        if (!flushStillWanted(agentId, managed, run)) return;
       }
       const mcpWait = mcpWaitOf(managed);
       if (mcpWait) {
+        waitOn(attempt, "mcp");
         await mcpWait;
-        if (!flushStillWanted(agentId, managed)) return;
+        if (!flushStillWanted(agentId, managed, run)) return;
       }
-      const accountCheck = alignAccount(agentId, managed);
-      if (accountCheck && (await accountCheck) === "failed") {
+      const accountCheck = alignAccount(agentId, managed, attempt);
+      const account = accountCheck && (await accountCheck);
+      if (managed.flush.running !== run) return;
+      if (account === "failed") {
         const continues = new Set(
           managed.messageQueue.filter((m) => m.fallbackContinue),
         );
@@ -7769,7 +7721,7 @@ export function createAgentManager(deps: ManagerDeps) {
           if (entry) armLimitResume(agentId, managed, entry.until);
         }
       }
-      if (accountCheck && !flushStillWanted(agentId, managed)) return;
+      if (accountCheck && !flushStillWanted(agentId, managed, run)) return;
       // A process marked by an environment change is released here, so the
       // branch below wakes a new one.
       releaseForEnvNow(agentId, managed, { force: true });
@@ -7823,8 +7775,9 @@ export function createAgentManager(deps: ManagerDeps) {
       // runs with no owned turn, and a swap closed the old process.
       if (unsettledUnsaved(managed)) {
         const sessionAtAsk = managed.sessionManager.session;
+        waitOn(attempt, "unsaved");
         await reconcileUnsavedDelivery(agentId, managed);
-        if (!flushStillWanted(agentId, managed)) return;
+        if (!flushStillWanted(agentId, managed, run)) return;
         // A swap during the question: the flush goes again on the session
         // it installs.
         if (
@@ -7895,9 +7848,11 @@ export function createAgentManager(deps: ManagerDeps) {
         const tokenAtGate = managed.sessionManager.turnCancelToken;
         const sessionAtGate = managed.sessionManager.session;
         const queuedAtGate = new Set(managed.messageQueue);
+        waitOn(attempt, "usage_cap");
         const admission = await memberUsageCap().admit(
           managed.billingAccount ?? null,
         );
+        if (managed.flush.running !== run) return;
         // A Stop or a swap during the read: the flush goes again once this
         // one ends, as after a cancelled send below. So it does when more
         // words of a call came: one turn takes all of them.
@@ -7912,7 +7867,7 @@ export function createAgentManager(deps: ManagerDeps) {
           run.rerun = true;
           return;
         }
-        if (!flushStillWanted(agentId, managed)) return;
+        if (!flushStillWanted(agentId, managed, run)) return;
         const refused = new Set<QueuedMessage>(
           admission.kind === "refused" ? capped : [],
         );
@@ -7989,10 +7944,12 @@ export function createAgentManager(deps: ManagerDeps) {
       // again. It goes with the run.
       run.restartWake = items.some((m) => m.restartWake);
       const send = openSend(managed);
+      if (attempt) attempt.send = send;
       try {
         await runAgentTurn({
           managed,
           send,
+          attempt,
           contextSampleDeadline,
           sdkText: prompt,
           attachments: allAttachments.length > 0 ? allAttachments : undefined,
@@ -8027,6 +7984,8 @@ export function createAgentManager(deps: ManagerDeps) {
         // Agent killed mid-flush: nothing to log on a deleted agent, and any
         // log entry would leak into logCache for an id that no longer exists.
         if (!agents.has(agentId)) return;
+        // The watchdog let go of this flush: another one has the messages.
+        if (attempt?.state === "let_go") return;
         if (err instanceof SessionSwappedError) {
           // Items still in queue (we didn't drain on the failed attempt), so
           // the flush goes again once this one ends: a Stop before the send
@@ -8099,8 +8058,11 @@ export function createAgentManager(deps: ManagerDeps) {
       // next one. Nothing else does: a flush that stopped for a swap, a hold
       // or a handoff is requested again when that ends, so it does not spin
       // meanwhile.
-      if (managed.flush.running === run) managed.flush.running = null;
-      if (run.rerun) requestFlush(agentId, "rerun");
+      if (attempt) endAttempt(managed, attempt, "ended");
+      if (managed.flush.running === run) {
+        managed.flush.running = null;
+        if (run.rerun) requestFlush(agentId, "rerun");
+      }
     }
   }
 
@@ -8472,7 +8434,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const parked = agents.get(agentId);
     const answersPrompt =
       !!opts?.claimedChoice || (!!parked && inMultiStepFlow(parked));
-    const claimed: { send?: UntakenSend } = {};
+    const claimed: { send?: UntakenSend; attempt?: DeliveryAttempt } = {};
     try {
       await sendMessageInner(agentId, text, username, device, attachments, {
         sendNow: opts?.sendNow,
@@ -8486,7 +8448,18 @@ export function createAgentManager(deps: ManagerDeps) {
         callHeard: opts?.callHeard,
         accept: () => settle({ ok: true }),
         refuse: settle,
-        claim: (managed) => (claimed.send = openSend(managed)),
+        openAttempt: (managed, direct, echoed) =>
+          (claimed.attempt = openDirectAttempt(
+            agentId,
+            managed,
+            direct,
+            echoed,
+          )),
+        claim: (managed) => {
+          claimed.send = openSend(managed);
+          if (claimed.attempt) claimed.attempt.send = claimed.send;
+          return claimed.send;
+        },
       });
       if (answersPrompt) requestFlush(agentId, "prompt answered");
     } finally {
@@ -8497,6 +8470,8 @@ export function createAgentManager(deps: ManagerDeps) {
         message: "The message did not reach an acceptance decision.",
       });
       if (claimed.send && parked) closeSend(agentId, parked, claimed.send);
+      if (claimed.attempt && parked)
+        endAttempt(parked, claimed.attempt, "ended");
     }
   }
 
@@ -8529,6 +8504,12 @@ export function createAgentManager(deps: ManagerDeps) {
       callHeard?: string;
       accept: () => void;
       refuse: (result: Exclude<UserSendAcceptance, { ok: true }>) => void;
+      // The message starts on its way to the engine (delivery-attempt.ts).
+      openAttempt: (
+        managed: ManagedAgent,
+        direct: DirectSend,
+        echoed: () => boolean,
+      ) => DeliveryAttempt;
       // The message claims the agent for a turn of its own.
       claim: (managed: ManagedAgent) => UntakenSend;
     },
@@ -8751,6 +8732,19 @@ export function createAgentManager(deps: ManagerDeps) {
     // this function.
     const echoEarly = !managed.pendingPermission && !claimedChoice && !isSlash;
     let send: UntakenSend | undefined;
+    let attempt: DeliveryAttempt | undefined;
+    let echoed = echoEarly;
+    // The message as it goes back in the queue.
+    const direct: DirectSend = {
+      sender: userSender,
+      text,
+      native: false,
+      attachments,
+      ask,
+      memberAttemptId: clientMessageId,
+    };
+    // The watchdog put the message back in the queue: nothing more to do here.
+    const letGo = () => attempt?.state === "let_go";
     if (echoEarly) {
       if (
         !addLogEntry(
@@ -8771,6 +8765,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // system_init backfill writes it; a crash in that window loses it
       // (Isomux PM ruling, task 51de8814).
       accept();
+      attempt = opts.openAttempt(managed, direct, () => echoed);
       send = opts.claim(managed);
       beginTurn(agentId, { memberIds: memberIdsOf(username), callFrom });
       maybeFillTopic(agentId, managed);
@@ -8780,6 +8775,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // and installSession sees session=null and falls into the recovery branch below,
     // amputating the agent's context.
     if (managed.sessionManager.abortPromise) {
+      waitOn(attempt, "abort");
       try {
         await managed.sessionManager.abortPromise;
       } catch {}
@@ -8787,10 +8783,11 @@ export function createAgentManager(deps: ManagerDeps) {
     // The account check (server/provider-fallback.ts) for a message that
     // starts a turn: before the wake below and before the turn takes the
     // session.
-    if (echoEarly) {
-      const accountCheck = alignAccount(agentId, managed);
+    if (echoEarly && !letGo()) {
+      const accountCheck = alignAccount(agentId, managed, attempt);
       if (accountCheck) await accountCheck;
     }
+    if (letGo()) return;
     // Defensive: a permission request can briefly appear during the abort drain
     // (the SDK's `canUseTool` can fire from buffered events before the dying
     // session's signal listener at line 1051 clears pendingPermission). If
@@ -8817,6 +8814,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // An OpenCode agent with no model gets the default before the wake
     // below. With none, the message is kept in the chat beside the error line,
     // as a failed wake keeps it.
+    waitOn(attempt, "model");
     if (
       !managed.sessionManager.session &&
       !claimedChoice &&
@@ -8831,23 +8829,14 @@ export function createAgentManager(deps: ManagerDeps) {
     // A swap that started after the busy check above holds the slot: wait
     // for it, so the check below sees what it installed. No await between
     // this wait and the check.
+    waitOn(attempt, "swap");
     while (managed.sessionManager.swapping)
       await managed.sessionManager.swapSettled();
+    if (letGo()) return;
     // A Stop or Send now during the waits above: no process starts for it.
     const cut = send && cutBeforeTurn(managed, send);
     if (send && cut) {
-      requeueSwappedSend(
-        agentId,
-        cut,
-        {
-          sender: userSender,
-          text,
-          attachments,
-          ask,
-          memberAttemptId: clientMessageId,
-        },
-        send,
-      );
+      requeueSwappedSend(agentId, cut, direct, send);
       return;
     }
     // Skip auto-recovery for slash commands: they are control-plane actions
@@ -9445,11 +9434,15 @@ export function createAgentManager(deps: ManagerDeps) {
     // (the normal lazy-restore path - skipped at the top because isSlash). A
     // genuinely-broken (non-dormant) session is left alone so runAgentTurn
     // surfaces the descriptive "no session, type /clear" error.
+    direct.native = nativeCommand;
+    attempt ??= opts.openAttempt(managed, direct, () => echoed);
     if (isSlash) {
-      const accountCheck = alignAccount(agentId, managed);
+      const accountCheck = alignAccount(agentId, managed, attempt);
       if (accountCheck) await accountCheck;
+      if (letGo()) return;
     }
     // As above: the model before the wake.
+    waitOn(attempt, "model");
     if (
       !managed.sessionManager.session &&
       managed.info.dormant &&
@@ -9461,8 +9454,10 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     // As above: a swap holds the slot until its caller's steps are done.
+    waitOn(attempt, "swap");
     while (managed.sessionManager.swapping)
       await managed.sessionManager.swapSettled();
+    if (letGo()) return;
     if (!managed.sessionManager.session && managed.info.dormant) {
       if (
         !wakeSessionForSend(agentId, managed, {
@@ -9502,6 +9497,7 @@ export function createAgentManager(deps: ManagerDeps) {
         refuse(persistFailed);
         return;
       }
+      echoed = true;
       accept();
       beginTurn(agentId, { memberIds: memberIdsOf(username), callFrom });
 
@@ -9517,20 +9513,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // A replies-only token's text is data: no label lines, no file mentions.
     const body = asData ? defuseFileMentions(defuseSenderLabels(text)) : text;
     const prefixedText = prefix ? `${prefix}${body}` : body;
-    const direct = {
-      sender: userSender,
-      text,
-      native: nativeCommand,
-      attachments,
-      ask,
-      memberAttemptId: clientMessageId,
-    };
     // Text typed over a picker goes past the queue.
     dropQueuedContinues(agentId, managed);
     try {
       await runAgentTurn({
         managed,
         send,
+        attempt,
         sdkText: prefixedText,
         attachments,
         memberIds: memberIdsOf(username),
@@ -9558,6 +9547,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // handles the deferred-cleanup invariant (rejecting managed.sessionManager.pendingTurn
       // if session.send threw before await turn ran). The per-call-site catch
       // remains responsible for the distinct error semantics each path needs.
+      if (letGo()) return;
       if (requeueSwappedSend(agentId, err, direct, send)) return;
       if (err instanceof SessionSwappedError) return;
       ownedTurnFailure(agentId, managed, err, {
@@ -10231,6 +10221,9 @@ export function createAgentManager(deps: ManagerDeps) {
     // closes the process and leaves the slot dead, so a swap that drains
     // meanwhile closes its replacement instead of installing it.
     const oldConsumer = managed.sessionManager.kill(managed);
+    // A wait for the shared server would hold back the other agents' turns.
+    for (const attempt of managed.attempts)
+      endAttempt(managed, attempt, "ended");
     // Remove from the map so the consumer's outer `agents.has(agentId)` guard exits.
     agents.delete(agentId);
     const endKill = endingKills.begin(agentId);
@@ -10666,6 +10659,8 @@ export function createAgentManager(deps: ManagerDeps) {
       state === "tool_executing" ||
       managed.sessionManager.pendingTurn !== null ||
       restartWakeWaits(agentId, managed);
+    managed.stall = { kind: "none" };
+    const oldDeliveries = openNow(managed);
     cancelChoiceInteraction(agentId);
     // A permission prompt of the session this reset closes has nothing left
     // to answer, and while it waits nothing flushes: the next conversation
@@ -10910,6 +10905,7 @@ export function createAgentManager(deps: ManagerDeps) {
     if (heldQueue.length > 0) requestFlush(agentId, "carried queue");
     else if (settingArmed) requestFlush(agentId, "setting handoff");
     await drained;
+    endOldDeliveries(agentId, managed, oldDeliveries);
   }
 
   // The reply a handoff carries into the fresh chat (task d45313eb), from the
@@ -11422,7 +11418,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const recovery =
       sessionId === null
         ? startFreshAfterError(agentId, managed)
-        : resume(agentId, sessionId);
+        : resume(agentId, sessionId, { recovery: true });
     void recovery.finally(() => {
       managed.autoResumeInProgress = false;
     });
@@ -11458,7 +11454,13 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
-  async function resume(agentId: string, sessionId: SafeId) {
+  // `recovery`: the office's own resume of an errored agent, which leaves the
+  // watchdog's count.
+  async function resume(
+    agentId: string,
+    sessionId: SafeId,
+    { recovery = false }: { recovery?: boolean } = {},
+  ) {
     const managed = agents.get(agentId);
     if (!managed) return;
     // A swap holds the slot: this resume starts after it (see newConversation).
@@ -11467,6 +11469,8 @@ export function createAgentManager(deps: ManagerDeps) {
         await managed.sessionManager.swapSettled();
       if (agents.get(agentId) !== managed) return;
     }
+    if (!recovery) managed.stall = { kind: "none" };
+    const oldDeliveries = openNow(managed);
     cancelChoiceInteraction(agentId);
     managed.pendingResumeSessions = [];
     persistCurrentSessionTopic(agentId, managed);
@@ -11602,6 +11606,26 @@ export function createAgentManager(deps: ManagerDeps) {
     } finally {
       if (hold) releaseQueueHold(agentId, managed, hold);
     }
+    endOldDeliveries(agentId, managed, oldDeliveries);
+  }
+
+  // After a conversation change closed the session: a delivery that hangs on
+  // it must not hold the queue of the next one. The change does not wait for
+  // it.
+  function endOldDeliveries(
+    agentId: string,
+    managed: ManagedAgent,
+    old: ReturnType<typeof openNow>,
+  ): void {
+    if (old.attempts.length === 0 && !old.run) return;
+    letGoOf(agentId, managed, old).then(
+      () => requestFlush(agentId, "conversation change"),
+      (err: unknown) =>
+        console.error(
+          `Agent ${agentId}: a delivery of the conversation before was not let go:`,
+          errMessage(err),
+        ),
+    );
   }
 
   async function editMessage(
@@ -11730,6 +11754,12 @@ export function createAgentManager(deps: ManagerDeps) {
     const oldTopic = managed.info.topic;
 
     let send: UntakenSend | undefined;
+    let attempt: DeliveryAttempt | undefined;
+    const direct: DirectSend = {
+      sender: { kind: "user", username, device },
+      text: newText,
+      attachments: targetEntry.attachments,
+    };
     try {
       // 1. Get backend session messages and match by content + occurrence index.
       const backend = getBackend(managed.info.agentType);
@@ -11974,9 +12004,12 @@ export function createAgentManager(deps: ManagerDeps) {
       managed.editTurnText = newText;
       send = openSend(managed);
       try {
+        attempt = openDirectAttempt(agentId, managed, direct, () => true);
+        attempt.send = send;
         const turn = runAgentTurn({
           managed,
           send,
+          attempt,
           sdkText: prefixedNew,
           attachments: targetEntry.attachments,
           memberIds: memberIdsOf(username),
@@ -12004,20 +12037,8 @@ export function createAgentManager(deps: ManagerDeps) {
       // not a failure. The triggering swap's own persistAll covered state.
       // An edited message the swap cut before the backend took it goes to
       // the next session through the queue.
-      if (
-        send &&
-        requeueSwappedSend(
-          agentId,
-          err,
-          {
-            sender: { kind: "user", username, device },
-            text: newText,
-            attachments: targetEntry.attachments,
-          },
-          send,
-        )
-      )
-        return;
+      if (attempt?.state === "let_go") return;
+      if (send && requeueSwappedSend(agentId, err, direct, send)) return;
       if (err instanceof SessionSwappedError) {
         return;
       }
@@ -12094,6 +12115,7 @@ export function createAgentManager(deps: ManagerDeps) {
       sessionStartFailed(agentId, err);
     } finally {
       if (send) closeSend(agentId, managed, send);
+      if (attempt) endAttempt(managed, attempt, "ended");
       // Every exit before the edited turn began (a failed history read or
       // fork, a rollback) releases here; a second release is a no-op.
       releaseQueueHold(agentId, managed, hold);
@@ -12264,6 +12286,20 @@ export function createAgentManager(deps: ManagerDeps) {
 
   function _testLastForcedRecoveryAt(agentId: string): number | undefined {
     return agents.get(agentId)?.lastForcedRecoveryAt;
+  }
+
+  // Test-only: where the queue watchdog stands with the agent.
+  function _testStall(agentId: string): StallState | undefined {
+    return agents.get(agentId)?.stall;
+  }
+
+  // Test-only: the agent's open delivery attempts.
+  function _testAttempts(
+    agentId: string,
+  ): Pick<DeliveryAttempt, "kind" | "waitsOn" | "state">[] {
+    return [...(agents.get(agentId)?.attempts ?? [])].map(
+      ({ kind, waitsOn, state }) => ({ kind, waitsOn, state }),
+    );
   }
 
   function _testDormantReason(agentId: string): DormantReason | undefined {
@@ -12620,6 +12656,8 @@ export function createAgentManager(deps: ManagerDeps) {
     _testFlushRuns,
     _testHoldQueue,
     _testDormantReason,
+    _testStall,
+    _testAttempts,
     _testWedgeFlush,
     _testSetAbortDenyTimeout,
     _testStrandMessage,

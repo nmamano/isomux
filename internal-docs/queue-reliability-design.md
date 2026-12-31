@@ -158,16 +158,41 @@ with resume-or-fresh + the stale-auto-resume cleanup). That path:
 The zombie's own catch/finally then clears `flushInProgress` and re-fires the
 flush - recovery flows through the NORMAL flushQueue lifecycle; the flag is
 never cleared out from under a live flush, so at most one flush can ever be
-sending. `flushInProgress` is intentionally NOT touched by the watchdog.
+sending. (v3 below lets go of a flush that this does not end.)
 
-Residue: an adapter whose `send()` neither settles nor reacts to `close()`
-keeps the flag held; the sweep re-attempts after a per-agent cooldown
-(`lastForcedRecoveryAt`, 5 min) with escalating logs rather than replacing
-sessions every 30s. No duplicate-send-safety claim is made beyond "one live
-flush at a time + old session closed before any retry sends".
+**[v3, task 20832b49, GitHub #134] The ladder and the way out.** The sweep
+lives in `server/queue-watchdog.ts`. v2 replaced the session every 5 minutes
+with no end, and a flush whose wait no session could end kept its flag until a
+restart. Two rules of the text above changed:
 
-New ManagedAgent fields: `flushStartedAt: number`, `lastForcedRecoveryAt:
-number`.
+- **What it looks at.** An agent with a queued message or an open delivery
+  attempt (`server/delivery-attempt.ts`): a flush, a direct send or a
+  handoff's brief turn, until the engine takes the input. The attempt names
+  what it waits on, and the log line says it. An attempt before its send is
+  stuck after 60 s. A send is stuck after 10 minutes with no new step
+  (`BackendSession.sendStep`) and no event, also while the agent shows busy.
+- **The steps**, 5 minutes apart: two new sessions; then a new shared server,
+  when the engine has one (`Backend.sharedServer`, OpenCode) and no turn on it
+  makes progress, and one more session on it; then the end. The agent goes to
+  `error` with one chat line, and the messages stay queued. A server that
+  started after the attempt counts as replaced: the first of several stuck
+  agents replaced it.
+- **After the end**, messages of agents and apps only queue. A member's
+  message, a new conversation, a resume or a settings change starts a new
+  round. A delivery or an empty queue starts the count again.
+- **A flush can be let go.** The session closes first and gets the time of
+  Layer 2 to end. What is still open then loses `flush.running`, and a direct
+  message goes back in the queue. A let-go attempt checks its record after
+  each wait and does nothing more, so there is still one live flush at a time.
+- **A prompt that is out is not sent twice.** Closing an OpenCode session
+  aborts the prompt request, and `send()` then answers that the engine can
+  have the input. The attempt ends as taken and is not let go.
+- **A wait for the shared server is no stall** while another turn works on
+  that server: one chat line names whose turn it is. New turns wait behind
+  such a caller (`OpenCodeSupervisor.waitUntilCurrent`), so turns that overlap
+  cannot hold it back for ever.
+
+`ManagedAgent`: `attempts`, `stall`, `lastForcedRecoveryAt`.
 
 ## Task 9870b472 - durable queues across restarts
 

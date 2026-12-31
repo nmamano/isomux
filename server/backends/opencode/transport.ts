@@ -16,6 +16,9 @@ import { OpenCodeUnsupportedHostError } from "./runtime.ts";
 import { msg } from "../../../shared/i18n/log-message.ts";
 import { asRecord, listData, stringField } from "./records.ts";
 import { fillAuthority, untilAborted } from "./transport-helpers.ts";
+import { UNTAKEN_SEND_STUCK_MS } from "../../delivery-attempt.ts";
+import { runIdOfStream } from "../../../shared/types.ts";
+import type { OpenCodeTurnEntry } from "./supervisor.ts";
 import {
   OPENCODE_INPUT_PREFIX,
   releaseFollowedStops,
@@ -91,6 +94,14 @@ export class OpenCodeTransport {
     breakdown: OpenCodeContextBreakdown,
   ) => void;
   private abortController: AbortController | null = null;
+  // Where the send in flight is; null when none is.
+  private step: OpenCodeTurnStep | null = null;
+  // The last send's wait for the shared server: since when it waits now, and
+  // its earlier waits.
+  private serverWaitSince: number | null = null;
+  private serverWaited = 0;
+  // Ends the wait of a turn that enters the server.
+  private turnEntry: AbortController | null = null;
   // A failed turn's input that may still be a pending inbox row.
   private staleInput: { id: string } | null = null;
 
@@ -293,7 +304,12 @@ export class OpenCodeTransport {
     // The owned turn reads a stream of its own. A turn of OpenCode's own ends
     // first: the desk shows it busy, so a message waits for it anyway.
     this.background.stopWatcher();
-    if (this.background.engineTurnRun) await this.background.engineTurnRun;
+    this.serverWaited = 0;
+    if (this.background.engineTurnRun) {
+      this.step = "engine_turn";
+      await this.background.engineTurnRun;
+      this.step = null;
+    }
     this.background.stopWatcher();
     const billedSteps = new Map<
       string,
@@ -312,6 +328,11 @@ export class OpenCodeTransport {
     let taken: string | null | false = false;
     // The step a failure happened in, for the journal.
     let step: OpenCodeTurnStep | undefined;
+    const enter = (next: OpenCodeTurnStep): void => {
+      step = next;
+      this.step = next;
+      this.turn.progressAt = Date.now();
+    };
     // 1 for the first attempt, 2 for its one retry on a new server (task
     // 824be3df). A late failure or event of a previous attempt is dropped.
     let attempt = 1;
@@ -466,14 +487,12 @@ export class OpenCodeTransport {
         const { sessionId, settle } = await this.session.initialize(
           emitHere,
           true,
-          (next) => {
-            step = next;
-          },
+          enter,
         );
         settleAcquire = settle;
         if (stale()) return;
-        step = "begin_turn";
-        await this.session.lease!.beginTurn();
+        enter("begin_turn");
+        await this.enterServer();
         turnStarted = true;
         if (stale()) return;
         attemptPid = this.session.lease!.pid;
@@ -553,7 +572,7 @@ export class OpenCodeTransport {
             console.error("OpenCode turn retry sink failed.");
           }
         }
-        step = "event_stream";
+        enter("event_stream");
         try {
           await consumeEvents(
             this.turnAccess(),
@@ -573,14 +592,14 @@ export class OpenCodeTransport {
           // No prompt is out yet, so recovery replays nothing. When the guard
           // keeps a live server another turn uses, a missed deadline fails the
           // turn in member words.
-          step = "recovery";
+          enter("recovery");
           try {
             await this.session.lease!.recoverBeforePrompt();
           } catch (recoveryError) {
             throw error instanceof OpenCodeTurnFailure ? error : recoveryError;
           }
           this.session.authorityBinding?.activate(this.session.lease!.pid);
-          step = "event_stream";
+          enter("event_stream");
           await consumeEvents(
             this.turnAccess(),
             sessionId,
@@ -592,20 +611,25 @@ export class OpenCodeTransport {
         }
         if (stale()) return;
         const session = encodeURIComponent(sessionId);
+        // A server can go on sending heartbeats and answer no request.
+        const bounded = (path: string, init: RequestInit): Promise<Response> =>
+          this.session.withinDeadline(
+            (signal) => this.session.request(path, { ...init, signal }),
+            { signal: controller!.signal, notice: emitHere },
+          );
         // 1010dd4b: the session's shell commands run with the environment of
         // the agent's conversation, without the server's password. The store
         // is in memory, so a replaced server needs it again: every turn.
         if (this.toolEnvironment) {
-          step = "environment";
+          enter("environment");
           const variables = await this.session.withinDeadline(
             (bounded) => untilAborted(this.toolEnvironment!(), bounded),
             { signal: controller.signal, notice: emitHere },
           );
           this.background.turnEnvironment = variables;
           if (stale()) return;
-          await this.session.request(`/api/session/${session}/environment`, {
+          await bounded(`/api/session/${session}/environment`, {
             method: "PUT",
-            signal: controller.signal,
             body: JSON.stringify({ variables }),
           });
         }
@@ -622,17 +646,17 @@ export class OpenCodeTransport {
             this.session.withinDeadline(work, options),
           pause: (ms, signal) => this.session.pause(ms, signal),
         };
-        step = "mcp";
+        enter("mcp");
         await syncMcpServers(folder, controller.signal, emitHere);
         if (stale()) return;
-        step = "config";
+        enter("config");
         await requireIsomuxConfig(folder, controller.signal, emitHere);
         if (stale()) return;
-        step = "safety_plugin";
+        enter("safety_plugin");
         await requireSafetyPlugin(folder, controller.signal, emitHere);
         if (stale()) return;
         if (this.session.limited) {
-          step = "access";
+          enter("access");
           await requireLimitedFolder(folder, controller.signal, emitHere);
           if (stale()) return;
         }
@@ -644,9 +668,15 @@ export class OpenCodeTransport {
         // A steer row a previous turn's cancel could not reach (its server was
         // replaced mid-turn) must not ride into this run: OpenCode promotes
         // pending steers before the input they were never claimed with.
-        await this.cancelPendingSteers();
+        await this.session.withinDeadline(
+          (signal) => untilAborted(this.cancelPendingSteers(), signal),
+          { signal: controller.signal, notice: emitHere },
+        );
         if (stale()) return;
-        await this.cancelStaleInput(sessionId);
+        await this.session.withinDeadline(
+          (signal) => this.cancelStaleInput(sessionId, signal),
+          { signal: controller.signal, notice: emitHere },
+        );
         if (stale()) return;
         // A stop during the waits above: no prompt is out, so none goes.
         if (this.turn.abortRequested) {
@@ -661,32 +691,29 @@ export class OpenCodeTransport {
         if (this.session.sessionAgent !== agent) {
           // Rules set on the session come after the agent's own, so the
           // session takes the new agent's rules first (C1).
-          step = "permissions";
-          await this.session.request(`/api/session/${session}`, {
+          enter("permissions");
+          await bounded(`/api/session/${session}`, {
             method: "PATCH",
-            signal: controller.signal,
             body: JSON.stringify({
               permissions: this.session.sessionRules(agent),
             }),
           });
           if (stale()) return;
-          step = "agent";
-          await this.session.request(`/api/session/${session}/agent`, {
+          enter("agent");
+          await bounded(`/api/session/${session}/agent`, {
             method: "POST",
-            signal: controller.signal,
             body: JSON.stringify({ agent }),
           });
           this.session.sessionAgent = agent;
         }
         if (stale()) return;
         // A PUT of the same value changes nothing for the model.
-        step = "instructions";
+        enter("instructions");
         try {
-          await this.session.request(
+          await bounded(
             `/api/experimental/session/${session}/instructions/entries/${OPENCODE_INSTRUCTIONS_KEY}`,
             {
               method: "PUT",
-              signal: controller.signal,
               body: JSON.stringify({ value: this.session.systemPrompt }),
             },
           );
@@ -701,11 +728,10 @@ export class OpenCodeTransport {
         if (stale()) return;
         // E4: an explicit model on every prompt. Without one, 2.1.4 runs the
         // prompt on its default free cloud model.
-        step = "model";
+        enter("model");
         const [providerID, modelID] = splitModel(this.session.model);
-        await this.session.request(`/api/session/${session}/model`, {
+        await bounded(`/api/session/${session}/model`, {
           method: "POST",
-          signal: controller.signal,
           body: JSON.stringify({
             model: { providerID, id: modelID, ...(variant ? { variant } : {}) },
           }),
@@ -718,7 +744,7 @@ export class OpenCodeTransport {
           return;
         }
         releaseFollowedStops(sessionId);
-        step = "prompt";
+        enter("prompt");
         // The transport names the input, so a lost prompt is found by its id
         // even when its answer never came (task 864e01b1). A retry names its
         // input anew.
@@ -753,9 +779,8 @@ export class OpenCodeTransport {
           this.turn.promptSent = false;
           taken = false;
           try {
-            await this.session.request(`/api/session/${session}/move`, {
+            await bounded(`/api/session/${session}/move`, {
               method: "POST",
-              signal: controller.signal,
               body: JSON.stringify({ directory: this.session.cwd }),
             });
           } catch (moveError) {
@@ -830,6 +855,7 @@ export class OpenCodeTransport {
         // A turn that ended before beginTurn, even a silent one after close(),
         // still holds its acquire; after beginTurn this is a no-op.
         settleAcquire();
+        if (attempt === mine) this.step = null;
       }
     };
     await runAttempt(1);
@@ -921,11 +947,18 @@ export class OpenCodeTransport {
 
   // The previous turn failed with its input maybe still pending. Best
   // effort, as the steer cancel: a row this misses runs with this prompt.
-  private async cancelStaleInput(sessionId: string): Promise<void> {
+  // When the signal ended it, the retry of this turn tries again.
+  private async cancelStaleInput(
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     const stale = this.staleInput;
     if (!stale) return;
-    this.staleInput = null;
-    await this.cancelPendingInput(sessionId, stale.id).catch(() => undefined);
+    await this.cancelPendingInput(sessionId, stale.id, signal).catch(
+      () => undefined,
+    );
+    signal.throwIfAborted();
+    if (this.staleInput === stale) this.staleInput = null;
   }
 
   // An agent steer into the running turn, through OpenCode's own inbox
@@ -1098,6 +1131,7 @@ export class OpenCodeTransport {
     this.turn.abortRequested = false;
     this.turn.promptSent = true;
     this.turn.promptSentAt = Date.now();
+    this.turn.progressAt = Date.now();
     this.turn.closing = false;
     // Never sent again: the execution runs already.
     this.turn.effect = true;
@@ -1113,7 +1147,10 @@ export class OpenCodeTransport {
     };
     this.abortController = controller;
     try {
-      await this.session.lease!.beginTurn();
+      await this.session.lease!.beginTurn({
+        ...this.serverTurn(),
+        running: true,
+      });
       turnStarted = true;
       if (settled) return;
       this.session.authorityBinding?.activate(this.session.lease!.pid);
@@ -1134,6 +1171,70 @@ export class OpenCodeTransport {
 
   canAbortInPlace(): boolean {
     return this.turn.active;
+  }
+
+  // BackendSession.sendStep.
+  sendStep(): OpenCodeTurnStep | null {
+    return this.step;
+  }
+
+  // BackendSession.serverWait.
+  serverWait(): { waiting: boolean; waitedMs: number } {
+    const since = this.serverWaitSince;
+    return {
+      waiting: since !== null,
+      waitedMs: this.serverWaited + (since === null ? 0 : Date.now() - since),
+    };
+  }
+
+  // A new turn's entry, which can wait for the server's replacement. A stop
+  // or a close ends that wait: no prompt is out.
+  private async enterServer(): Promise<void> {
+    const entry = new AbortController();
+    this.turnEntry = entry;
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      entry.abort();
+    };
+    try {
+      await this.session.lease!.beginTurn({
+        ...this.serverTurn(),
+        signal: entry.signal,
+        onWait: (waiting) => {
+          if (this.serverWaitSince !== null)
+            this.serverWaited += Date.now() - this.serverWaitSince;
+          this.serverWaitSince = waiting ? Date.now() : null;
+          if (waiting) this.session.stopPreStreamWait = stop;
+          else if (this.session.stopPreStreamWait === stop)
+            this.session.stopPreStreamWait = null;
+        },
+      });
+    } catch (error) {
+      if (stopped) throw new OpenCodeTurnStopped();
+      throw error;
+    } finally {
+      if (this.turnEntry === entry) this.turnEntry = null;
+    }
+  }
+
+  // What the shared server knows of a turn (SharedServer.describe).
+  private serverTurn(): Pick<OpenCodeTurnEntry, "owner" | "progressing"> {
+    const { agentId } = this.session;
+    return {
+      ...(agentId
+        ? {
+            owner: runIdOfStream(agentId)
+              ? { kind: "schedule" as const }
+              : { kind: "agent" as const, id: agentId },
+          }
+        : {}),
+      progressing: () =>
+        Date.now() - this.turn.progressAt < UNTAKEN_SEND_STUCK_MS ||
+        this.background.pendingPermissions.size > 0 ||
+        this.turn.forms.size > 0 ||
+        this.background.liveChildren().length > 0,
+    };
   }
 
   close(): void {
@@ -1164,6 +1265,7 @@ export class OpenCodeTransport {
       // it unseen.
       void this.background.stopChildren(this.background.takeLiveChildren());
     }
+    this.turnEntry?.abort();
     this.abortController?.abort();
     this.session.authorityBinding?.deactivate();
     this.session.authorityBinding?.unbind();

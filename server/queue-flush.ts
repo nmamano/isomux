@@ -4,6 +4,7 @@
 // these helpers only read and change the state.
 
 import type { QueuedMessage } from "../shared/types.ts";
+import type { DeliveryAttempt } from "./delivery-attempt.ts";
 import type { ManagedAgent } from "./internal-types.ts";
 
 // Why the queue is held. "conversation": a conversation change swaps
@@ -15,11 +16,15 @@ import type { ManagedAgent } from "./internal-types.ts";
 // queue waits for the end of the move.
 export type QueueHoldReason = "conversation" | "backend" | "member-move";
 
-// One flush. Only that flush's own finally clears it from FlushState.running.
+// One flush. Its own finally clears it from FlushState.running, or the queue
+// watchdog when it lets go of the flush (queue-watchdog.ts letGoOf): the flush
+// then does nothing more (flushStillWanted).
 export interface FlushRun {
   // Date.now() when the flush started. The queue watchdog ages a running
   // flush by it.
   startedAt: number;
+  // This flush's record, which its send shares (server/delivery-attempt.ts).
+  attempt?: DeliveryAttempt;
   // A trigger asked for a flush while this one ran: the finally starts
   // another.
   rerun: boolean;
@@ -29,8 +34,8 @@ export interface FlushRun {
   // The items this flush takes to send, from its snapshot on. cancelQueued
   // refuses them: a cancel after the snapshot cannot take them out of the
   // prompt. A flush that ends without sending frees them with the run; a
-  // hung send is ended by the queue watchdog's session replace, so no
-  // timeout is needed here.
+  // hung send is ended or let go of by the queue watchdog, so no timeout is
+  // needed here.
   batch?: ReadonlySet<QueuedMessage>;
 }
 

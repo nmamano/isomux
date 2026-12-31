@@ -147,7 +147,7 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.sendMessage": "67ce2d3b1e14a3a6da411726af2841d45664bc5d3f31c5ca07625b78e8b7ddcc",
+        "createAgentManager.sendMessage": "7fa78e3b2b5e937ed022960e40ab33d8a39056391d85ac7f4224df66a7e0c2b5",
         "createAgentManager.setAccess": "ada5986afa408554c704ac082435b120f9773a28f4e04517ba57be84dce67c4b",
         "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
         "createAgentManager.setPrivileged": "8952b5d326e77e02c48a324e81ede6ba7e4a065a1e5bc90e2f7d2dd4951f5f79"

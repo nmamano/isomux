@@ -191,6 +191,8 @@ export function makeHarness(
     // The office sign-in in isolated members' own space.
     officeLoginSync?: OfficeLoginSync;
     backend?: FakeBackendConfig;
+    // More seams of the manager.
+    deps?: Partial<Parameters<typeof createAgentManager>[0]>;
   } = {},
 ): Harness {
   const fake = new FakeBackend({
@@ -232,6 +234,7 @@ export function makeHarness(
           fallbackOfficeAccount: (provider: FallbackProvider) =>
             office.accounts[provider] ?? null,
         }),
+    ...opts.deps,
   });
   mgr.configureAgentTurnDeps();
   activeFakes.push(fake);

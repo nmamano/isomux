@@ -642,6 +642,16 @@ export interface BackendSession {
   // or its turn ended. Never rejects.
   settleInputs?(inputIds: string[]): Promise<Set<string> | null>;
 
+  // What a send in flight does now, in the engine's own words for its steps,
+  // or null. For the queue watchdog: its log line, and a send whose step
+  // changes is not stuck.
+  sendStep?(): string | null;
+
+  // Whether the send in flight waits for the engine's shared server, which
+  // must be replaced before a new turn, and how long this turn waited there
+  // in all.
+  serverWait?(): { waiting: boolean; waitedMs: number };
+
   // Resolve a previously-yielded approval_request. Idempotent per approvalId.
   approve(approvalId: string, decision: ApprovalDecision): Promise<void>;
 
@@ -809,6 +819,33 @@ export type ForkSessionBeforeMessageResult =
   | { kind: "fork"; sessionId: string; forkedFromSessionId: string }
   | { kind: "fresh" };
 
+// Whose turn runs on a shared server.
+export type SharedServerOwner =
+  { kind: "agent"; id: string } | { kind: "schedule" };
+
+// The server that all of a member's agents of one engine share (OpenCode).
+export interface SharedServer {
+  describe(): {
+    phase: string;
+    // Date.now() when this process started the server; 0 for one it found
+    // running, which an earlier office started.
+    startedAt: number;
+    // The server runs with older settings than the current ones.
+    stale: boolean;
+    waiters: number;
+    holds: number;
+    // progressing: the engine answered for that turn a short time ago, or the
+    // turn waits for a person or a subagent.
+    turns: { owner: SharedServerOwner | null; progressing: boolean }[];
+  };
+  // Stops the server and starts a new one. "newer": it started after
+  // `olderThan`, so somebody replaced it already. "in_use": a turn on it makes
+  // progress. Never rejects.
+  replace(opts: {
+    olderThan: number;
+  }): Promise<"replaced" | "newer" | "in_use" | "failed">;
+}
+
 export interface Backend {
   readonly capabilities: BackendCapabilities;
   // True when an agent steer can wait for the running tool batch instead of
@@ -852,13 +889,24 @@ export interface Backend {
   // start without (the office sign-in fallback, server/provider-fallback.ts):
   // resolves once the shared server of this environment runs with them, or
   // at once when none runs. A replacement waits for the server's running
-  // turns, so this can wait as long as the longest of them.
+  // turns, so this can wait as long as the longest of them. New turns wait
+  // behind this call.
   awaitCurrentServer?(opts: {
     environmentKey: string;
     env: { [key: string]: string | undefined } | undefined;
     environmentRevision: string;
     mcpServers: AgentMcpServer[];
+    // Abort ends this caller's wait.
+    signal?: AbortSignal;
   }): Promise<void>;
+
+  // The running shared server of this environment and access, or null when
+  // there is none in this process. Absent: the engine has a process for each
+  // session.
+  sharedServer?(opts: {
+    environmentKey: string;
+    access?: AgentAccess;
+  }): SharedServer | null;
 
   // Loads the engine's plugins and config again for the shared server of
   // this environment: "reloaded" when it happened now, "pending" when it

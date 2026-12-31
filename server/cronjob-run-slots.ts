@@ -35,6 +35,8 @@ export interface SessionRun {
   claudeEnvOwner?: string | null;
   consumerPromise: Promise<void>;
   hardTimeoutTimer: ReturnType<typeof setTimeout> | null;
+  // The hard timeout gave back the turn's wait for the shared server.
+  waitGivenBack?: true;
   lastAssistantText: string;
   trigger: CronjobRun["trigger"];
   // Buffer entries created before system_init assigns a sessionId. Without

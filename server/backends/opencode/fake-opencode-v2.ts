@@ -7,7 +7,7 @@
 import { spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { OpenCodeSupervisor } from "./supervisor.ts";
+import type { OpenCodeSupervisor, OpenCodeTurnEntry } from "./supervisor.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
 import { openCodeSafetyPluginDir } from "./profile-paths.ts";
 import { OPENCODE_SAFETY_PLUGIN_ID } from "./safety-plugin-tool.ts";
@@ -1109,7 +1109,8 @@ export interface FakeLeaseOptions {
   acquireGate?: () => Promise<void> | void;
   onBeginTurn?: () => void;
   // beginTurn waits for this, as a replacement that starts a new server does.
-  beginTurnGate?: () => Promise<void> | void;
+  // It gets what the transport passed.
+  beginTurnGate?: (entry?: OpenCodeTurnEntry) => Promise<void> | void;
   // The lease's pid at each read, for a server the supervisor replaced.
   currentPid?: () => number;
   onRecover?: () => void;
@@ -1169,10 +1170,10 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
         settle: () => {
           settles++;
         },
-        beginTurn: async () => {
+        beginTurn: async (entry?: OpenCodeTurnEntry) => {
           turnsBegun++;
           options.onBeginTurn?.();
-          await options.beginTurnGate?.();
+          await options.beginTurnGate?.(entry);
         },
         recoverBeforePrompt: async () => {
           recoveries++;

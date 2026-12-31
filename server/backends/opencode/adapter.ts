@@ -54,6 +54,7 @@ import {
   reloadOpenCodeServer,
   updateOpenCodeSupervisorSettings,
   awaitOpenCodeServerSettings,
+  sharedOpenCodeServer,
   type OpenCodeSupervisor,
 } from "./supervisor.ts";
 import { inspectOpenCodeProfileSession } from "./storage.ts";
@@ -410,6 +411,14 @@ class OpenCodeServerSession implements BackendSession {
 
   canAbortInPlace(): boolean {
     return this.transport.canAbortInPlace();
+  }
+
+  sendStep(): string | null {
+    return this.transport.sendStep();
+  }
+
+  serverWait(): { waiting: boolean; waitedMs: number } {
+    return this.transport.serverWait();
   }
 
   processEnded(): Promise<void> {
@@ -775,15 +784,23 @@ export function createOpenCodeBackend(
           opts.env,
           opts.environmentRevision,
           opts.mcpServers,
+          opts.signal,
         ),
         awaitOpenCodeServerSettings(
           openCodeProfileKey(opts.environmentKey, "chat"),
           openCodeLaunchEnvFor(opts.env ?? {}, "chat"),
           opts.environmentRevision,
           [],
+          opts.signal,
         ),
       ]);
     },
+    // The server of the agent's side, as supervisorFor.
+    sharedServer: (opts) =>
+      options.supervisor ??
+      sharedOpenCodeServer(
+        openCodeProfileKey(opts.environmentKey, opts.access),
+      ),
     reloadPlugins: async (opts) => {
       if (options.supervisor) return options.supervisor.requestReload();
       const results = await Promise.all([

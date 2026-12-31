@@ -15,6 +15,7 @@ import {
   effectiveProviderDirectory,
 } from "./provider-folders.ts";
 import { resolve } from "path";
+import { waitOn, type DeliveryAttempt } from "./delivery-attempt.ts";
 import type {
   AgentBackendType,
   Attachment,
@@ -87,11 +88,16 @@ import {
   codexHomeOfThread,
   copySessionFilesInAgentSpace,
   removeSessionSourceInAgentSpace,
+  type SessionFileMover,
   type SessionMove,
 } from "./session-account-move.ts";
 import { CREDENTIAL_VARIABLES } from "./usage-account.ts";
 
 export interface SessionAccountsDeps {
+  // Whether `work` ended within the limit of a delivery's step
+  // (delivery-attempt.ts DELIVERY_STEP_LIMIT_MS). Rejects when it failed.
+  endsInTime: (work: Promise<unknown>) => Promise<boolean>;
+  sessionFileMover?: SessionFileMover;
   agents: Map<string, ManagedAgent>;
   officeState: OfficeState;
   emit: (event: AgentEvent) => void;
@@ -574,22 +580,76 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     string,
     Promise<"same" | "switched" | "failed">
   >();
+  // One check runs at a time for an agent. The wait for the OpenCode server is
+  // each caller's own: the attempt's signal ends it, and the next attempt
+  // waits again (serverOwed).
   function alignAccount(
     agentId: string,
     managed: ManagedAgent,
+    attempt?: DeliveryAttempt,
   ): Promise<"same" | "switched" | "failed"> | null {
     const pin = pinIsolatedClaudeRoot(agentId, managed);
-    if (!pin && !inOwnSpace(managed))
-      return alignOfficeAccount(agentId, managed);
-    return (pin ?? Promise.resolve()).then(async () => {
-      const result = (await alignOfficeAccount(agentId, managed)) ?? "same";
-      await prepareOfficeLogin(
-        managed.info.userId,
-        managed.info.agentType,
-        turnFolder(managed),
-      );
+    const ownSpace = inOwnSpace(managed);
+    const first = pin ? null : alignOfficeAccount(agentId, managed);
+    if (!pin && !first && !ownSpace && !owesServer(managed)) return null;
+    return (async () => {
+      waitOn(attempt, "account_move");
+      if (pin) await pin;
+      const result =
+        (await (pin ? alignOfficeAccount(agentId, managed) : first)) ?? "same";
+      if (owesServer(managed) && !attempt?.signal.aborted) {
+        waitOn(attempt, "account_server");
+        await awaitOpenCodeServer(managed, attempt?.signal);
+        if (!attempt?.signal.aborted) serverOwed.delete(managed);
+      }
+      if (ownSpace && !attempt?.signal.aborted) {
+        waitOn(attempt, "office_login");
+        await prepareOfficeLogin(
+          managed.info.userId,
+          managed.info.agentType,
+          turnFolder(managed),
+        );
+      }
       return result;
-    });
+    })();
+  }
+
+  const fileMover: SessionFileMover = deps.sessionFileMover ?? {
+    copy: copySessionFilesInAgentSpace,
+    remove: removeSessionSourceInAgentSpace,
+  };
+
+  // Agents whose OpenCode key changed and whose member's server was not yet
+  // seen to run with the new one: no turn of theirs starts until then.
+  const serverOwed = new WeakSet<ManagedAgent>();
+  const owesServer = (managed: ManagedAgent) =>
+    managed.info.agentType === "opencode" && serverOwed.has(managed);
+
+  // Conversations with a step of a move that did not end within its limit.
+  // It cannot be stopped, so no other move of them runs beside it.
+  const lateMoves = new Set<string>();
+  // A copy that ends late is removed: the conversation went on where it was.
+  // When that removal fails, the conversation stays on its account until the
+  // server restarts.
+  function dropLateCopy(key: string, copy: Promise<void>, move: SessionMove) {
+    lateMoves.add(key);
+    const copied: SessionMove =
+      move.engine === "claude"
+        ? { ...move, fromRoot: move.toRoot, toRoot: move.fromRoot }
+        : { ...move, fromHome: move.toHome, toHome: move.fromHome };
+    void copy
+      .then(
+        () => fileMover.remove(copied),
+        () => undefined,
+      )
+      .then(
+        () => void lateMoves.delete(key),
+        (err: unknown) =>
+          console.error(
+            `[provider-fallback] a conversation's late copy at the other account stays:`,
+            errMessage(err),
+          ),
+      );
   }
 
   // Whether the agent's member has their own OS user and the engine has an
@@ -811,6 +871,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       return "same";
     if (accountSwitchBlocked(managed)) return "same";
     const sessionId = sm.sessionId;
+    if (sessionId && lateMoves.has(conversationKey(agentId, sessionId)))
+      return "failed";
     let moved = liveMoves;
     if (liveMoves)
       await sm.closeAndDrainSession(managed, {
@@ -836,7 +898,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
                 toHome: target.dir,
               };
         try {
-          await copySessionFilesInAgentSpace(move);
+          const copy = fileMover.copy(move);
+          if (!(await deps.endsInTime(copy))) {
+            dropLateCopy(conversationKey(agentId, sessionId), copy, move);
+            throw new Error("the copy of its files took too long");
+          }
           if (provider === "claude")
             setSessionClaudeConfigDir(agentId, sessionId, target.dir);
         } catch (err) {
@@ -844,18 +910,25 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
             `[provider-fallback] ${agentId}: the conversation stays on its account; its move failed:`,
             errMessage(err),
           );
-          if (stranded)
+          if (stranded && !lateMoves.has(conversationKey(agentId, sessionId)))
             failedOfficeMoves.add(conversationKey(agentId, sessionId));
           if (liveMoves) reinstallAfterAccountCheck(managed);
           return "failed";
         }
         moved = true;
-        await removeSessionSourceInAgentSpace(move).catch((err: unknown) =>
-          console.error(
-            `[provider-fallback] ${agentId}: the moved conversation's old files stay:`,
-            errMessage(err),
-          ),
-        );
+        const removal = fileMover
+          .remove(move)
+          .catch((err: unknown) =>
+            console.error(
+              `[provider-fallback] ${agentId}: the moved conversation's old files stay:`,
+              errMessage(err),
+            ),
+          );
+        if (!(await deps.endsInTime(removal))) {
+          const key = conversationKey(agentId, sessionId);
+          lateMoves.add(key);
+          void removal.then(() => lateMoves.delete(key));
+        }
       }
     }
     if (managed.officeFallback !== toOffice) {
@@ -876,13 +949,12 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       );
     }
     // One OpenCode server serves all of the member's OpenCode work: no turn
-    // starts until it runs with the key this agent now wants.
-    if (provider === "opencode") await awaitOpenCodeServer(managed);
+    // starts until it runs with the key this agent now wants (alignAccount).
+    // The session starts no server before it sends.
+    if (provider === "opencode") serverOwed.add(managed);
     if (liveMoves) {
-      await prepareOfficeLogin(
-        managed.info.userId,
-        provider,
-        turnFolder(managed),
+      await deps.endsInTime(
+        prepareOfficeLogin(managed.info.userId, provider, turnFolder(managed)),
       );
       reinstallAfterAccountCheck(managed);
     }
@@ -929,7 +1001,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     );
   }
 
-  async function awaitOpenCodeServer(managed: ManagedAgent): Promise<void> {
+  // Never rejects: a replacement that failed ends the wait too.
+  async function awaitOpenCodeServer(
+    managed: ManagedAgent,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
     const backend = getBackend("opencode");
     if (!backend.awaitCurrentServer) return;
     const userId = managed.info.userId;
@@ -939,8 +1015,10 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
         env: buildOpenCodeLaunchEnvironmentForUserId(userId),
         environmentRevision: openCodeEnvironmentRevisionForUserId(userId),
         mcpServers: agentMcpServers(userId),
+        signal,
       });
     } catch (err) {
+      if (signal?.aborted) return;
       console.error(
         `[provider-fallback] ${managed.info.id}: the OpenCode server did not move to the new key:`,
         errMessage(err),

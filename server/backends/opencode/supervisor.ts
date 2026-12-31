@@ -41,6 +41,7 @@ import {
   openCodeProfilePaths,
 } from "./profile-paths.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
+import type { SharedServer, SharedServerOwner } from "../types.ts";
 import {
   OPENCODE_PLACEHOLDER_CHECKED_KEYS,
   OPENCODE_PLACEHOLDER_KEYS_ENV,
@@ -298,7 +299,7 @@ export interface OpenCodeLease {
   // or hold is left on it, stop it now instead of after the idle wait: for
   // work no member waits on (the model check).
   releaseAndStopIfStarted(): void;
-  beginTurn(): Promise<void>;
+  beginTurn(entry?: OpenCodeTurnEntry): Promise<void>;
   recoverBeforePrompt(): Promise<void>;
   endTurn(): void;
   // True when the server process with this pid is gone or was replaced.
@@ -307,6 +308,20 @@ export interface OpenCodeLease {
   // the next turn entry or acquisition replaces that server. Before it, the
   // server is replaced only while no other turn is active on it.
   markUnresponsive(pid: number, afterPrompt: boolean): void;
+}
+
+// A turn as it enters the server.
+export interface OpenCodeTurnEntry {
+  // The turn runs in the engine already: it never waits.
+  running?: true;
+  // Ends the wait below; beginTurn then rejects.
+  signal?: AbortSignal;
+  // Called with true when the turn starts to wait behind a caller of
+  // waitUntilCurrent, and with false when it goes on.
+  onWait?: (waiting: boolean) => void;
+  owner?: SharedServerOwner;
+  // Whether the turn makes progress (SharedServer.describe).
+  progressing?: () => boolean;
 }
 
 export interface OpenCodeSupervisorOptions {
@@ -456,8 +471,18 @@ export class OpenCodeSupervisor {
   private get serverCwd(): string {
     return this.serverCwdOption ?? this.host.agentRoot();
   }
-  // Callers of waitUntilCurrent, woken after each replacement try.
+  // Callers of waitUntilCurrent, woken after each replacement try. The set is
+  // empty between a wake and the caller's next look, so waiterCount has the
+  // calls themselves.
   private currentWaiters = new Set<() => void>();
+  private waiterCount = 0;
+  // New turns that wait behind those callers (waitBehindWaiters).
+  private turnsBehindWaiters = new Set<() => void>();
+  // The turns of use.turns, for describe().
+  private readonly turnEntries = new Set<OpenCodeTurnEntry>();
+  // When this process started the server with this identity; 0 for one that
+  // an earlier office started.
+  private serverStart: { key: string; at: number } | null = null;
   private currentMcpServers: AgentMcpServer[];
   private readonly idleScheduler: NonNullable<
     OpenCodeSupervisorOptions["idleScheduler"]
@@ -539,6 +564,7 @@ export class OpenCodeSupervisor {
     this.serverLeaseCount.count++;
     let released = false;
     let turnActive = false;
+    let activeEntry: OpenCodeTurnEntry | null = null;
     const initialRecord = this.record!;
     const currentRecord = () => this.record ?? initialRecord;
     const replacementPending = () => this.recordStale();
@@ -597,11 +623,15 @@ export class OpenCodeSupervisor {
           console.error("[opencode] Server stop after a listing failed.");
         });
       },
-      beginTurn: async () => {
+      beginTurn: async (turnEntry = {}) => {
         if (released || turnActive) return;
         // The acquire's hold, or a new one, ends once the turn counts.
-        const drop = entry ?? this.hold();
+        let drop = entry ?? this.hold();
         entry = null;
+        if (!turnEntry.running && this.mustWaitBehindWaiters()) {
+          await this.waitBehindWaiters(turnEntry, drop);
+          drop = this.hold();
+        }
         try {
           await this.replaceServerIfRequested(1);
           await this.stopInFlight();
@@ -615,7 +645,12 @@ export class OpenCodeSupervisor {
             await this.validateServerForTurn(this.use.turns > 0);
           // A close() during the health check: the turn does not count.
           this.assertOpen();
+          // Released during the waits: nothing would end the turn, and one
+          // that counts for ever keeps the server from each replacement.
+          if (released) return;
           turnActive = true;
+          activeEntry = turnEntry;
+          this.turnEntries.add(turnEntry);
           this.changeUse("turns", 1);
         } finally {
           drop();
@@ -628,6 +663,7 @@ export class OpenCodeSupervisor {
       endTurn: () => {
         if (!turnActive) return;
         turnActive = false;
+        if (activeEntry) this.turnEntries.delete(activeEntry);
         this.changeUse("turns", -1);
         this.replaceOnceIdle();
       },
@@ -742,21 +778,122 @@ export class OpenCodeSupervisor {
 
   // Resolves once no running server has older revisions than the current
   // ones: at once when none runs, else after the replacement that the last
-  // turn or hold to end runs. A replacement that failed ends the wait too.
-  async waitUntilCurrent(): Promise<void> {
-    while (this.recordStale()) {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      this.currentWaiters.add(resolve);
-      this.replaceOnceIdle();
-      await promise;
-      if (this.use.turns === 0 && this.use.holds === 0) return;
+  // turn or hold to end runs. A replacement that failed ends the wait too, and
+  // so does the signal. New turns wait behind this call: turns that overlap
+  // would keep the old server in use without an end.
+  async waitUntilCurrent({
+    signal,
+  }: { signal?: AbortSignal } = {}): Promise<void> {
+    if (signal?.aborted || !this.recordStale()) return;
+    this.waiterCount++;
+    try {
+      while (this.recordStale() && !signal?.aborted) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        this.currentWaiters.add(resolve);
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+        this.replaceOnceIdle();
+        await promise;
+        this.currentWaiters.delete(resolve);
+        if (this.use.turns === 0 && this.use.holds === 0) return;
+      }
+    } finally {
+      this.waiterCount--;
+      if (this.waiterCount === 0) this.wakeTurnsBehindWaiters();
     }
+  }
+
+  private mustWaitBehindWaiters(): boolean {
+    return this.waiterCount > 0 && this.recordStale() && !this.closed;
+  }
+
+  // A new turn lets the callers of waitUntilCurrent go first: until the next
+  // replacement try ends, also a failed one, or until no caller is left. It
+  // gives its hold back meanwhile, which can start that try. Rejects at the
+  // turn's signal.
+  private async waitBehindWaiters(
+    { signal, onWait }: OpenCodeTurnEntry,
+    dropHold: () => void,
+  ): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.turnsBehindWaiters.add(resolve);
+    const onAbort = () => resolve();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    onWait?.(true);
+    dropHold();
+    try {
+      if (!signal?.aborted) await promise;
+      signal?.throwIfAborted();
+    } finally {
+      this.turnsBehindWaiters.delete(resolve);
+      signal?.removeEventListener("abort", onAbort);
+      onWait?.(false);
+    }
+  }
+
+  // Backend.sharedServer.
+  describe(): ReturnType<SharedServer["describe"]> {
+    return {
+      phase: this.server.phase,
+      startedAt: this.serverStartedAt(),
+      stale: this.recordStale(),
+      waiters: this.waiterCount,
+      holds: this.use.holds,
+      turns: [...this.turnEntries].map((entry) => ({
+        owner: entry.owner ?? null,
+        progressing: entry.progressing?.() ?? true,
+      })),
+    };
+  }
+
+  // Backend.sharedServer. Also with stuck turns and holds on the server, which
+  // lose it. Its waiters and the turns behind them go on after it.
+  async replace({
+    olderThan,
+  }: {
+    olderThan: number;
+  }): ReturnType<SharedServer["replace"]> {
+    try {
+      while (
+        this.server.phase === "starting" ||
+        this.server.phase === "stopping"
+      )
+        await this.server.done.catch(() => undefined);
+      this.assertOpen();
+      if (this.serverStartedAt() > olderThan) return "newer";
+      if (this.describe().turns.some((turn) => turn.progressing))
+        return "in_use";
+      if (this.server.phase === "running") await this.beginStop(true);
+      await this.ensureServer();
+      return "replaced";
+    } catch (err) {
+      console.error(
+        "[opencode] The replacement of a server that did not answer failed:",
+        errMessage(err),
+      );
+      return "failed";
+    } finally {
+      this.wakeCurrentWaiters();
+      this.wakeTurnsBehindWaiters();
+    }
+  }
+
+  private serverStartedAt(): number {
+    const record = this.record;
+    return record && this.serverStart?.key === recordIdentity(record)
+      ? this.serverStart.at
+      : 0;
   }
 
   private wakeCurrentWaiters(): void {
     const waiters = [...this.currentWaiters];
     this.currentWaiters.clear();
     for (const wake of waiters) wake();
+  }
+
+  private wakeTurnsBehindWaiters(): void {
+    const turns = [...this.turnsBehindWaiters];
+    this.turnsBehindWaiters.clear();
+    for (const wake of turns) wake();
   }
 
   // A member's reload: a new server process. OpenCode also reloads a folder's
@@ -843,6 +980,15 @@ export class OpenCodeSupervisor {
       this.idleScheduler.clearTimeout(current.idleTimer);
     this.server = next;
     this.reconcileIdleTimer();
+    // A start of any caller can end the wait for a current server, and after a
+    // close nothing else does.
+    if (
+      (next.phase === "running" && !this.recordStale()) ||
+      (next.phase === "none" && this.closed)
+    ) {
+      this.wakeCurrentWaiters();
+      this.wakeTurnsBehindWaiters();
+    }
   }
 
   private inUse(): boolean {
@@ -1133,6 +1279,7 @@ export class OpenCodeSupervisor {
       "server",
     );
     const cwd = this.serverCwd;
+    const startedAt = Date.now();
     const { stdout, stderr, exitCode } = await host.run(command, {
       cwd,
       env: {
@@ -1195,10 +1342,15 @@ export class OpenCodeSupervisor {
         cause: new Error(`The OpenCode start helper ended with ${exitCode}.`),
       });
     }
-    JSON.parse(stdout);
+    const { adopted } = JSON.parse(stdout) as { adopted?: boolean };
     const record = await this.readRecord();
     if (!record)
       throw new Error("OpenCode startup did not write its server record.");
+    // Each acquire adopts the server it finds: one of this process keeps its
+    // time.
+    const key = recordIdentity(record);
+    if (!adopted || this.serverStart?.key !== key)
+      this.serverStart = { key, at: adopted ? 0 : startedAt };
     this.recordLaunchVariables.set(
       record,
       new Set(
@@ -1334,10 +1486,12 @@ export class OpenCodeSupervisor {
         console.error(
           "[opencode] Server replacement after the last turn failed.",
         );
+        return true;
       })
-      // A waiter checks again: a failed replacement leaves it waiting for
-      // the next turn or hold to end.
-      .finally(() => this.wakeCurrentWaiters());
+      .then((tried) => {
+        this.wakeCurrentWaiters();
+        if (tried) this.wakeTurnsBehindWaiters();
+      });
   }
 
   // True when the replacement ran.
@@ -1503,6 +1657,7 @@ export async function awaitOpenCodeServerSettings(
   env: Record<string, string | undefined> | undefined,
   environmentRevision: string,
   mcpServers: AgentMcpServer[],
+  signal?: AbortSignal,
 ): Promise<void> {
   const supervisor = supervisorOf(environmentKey);
   if (!supervisor || memberEnvOwner(env) !== supervisor.hostMember) {
@@ -1510,7 +1665,14 @@ export async function awaitOpenCodeServerSettings(
     return;
   }
   supervisor.updateSettings(launchEnvFor(env), environmentRevision, mcpServers);
-  await supervisor.waitUntilCurrent();
+  await supervisor.waitUntilCurrent({ signal });
+}
+
+// Backend.sharedServer: the supervisor of this key, if this process has one.
+export function sharedOpenCodeServer(
+  environmentKey: string,
+): SharedServer | null {
+  return supervisorOf(environmentKey) ?? null;
 }
 
 // Where the profile of this key is now: an isolated member's is in their agent

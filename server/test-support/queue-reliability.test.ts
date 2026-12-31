@@ -8,9 +8,8 @@
 //   - da065287 layer 2: bounded consumer drain in closeAndDrainSession;
 //   - da065287 layer 3: the queue watchdog (sweepStuckFlushes) - gentle
 //     re-trigger for missed flushes, rate-limited forced recovery for wedged
-//     ones (exercised via the _testWedgeFlush seam: once layers 1–2 exist,
-//     every wire-constructible wedge is already recovered by those layers
-//     themselves, so the forced path is insurance for unknown wedges);
+//     ones (the _testWedgeFlush seam stands for an unknown wedge; the steps
+//     of the recovery are in delivery-watchdog.di.test.ts);
 //   - 9870b472: durable per-agent queues (~/.isomux/message-queues.json) -
 //     transactional acceptance, boot replay via harness restart(), dedupe
 //     across restarts, clear/kill/corrupt-file behavior;
@@ -978,49 +977,40 @@ describe("queue reliability: watchdog (da065287 L3)", () => {
     expect(server.agentManager._testLastForcedRecoveryAt(receiver.id)).toBe(0);
   });
 
-  it("forced path: attempts a session-replacement recovery once, then respects the cooldown (never force-clears flushInProgress)", async () => {
+  // A flush that hangs on something no known path makes: it holds the queue
+  // with nothing behind it that could end. The steps after the first one, and
+  // a hang in the send itself, are in delivery-watchdog.di.test.ts.
+  it("forced path: a new session, the stuck flush is let go, and the message goes out", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
     const owner = await server.seedOwner("Morgan");
     const room = server.agentManager.getRooms()[0];
-    // Codex: forced recovery's auto-resume starts a fresh session (no Claude
-    // resume preflight on the fake session id).
+    // Codex: the recovery starts a fresh session (no Claude resume preflight
+    // on the fake session id).
     const recv = await spawnAgent(server, "Receiver", room.id, "codex");
     const sender = await spawnAgent(server, "Sender", room.id);
     const sock = await server.connectWs(owner.rawSessionId);
     await sock.waitFor("full_state");
 
-    // Simulate an unknown-bug wedge: flushInProgress held with an aged start
-    // stamp. (Once L1/L2 exist, every wire-constructible wedge is recovered by
-    // those layers themselves; the forced path is insurance for wedges we
-    // haven't found, which by definition can't be built via honest machinery.)
     server.agentManager._testWedgeFlush(recv.id, 120_000);
-    // The enqueue's own flush kick is gated off by the wedged flag.
+    // The held flush keeps the message in the queue.
     await postAgentMessage(server, recv.id, sender.id, "behind-the-wedge");
     await waitUntil(() => queueOf(server!, recv.id).length === 1, 3000, "q=1");
+    expect(deliveryCount(server, recv.id, "behind-the-wedge")).toBe(0);
     const sessionsBefore = sessionsFor(server, recv.id).length;
 
-    const acted = await server.agentManager.sweepStuckFlushes(0);
-    expect(acted).toBe(1);
-    // Recovery ATTEMPTED: chat entry + a replacement session. The synthetic
-    // wedge has no real zombie flush to settle, so the flag stays held and the
-    // queue stays put - the documented honest-terminal residue; delivery is
-    // NOT asserted here on purpose. flushInProgress is never force-cleared.
+    expect(await server.agentManager.sweepStuckFlushes(0)).toBe(1);
     await waitUntil(
-      () =>
-        logEntriesFor(sock, recv.id).some((e) => e.content === deliveryStalled),
+      () => queueOf(server!, recv.id).length === 0,
       3000,
-      "recovery surfaced in chat",
+      "delivered",
     );
-    await waitUntil(
-      () => sessionsFor(server!, recv.id).length === sessionsBefore + 1,
-      3000,
-      "session replaced",
-    );
-    expect(queueOf(server, recv.id).length).toBe(1);
-
-    // Immediate second sweep: cooldown holds - no second replacement, no spam.
-    expect(await server.agentManager.sweepStuckFlushes(0)).toBe(0);
     expect(sessionsFor(server, recv.id).length).toBe(sessionsBefore + 1);
+    expect(deliveryCount(server, recv.id, "behind-the-wedge")).toBe(1);
+    // The socket gets the lines later than the manager writes them.
+    const stalled = () =>
+      logEntriesFor(sock, recv.id).filter((e) => e.content === deliveryStalled);
+    await waitUntil(() => stalled().length > 0, 3000, "the line in the chat");
+    expect(stalled()).toHaveLength(1);
   });
 });
 

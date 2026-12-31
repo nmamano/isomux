@@ -543,6 +543,8 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       freeModelResend: null,
       freeModelRetryTurn: false,
       lastForcedRecoveryAt: 0,
+      attempts: new Set(),
+      stall: { kind: "none" },
       recentSteers: [],
       queueDedupe: new Map(),
       lastActiveAt: Date.now(),

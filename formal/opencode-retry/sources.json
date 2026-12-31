@@ -29,7 +29,7 @@
       "path": "server/backends/opencode/transport-turn-stream.ts",
       "symbols": {
         "TurnStream.armDeadline": "8053ede9f76c456b14d110c95c87e38a34770c3abfcefe09c324a19be6910c53",
-        "TurnStream.checkProgress": "615ead6aa6138524fcf5634920e8b79a1558a5b48241bda59ff12ab17de6f0bd",
+        "TurnStream.checkProgress": "78bae604822ed915ae3c8bccb344f3ff61abc5586ba58034a0f2e778cee9dcac",
         "TurnStream.decideEarly": "ad101776ebeb9c8fb12dbdb761b228f5d663aedcdafd1e5ee20a666b67758b0c",
         "TurnStream.end": "fe542853c200e6c198ab258782acc7c5311e78e072751981a005a422e954012f",
         "TurnStream.fail": "aa558717b1896c9ed5c4f4498a6222c92e5670a5c612eb4166cfab41096a2b79",

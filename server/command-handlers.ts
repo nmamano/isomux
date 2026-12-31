@@ -93,6 +93,11 @@ import { runAgentTurn } from "./agent-turn.ts";
 import { handlerRoute } from "./command-areas.ts";
 import { officeAnsweredMeta } from "./command-echo.ts";
 import type { DirectSend } from "./message-queue.ts";
+import {
+  endAttempt,
+  waitOn,
+  type DeliveryAttempt,
+} from "./delivery-attempt.ts";
 import { openSend, queueGoesFirst, type UntakenSend } from "./untaken-send.ts";
 import type { SessionPluginReload } from "./backends/types.ts";
 import { directInputCapped } from "./member-usage-cap.ts";
@@ -351,6 +356,13 @@ interface HandlerDeps {
     send: UntakenSend,
     resend: { echoed: boolean },
   ) => void;
+  // The delivery attempt of a command (message-queue openDirectAttempt).
+  openDirectAttempt: (
+    agentId: string,
+    managed: ManagedAgent,
+    direct: DirectSend,
+    echoed: () => boolean,
+  ) => DeliveryAttempt;
   // The end of a command's send (message-queue closeSend).
   closeSend: (
     agentId: string,
@@ -395,6 +407,7 @@ interface HandlerDeps {
   alignAccount: (
     agentId: string,
     managed: ManagedAgent,
+    attempt: DeliveryAttempt,
   ) => Promise<unknown> | null;
   // What the agent's next session start waits for, or null
   // (server/agent-affordances.ts).
@@ -1828,106 +1841,128 @@ export function createCommandHandling(deps: HandlerDeps) {
       ...senderLogMeta(sender),
       ...(attemptId ? { clientMessageId: attemptId } : {}),
     };
-    const accountCheck = deps.alignAccount(agentId, managed);
-    if (accountCheck) await accountCheck;
-    // The model before the wake below. With none, the command is kept in the
-    // chat beside the error line, as a failed wake keeps it.
-    if (
-      !managed.sessionManager.session &&
-      managed.info.dormant &&
-      deps.modelUnset(managed) &&
-      !(await deps.fillUnsetModel(agentId, managed))
-    ) {
-      deps.addLogEntry(
-        agentId,
-        "user_message",
-        rawText,
-        { ...echoMeta, starts: "nothing" },
-        files,
-      );
-      return { kind: "ran" };
-    }
-    // A swap holds the slot (a /resume pick, an edit): the skill runs on what
-    // it installs. No await between this wait and the check below.
-    while (managed.sessionManager.swapping)
-      await managed.sessionManager.swapSettled();
-    // A dormant agent (lazy-spawned, idle-evicted, or released by /clear) holds
-    // no live session, so the runAgentTurn below would throw "agent has no
-    // session". Wake it first - this is the skill-dispatch site, reached only
-    // for an actual skill (control commands like /clear never get here), so the
-    // no-auto-wake escape hatch on broken sessions stays intact. A genuinely-
-    // broken (non-dormant) session is left to surface its own error.
-    if (!managed.sessionManager.session && managed.info.dormant) {
-      if (
-        !deps.wakeDormantSession(
-          agentId,
-          managed,
-          rawText,
-          username,
-          device,
-          echoMeta,
-        )
-      ) {
-        return { kind: "ran" }; // wake failed; error already logged + state set to "error"
-      }
-    }
-
-    // sdkText captures the expanded prompt the SDK actually receives so editMessage
-    // can match this log entry against the SDK session (content alone is the slash
-    // command and won't match).
-    const userMeta: LogEntryMetadata = native
-      ? { ...echoMeta, starts: "engineCommand" }
-      : { ...echoMeta, sdkText: fullPrompt };
-    deps.addLogEntry(agentId, "user_message", rawText, userMeta, files);
-    // A native command goes as typed: the engine expands it only at the start
-    // of the message. An agent's command reads as the queue would deliver it
-    // (message-queue queuedItemText), so it is the same now or after a turn.
-    const sdkText = native
-      ? rawText
-      : sender.kind === "agent"
-        ? deps.commandItemText(agentId, sender, rawText, fullPrompt)
-        : `${formatPrefix({ username, device })}${fullPrompt}`;
-    const send = openSend(managed);
-    deps.dropQueuedContinues(agentId, managed);
+    // The command as it goes back in the queue.
+    const direct: DirectSend = {
+      text: rawText,
+      ...(native ? { native: true } : { sdkText: fullPrompt }),
+      ...(files ? { attachments: files } : {}),
+      ...(attemptId ? { memberAttemptId: attemptId } : {}),
+      sender,
+    };
+    let echoed = false;
+    const attempt = deps.openDirectAttempt(
+      agentId,
+      managed,
+      direct,
+      () => echoed,
+    );
+    // The watchdog put the command back in the queue: nothing more to do here.
+    const letGo = () => attempt.state === "let_go";
     try {
-      const typerId = getUserByName(username)?.id;
-      await runAgentTurn({
-        managed,
-        send,
-        sdkText,
-        attachments: files,
-        memberIds: typerId ? [typerId] : [],
-        starter: sender.kind === "agent" ? "agent" : "member",
-        usageCapped: sender.kind === "user" && directInputCapped(username),
-        usageCapUsername: username,
-        ...(native ? { nativeCommand: true } : {}),
-      });
-    } catch (err) {
-      // runAgentTurn re-throws whatever the underlying turn threw and has
-      // already cleaned up the pendingTurn deferred if session.send fell
-      // before await turn. Per-site error semantics remain here.
-      const direct: DirectSend = {
-        text: rawText,
-        ...(native ? { native: true } : { sdkText: fullPrompt }),
-        ...(files ? { attachments: files } : {}),
-        ...(attemptId ? { memberAttemptId: attemptId } : {}),
-        sender,
-      };
-      if (deps.requeueSwappedSend(agentId, err, direct, send))
+      const accountCheck = deps.alignAccount(agentId, managed, attempt);
+      if (accountCheck) await accountCheck;
+      if (letGo()) return { kind: "ran" };
+      // The model before the wake below. With none, the command is kept in the
+      // chat beside the error line, as a failed wake keeps it.
+      waitOn(attempt, "model");
+      if (
+        !managed.sessionManager.session &&
+        managed.info.dormant &&
+        deps.modelUnset(managed) &&
+        !(await deps.fillUnsetModel(agentId, managed))
+      ) {
+        deps.addLogEntry(
+          agentId,
+          "user_message",
+          rawText,
+          { ...echoMeta, starts: "nothing" },
+          files,
+        );
         return { kind: "ran" };
-      if (err instanceof SessionSwappedError) return { kind: "ran" };
-      deps.turnFailure(agentId, managed, err, {
-        username,
-        label: "command",
-        frame: (error) => msg(errorKey, { error }),
-        // The drop cleared the chat, so the command is shown again.
-        requeue: () =>
-          deps.requeueDirectSend(agentId, direct, send, { echoed: false }),
-      });
+      }
+      // A swap holds the slot (a /resume pick, an edit): the skill runs on what
+      // it installs. No await between this wait and the check below.
+      waitOn(attempt, "swap");
+      while (managed.sessionManager.swapping)
+        await managed.sessionManager.swapSettled();
+      if (letGo()) return { kind: "ran" };
+      // A dormant agent (lazy-spawned, idle-evicted, or released by /clear) holds
+      // no live session, so the runAgentTurn below would throw "agent has no
+      // session". Wake it first - this is the skill-dispatch site, reached only
+      // for an actual skill (control commands like /clear never get here), so the
+      // no-auto-wake escape hatch on broken sessions stays intact. A genuinely-
+      // broken (non-dormant) session is left to surface its own error.
+      if (!managed.sessionManager.session && managed.info.dormant) {
+        if (
+          !deps.wakeDormantSession(
+            agentId,
+            managed,
+            rawText,
+            username,
+            device,
+            echoMeta,
+          )
+        ) {
+          return { kind: "ran" }; // wake failed; error already logged + state set to "error"
+        }
+      }
+
+      // sdkText captures the expanded prompt the SDK actually receives so editMessage
+      // can match this log entry against the SDK session (content alone is the slash
+      // command and won't match).
+      const userMeta: LogEntryMetadata = native
+        ? { ...echoMeta, starts: "engineCommand" }
+        : { ...echoMeta, sdkText: fullPrompt };
+      deps.addLogEntry(agentId, "user_message", rawText, userMeta, files);
+      echoed = true;
+      // A native command goes as typed: the engine expands it only at the start
+      // of the message. An agent's command reads as the queue would deliver it
+      // (message-queue queuedItemText), so it is the same now or after a turn.
+      const sdkText = native
+        ? rawText
+        : sender.kind === "agent"
+          ? deps.commandItemText(agentId, sender, rawText, fullPrompt)
+          : `${formatPrefix({ username, device })}${fullPrompt}`;
+      const send = openSend(managed);
+      attempt.send = send;
+      deps.dropQueuedContinues(agentId, managed);
+      try {
+        const typerId = getUserByName(username)?.id;
+        await runAgentTurn({
+          managed,
+          send,
+          attempt,
+          sdkText,
+          attachments: files,
+          memberIds: typerId ? [typerId] : [],
+          starter: sender.kind === "agent" ? "agent" : "member",
+          usageCapped: sender.kind === "user" && directInputCapped(username),
+          usageCapUsername: username,
+          ...(native ? { nativeCommand: true } : {}),
+        });
+      } catch (err) {
+        // runAgentTurn re-throws whatever the underlying turn threw and has
+        // already cleaned up the pendingTurn deferred if session.send fell
+        // before await turn. Per-site error semantics remain here.
+        if (letGo()) return { kind: "ran" };
+        if (deps.requeueSwappedSend(agentId, err, direct, send))
+          return { kind: "ran" };
+        if (err instanceof SessionSwappedError) return { kind: "ran" };
+        deps.turnFailure(agentId, managed, err, {
+          username,
+          label: "command",
+          frame: (error) => msg(errorKey, { error }),
+          // The drop cleared the chat, so the command is shown again.
+          requeue: () =>
+            deps.requeueDirectSend(agentId, direct, send, { echoed: false }),
+        });
+      } finally {
+        deps.closeSend(agentId, managed, send);
+      }
+      return { kind: "ran" };
     } finally {
-      deps.closeSend(agentId, managed, send);
+      endAttempt(managed, attempt, "ended");
     }
-    return { kind: "ran" };
   }
 
   // What `/<cmd>` is on this agent, with no side effects: the order a typed

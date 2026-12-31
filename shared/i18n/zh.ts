@@ -5089,6 +5089,14 @@ export const zh: Catalog = {
   "systemEntries.codexInterruptFallback":
     "智能体未及时停止。Isomux 正在重启它。",
   "systemEntries.deliveryStalled": "消息传送停滞，正在恢复。",
+  "systemEntries.serverWait.agents":
+    "正在等待以下智能体完成，以便切换 OpenCode API 密钥：{agents}。要立即继续，请停止它们。",
+  "systemEntries.serverWait.schedule":
+    "正在等待一次定时运行完成，以便切换 OpenCode API 密钥。要立即继续，请停止该运行。",
+  "systemEntries.serverWait.agentsAndSchedule":
+    "正在等待一次定时运行和以下智能体完成，以便切换 OpenCode API 密钥：{agents}。要立即继续，请停止它们。",
+  "systemEntries.deliveryGaveUp":
+    "Isomux 无法传送排队的消息，已停止尝试。发送一条消息即可重试。",
   "systemEntries.freshSessionAfterRestoreFailure":
     "已开始新会话（无法恢复原会话）。",
   "systemEntries.sessionNotResumable": "已开始新会话（原会话已不再保存）。",
@@ -5321,6 +5329,8 @@ export const zh: Catalog = {
   "systemEntries.scheduleRun.interrupted": "运行已中断。",
   "systemEntries.scheduleRun.failed": "运行失败。",
   "systemEntries.scheduleRun.streamEnded": "运行失败：会话在本轮结束前已终止。",
+  "systemEntries.scheduleRun.waitedForServer":
+    "运行已停止：等待其他 OpenCode 智能体完成已达 {minutes} 分钟。",
   "systemEntries.scheduleRun.timedOut":
     "运行已停止：运行时间超过 {minutes} 分钟。",
   "systemEntries.scheduleRun.skippedInFlight":

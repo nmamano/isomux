@@ -651,6 +651,66 @@ describe("CronjobManager run failure reason in each reader's language", () => {
     );
   });
 
+  // The turn of a run can wait for the shared OpenCode server behind other
+  // agents' turns (task 20832b49). That wait has the run's limit for itself,
+  // and the turn then gets its full time.
+  for (const turn of ["a run", "a follow-up in a run"] as const) {
+    async function waiting(waitedMs: number) {
+      const fake = new FakeBackend({
+        session: { reportsSend: true },
+        storedSessionState: "durable",
+      });
+      const sched = fakeScheduler();
+      const mgr = createCronjobManager(
+        baseDeps({ resolveBackend: () => fake, scheduler: sched.scheduler }),
+      );
+      cleanups.push(() => fake.sessions.forEach((s) => s.close()));
+      const job = mgr.addCronjob(intervalInput(`Waits ${turn}`));
+      const run = mgr.runCronjobNow(job.id, "Nil")!;
+      const status = () => mgr.findRun(job.id, run.id)?.status;
+      await waitFor(() => fake.lastSession?.sent.length === 1, "sent");
+      if (turn === "a follow-up in a run") {
+        fake.lastSession!.completeTurn({ text: "done" });
+        await waitFor(() => status() === "completed", "first turn done");
+        sched.timeouts.length = 0;
+        void mgr.sendRunMessage(job.id, run.id, "next", "Nil");
+        await waitFor(() => fake.sessions.length === 2, "resumed");
+        await waitFor(() => fake.lastSession!.sent.length === 1, "sent");
+      }
+      const limit = sched.timeouts.find((t) => t.ms === 30 * 60_000)!;
+      expect(limit).toBeDefined();
+      expect(status()).toBe("running");
+      sched.timeouts.length = 0;
+      fake.lastSession!.serverWaitState = { waiting: waitedMs === 0, waitedMs };
+      limit.fn();
+      return { mgr, job, run, sched, status };
+    }
+
+    it(`${turn} that only waited for the OpenCode server ends with that reason`, async () => {
+      const { mgr, job, run, status } = await waiting(0);
+      expect(status()).not.toBe("running");
+      expectReason(
+        mgr.findRun(job.id, run.id),
+        "systemEntries.scheduleRun.waitedForServer",
+        { minutes: 30 },
+      );
+    });
+
+    it(`${turn} gets back the time it waited for the OpenCode server, once`, async () => {
+      const { mgr, job, run, sched, status } = await waiting(20 * 60_000);
+      expect(status()).toBe("running");
+      expect(sched.timeouts.map((t) => t.ms)).toEqual([20 * 60_000]);
+      sched.timeouts[0].fn();
+      expect(status()).toBe("timed_out");
+      expectReason(
+        mgr.findRun(job.id, run.id),
+        "systemEntries.scheduleRun.timedOut",
+        { minutes: 30 },
+      );
+      expect(sched.timeouts).toHaveLength(1);
+    });
+  }
+
   it("a scheduled fire skipped for a run in flight, and a run its schedule's deletion ends, carry worded reasons", async () => {
     let t = FIXED_NOW;
     const sched = fakeScheduler();

@@ -5543,6 +5543,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.codexInterruptFallback":
     "The agent did not stop in time. Isomux is restarting it.",
   "systemEntries.deliveryStalled": "Message delivery stalled; recovering.",
+  "systemEntries.serverWait.agents":
+    "Waiting to switch OpenCode API keys until these agents finish: {agents}. To go on now, stop them.",
+  "systemEntries.serverWait.schedule":
+    "Waiting to switch OpenCode API keys until a schedule run finishes. To go on now, stop the run.",
+  "systemEntries.serverWait.agentsAndSchedule":
+    "Waiting to switch OpenCode API keys until these agents and a schedule run finish: {agents}. To go on now, stop them.",
+  "systemEntries.deliveryGaveUp":
+    "Isomux could not deliver the queued messages and stopped trying. Send a message to try again.",
   "systemEntries.freshSessionAfterRestoreFailure":
     "Started a fresh session (previous one could not be restored).",
   "systemEntries.sessionNotResumable":
@@ -5808,6 +5816,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.scheduleRun.failed": "Run failed.",
   "systemEntries.scheduleRun.streamEnded":
     "Run failed: the session ended before the turn finished.",
+  "systemEntries.scheduleRun.waitedForServer":
+    "Run stopped: it waited {minutes} minutes for other OpenCode agents to finish.",
   "systemEntries.scheduleRun.timedOut":
     "Run stopped: it ran longer than {minutes} minutes.",
   "systemEntries.scheduleRun.skippedInFlight":

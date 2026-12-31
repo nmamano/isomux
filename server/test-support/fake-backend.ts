@@ -36,6 +36,7 @@ import type {
   StoredSessionState,
   SessionAccessOptions,
   SendReceipt,
+  SharedServer,
   TokenUsage,
 } from "../backends/types.ts";
 import { DEFAULT_AGENT_CAPABILITIES } from "../../shared/types.ts";
@@ -106,6 +107,9 @@ export interface FakeSessionConfig {
   // every session of the process), like a backend that names the inputs it
   // takes. The ids land in receipts, in send order.
   inputIds?: boolean;
+  // Declares BackendSession.sendStep and serverWait: the test sets `step` and
+  // `serverWaitState` of the session.
+  reportsSend?: boolean;
   // When set, the session implements BackendSession.settleInputs with it:
   // the test plays the engine's answer. Each call lands in settleCalls.
   settleInputs?: (
@@ -148,6 +152,11 @@ export class FakeSession implements BackendSession {
   readonly receipts: string[] = [];
   // Every settleInputs() call's ids, in order (settleInputs sessions only).
   readonly settleCalls: string[][] = [];
+  // Present only when FakeSessionConfig.reportsSend is set.
+  sendStep?: () => string | null;
+  serverWait?: () => { waiting: boolean; waitedMs: number };
+  step: string | null = null;
+  serverWaitState = { waiting: false, waitedMs: 0 };
   // Present only when FakeSessionConfig.settleInputs is set.
   settleInputs?: (inputIds: string[]) => Promise<Set<string> | null>;
 
@@ -190,6 +199,10 @@ export class FakeSession implements BackendSession {
     this.processOutlivesStream = cfg.processOutlivesStream ?? false;
     this.planModeError = cfg.planModeError;
     this.inputIds = cfg.inputIds ?? false;
+    if (cfg.reportsSend) {
+      this.sendStep = () => this.step;
+      this.serverWait = () => this.serverWaitState;
+    }
     const settle = cfg.settleInputs;
     if (settle) {
       this.settleInputs = (inputIds) => {
@@ -420,7 +433,53 @@ export class FakeSession implements BackendSession {
   }
 }
 
+// The shared server of a FakeBackend (Backend.sharedServer): the test writes
+// what describe() says and answers each replace(). By default a replacement
+// works at once, and the server is then new and unused.
+export class FakeSharedServer implements SharedServer {
+  state: ReturnType<SharedServer["describe"]> = {
+    phase: "running",
+    startedAt: 0,
+    stale: false,
+    waiters: 0,
+    holds: 0,
+    turns: [],
+  };
+  // Every replace() call, in order.
+  readonly replaceCalls: { olderThan: number }[] = [];
+  // In place of the default answer.
+  onReplace?: (opts: {
+    olderThan: number;
+  }) => ReturnType<SharedServer["replace"]>;
+
+  describe(): ReturnType<SharedServer["describe"]> {
+    return this.state;
+  }
+
+  async replace(opts: {
+    olderThan: number;
+  }): ReturnType<SharedServer["replace"]> {
+    this.replaceCalls.push(opts);
+    if (this.onReplace) return this.onReplace(opts);
+    if (this.state.startedAt > opts.olderThan) return "newer";
+    if (this.state.turns.some((turn) => turn.progressing)) return "in_use";
+    this.state = {
+      ...this.state,
+      startedAt: Date.now(),
+      stale: false,
+      waiters: 0,
+      turns: [],
+    };
+    return "replaced";
+  }
+}
+
 export interface FakeBackendConfig {
+  // Declares Backend.sharedServer with this server for each side, or with one
+  // for each (default: absent).
+  sharedServer?: FakeSharedServer | NonNullable<Backend["sharedServer"]>;
+  // Declares Backend.awaitCurrentServer with it (default: absent).
+  awaitCurrentServer?: Backend["awaitCurrentServer"];
   capabilities?: BackendCapabilities;
   // Declare Backend.toolBoundaryDelivery. The session then carries the
   // orchestrator's callback in opts; toolBoundary() plays the SDK hook.
@@ -496,6 +555,8 @@ export class FakeBackend implements Backend {
     string | null
   >();
   private sessionCounter = 0;
+  readonly sharedServer?: Backend["sharedServer"];
+  readonly awaitCurrentServer?: Backend["awaitCurrentServer"];
   readonly isKnownSignedOut?: (env?: {
     [key: string]: string | undefined;
   }) => boolean;
@@ -515,6 +576,12 @@ export class FakeBackend implements Backend {
     this.inTurnBackgroundEndGetsOwnTurn =
       cfg.inTurnBackgroundEndGetsOwnTurn ?? false;
     this.planMode = cfg.planMode ?? false;
+    const { sharedServer } = cfg;
+    if (sharedServer)
+      this.sharedServer =
+        typeof sharedServer === "function" ? sharedServer : () => sharedServer;
+    if (cfg.awaitCurrentServer)
+      this.awaitCurrentServer = cfg.awaitCurrentServer;
     if (cfg.signedOut) this.isKnownSignedOut = cfg.signedOut;
     const logout = cfg.logoutCommand;
     if (logout !== undefined) {

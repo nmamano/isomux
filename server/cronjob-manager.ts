@@ -1688,9 +1688,28 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   }
 
   // The hard timeout of a session turn. Ends the turn only while it still
-  // holds its run.
+  // holds its run. The wait for the engine's shared server (task 20832b49)
+  // has the same limit of its own: a turn that went on after it gets that
+  // time back, once.
   function killOnTimeout(active: SessionRun): void {
     if (!owns(active)) return;
+    const wait = active.session.serverWait?.();
+    if (wait?.waiting) {
+      const reason = msg("systemEntries.scheduleRun.waitedForServer", {
+        minutes: HARD_TIMEOUT_MS / 60_000,
+      });
+      writeLog(active, "error", reason);
+      endRun(active, { status: "timed_out", reason });
+      return;
+    }
+    if (wait && wait.waitedMs > 0 && !active.waitGivenBack) {
+      active.waitGivenBack = true;
+      active.hardTimeoutTimer = scheduler.setTimeout(
+        () => killOnTimeout(active),
+        wait.waitedMs,
+      );
+      return;
+    }
     writeLog(active, "error", timedOutText());
     endRun(active, { status: "timed_out", reason: timedOutText() });
   }

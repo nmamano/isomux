@@ -51,6 +51,10 @@ export class OpenTurn {
   // The open turn's sink, so a request that OpenCode closes outside a member
   // answer can be withdrawn from the orchestrator.
   sink: EventSink | null = null;
+  // Date.now() of the last sign that the open turn makes progress: a step of
+  // its send, a frame of its sessions, or the server's answer that its session
+  // runs.
+  progressAt = 0;
   // Restarts the open turn's progress check after a member answer.
   resumeProgressCheck: (() => void) | null = null;
 }

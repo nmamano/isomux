@@ -84,8 +84,8 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.sendMessage": "67ce2d3b1e14a3a6da411726af2841d45664bc5d3f31c5ca07625b78e8b7ddcc",
-        "createAgentManager.sendMessageInner": "d2e5b4fb1ca689ddabfa262887fcb69b30e7f96bcc4bc1061ab58c9ccf23cc5f"
+        "createAgentManager.sendMessage": "7fa78e3b2b5e937ed022960e40ab33d8a39056391d85ac7f4224df66a7e0c2b5",
+        "createAgentManager.sendMessageInner": "8fcc8cdb2ba40eb4c2a71e9226570eca6cebccd896f151bc21e59e34d132c132"
       }
     },
     {

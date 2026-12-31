@@ -155,6 +155,8 @@ export type OpenCodeSafetyPluginDetail =
 // Where in send() a turn failed. Every step before "prompt" runs before
 // OpenCode has the prompt. Choosing the effort has no step: it cannot fail.
 export type OpenCodeTurnStep =
+  // A turn of OpenCode's own ends first.
+  | "engine_turn"
   | "acquire"
   | "session"
   | "begin_turn"
