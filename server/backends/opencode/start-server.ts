@@ -732,7 +732,7 @@ for (let attempt = 0; attempt < 40; attempt++) {
   }
   const debugAdvice = keepDebugOutput
     ? ` Its startup output is in ${debugDir}.`
-    : " To keep its startup output, restart Isomux with ISOMUX_OPENCODE_DEBUG=1 set.";
+    : " Tell the office owner. To see why, they can restart Isomux with ISOMUX_OPENCODE_DEBUG=1 set.";
   throw new OpenCodeStartFailure(
     `OpenCode did not start: it ${childEnd}.${debugAdvice}`,
   );
