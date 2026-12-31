@@ -596,7 +596,8 @@ async function prepareClaude(
 }
 
 // One JSON-RPC call to a Codex app-server on env's CODEX_HOME, started from
-// the checkout's Codex launcher and stopped after the answer.
+// the checkout's Codex launcher with the office's launch flags
+// (server/backends/codex/client.ts) and stopped after the answer.
 async function codexCall(
   checkout: string,
   env: Record<string, string>,
@@ -624,6 +625,8 @@ async function codexCall(
       "analytics.enabled=false",
       "-c",
       "check_for_update_on_startup=false",
+      "--disable",
+      "statsig_gates",
     ],
     { cwd, env, detached: true, stdio: ["pipe", "pipe", "ignore"] },
   );

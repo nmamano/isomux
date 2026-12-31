@@ -414,6 +414,9 @@ describe.skipIf(!LIVE || !HAS_OPENSSL)(
           resolveCodexLauncherPath(),
           "exec",
           "--skip-git-repo-check",
+          // As the office starts it (backends/codex/client.ts).
+          "--disable",
+          "statsig_gates",
           "-c",
           `mcp_servers.docs.url=${JSON.stringify(MCP_URL)}`,
           "-c",
