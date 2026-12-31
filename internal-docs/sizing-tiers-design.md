@@ -452,9 +452,8 @@ follow-up arm (task 99d7f273), in the same note. The spec of the run follows,
 unchanged.
 
 **The benchmark that would make them real** (filed as task 6ce6b700). Run it on
-the idle-but-paid Contabo box 169.58.97.2, cancelled but paid through
-2026-08-29, and **not** on 169.58.96.127, which is running the week-long steal
-monitor due 2026-08-02 that a memory stress test would ruin. With the proposed
+an idle test box, and **not** on the box that runs the week-long steal monitor,
+which a memory stress test would ruin. With the proposed
 `MemoryHigh`/`MemoryMax`/`MemorySwapMax` limits applied: drive N simultaneous
 representative turns, sweeping N upward, with and without a concurrent
 `bun install` + `build:ui` + full test suite. Record per-turn latency, PSI stall
@@ -498,37 +497,61 @@ Those need real figures before a price is set, and the US surcharge is decision
 ## Upgrade path
 
 Since both tiers ship, a customer who outgrows entry has to be able to move up
-easily. What Contabo offers, **documentation-reviewed, not upgrade-tested**:
+easily. What Contabo offers, tested with one real upgrade from V153 to V155
+(live migration, a Hosted-shaped test office, one box):
 
-- **Upgrades are supported and cost no fee of their own.** The price difference
-  for the remaining prepaid period is prorated per day.
-- **Two provisioning methods.** *Live migration* keeps the data and needs a
-  short reboot, a few minutes, once the migration completes. *New deployment* is
-  faster but destroys all data on the box. Which methods are offered depends on
-  the source and target configuration; live migration is not available when the
-  storage type changes.
-- **The IP address is preserved** in every upgrade scenario per Contabo's
-  current consolidated upgrade documentation, which would leave DNS and the
-  issued certificate untouched. Treat this as their claim rather than a verified
-  invariant: an older help article says a new deployment gets a new IP, and the
-  two conflict. Confirm before any flow depends on it.
+- **An upgrade costs no fee of its own.** The price difference is charged at the
+  order, by day: (new price - current price) x days left / days in the month,
+  by the German date. The order page showed no longer term and no VAT line.
+- **Live migration keeps the data.** Files, a conversation, an app, the SSH host
+  keys, the machine id, `authorized_keys` and the locked root password were the
+  same after the move. The other method, *Fresh setup*, wipes the box: never use
+  it. The panel preselects neither.
+- **The address stays.** The IP address and the certificate were the same.
+- **The office was down for about one minute**, and that minute began 71 seconds
+  after the order. The box stops hard, without a clean shutdown, and the office
+  comes back alone. The panel promises less: "may take up to 48 hours depending
+  on data volume and server load". The test box held about 7.5 GB of data and an
+  8.6 GB swap file.
+- **Not tested: a move to another physical host.** Contabo's API showed the same
+  host before and after, so the test box grew in place. A box on a full host
+  probably has to be copied to another one, which can take longer. Promise
+  customers "a few minutes", never "one minute".
+- **The API's `productId` changes with the move**, within the same minute, and
+  the status stays `running`. So the provider poll (`syncPlan`) is a true signal
+  that the upgrade is done.
+- **cloud-init did not run again**: after the move the box had no config drive,
+  and cloud-init was disabled at that boot. The setup key we had removed did not
+  come back.
+- **A cancelled box cannot be upgraded**: the offers route answers 400.
 - **Downgrades do not exist as an operation.** Moving to a smaller plan means
   ordering a new box, migrating the data, and cancelling the old one. Note that
   new orders can carry a one-time setup fee depending on product and term, so a
   downgrade is not merely slower than an upgrade, it can cost extra. The pilot
   verified no setup fee for V153 on a 1-month term, but that must be re-checked
   at whatever tier a customer lands on.
-- **There is an API path to validate**:
-  `POST /v1/compute/instances/{instanceId}/upgrade` exists in Contabo's
-  published spec. Endpoint existence is not proof that our specific
-  V153-to-target transition, provisioning mode and billing flow are
-  API-supported; that needs a dry-run before self-serve upgrades are promised.
+- **The plan change is ordered by hand in Contabo's panel.** The public API spec
+  (read 2026-12-29) has no route for it.
+  `GET /v1/compute/instances/{instanceId}/products/available` lists the upgrade
+  offers of one box, with whether live migration is available and which
+  confirmations the offer needs. `POST /v1/compute/instances/{instanceId}/upgrade`
+  takes add-ons only.
+- **Stripe can charge the difference at the click.** Measured in test mode on
+  2026-12-29 and 2026-12-30 on a Managed Payments subscription: `create_preview`, then a
+  subscription update to the higher price with `proration_behavior=always_invoice`,
+  `payment_behavior=error_if_incomplete` and the preview's `proration_date`. The
+  invoice was paid at once for the previewed amount, and the renewal date did not
+  move. A second update back to the lower price with `proration_behavior=none`
+  made no invoice, and a second upgrade in the same period then cost 0, because
+  Stripe counts the period as paid. A card that needs 3DS was refused with 402,
+  and the price and the invoices stayed as they were. A declined card gave the
+  same result, but on a trial subscription (the update also ended the trial), not
+  in a paid month. Not measured: a declined card in a paid month, a refund.
 
 What an upgrade means for a running office:
 
-- The reboot ends every in-flight turn, exactly like a restart. Upgrades need
-  the same "this will interrupt running agents" treatment the update path
-  already has, and are worth scheduling rather than firing on click.
+- The box stops hard, so every in-flight turn ends. A customer needs the same
+  "this will interrupt running agents" warning as before a restart.
 - **The memory limits go stale, and this is the trap.** This design computes
   `MemoryMax` and `MemoryHigh` from box RAM *at install time* and writes them as
   absolute byte values. After a resize the office cgroup keeps its old cap, so
@@ -542,7 +565,8 @@ What an upgrade means for a running office:
   RAM writes, reloads the managers and reads the cgroup back. On a Hosted box
   (enrollment file present) it also grows the root partition and its ext4
   filesystem (growpart, resize2fs). Installs and updates enable the unit; nobody
-  runs anything on the box after a resize. Self-serve resize is not shipped.
+  runs anything on the box after a resize. In the test, the first boot after the
+  move had the new cap and the full disk. Self-serve resize is not shipped.
   On the boot after a resize, SSH logins wait for this unit (it runs before
   `systemd-user-sessions.service`), up to its 5-minute start timeout.
 
