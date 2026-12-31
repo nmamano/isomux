@@ -6,6 +6,7 @@
   "extends": "./tsconfig.json",
   "exclude": [
     "control-plane/web",
+    "formal/server-code",
     "ui",
     "scripts",
     "deploy",

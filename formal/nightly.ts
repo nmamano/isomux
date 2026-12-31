@@ -8,16 +8,19 @@
 //
 // 1. collect the previous desktop job; 2. list the models whose copied code
 // moved (drift); 3. start one desktop-run job that re-runs the models whose
-// inputs changed since their last green run. Each night files at most one
-// task per kind (drift, red, no verdict, no room) that names every model, or
-// adds a dated line to the open task of that kind. Results come back
-// at the next night's run. --no-tasks prints the tasks instead of filing
-// them (for a test run); a dry run also starts no job and keeps the state.
+// inputs changed since their last green run. A model of server-code/ runs the
+// server's functions; it is stale when a text that it looks for is gone, and
+// then it is not re-run. Each night files at most one task per kind (drift,
+// stale, red, no verdict, no room) that names every model, or adds a dated line
+// to the open task of that kind. Results come back at the next night's run.
+// --no-tasks prints the tasks instead of filing them (for a test run); a dry
+// run also starts no job and keeps the state.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { inspect, modelNames as codeModelNames } from "./server-code/cases.ts";
 import {
   drift,
   gitRead,
@@ -50,9 +53,15 @@ export type JobResults =
 
 // One task a night per kind, whatever the number of models: "noroom" is the
 // run as a whole, when the desktop has no room for the job.
-export type TaskKind = "red" | "drift" | "noverdict" | "noroom";
+export type TaskKind = "red" | "drift" | "stale" | "noverdict" | "noroom";
 
-export const TASK_KINDS: TaskKind[] = ["drift", "red", "noverdict", "noroom"];
+export const TASK_KINDS: TaskKind[] = [
+  "drift",
+  "stale",
+  "red",
+  "noverdict",
+  "noroom",
+];
 
 // Every title taskTitle makes contains this: the board query for the open
 // tasks of the run (a case-insensitive substring match).
@@ -139,6 +148,8 @@ export function taskTitle(kind: TaskKind): string {
   switch (kind) {
     case "drift":
       return "Formal nightly: code that models copy changed";
+    case "stale":
+      return "Formal nightly: a model of the server's code is out of date";
     case "red":
       return "Formal nightly: a model check fails on main";
     case "noverdict":
@@ -203,6 +214,34 @@ export function driftText(entries: DriftEntry[], date: string): TaskText {
         "",
         ...readLines(fresh),
       ].join("\n");
+    },
+  };
+}
+
+export interface StaleEntry {
+  model: string;
+  items: string[]; // "<run>: <the text or file that is gone>", or why it cannot be read
+}
+
+export function staleText(entries: StaleEntry[], date: string): TaskText {
+  const lines = (es: StaleEntry[]) =>
+    es.flatMap((e) => e.items.map((i) => itemLine(e.model, i)));
+  return {
+    body: [
+      filedBy(date),
+      "",
+      "The server's code changed, and these models (formal/server-code/models) look for a text or a file that is gone, or cannot be read. They are not checked until they are repaired. This is no fault of the server:",
+      "",
+      ...lines(entries),
+      "",
+      'Repair them as formal/server-code/README.md says ("Repair a stale model"). A model that nobody repairs for a month goes out: delete its two files.',
+    ].join("\n"),
+    addition(description) {
+      const said = new Set(description.split("\n").map((l) => l.trim()));
+      const fresh = lines(entries).filter((l) => !said.has(l));
+      return fresh.length === 0
+        ? undefined
+        : [`${date}: also out of date:`, "", ...fresh].join("\n");
     },
   };
 }
@@ -641,8 +680,55 @@ async function driftTasks(
     );
 }
 
-function changedSince(model: string, green: string, head: string): boolean {
-  const inputs = modelInputs(model, loadManifest(model));
+// The job's name for a model of server-code/.
+export const CODE_MODEL = "server-code-";
+// All of them share these.
+const CODE_SHARED = [
+  "cases.ts",
+  "closure.ts",
+  "code.ts",
+  "text.ts",
+  "run.ts",
+  "search",
+  "stand-ins",
+  "parts",
+  "changes",
+].map((name) => `formal/server-code/${name}`);
+
+// The files of each model of server-code/ that is in step with the code, and
+// the task for the others.
+async function codeModels(
+  board: Board,
+  out: string[],
+): Promise<Map<string, string[]>> {
+  const inputs = new Map<string, string[]>();
+  const entries: StaleEntry[] = [];
+  for (const name of codeModelNames()) {
+    try {
+      const { files, stale } = await inspect(name);
+      if (stale.length === 0)
+        inputs.set(CODE_MODEL + name, [...files, ...CODE_SHARED]);
+      else
+        entries.push({
+          model: name,
+          items: stale.map(({ run, why }) => `${run}: ${why}`),
+        });
+    } catch (e) {
+      // One model must not stop the night of the others.
+      entries.push({
+        model: name,
+        items: [`cannot be read: ${String(e).split("\n")[0]}`],
+      });
+    }
+  }
+  if (entries.length > 0)
+    out.push(
+      `stale: ${entries.map((e) => e.model).join(" ")}: ${await board.file("stale", staleText(entries, today()))}`,
+    );
+  return inputs;
+}
+
+function changedSince(inputs: string[], green: string, head: string): boolean {
   const r = spawnSync("git", [
     "-C",
     ROOT,
@@ -660,15 +746,21 @@ async function start(
   opts: Options,
   state: NightlyState,
   head: string,
+  code: Map<string, string[]>,
   board: Board,
   out: string[],
 ): Promise<void> {
   if (state.job) return;
   const models = plan(
     state,
-    (m) => changedSince(m, state.lastGreen[m], head),
+    (m) =>
+      changedSince(
+        code.get(m) ?? modelInputs(m, loadManifest(m)),
+        state.lastGreen[m],
+        head,
+      ),
     head,
-    modelNames(),
+    [...modelNames(), ...code.keys()],
   );
   if (models.length === 0) {
     out.push("no model to re-run");
@@ -759,7 +851,8 @@ async function main(args: string[]): Promise<void> {
   const board = new Board(opts.room, opts.noTasks);
   const state = await collectJob(opts, loadState(opts.stateFile), board, out);
   await driftTasks(opts, head, board, out);
-  await start(opts, state, head, board, out);
+  const code = await codeModels(board, out);
+  await start(opts, state, head, code, board, out);
   if (!opts.dryRun) saveState(opts.stateFile, state);
   console.log(out.join("\n"));
 }

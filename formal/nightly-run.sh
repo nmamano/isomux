@@ -40,18 +40,25 @@ fi
 
 mkdir -p results
 for model in "$@"; do
-  if [ ! -x "$here/$model/check.sh" ] && [ ! -f "$here/$model/check.sh" ]; then
+  # A model of server-code/ (formal/server-code/README.md).
+  code_model=
+  [[ "$model" = server-code-* ]] && code_model=${model#server-code-}
+  if [ -z "$code_model" ] && [ ! -x "$here/$model/check.sh" ] && [ ! -f "$here/$model/check.sh" ]; then
     echo "nightly-run: no formal/$model/check.sh" >"results/$model.log"
     echo 2 >"results/$model.exit"
     continue
   fi
-  # authority's Trace and company-sign-in call the server's code, which needs
-  # the dependencies.
-  if [[ "$model" = authority || "$model" = company-sign-in ]] && [ ! -d "$root/node_modules" ]; then
+  # authority's Trace, company-sign-in and server-code call the server's code,
+  # which needs the dependencies.
+  if [[ "$model" = authority || "$model" = company-sign-in || -n "$code_model" ]] && [ ! -d "$root/node_modules" ]; then
     (cd "$root" && bun install --frozen-lockfile) >"results/bun-install.log" 2>&1
   fi
   start=$(date +%s)
-  timeout --kill-after=60 "${limit[$model]:-3600}" bash "$here/$model/check.sh" \
+  check=(bash "$here/$model/check.sh")
+  if [ -n "$code_model" ]; then
+    check=(bun "$here/server-code/run.ts" "$code_model" --jobs "$threads" --seconds 900)
+  fi
+  timeout --kill-after=60 "${limit[$model]:-3600}" "${check[@]}" \
     >"results/$model.log" 2>&1
   code=$?
   # timeout(1) exits 137 when it had to kill the check after its TERM.

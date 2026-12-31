@@ -13,6 +13,7 @@ import {
   parseJobResults,
   plan,
   redText,
+  staleText,
   TASK_KINDS,
   taskAction,
   taskTitle,
@@ -226,7 +227,7 @@ describe("collect", () => {
 
 describe("task titles", () => {
   it("gives each kind one title that the board query finds", () => {
-    expect(new Set(TASK_KINDS).size).toBe(4);
+    expect(new Set(TASK_KINDS).size).toBe(TASK_KINDS.length);
     for (const k of TASK_KINDS)
       expect({
         k,
@@ -245,6 +246,34 @@ describe("task titles", () => {
             b,
             contains: taskTitle(a).includes(taskTitle(b)),
           }).toEqual({ a, b, contains: false });
+  });
+});
+
+describe("staleText", () => {
+  const links = {
+    model: "links",
+    items: ["bug:a: text one", "bug:b: text two"],
+  };
+  const sudo = { model: "sudo", items: ["bug:a: text one"] };
+
+  it("names each model with each of its texts", () => {
+    const { body } = staleText([links, sudo], "2026-12-30");
+    for (const line of [
+      "- links: bug:a: text one",
+      "- links: bug:b: text two",
+      "- sudo: bug:a: text one",
+    ])
+      expect(body.split("\n")).toContain(line);
+  });
+
+  it("adds to the open task only what it does not say yet", () => {
+    const { body } = staleText([links], "2026-12-30");
+    expect(staleText([links], "2026-12-31").addition(body)).toBeUndefined();
+    const lines = staleText([links, sudo], "2026-12-31")
+      .addition(body)
+      ?.split("\n")
+      .filter((line) => line.startsWith("- "));
+    expect(lines).toEqual(["- sudo: bug:a: text one"]);
   });
 });
 

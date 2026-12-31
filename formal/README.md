@@ -6,6 +6,12 @@ A conformance test compares the constants a spec copies with the code. A new one
 
 Use TLA+ by default. When the decisions are pure TypeScript functions, a model in TypeScript can call them, and a complete search of it runs in CI ([company-sign-in](company-sign-in/README.md)). Use Tamarin only for a claim that needs the network attacker's message deduction (what the attacker can learn from what it reads, replays and forges), or a proof for any number of sessions that TLC's bounds cannot stand in for. Each Tamarin lemma names that reason in a comment.
 
+## Models that run the server's code
+
+`formal/server-code/` holds TypeScript models that run the server's own functions with every order of steps, a crash and a failed write included. They find bugs. They prove nothing, and no claim in `docs/security-audit.md` rests on them. [Its README](server-code/README.md) says how to run, repair and write one.
+
+They have no `sources.json` and are not in the table below. The order of the steps around those functions is partly written by hand, and a good re-run does not show that it is in step. The nightly files one task that names each model whose texts are gone from the code, and re-runs the others when a server file that they load or follow by hand changed.
+
 ## How a model stays in step with the code
 
 TLC and Tamarin check the spec, not the code. When the code a model copies changes and the spec does not, a re-run gives the same verdict: a green re-run does not show that the model is in step with the code. Three checks do:

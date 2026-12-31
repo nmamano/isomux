@@ -121,6 +121,17 @@ export default tseslint.config(
     ...tseslint.configs.disableTypeChecked,
   },
   {
+    // The models that run the server's own code, and their search, which reads
+    // the compiler's inner tree. The models are out of tsconfig.json, which says
+    // why.
+    files: ["formal/server-code/**"],
+    ...tseslint.configs.disableTypeChecked,
+    rules: {
+      ...tseslint.configs.disableTypeChecked.rules,
+      "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
     // The control plane's store is Promise-based, and a DROPPED AWAIT there is
     // silent: `if (!store.casX(...))` on a promise is always falsy, which
     // deletes the "loser re-reads" path without failing anything. These four

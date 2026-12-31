@@ -40,5 +40,14 @@
   // type-checks it against Next's types, which exist only after that package
   // is installed - so it stays out of the repository-wide check rather than
   // making a fresh clone fail on a missing module.
-  "exclude": ["control-plane/web"]
+  // The models of formal/server-code use the server's inner functions and stand-ins
+  // for Node: a change of the server must not fail here. The formal nightly says
+  // when one does not match any more. Their runner and search are checked.
+  "exclude": [
+    "control-plane/web",
+    "formal/server-code/models",
+    "formal/server-code/parts",
+    "formal/server-code/changes",
+    "formal/server-code/stand-ins"
+  ]
 }

@@ -389,9 +389,11 @@ export function manifestPath(model: string): string {
 }
 
 // The models: the folders of formal/.
+// server-code/ holds models that run the server's own functions, so it has no
+// manifest.
 export function modelNames(): string[] {
   return readdirSync(FORMAL, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
+    .filter((d) => d.isDirectory() && d.name !== "server-code")
     .map((d) => d.name)
     .sort();
 }

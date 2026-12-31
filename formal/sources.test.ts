@@ -2,13 +2,14 @@
 // code that reads them (formal/sources.ts). The last block checks the real
 // manifests: a renamed or deleted copied symbol is red here at once.
 import { describe, expect, it } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   drift,
   fingerprint,
   type Manifest,
   modelInputs,
+  modelNames,
   normalizedSymbols,
   type Read,
   record,
@@ -573,9 +574,7 @@ describe("modelInputs", () => {
 describe("the manifests in formal/", () => {
   const formalDir = import.meta.dir;
   const root = join(formalDir, "..");
-  const models = readdirSync(formalDir).filter((name) =>
-    statSync(join(formalDir, name)).isDirectory(),
-  );
+  const models = modelNames();
 
   it("finds the model folders", () => {
     expect(models).toContain("turns");
