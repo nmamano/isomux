@@ -4,7 +4,7 @@
  * `docker exec c sh -c 'cat F'`. Each path in such a word counts as one the
  * program may write (unlistedTargets). Where that refuses the word, the write
  * check asks here which lines the word may be, and drops the refusal when
- * none of them writes (lineMayWrite in safety-policy-write-flow.ts).
+ * none of them writes (lineMayWrite in safety-policy-write-commands.ts).
  *
  * The program may read the word as another language than shell (an editor, a
  * plotter, a database client). So the refusal goes only when the shell reading

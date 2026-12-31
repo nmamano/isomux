@@ -66,7 +66,7 @@ import {
 import {
   denyMissingCwd,
   isProtectedRelativeCandidate,
-} from "./safety-policy-write-flow.ts";
+} from "./safety-policy-write-targets.ts";
 import { checkBashSafety, denyUnverifiablePath } from "./safety-policy-bash.ts";
 export {
   CHECK_FAILED,

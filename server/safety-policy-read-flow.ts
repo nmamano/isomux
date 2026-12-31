@@ -24,6 +24,13 @@ import {
   storeSearchRoot,
 } from "./safety-policy-store-search.ts";
 import type { EffectiveCommand, ShellWord } from "./safety-policy-words.ts";
+import { expandWord } from "./safety-policy-expansion.ts";
+import { commandCandidates } from "./safety-policy-wrappers.ts";
+import {
+  type DirectorySet,
+  type LineCheck,
+  readFolderOf,
+} from "./safety-policy-write-line.ts";
 
 /** What the walk asks of each command and input redirect. A folder is null
  *  when the check does not know it: then the agent's own stands for it, as
@@ -123,4 +130,70 @@ export function readCheck(
       return null;
     },
   };
+}
+
+/** How many word lists of one command the read rules check
+ *  (checkExpandedReads). */
+const READ_LIST_CAP = 256;
+
+const DEVICE = /^\/dev\/+(?!shm\/|fd\/|stdin$|tcp\/|udp\/)/;
+
+/** The read checks of the commands of one line. A refusal goes in
+ *  ctx.decision. */
+export function lineReads(
+  ctx: LineCheck,
+  runDirectories: (
+    command: EffectiveCommand,
+    directories: DirectorySet,
+  ) => DirectorySet,
+) {
+  const { shell, variables } = ctx;
+
+  // What a command reads, before what it writes (task ea403755).
+  const checkReads = (command: EffectiveCommand, directories: DirectorySet) => {
+    ctx.decision ??= shell.reads.command(
+      command,
+      [...runDirectories(command, directories)].map(readFolderOf),
+      ctx.hasInput,
+    );
+  };
+  // A device is no input: rg < /dev/null searches the folder.
+  const opensDevice = (word: ShellWord) =>
+    expandWord(word, variables).results.some((pieces) =>
+      DEVICE.test(pieces.map((piece) => piece.text).join("")),
+    );
+  const checkInputs = (words: ShellWord[], directories: DirectorySet) => {
+    const folders = [...directories].map(readFolderOf);
+    for (const word of words)
+      for (const pieces of word.refs?.length
+        ? expandWord(word, variables).results
+        : [[word]])
+        ctx.decision ??= shell.reads.input(
+          pieces.map((piece) => piece.text).join(""),
+          folders,
+        );
+  };
+  // The words of a command with the values the line gives them: each at its
+  // first value, then each other value in turn. Not every combination, so
+  // that a long line stays cheap.
+  const checkExpandedReads = (
+    alternatives: ShellWord[][][],
+    directories: DirectorySet,
+  ) => {
+    const first = alternatives.map((lists) => lists[0] ?? []);
+    const check = (list: ShellWord[]) => {
+      for (const command of commandCandidates(list))
+        if (!ctx.decision) checkReads(command, directories);
+    };
+    check(first.flat());
+    let left = READ_LIST_CAP;
+    alternatives.forEach((lists, i) => {
+      for (const other of lists.slice(1)) {
+        if (ctx.decision || left-- <= 0) return;
+        check(first.flatMap((words, k) => (k === i ? other : words)));
+      }
+    });
+  };
+
+  return { checkReads, opensDevice, checkInputs, checkExpandedReads };
 }

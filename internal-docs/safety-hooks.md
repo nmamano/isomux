@@ -45,7 +45,14 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-denials.ts`: the refusals the Bash check builds, with their reasons and the fix each one shows.
 - `safety-policy-line-fixes.ts`: how a refusal rewrites a line.
 - `safety-policy-word-reading.ts`: what a command does with a word whose value the check does not know.
-- `safety-policy-write-flow.ts`: where each command of a line writes, and in which directory.
+- `safety-policy-write-flow.ts`: the write check of a line, which puts the parts below together: the values and the folders of each command, and the lines a prompt, an alias or a call runs.
+- `safety-policy-write-line.ts`: what the parts of the write check share for one line: the folders the shell may be in, and the refusal.
+- `safety-policy-write-walk.ts`: the order in which bash runs the commands of a line, and the folders each one leaves to the next.
+- `safety-policy-write-folders.ts`: the folder a `cd` or a wrapper leads to.
+- `safety-policy-write-pwd.ts`: the commands of a line that take a value from `$PWD`, and the moves that change it.
+- `safety-policy-write-commands.ts`: what one command writes: its targets, its `find` and `xargs` runs, and the lines it runs.
+- `safety-policy-write-words.ts`: the same with the values of the command's words, and the refusal of a word the check does not know.
+- `safety-policy-write-targets.ts`: whether a path that a command writes is refused.
 - `safety-policy-bash.ts`: the Bash check, which applies the rules to each command of a line.
 
 ## Security boundary
