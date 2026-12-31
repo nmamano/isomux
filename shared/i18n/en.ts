@@ -6323,6 +6323,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   // The phone app's first screen (mobile/web/first-screen.ts).
   "mobile.addressLabel": "Your office's address or sign-in link",
   "mobile.continue": "Continue",
+  "mobile.scan": "Scan a QR code",
+  "mobile.scan.where":
+    "In your office on another device, open Settings → You → New device.",
+  "mobile.scan.noCamera":
+    "The camera is not available. Check your phone's settings.",
   "mobile.looking": "Looking for the office…",
   "mobile.cancel": "Cancel",
   "mobile.open": "Open",

@@ -6494,6 +6494,11 @@ Cosas que puedes hacer por él:
   "officeInstall.install": "Instalar",
   "mobile.addressLabel": "Dirección de tu oficina o enlace de inicio de sesión",
   "mobile.continue": "Continuar",
+  "mobile.scan": "Escanear un código QR",
+  "mobile.scan.where":
+    "En tu oficina, desde otro dispositivo, abre Ajustes → Tú → Nuevo dispositivo.",
+  "mobile.scan.noCamera":
+    "La cámara no está disponible. Revisa los ajustes del teléfono.",
   "mobile.looking": "Buscando la oficina…",
   "mobile.cancel": "Cancelar",
   "mobile.open": "Abrir",

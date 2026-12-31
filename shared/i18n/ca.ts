@@ -6499,6 +6499,11 @@ Coses que pots fer per ell:
   "officeInstall.install": "Instal·la",
   "mobile.addressLabel": "Adreça de la teva oficina o enllaç d'inici de sessió",
   "mobile.continue": "Continua",
+  "mobile.scan": "Escaneja un codi QR",
+  "mobile.scan.where":
+    "A la teva oficina, des d'un altre dispositiu, obre Configuració → Tu → Dispositiu nou.",
+  "mobile.scan.noCamera":
+    "La càmera no està disponible. Revisa la configuració del telèfon.",
   "mobile.looking": "S'està cercant l'oficina…",
   "mobile.cancel": "Cancel·la",
   "mobile.open": "Obre",

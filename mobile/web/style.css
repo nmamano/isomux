@@ -31,6 +31,14 @@ main {
     calc(env(safe-area-inset-left) + 24px);
 }
 
+video {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: #0f1420;
+  object-fit: cover;
+}
+
 img {
   width: 88px;
   height: 88px;

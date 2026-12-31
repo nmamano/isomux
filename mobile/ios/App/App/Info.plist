@@ -23,7 +23,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>To take a photo or a video for an agent.</string>
+	<string>To scan a sign-in code, or take a photo or a video for an agent.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>To save a picture from an agent.</string>
 	<key>NSMicrophoneUsageDescription</key>

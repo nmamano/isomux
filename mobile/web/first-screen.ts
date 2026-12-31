@@ -12,6 +12,7 @@ import { hasConsent, mountConsent } from "./consent.ts";
 import type { Native } from "./native.ts";
 import { button, element, line, type MobileT } from "./parts.ts";
 import { mountReport } from "./report.ts";
+import { canScan, mountScan } from "./scan.ts";
 
 export type Refusal = AddressRefusal | "notOffice" | "unreachable";
 
@@ -39,8 +40,10 @@ export type Step =
   | { at: "found"; address: Address; name: string | null }
   // Before the first office opens. typed: the person gave its address just now.
   | { at: "consent"; address: Address; name: string | null; typed: boolean }
-  // mountReport draws it, and sets data-step itself.
+  // mountReport and mountScan draw these, and set data-step themselves.
   | { at: "report" }
+  // text: what the person had typed.
+  | { at: "scan"; text: string }
   | { at: "open"; address: Address; name: string | null };
 
 // The offices of this phone, as [{origin, name}], the last opened one first.
@@ -68,7 +71,7 @@ const REFUSAL_DATA: Partial<Record<Refusal, string>> = {
 };
 
 // Draws the screen in `root`, which carries data-step (the step's name). The
-// controls carry data-action: "look", "open", "change" (another address),
+// controls carry data-action: "look", "scan", "open", "change" (another address),
 // "guide", "offices" (to the list), "add", "report", and in the row of an office
 // "pick", "remove", "remove-yes" and "remove-no". The field is the only input. The
 // refusal carries data-refusal, a row data-office and its line data-problem, and
@@ -87,6 +90,7 @@ export function mountFirstScreen(
     step = next;
     if (next.at === "consent") return drawConsent(next);
     if (next.at === "report") return drawReport();
+    if (next.at === "scan") return drawScan(next.text);
     root.dataset.step = next.at;
     root.replaceChildren(...draw(next));
   }
@@ -175,6 +179,14 @@ export function mountFirstScreen(
     });
   }
 
+  function drawScan(typed: string): void {
+    mountScan(root, {
+      found: (text) => void look(text),
+      cancel: () => show(type(typed)),
+      t,
+    });
+  }
+
   async function openAgreed(
     address: Address,
     name: string | null,
@@ -240,7 +252,12 @@ export function mountFirstScreen(
     show(list(forgotten ? null : { origin, why: "notRemoved" }));
   }
 
-  function draw(now: Exclude<Step, ConsentStep | { at: "report" }>): Node[] {
+  function draw(
+    now: Exclude<
+      Step,
+      ConsentStep | { at: "report" } | { at: "scan"; text: string }
+    >,
+  ): Node[] {
     switch (now.at) {
       case "type":
         return drawType(now.text, now.refusal);
@@ -306,6 +323,13 @@ export function mountFirstScreen(
       event.preventDefault();
       void look(field.value);
     });
+    const scan = canScan()
+      ? [
+          button("scan", t("mobile.scan"), () =>
+            show({ at: "scan", text: field.value }),
+          ),
+        ]
+      : [];
     const help = element("div", { className: "help" });
     const guide = element("a", { href: GUIDE, textContent: t("mobile.guide") });
     guide.dataset.action = "guide";
@@ -324,10 +348,11 @@ export function mountFirstScreen(
           () => {},
         );
       lookForShare();
-      return [shared, form, help];
+      return [shared, form, ...scan, help];
     }
     return [
       form,
+      ...scan,
       button("offices", t("mobile.offices"), () => show(list())),
       help,
     ];

@@ -1137,6 +1137,34 @@ async function savesAndAttachesFiles() {
   }
 }
 
+// ----- the scanner -----
+
+// Android asks for the camera, and a no does not leave the person stuck. The unit
+// test (mobile/web/first-screen.dom.test.ts) shows it a code.
+async function opensTheCamera() {
+  await clearApp();
+  const first = await (await startApp()).firstScreen();
+  await first.locator("input").fill("office.example");
+  await press(first, "scan");
+  await tapNative("permission_deny_button");
+  await first.getByRole("alert").waitFor();
+  await shot("9-no-camera");
+  await press(first, "cancel");
+  assert.equal(await first.locator("input").inputValue(), "office.example");
+  await press(first, "scan");
+  await tapNative("permission_allow_foreground_only_button");
+  // The page's own rules let no test wait inside it.
+  await until("the camera's picture", () =>
+    first.evaluate(() => {
+      const video = document.querySelector("video");
+      return video !== null && video.videoWidth > 0 && !video.paused;
+    }),
+  );
+  await shot("9-camera");
+  await press(first, "cancel");
+  await atStep(first, "type");
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
@@ -1149,6 +1177,7 @@ for (const scenario of [
   showsNotifications,
   takesWhatOtherAppsShare,
   savesAndAttachesFiles,
+  opensTheCamera,
 ]) {
   try {
     await scenario();

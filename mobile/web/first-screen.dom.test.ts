@@ -2,7 +2,8 @@
 // with a fake phone around it: which office opens, what the app keeps, and
 // that no end of a request leaves the person stuck.
 
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
+import encodeQR from "qr";
 import { setUpDomTestFile } from "../../ui/test-support/dom.ts";
 import {
   SUPPORTED_LANGUAGES,
@@ -1160,4 +1161,147 @@ it("sends a report from the list of offices, and comes back to it", async () => 
   expect(app.root.querySelector("textarea")).toBeNull();
   app.press("close");
   app.expectList(ANAS, SECOND);
+});
+
+// The phone's camera: what the page asked for, the code in front of it, and whether
+// it is on.
+const undo: (() => void)[] = [];
+afterEach(() => {
+  for (const one of undo.splice(0)) one();
+});
+function camera() {
+  const phone = {
+    asks: [] as Held<MediaStreamConstraints | undefined, MediaStream>[],
+    sees: null as string | null,
+    on: 0,
+    // The person's yes to the phone's question.
+    async yes() {
+      phone.on++;
+      const track = { stop: () => void phone.on-- };
+      const stream = { getTracks: () => [track] } as unknown as MediaStream;
+      phone.asks.at(-1)!.resolve(stream);
+      await settled();
+    },
+    // Some pictures later.
+    looks: () => new Promise((resolve) => setTimeout(resolve, 400)),
+  };
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia: (asked?: MediaStreamConstraints) => held(phone.asks, asked),
+    },
+  });
+  undo.push(() => Reflect.deleteProperty(navigator, "mediaDevices"));
+  const { prototype } = HTMLVideoElement;
+  for (const [name, value] of [
+    ["videoWidth", 1280],
+    ["videoHeight", 960],
+    // happy-dom takes only a stream of its own.
+    ["srcObject", null],
+  ] as const) {
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+    undo.push(() => Reflect.deleteProperty(prototype, name));
+  }
+  const spies = [
+    spyOn(prototype, "play").mockResolvedValue(),
+    spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage() {},
+      getImageData: (_x: number, _y: number, width: number, height: number) =>
+        picture(phone.sees, width, height),
+    } as never),
+  ];
+  undo.push(...spies.map((spy) => () => spy.mockRestore()));
+  return phone;
+}
+
+// A grey wall, with this code on a white sheet.
+function picture(code: string | null, width: number, height: number) {
+  const data = new Uint8ClampedArray(width * height * 4).fill(180);
+  const rows = code === null ? [] : encodeQR(code, "raw", { scale: 6 });
+  for (const [y, row] of rows.entries())
+    for (const [x, dark] of row.entries())
+      data.fill(
+        dark ? 20 : 250,
+        ((y + 40) * width + x + 90) * 4,
+        ((y + 40) * width + x + 91) * 4,
+      );
+  return { data, width, height };
+}
+
+it("opens the office of a sign-in code that the camera sees, and keeps no link", async () => {
+  const phone = camera();
+  const app = start();
+  app.press("scan");
+  expect(app.step()).toBe("scan");
+  // The camera at the back, and no microphone.
+  expect(phone.asks[0]!.asked).toEqual({
+    video: expect.objectContaining({ facingMode: "environment" }),
+  });
+  await phone.yes();
+  await phone.looks();
+  expect([app.step(), phone.on]).toEqual(["scan", 1]);
+  phone.sees = LINK;
+  await phone.looks();
+  expect([app.step(), app.looks.map(({ asked }) => asked), phone.on]).toEqual([
+    "looking",
+    [OFFICE],
+    0,
+  ]);
+  await app.answer(card("Ana's office"));
+  app.press("open");
+  expect(app.urls()).toEqual([LINK]);
+  expect(app.written.join()).not.toContain(TOKEN);
+});
+
+it("says that a code is no address of an office", async () => {
+  const phone = camera();
+  const app = start();
+  app.press("scan");
+  phone.sees = "WIFI:S:Cafe;T:WPA;P:secret;;";
+  await phone.yes();
+  await phone.looks();
+  expect([app.step(), app.refusal(), phone.on]).toEqual(["type", "invalid", 0]);
+  expect(app.looks).toHaveLength(0);
+});
+
+for (const [label, leave, step] of [
+  ["Cancel", (app) => app.press("cancel"), "type"],
+  ["the long press", (app) => app.leave(), "offices"],
+] satisfies [string, (app: ReturnType<typeof start>) => unknown, string][])
+  for (const asked of ["before", "after"] as const)
+    it(`turns the camera off when ${label} comes ${asked} the phone's yes`, async () => {
+      const phone = camera();
+      const app = start({ stored: [ANAS] });
+      await app.begin("stay");
+      app.press("add");
+      app.type("other.example");
+      app.press("scan");
+      if (asked === "after") await phone.yes();
+      await leave(app);
+      if (asked === "before") await phone.yes();
+      phone.sees = LINK;
+      await phone.looks();
+      expect([app.step(), phone.on, app.looks]).toEqual([step, 0, []]);
+      // What the person had typed.
+      if (step === "type") expect(app.field().value).toBe("other.example");
+    });
+
+it("says that there is no camera, and Cancel still leads back", async () => {
+  const phone = camera();
+  const app = start();
+  app.press("scan");
+  phone.asks[0]!.reject(new DOMException("", "NotAllowedError"));
+  await settled();
+  expect(app.root.querySelector('[role="alert"]')).not.toBeNull();
+  expect(app.root.querySelector("video")).toBeNull();
+  app.press("cancel");
+  app.expectEmptyField();
+});
+
+it("offers no scanner in a web view without a camera", () => {
+  expect(start().control("scan")).toBeNull();
 });
