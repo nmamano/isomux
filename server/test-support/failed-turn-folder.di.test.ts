@@ -338,7 +338,7 @@ describe("an office agent whose folder is gone when its turn fails", () => {
   });
 
   // A skip tried nothing. A settings edit starts the agent again and claims
-  // no new failure streak, so it shows. MUTANT: failedTurnRecoveryUsed set at
+  // no new failure streak, so it shows. MUTANT: failedTurnRecovery set at
   // the skip (dies on the second ask).
   it("does not use up the second try at the skip", async () => {
     const asks = holdFolderCheck();

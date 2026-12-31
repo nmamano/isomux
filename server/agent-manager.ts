@@ -235,6 +235,11 @@ import {
 } from "./backend-failure-text.ts";
 import { afterStopShows } from "./restart-wake.ts";
 import { createStopHolds } from "./stop-holds.ts";
+import {
+  createFailedTurnLines,
+  endSecondTry,
+  secondTry,
+} from "./failed-turn-lines.ts";
 import { registerAgentManagerStop } from "./agent-manager-stops.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
@@ -515,6 +520,7 @@ import {
   queueGoesFirst,
   sendToCut,
   stampInterrupt,
+  untakenSendOfTurn,
   untakenSendsSettled,
   type UntakenSend,
 } from "./untaken-send.ts";
@@ -1528,6 +1534,21 @@ export function createAgentManager(deps: ManagerDeps) {
       if (officeStatePersistenceEnabled) persistAll();
     },
   });
+  const { writeFailureLine } = createFailedTurnLines({
+    agents,
+    writeUnlessServerStop,
+    addLogEntry,
+    lastEntryId: (agentId) => logCache.get(agentId)?.at(-1)?.id ?? null,
+    noteFailure: (managed, { kind, text, metadata }) =>
+      noteFailureText(managed, text, {
+        id: "",
+        agentId: managed.info.id,
+        timestamp: Date.now(),
+        kind,
+        ...logTextFields(text),
+        metadata,
+      }),
+  });
   const sessionManagerDeps: SessionManagerDeps<ManagedAgent> = {
     updateAgent: (agentId, changes) =>
       officeState.updateAgent(agentId, changes),
@@ -1542,7 +1563,7 @@ export function createAgentManager(deps: ManagerDeps) {
       endUnsavedConversation(managed.info.id, managed),
     processNormalizedEvent,
     addLogEntry,
-    writeUnlessServerStop,
+    writeFailureLine,
     // diagnoseProcessExit is Claude-specific (reads CLAUDE_CONFIG_DIR/projects);
     // only call it for claude-typed agents. Best-effort env build - see the
     // envForHints note (server/agent-skills.ts).
@@ -2760,6 +2781,8 @@ export function createAgentManager(deps: ManagerDeps) {
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
+    // Also for a turn that fails before its deferred is made.
+    managed.sessionManager.lastBackendFailure = null;
     managed.signInNeeded = false;
     deliveries.turnStarted(agentId);
     managed.turnFlags.callFrom = opts.callFrom;
@@ -3280,7 +3303,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // A usage limit stopped the turn: the limit resume, when on, delivers
     // the queue at the reset, and a retry now only meets the same limit.
     if (managed.turnFlags.limitStopped) return null;
-    if (managed.failedTurnRecoveryUsed) return null;
+    if (managed.failedTurnRecovery.kind !== "none") return null;
     const nameless = namelessUnsaved(managed);
     const queued = nameless || unclaimedQueue(managed).length > 0;
     const unsettled = unsettledUnsaved(managed);
@@ -3307,7 +3330,10 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     const { nameless, queued, unsettled } = left;
-    managed.failedTurnRecoveryUsed = true;
+    managed.failedTurnRecovery = secondTry(
+      managed,
+      logCache.get(agentId)?.at(-1)?.id ?? null,
+    );
     console.log(
       `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued${unsettled ? " and messages the engine may not have saved" : nameless ? " and messages its process took before it reported a session" : ""}; recovering to deliver them`,
     );
@@ -3341,7 +3367,7 @@ export function createAgentManager(deps: ManagerDeps) {
           return;
         if (unclaimedQueue(managed).length > 0)
           updateState(agentId, "waiting_for_response");
-        else managed.failedTurnRecoveryUsed = false;
+        else managed.failedTurnRecovery = { kind: "none" };
       } catch (err) {
         console.error(
           `Agent ${agentId}: the recovery of unsaved messages failed:`,
@@ -3351,6 +3377,9 @@ export function createAgentManager(deps: ManagerDeps) {
     })();
     void recovery.finally(() => {
       managed.autoResumeInProgress = false;
+      // No session came, so no flush runs the second try.
+      if (managed.info.state === "error")
+        endSecondTry(managed, managed.failedTurnRecovery);
     });
   }
 
@@ -3504,21 +3533,17 @@ export function createAgentManager(deps: ManagerDeps) {
     const classified = failure.raw !== undefined;
     const text = classified ? failure.text : frame(errorText(err));
     // Consume the stamp whatever we decide, so it can never suppress a second,
-    // genuinely new failure later in the agent's life. Compared on the
-    // classification rather than the sentence.
-    const echoed = managed.sessionManager.lastBackendFailure === failure.id;
+    // genuinely new failure later in the agent's life. A classified death is
+    // compared on its classification, an unclassified one on the engine's
+    // words: another error in the same turn still surfaces.
+    const told = managed.sessionManager.lastBackendFailure;
     managed.sessionManager.lastBackendFailure = null;
-    // Only a CLASSIFIED death is ever suppressed. Two unrelated consecutive
-    // errors that happen to share wording both still surface.
-    if (echoed && classified) return;
-    writeUnlessServerStop(agentId, raw, () =>
-      addLogEntry(
-        agentId,
-        "error",
-        text,
-        classified ? { backendFailureRaw: raw } : undefined,
-      ),
-    );
+    if (told?.id === failure.id && (classified || told.raw === raw)) return;
+    writeFailureLine(agentId, raw, {
+      kind: "error",
+      text,
+      ...(classified ? { metadata: { backendFailureRaw: raw } } : {}),
+    });
   }
 
   // Every transcript write of this manager goes through these two: a stopped
@@ -3630,13 +3655,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const cached = logCache.get(agentId) ?? [];
     cached.push(entry);
     logCache.set(agentId, cached);
-    stashErrorText(managed, entry);
-    if (
-      managed &&
-      (kind === "error" || kind === "system") &&
-      namesFolderProblem(content)
-    )
-      managed.turnFlags.folderTold = true;
+    if (managed) noteFailureText(managed, content, entry);
 
     emit(
       opts?.open
@@ -3723,6 +3742,20 @@ export function createAgentManager(deps: ManagerDeps) {
     logCache.set(agentId, cached);
     stashErrorText(agents.get(agentId), entry);
     emit({ type: "log_entry", entry });
+  }
+
+  // What a chat line says about the turn's failure: its error, its folder.
+  function noteFailureText(
+    managed: ManagedAgent,
+    content: LogText,
+    entry: LogEntry,
+  ): void {
+    stashErrorText(managed, entry);
+    if (
+      (entry.kind === "error" || entry.kind === "system") &&
+      namesFolderProblem(content)
+    )
+      managed.turnFlags.folderTold = true;
   }
 
   // An error entry's text, for the failure record of the turn it ends
@@ -4293,7 +4326,8 @@ export function createAgentManager(deps: ManagerDeps) {
         {
           // A completed turn ends a failure streak (recoverQueueAfterFailedTurn).
           const m = agents.get(agentId);
-          if (m && ev.status === "completed") m.failedTurnRecoveryUsed = false;
+          if (m && ev.status === "completed")
+            m.failedTurnRecovery = { kind: "none" };
           if (
             m?.info.agentType === "opencode" &&
             ev.status === "completed" &&
@@ -4481,7 +4515,11 @@ export function createAgentManager(deps: ManagerDeps) {
             // A usage-limit stop's notice already says why the turn ended.
             const freeLimitNotice = managed?.turnFlags.freeLimitNotice === true;
             const silentEnd = silentAuthEnd || limitStopped || freeLimitNotice;
+            // The engine can end the turn before it answers the send (an
+            // OpenCode server that cannot start).
+            const untaken = managed ? untakenSendOfTurn(managed) : null;
             const showFailure = () => {
+              untaken?.showItems?.();
               if (managed && ev.status === "failed")
                 checkMemberFolder(agentId, managed);
               if (!silentEnd) {
@@ -4492,10 +4530,10 @@ export function createAgentManager(deps: ManagerDeps) {
                     ? freeModelSignInCards(managed?.info)
                     : {}),
                 });
-                writeUnlessServerStop(
+                writeFailureLine(
                   agentId,
                   typeof errorText === "string" ? errorText : "",
-                  () => addLogEntry(agentId, "error", failure.text, meta),
+                  { kind: "error", text: failure.text, metadata: meta },
                 );
               }
               if (ev.goneModel) setGoneModel(agentId, ev.goneModel);
@@ -4510,7 +4548,10 @@ export function createAgentManager(deps: ManagerDeps) {
               // lastBackendFailure): the turn rejection below wakes the owning
               // caller, whose catch would otherwise repeat this same sentence.
               if (managed && !silentEnd)
-                managed.sessionManager.lastBackendFailure = failure.id;
+                managed.sessionManager.lastBackendFailure = {
+                  id: failure.id,
+                  raw: renderLogText(english, errorText),
+                };
               if (!isAuthError)
                 flushPendingFreshRecoveryNotice(agentId, managed);
               // Before the state below: the failure record says whose card
@@ -4729,7 +4770,10 @@ export function createAgentManager(deps: ManagerDeps) {
         // An error Isomux wrote is still shown.
         const silentAuthError = isAuthError && typeof ev.message === "string";
         if (managed && !silentAuthError)
-          managed.sessionManager.lastBackendFailure = failure.id;
+          managed.sessionManager.lastBackendFailure = {
+            id: failure.id,
+            raw: renderLogText(english, ev.message),
+          };
         if (managed) checkMemberFolder(agentId, managed);
         // diagnoseProcessExit gives Claude-specific hints (CLAUDE_CONFIG_DIR/
         // projects/ path, "session .jsonl missing" wording). Don't run it for
@@ -4747,18 +4791,13 @@ export function createAgentManager(deps: ManagerDeps) {
             : null;
         const raw = typeof ev.message === "string" ? ev.message : "";
         if (!silentAuthError)
-          writeUnlessServerStop(agentId, raw, () =>
-            addLogEntry(
-              agentId,
-              "error",
-              failure.text,
-              backendFailureMeta(failure),
-            ),
-          );
+          writeFailureLine(agentId, raw, {
+            kind: "error",
+            text: failure.text,
+            metadata: backendFailureMeta(failure),
+          });
         if (hints)
-          writeUnlessServerStop(agentId, raw, () =>
-            addLogEntry(agentId, "system", hints),
-          );
+          writeFailureLine(agentId, raw, { kind: "system", text: hints });
         // A non-auth failure enters error while the turn's deferred is still
         // open, so updateState sees a turn that was live even when it was
         // parked on a prompt (waiting_for_response).
@@ -6723,7 +6762,7 @@ export function createAgentManager(deps: ManagerDeps) {
       messageQueue: [],
       untakenSends: new Set(),
       autoResumeInProgress: false,
-      failedTurnRecoveryUsed: false,
+      failedTurnRecovery: { kind: "none" },
       flush: newFlushState(),
       freeModelResend: null,
       freeModelRetryTurn: false,
@@ -6976,6 +7015,7 @@ export function createAgentManager(deps: ManagerDeps) {
       attempt: openAttempt(managed, "flush"),
       rerun: false,
       restartWake: false,
+      recovery: managed.failedTurnRecovery,
     };
     managed.flush.running = run;
     flushRuns.set(agentId, (flushRuns.get(agentId) ?? 0) + 1);
@@ -7114,7 +7154,12 @@ export function createAgentManager(deps: ManagerDeps) {
               managed,
               createSession(managed),
             );
-            if (!blank && !hadSession)
+            // Not in a second try: no conversation was lost.
+            if (
+              !blank &&
+              !hadSession &&
+              managed.failedTurnRecovery.kind !== "running"
+            )
               addLogEntry(
                 agentId,
                 "system",
@@ -7307,6 +7352,24 @@ export function createAgentManager(deps: ManagerDeps) {
       run.restartWake = items.some((m) => m.restartWake);
       const send = openSend(managed);
       if (attempt) attempt.send = send;
+      let shown = false;
+      const showItems = () => {
+        shown = true;
+        logDeliveredItems(
+          agentId,
+          managed,
+          items,
+          lastAnswerUnread ? { lastAnswerUnread } : undefined,
+        );
+      };
+      // A send refused after this leaves the items in the queue: the mark says
+      // that the chat shows them.
+      send.showItems = () => {
+        if (shown || send.state !== "pending") return;
+        showItems();
+        for (const m of items) m.echoed = true;
+        persistQueueState(agentId, managed);
+      };
       try {
         await runAgentTurn({
           managed,
@@ -7328,12 +7391,7 @@ export function createAgentManager(deps: ManagerDeps) {
             // A cancel cannot take them out meanwhile (run.batch), so every
             // item logged here reached the SDK. Runs synchronously inside
             // runAgentTurn after session.send resolves.
-            logDeliveredItems(
-              agentId,
-              managed,
-              items,
-              lastAnswerUnread ? { lastAnswerUnread } : undefined,
-            );
+            if (!shown) showItems();
             drainQueueItems(agentId, managed, new Set(items), "accepted");
             if (usageHeadsUp) logUsageHeadsUp(managed, usageHeadsUp);
           },
@@ -7421,6 +7479,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // or a handoff is requested again when that ends, so it does not spin
       // meanwhile.
       if (attempt) endAttempt(managed, attempt, "ended");
+      if (!run.rerun) endSecondTry(managed, run.recovery);
       if (managed.flush.running === run) {
         managed.flush.running = null;
         if (run.rerun) requestFlush(agentId, "rerun");
@@ -10792,6 +10851,9 @@ export function createAgentManager(deps: ManagerDeps) {
         : resume(agentId, sessionId, { recovery: true });
     void recovery.finally(() => {
       managed.autoResumeInProgress = false;
+      // No session came, so no flush runs the second try.
+      if (managed.info.state === "error")
+        endSecondTry(managed, managed.failedTurnRecovery);
     });
   }
 

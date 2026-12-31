@@ -384,7 +384,7 @@ export function createQueueWatchdog(deps: QueueWatchdogDeps) {
   // closed session gives back only queues (enqueueMessage).
   async function giveUp(agentId: string, managed: ManagedAgent): Promise<void> {
     managed.stall = { kind: "gave_up" };
-    managed.failedTurnRecoveryUsed = true;
+    managed.failedTurnRecovery = { kind: "used" };
     const old = openNow(managed);
     deps.updateState(agentId, "error");
     addLogEntry(agentId, "error", msg("systemEntries.deliveryGaveUp"));

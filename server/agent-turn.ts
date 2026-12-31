@@ -374,6 +374,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // await turn cancellable on session swap.
   const turn = deps.createTurnDeferred(managed);
   const ownPending = managed.sessionManager.pendingTurn;
+  if (opts.send) opts.send.turn = ownPending;
   managed.freeModelResend = opts.resend ?? null;
   managed.freeModelRetryTurn = opts.modelRetry === true;
 

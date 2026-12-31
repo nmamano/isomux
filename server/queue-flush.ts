@@ -3,6 +3,7 @@
 // requestFlush (agent-manager.ts) is the one entry point that starts a flush;
 // these helpers only read and change the state.
 
+import type { FailedTurnRecovery } from "./failed-turn-lines.ts";
 import type { QueuedMessage } from "../shared/types.ts";
 import type { DeliveryAttempt } from "./delivery-attempt.ts";
 import type { ManagedAgent } from "./internal-types.ts";
@@ -37,6 +38,9 @@ export interface FlushRun {
   // hung send is ended or let go of by the queue watchdog, so no timeout is
   // needed here.
   batch?: ReadonlySet<QueuedMessage>;
+  // The agent's failedTurnRecovery when this flush started: its end ends that
+  // second try, never one that began meanwhile.
+  recovery?: FailedTurnRecovery;
 }
 
 export interface FlushState {

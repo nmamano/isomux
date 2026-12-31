@@ -384,18 +384,26 @@ and one whose process ended before it reported a session (`namelessUnsaved`,
 task bb1adfc9), which goes back in the queue for a fresh session.
 
 It also does nothing when no session can start in the agent's folder
-(`failed-turn-folder.ts`, task f3d3b7c0): the same start fails again a moment
-later, and the member reads each error twice. The folder is checked as the
-user the agent runs as, and only a missing, wrong or closed one counts; a
-check that fails for another reason keeps the recovery. The messages wait for
-the next message, the chat gets one line that names the folder, and the
-streak's recovery stays free.
+(`failed-turn-folder.ts`, task f3d3b7c0): the retry cannot work until the folder
+is fixed. The folder is checked as the user the agent runs as, and only a
+missing, wrong or closed one counts; a check that fails for another reason keeps
+the recovery. The messages wait for the next message, the chat gets one line
+that names the folder, and the streak's recovery stays free.
 
-Once per failure streak (`failedTurnRecoveryUsed`): a send the engine never
+Once per failure streak (`failedTurnRecovery`): a send the engine never
 took, or a dropped session's requeue, leaves the queue as long as it was, so
 "each failure uses one delivery" does not bound it. A completed turn or an
-incoming message that claims the recovery clears the flag. A second failure
+incoming message that claims the recovery clears it. A second failure
 in a row leaves the agent in `error` with its queue, as before.
+
+The member reads the failure once (`failed-turn-lines.ts`, task a740c89b). A
+failure line of the second try that says what one of the first try said, Details
+included, is not written while the chat has nothing new since the second try
+began. The first line shows at once. The state is "running" until the flush of
+the second try ends, so a later failure shows. When the engine reports a
+failed turn before it answers the send, the flush writes the messages first, so
+the line stands under them; they are marked `echoed` in the queue until the send
+ends.
 
 ## Task 314ee9fb - out-of-band swap strands a pre-send-cancelled flush
 

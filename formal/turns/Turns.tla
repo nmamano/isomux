@@ -99,7 +99,7 @@ VARIABLES
     released,     \* sessionManager.releasedReason: "none","idle","env","boot"
     notice,       \* the notice the next turn carries about a cut tool call:
                   \* "none","member","release","boot","settings","died"
-    failUsed,     \* failedTurnRecoveryUsed
+    failUsed,     \* failedTurnRecovery is not "none"
     recoverDue,   \* recoverQueueAfterFailedTurn is scheduled
     stopSent,     \* the server's stop ended the engine: only the boot follows
     \* Counters and ghosts.

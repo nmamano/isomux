@@ -28,6 +28,7 @@ import type { OfficeEvent } from "../shared/office-state.ts";
 import type { BillingAccount } from "./member-usage-cap.ts";
 import type { FallbackAccount } from "./provider-fallback.ts";
 import type { AutoHandoffTrigger } from "./auto-handoff.ts";
+import type { FailedTurnRecovery } from "./failed-turn-lines.ts";
 
 // A committed context-fullness sample (design: internal-docs/
 // context-fullness-visibility.md). Window occupancy of the CURRENT
@@ -152,6 +153,8 @@ export interface TurnFlags {
   // (usage_limit_stop, any engine, with or without a reset time). A failed
   // turn's recovery skips it.
   limitStopped: boolean;
+  // What this turn's failure lines in the chat say (failed-turn-lines.ts).
+  failureLines: string[];
 }
 
 export function freshTurnFlags(): TurnFlags {
@@ -166,6 +169,7 @@ export function freshTurnFlags(): TurnFlags {
     toolRan: false,
     wroteText: false,
     limitStopped: false,
+    failureLines: [],
   };
 }
 
@@ -549,10 +553,10 @@ export interface ManagedAgent {
   // queue instead of starting a second resume against the same transcript.
   autoResumeInProgress: boolean;
   // A turn that ended in error started the recovery of its queue
-  // (recoverQueueAfterFailedTurn). Not set when the folder stopped the
-  // recovery: nothing was tried. Once per failure streak: a completed turn
-  // or an incoming message that claims the recovery clears it.
-  failedTurnRecoveryUsed: boolean;
+  // (recoverQueueAfterFailedTurn, failed-turn-lines.ts). Still "none" when the
+  // folder stopped the recovery: nothing was tried. Once per failure streak: a
+  // completed turn or an incoming message that claims the recovery sets "none".
+  failedTurnRecovery: FailedTurnRecovery;
   // The queue's flush state (server/queue-flush.ts): the running flush and the
   // holds. requestFlush is the only way to start a flush. A flush's own
   // finally clears its run. The queue watchdog clears the run of a flush that

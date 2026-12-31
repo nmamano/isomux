@@ -63,8 +63,8 @@ const SIGKILL_EXIT = 137;
  * What was decided about a failure and on what value, independent of the words
  * used to say it. Two results are the same failure exactly when these match.
  * "unclassified" is the pass-through case, where `text` IS the backend's own
- * string; it never takes part in suppression (only a classified death is ever
- * suppressed), so it needs no parameter.
+ * string: it says nothing about which failure it was, so whoever compares two
+ * of them compares the raw text too.
  */
 export type BackendFailureId =
   | `sigterm:${number}`

@@ -69,7 +69,7 @@ const createReceiver = () =>
     queueDedupe: new Map<string, number>(),
     contextGen: 0,
     lastActiveAt: 0,
-    failedTurnRecoveryUsed: false,
+    failedTurnRecovery: { kind: "none" },
     autoHandoffPhase: null,
     pendingResume: false,
     pendingModelPick: false,

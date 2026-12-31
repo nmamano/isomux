@@ -58,6 +58,7 @@ import type {
 } from "./backends/types.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import { errorText } from "./localized-error.ts";
+import type { FailureLine } from "./failed-turn-lines.ts";
 import type { BackendFailureId } from "./backend-failure-text.ts";
 import {
   backendStoppedDuringTurn,
@@ -223,14 +224,10 @@ export interface SessionManagerDeps<H extends SessionHost> {
   // The per-event work: state derivation, log entries, usage refresh, and the
   // turn_completed / error-event settle of pendingTurn (through this object).
   processNormalizedEvent: (agentId: string, ev: NormalizedEvent) => void;
-  // Writes a backend death's chat lines, or holds them while a server stop
-  // may still show (stop-holds.ts). `raw` is the
-  // backend's own words. Absent: written at once.
-  writeUnlessServerStop?: (
-    agentId: string,
-    raw: string,
-    write: () => void,
-  ) => void;
+  // Writes a line of a backend death (failed-turn-lines.ts), or holds it while
+  // a server stop may still show (stop-holds.ts). `raw` is the backend's own
+  // words. Absent: written at once.
+  writeFailureLine?: (agentId: string, raw: string, line: FailureLine) => void;
   // The chat entries the consumer writes when a backend dies.
   addLogEntry: (
     agentId: string,
@@ -360,11 +357,11 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // stays quiet, and anything after that logs normally - so an unrelated later
   // error with the same text is never swallowed. Cleared at turn start too, so
   // it cannot survive into a different turn.
-  // WHAT the last backend death was, not what it said: the orchestrator
-  // compares this against its own classification to suppress a duplicate, and
-  // the two writers can now be reading in two different languages
-  // (internal-docs/i18n-loop.md, S7).
-  lastBackendFailure: BackendFailureId | null = null;
+  // `id` is WHAT the last backend death was, not what it said: the two writers
+  // can read in two different languages (internal-docs/i18n-loop.md, S7). An
+  // unclassified failure has no such identity, so the caller compares `raw`,
+  // the message of the error that the turn is rejected with.
+  lastBackendFailure: { id: BackendFailureId; raw: string } | null = null;
 
   // Why the agent had no process before the installed one started: a swap (a
   // setting change) starts one with no wake, and the next turn tells what the
@@ -534,11 +531,12 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     return slot.kind === "released" && slot.reason !== null;
   }
 
-  // A backend death's chat lines, through the manager's server-stop hold.
-  private deathLines(raw: string, write: () => void): void {
-    const hold = this.deps.writeUnlessServerStop;
-    if (hold) hold(this.agentId, raw, write);
-    else write();
+  // A chat line of a backend death, through the manager's server-stop hold.
+  private deathLine(raw: string, line: FailureLine): void {
+    const write = this.deps.writeFailureLine;
+    if (write) write(this.agentId, raw, line);
+    else
+      this.deps.addLogEntry(this.agentId, line.kind, line.text, line.metadata);
   }
 
   private emitChanges(changes: Partial<AgentInfo>): void {
@@ -781,17 +779,15 @@ export class SessionManager<H extends SessionHost = SessionHost> {
           // exit code or subtype on this path (the stream simply ended), so it
           // gets the generic line. The rejection text classifies as the same
           // death, so the owning caller's catch adds no second line.
-          this.deathLines(STREAM_ENDED_MID_TURN, () =>
-            this.deps.addLogEntry(
-              this.agentId,
-              "error",
-              backendStoppedDuringTurn(),
-              {
-                backendFailureRaw: STREAM_ENDED_MID_TURN,
-              },
-            ),
-          );
-          this.lastBackendFailure = "stopped-during-turn";
+          this.deathLine(STREAM_ENDED_MID_TURN, {
+            kind: "error",
+            text: backendStoppedDuringTurn(),
+            metadata: { backendFailureRaw: STREAM_ENDED_MID_TURN },
+          });
+          this.lastBackendFailure = {
+            id: "stopped-during-turn",
+            raw: STREAM_ENDED_MID_TURN,
+          };
         } else {
           this.deps.logger.warn(
             `Agent ${this.agentId}: backend stream ended while idle; released the dead session (next message resumes).`,
@@ -862,21 +858,16 @@ export class SessionManager<H extends SessionHost = SessionHost> {
         // causes. The manager answers null for non-Claude agents (the
         // diagnosis reads CLAUDE_CONFIG_DIR/projects).
         const hints = this.deps.diagnoseProcessExitHints(host, this.sessionId);
-        this.deathLines(errMessage(err), () =>
-          this.deps.addLogEntry(
-            this.agentId,
-            "error",
-            classified ? failure.text : errorLine,
-            classified
-              ? backendFailureMeta({ ...failure, raw: rawLine })
-              : undefined,
-          ),
-        );
+        this.deathLine(errMessage(err), {
+          kind: "error",
+          text: classified ? failure.text : errorLine,
+          metadata: classified
+            ? backendFailureMeta({ ...failure, raw: rawLine })
+            : undefined,
+        });
         if (hints)
-          this.deathLines(errMessage(err), () =>
-            this.deps.addLogEntry(this.agentId, "system", hints),
-          );
-        this.lastBackendFailure = failure.id;
+          this.deathLine(errMessage(err), { kind: "system", text: hints });
+        this.lastBackendFailure = { id: failure.id, raw: errMessage(err) };
       }
       // Same rationale as the "error"-event path in processNormalizedEvent:
       // a turn that needed sign-in is not an agent failure, so the desk waits

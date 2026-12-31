@@ -31,6 +31,11 @@ export interface UntakenSend {
   readonly onSettle: ((taken: boolean) => void)[];
   readonly settled: Promise<void>;
   readonly resolve: () => void;
+  // The turn that waits for this send (SessionManager.pendingTurn).
+  turn?: unknown;
+  // Writes the messages of a flush in the chat before the engine took them:
+  // their turn failed already, and its line goes under them.
+  showItems?: () => void;
 }
 
 export function openSend(managed: ManagedAgent): UntakenSend {
@@ -139,6 +144,14 @@ export function cutBeforeTurn(
   return managed.sessionManager.abortCancelToken > send.since
     ? cancelErrorSince(managed, send.since, send.contextGen)
     : null;
+}
+
+// The open send of the turn that runs now, or null: never a cut send of an
+// older one.
+export function untakenSendOfTurn(managed: ManagedAgent): UntakenSend | null {
+  const turn = managed.sessionManager.pendingTurn;
+  if (!turn) return null;
+  return [...managed.untakenSends].find((s) => s.turn === turn) ?? null;
 }
 
 // The send an abort() now would cut, or null when the engine runs a turn.

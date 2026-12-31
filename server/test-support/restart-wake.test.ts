@@ -1534,19 +1534,27 @@ describe("one line for a restart", () => {
     });
 
   // The held lines are written from a timer, where a throw ends the server.
+  // The engine reports its death, and then its stream breaks: two lines.
   it("a held line that fails to write does not stop the next one", async () => {
-    const h = makeHarness([], {
-      sinkThrowsAt: (e) => e.kind === "error",
-    });
-    const { info, session } = await working(h, "claude");
-    const from = h.logs.length;
-    session.failStream(new Error(DEATH));
-    await waitUntil(() => !busy(h, info.id), "turn ended");
-    await pastClearDelay(h);
-    // The death writes two error lines; the first one's write threw.
-    expect(
-      linesFrom(h, from).filter((l) => l.startsWith("error: ")).length,
-    ).toBe(1);
+    const errorLines = async (sinkThrows: boolean) => {
+      const h = makeHarness([], {
+        sinkThrowsAt: (e) => sinkThrows && e.kind === "error",
+      });
+      const { info, session } = await working(h, "claude");
+      const from = h.logs.length;
+      session.push({ kind: "error", message: DEATH });
+      session.failStream(new Error(DEATH));
+      await waitUntil(() => !busy(h, info.id), "turn ended");
+      const errors = () =>
+        linesFrom(h, from).filter((l) => l.startsWith("error: ")).length;
+      await settle();
+      // Both are held.
+      expect(errors()).toBe(0);
+      await pastClearDelay(h);
+      return errors();
+    };
+    expect(await errorLines(false)).toBe(2);
+    expect(await errorLines(true)).toBe(1);
   });
 
   it("the wake keeps what the member needs: the background work the restart ended, and why a rejection was not a human's", async () => {

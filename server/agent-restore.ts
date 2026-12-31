@@ -538,7 +538,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       messageQueue: [],
       untakenSends: new Set(),
       autoResumeInProgress: false,
-      failedTurnRecoveryUsed: false,
+      failedTurnRecovery: { kind: "none" },
       flush: newFlushState(),
       freeModelResend: null,
       freeModelRetryTurn: false,

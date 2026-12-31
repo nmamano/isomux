@@ -355,7 +355,7 @@ describe("SessionManager.createTurnDeferred", () => {
   it("rejects a stale pending turn with TurnSupersededError and installs the new record", async () => {
     const { deps } = fakeDeps();
     const sm = new SessionManager<TestHost>("a1", deps);
-    sm.lastBackendFailure = "sigterm:143";
+    sm.lastBackendFailure = { id: "sigterm:143", raw: "exited with code 143" };
 
     const first = sm.createTurnDeferred();
     let captured: unknown = undefined;
@@ -432,7 +432,7 @@ describe("SessionManager consumer: stream end", () => {
       },
     ]);
     // The stamp is now WHAT happened, not what it said.
-    expect(sm.lastBackendFailure).toBe("stopped-during-turn");
+    expect(sm.lastBackendFailure?.id).toBe("stopped-during-turn");
     // Mid-turn branch: no state transition, and none of the error-path
     // diagnostics run on a clean end.
     expect(stateUpdates).toEqual([]);
@@ -670,7 +670,7 @@ describe("SessionManager consumer: an unclassified stream failure", () => {
     // before.
     expect(entry!.metadata).toBeUndefined();
     // The stamp is the language-independent identity, not the sentence.
-    expect(sm.lastBackendFailure).toBe("unclassified");
+    expect(sm.lastBackendFailure?.id).toBe("unclassified");
   });
 });
 

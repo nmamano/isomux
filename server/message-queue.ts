@@ -1408,7 +1408,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       );
       if (managed.messageQueue.length > 0) {
         // A new message starts a new failure streak.
-        managed.failedTurnRecoveryUsed = false;
+        managed.failedTurnRecovery = { kind: "none" };
         claimAutoResume(agentId, managed, null);
       }
       return { ok: true, queued: false };
@@ -1513,7 +1513,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // tick only joins the queue.
     if (recovers) {
       // A new message starts a new failure streak.
-      managed.failedTurnRecoveryUsed = false;
+      managed.failedTurnRecovery = { kind: "none" };
       claimAutoResume(agentId, managed, autoResumeSessionId);
       return {
         ok: true,

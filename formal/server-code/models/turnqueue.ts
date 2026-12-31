@@ -396,6 +396,7 @@ const start = () => {
     logUsageHeadsUp: nothing,
     noteUnresumableSession: nothing,
     resetChat: nothing,
+    logCache: new Map(),
     resetContextUsage: nothing,
     scheduleTurnRecordClear: nothing,
     summarizeEndedSession: nothing,
@@ -482,7 +483,7 @@ const start = () => {
     attempts: new Set(),
     stall: { kind: "none" },
     autoResumeInProgress: false,
-    failedTurnRecoveryUsed: false,
+    failedTurnRecovery: { kind: "none" },
     flush: newFlushState(),
     queueDedupe: new Map(),
     recentSteers: [],
@@ -492,7 +493,7 @@ const start = () => {
     contextUsage: null,
     firedAgentThresholds: new Set(),
     toolCallTimestamps: new Map(),
-    turnFlags: {},
+    turnFlags: { failureLines: [] },
     turnStartedAt: 0,
     lastActiveAt: 0,
     engineTurn: null,
@@ -885,7 +886,7 @@ export const nothingStuck = (): boolean => {
   // After a second failure in a row the agent waits in error for a new message, by design.
   if (managed.info.state === "error")
     return (
-      managed.failedTurnRecoveryUsed ||
+      managed.failedTurnRecovery.kind !== "none" ||
       (managed.messageQueue.length === 0 &&
         (!TELLS || inRecord().every((name) => saves.includes(name))))
     );

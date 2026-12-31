@@ -134,7 +134,7 @@ const boot_ = () => {
     queueDedupe: saved?.dedupe ?? new Map<string, number>(),
     contextGen: 0,
     lastActiveAt: 0,
-    failedTurnRecoveryUsed: false,
+    failedTurnRecovery: { kind: "none" },
     autoHandoffPhase: null,
     pendingPermission: null,
     pendingInteraction: null,
