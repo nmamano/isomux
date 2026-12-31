@@ -1,8 +1,8 @@
 // scheduleExceedsAgent (server/cron-agent-limits.ts): the limits on a schedule
 // an ordinary agent made (task c4233bfd). agentMakesSchedules and the wording
 // of the mode refusals follow the same table (task 11e311db). The route and run-start wiring is in
-// server/test-support/routes-cronjobs-rest.test.ts ("schedules an ordinary
-// agent makes"); this file owns the whole mode table and the folder rules.
+// server/test-support/routes-cronjobs-agent-made.test.ts; this file owns the
+// whole mode table and the folder rules.
 
 import { describe, it, expect, afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "fs";

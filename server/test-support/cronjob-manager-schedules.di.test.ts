@@ -543,7 +543,7 @@ describe("CronjobManager: a slot due across a restart", () => {
 // Task a0c26f59: a job with an agent target sends its prompt through the
 // injected deliverToAgent and opens no session. The fake records each call and
 // answers as the test says; the real wiring is covered in
-// routes-cronjobs-rest.test.ts ("schedules that message an agent").
+// routes-cronjobs-agent-target.test.ts.
 describe("CronjobManager: a schedule that messages an agent", () => {
   const AGENT = "agent-1700000000000-abcd";
   type Deliver = NonNullable<CronDeps["deliverToAgent"]>;
