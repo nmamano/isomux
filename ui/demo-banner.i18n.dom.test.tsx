@@ -39,14 +39,19 @@ it("has one link, to the site in the visitor's language, in the same tab", () =>
   }
 });
 
-// There the demo stands in a frame of the app: the site would open inside it, with
-// no way back.
-it("has words and no link in our phone app", () => {
+// There the bar under the demo says what it is, and the app's page keeps the status
+// bar's space: the office starts at the top of its frame.
+it("draws nothing and takes no space in our phone app", () => {
   const agent = spyOn(navigator, "userAgent", "get").mockReturnValue(
     "Mozilla/5.0 (Linux; Android 16; wv) Chrome/140.0.0.0 Mobile IsomuxApp/1",
   );
-  const view = render(onLanguage("en", <DemoBanner onHeight={() => {}} />));
+  const heights: number[] = [];
+  const view = render(
+    onLanguage("en", <DemoBanner onHeight={(px) => heights.push(px)} />),
+  );
   agent.mockRestore();
-  expect(view.container.querySelector("a")).toBeNull();
-  expect(view.container.textContent).not.toBe("");
+  expect({
+    drawn: view.container.childElementCount,
+    height: heights.at(-1),
+  }).toEqual({ drawn: 0, height: 0 });
 });

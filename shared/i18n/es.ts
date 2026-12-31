@@ -6283,7 +6283,6 @@ Cosas que puedes hacer por él:
   "preAuth.signOutBlocked.heading": "Cierre de sesión bloqueado",
   "preAuth.signOutBlocked.lastOwnerSession":
     "Cierre de sesión rechazado: esta es la última sesión activa de un propietario de la oficina. Crea otra invitación para ti y acéptala en otro dispositivo antes de volver a intentarlo.",
-  "demo.banner.app": "Esta es una oficina de demostración",
   "demo.banner.short": "Esto es una demo. Consigue tu propia oficina en {site}",
   "demo.banner.long":
     "Esta es una oficina de demostración. Consigue la tuya, con Claude, Codex y otros, en {site}",

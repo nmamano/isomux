@@ -1,6 +1,7 @@
 // The banner at the top of the public demo (isomux.com/demo): it says the
-// office is a demo and links to the public site. Embed mode has no banner. In our
-// phone app the demo stands in a frame, and the banner has no link.
+// office is a demo and links to the public site. Embed mode has no banner. Our
+// phone app has none either: the bar under the demo says that it is one
+// (mobile/web/first-screen.ts).
 import { useLayoutEffect, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
 import { landingUrl } from "../shared/i18n/site-url.ts";
@@ -22,17 +23,21 @@ const LINK_STYLE = {
 // from the office's phone top bar (ui/safe-area.ts), so it keeps the status
 // bar's space and is opaque.
 export function DemoBanner({ onHeight }: { onHeight: (px: number) => void }) {
-  const { t, rich, language } = useI18n();
+  const { rich, language } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el) {
+      onHeight(0);
+      return;
+    }
     const report = () => onHeight(Math.ceil(el.getBoundingClientRect().height));
     report();
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
   }, [onHeight]);
+  if (isIsomuxApp(navigator.userAgent)) return null;
   const site = (
     <a href={landingUrl(language)} style={LINK_STYLE}>
       isomux.com
@@ -58,11 +63,9 @@ export function DemoBanner({ onHeight }: { onHeight: (px: number) => void }) {
         color: "var(--text-dim)",
       }}
     >
-      {isIsomuxApp(navigator.userAgent)
-        ? t("demo.banner.app")
-        : isMobile
-          ? rich("demo.banner.short", { site })
-          : rich("demo.banner.long", { site })}
+      {isMobile
+        ? rich("demo.banner.short", { site })
+        : rich("demo.banner.long", { site })}
     </div>
   );
 }

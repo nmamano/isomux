@@ -6106,7 +6106,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.signOutBlocked.heading": "Sign out blocked",
   "preAuth.signOutBlocked.lastOwnerSession":
     "Sign out refused: this is the last active office-owner session. Mint an additional invite for yourself and accept it on another device first, then retry.",
-  "demo.banner.app": "This is a demo office",
   "demo.banner.short": "This is a demo. Get your own office at {site}",
   "demo.banner.long":
     "This is a demo office. Get your own, with Claude, Codex, and others, at {site}",

@@ -121,8 +121,9 @@ function DemoApp() {
       <DemoBanner onHeight={setBannerHeight} />
       <div
         style={{
-          // The banner has the status bar's space, so the views in this box
-          // keep none (ui/safe-area.ts). An overlay in <body> is not in it.
+          // The banner has the status bar's space, and in our phone app the
+          // app's own page has it (mobile/web/style.css), so the views in this
+          // box keep none (ui/safe-area.ts). An overlay in <body> is not in it.
           ["--phone-top" as string]: "0px",
           position: "fixed",
           top: bannerHeight,

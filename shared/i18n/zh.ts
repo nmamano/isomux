@@ -5588,7 +5588,6 @@ export const zh: Catalog = {
   "preAuth.signOutBlocked.heading": "退出登录被阻止",
   "preAuth.signOutBlocked.lastOwnerSession":
     "退出登录被拒绝：这是最后一个活动的办公室所有者会话。请先为自己生成另一个邀请，在其他设备上接受后再重试。",
-  "demo.banner.app": "这是演示办公室",
   "demo.banner.short": "这是演示。到 {site} 搭建你自己的办公室",
   "demo.banner.long":
     "这是演示办公室。到 {site} 搭建你自己的办公室，可用 Claude、Codex 等智能体",

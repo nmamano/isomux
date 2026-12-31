@@ -7,7 +7,6 @@ final class OpensTheDemo: PhoneTest {
     startApp()
     press("mobile.demo")
     XCTAssertTrue(officeTab.waitForExistence(timeout: 90), "no demo")
-    see(words("demo.banner.app"))
     let leave = control("mobile.demo.close")
     waitUntilStill(leave)
     screenshot("11-demo")
