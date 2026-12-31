@@ -490,3 +490,64 @@ describe("command output is arithmetic only where bash reads it so (task 2427f95
     ).toBe(reason("echo hi > /tmp/t-x/final-$(cat f).log"));
   });
 });
+
+describe("an unknown value is arithmetic only where bash reads it so (task b264ec06)", () => {
+  // The value of a may be b[x=5], [x=6]=1 or ([x=6]=1). Each deny step gave x
+  // a number in bash 5.2.21 with one of them, and no allow step did.
+  const setup = "cd ~/.isomux; x=/tmp/a; read a;";
+  const numeric = reason("cd ~/.isomux; x=$((5)); echo hi > $x");
+  const after = (step: string) => `${setup} ${step}\necho hi > $x`;
+
+  it.each([
+    'test -v "$a"',
+    'command test -v "$a"',
+    "[[ -v $a ]]",
+    "[[ $a -eq 1 ]]",
+    'let "$a"',
+    ': "${!a}"',
+    ': "${b:-${!a}}"',
+    ': "${x:$a}"',
+    ': "${b[$a]}"',
+    "b[$a]=1",
+    'declare -i n; n="$a"',
+    'OPTIND="$a"',
+    'read OPTIND <<< "$a"',
+    'u(){ test -v "$1"; }; u "$a"',
+    'u(){ : "${!1}"; }; u "$a"',
+    // A declaration of an array reads its value again.
+    'declare -a b="$a"',
+    'declare -a "b=$a"',
+    'declare -a b="($a)"',
+    'declare -a b="${a%q}"',
+    // More values than the hook lists.
+    `for c in ${Array.from({ length: 40 }, (_, i) => `v${i}`).join(" ")} '([x=6]=1)'; do declare -a b="$c"; done`,
+    'b=(); declare b="$a"',
+    "b=(); typeset b=$a",
+    'b=(); declare b+="$a"',
+    'b[0]=1; declare b="$a"',
+    'read -a b <<< q; declare b="$a"',
+    'f(){ local -a b="$a"; }; f',
+    'n="$a"; declare -a b="$n"',
+    'u(){ declare -a b="$1"; }; u "$a"',
+  ])("denies after %p", (step) => {
+    expect(reason(after(step))).toBe(numeric);
+  });
+
+  it.each([
+    'echo "$a"',
+    'echo "x $a"',
+    "echo $a",
+    'n="$a"',
+    'declare n="$a"',
+    'read n <<< "$a"',
+    'for n in "$a"; do :; done',
+    'case "$a" in *) ;; esac',
+    '[ "$a" = q ]',
+    "[[ $a == q ]]",
+    ': "${b:-$a}"',
+    'curl -s localhost:4000/x -d "$a"',
+    'u(){ echo "$1"; }; u "$a"',
+  ])("allows after %p, which sets no name", (step) => {
+    allows(after(step));
+  });
+});

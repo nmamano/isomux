@@ -286,6 +286,7 @@ describe("a loop or a function runs its body again", () => {
     PATH,
     [
       ["for", (v) => `for i in 1 2; do z=$x; x=${v}; done`],
+      ["for after time", (v) => `time -p for i in 1 2; do z=$x; x=${v}; done`],
       ["for ((;;))", (v) => `for ((k=0; k<2; k++)); do z=$x; x=${v}; done`],
       [
         "while",

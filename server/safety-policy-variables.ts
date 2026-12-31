@@ -630,9 +630,17 @@ export function collectVariables(
     // A word with more known values than a word list holds names no
     // element by that alone (`$l,$l` over a loop of 6; task 84e05fad).
     const expansion = expandVariables(word, names, NAME_WORD_CAP);
+    // Where bash reads the word as a name, or in ${!NAME}: an unknown value
+    // in another word names nothing (task b264ec06).
+    const mayName = word.refs.some(
+      ({ at }) =>
+        at < named.length ||
+        (referenceAt(word.text, at) ?? word.text.slice(at)).includes("${!"),
+    );
     if (
-      expansion.unresolvable ||
-      (expansion.unknown && unknownMayNameElement(word.text, names))
+      mayName &&
+      (expansion.unresolvable ||
+        (expansion.unknown && unknownMayNameElement(word.text, names)))
     )
       numberEverything();
     // The subscripts of the values the hook knows still count: they may
@@ -668,11 +676,17 @@ export function collectVariables(
     const match = ASSIGNMENT.exec(word.text);
     if (!match) return;
     const offset = match[0].length;
-    if (word.outputAt?.some(({ at }) => at >= offset)) numberEverything();
     const value = valueWord(word, offset);
+    const expansion = expandVariables(value, lookup());
+    if (
+      word.outputAt?.some(({ at }) => at >= offset) ||
+      expansion.unknown ||
+      expansion.unresolvable
+    )
+      numberEverything();
     const texts = [
       value.text,
-      ...expandVariables(value, lookup()).results.map((result) => result.text),
+      ...expansion.results.map((result) => result.text),
     ];
     for (const text of new Set(texts)) {
       if (!text.startsWith("(")) continue;
@@ -1218,10 +1232,10 @@ function runsOutOfOrder(syntax: ShellSyntax[]): boolean {
     if (!("words" in node)) return false;
     if (node.substitutions.some(runsOutOfOrder)) return true;
     const words = node.words.filter((word) => !word.redirect);
+    if (loopStarts(words)) return true;
     for (const word of words) {
       if (word.quoted) break;
-      if (LOOP_KEYWORDS.includes(word.text) || word.text === "function")
-        return true;
+      if (word.text === "function") return true;
       if (!COMMAND_KEYWORDS.includes(word.text)) break;
     }
     // NAME ( ) defines a function; NAME=( ) is an empty array.
@@ -1237,3 +1251,24 @@ function runsOutOfOrder(syntax: ShellSyntax[]): boolean {
 }
 
 export const LOOP_KEYWORDS = ["for", "select", "while", "until"];
+
+/** How many loops the words of a command start: `while until x` starts two.
+ *  Also after time, and coproc with or without a name. */
+export function loopStarts(words: ShellWord[]): number {
+  const isLoop = (word: ShellWord | undefined) =>
+    word !== undefined && !word.quoted && LOOP_KEYWORDS.includes(word.text);
+  let found = 0;
+  for (let k = 0; k < words.length && !words[k].quoted; k++) {
+    const { text } = words[k];
+    if (isLoop(words[k])) {
+      found++;
+      // The name of the loop follows, which can be any word.
+      if (text === "for" || text === "select") break;
+    } else if (text === "time") {
+      while (["-p", "--"].includes(words[k + 1]?.text)) k++;
+    } else if (text === "coproc") {
+      if (!isLoop(words[k + 1]) && isLoop(words[k + 2])) k++;
+    } else if (!COMMAND_KEYWORDS.includes(text)) break;
+  }
+  return found;
+}

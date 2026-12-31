@@ -168,6 +168,8 @@ describe("a split the hook cannot follow", () => {
     'printf -v P -c; bash $P "touch /tmp/x"',
     // An IFS the hook cannot read.
     "IFS=$X; D=/tmp/a; touch $D",
+    "read IFS; D=/tmp/a; touch $D",
+    "read -r l IFS < f; D=/tmp/a; touch $D",
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(unknownWord);
   });
@@ -182,6 +184,11 @@ describe("a split the hook cannot follow", () => {
   ])("denies %p, where an expansion names the command", (command) => {
     // The other words are unknown, but the command is touch or cp.
     expect([nonLiteral, stateRoot, unknownWord]).toContain(reason(command));
+  });
+
+  it("allows a bare word after an eval that gives IFS a literal value", () => {
+    const command = "eval 'IFS=,'; S=abc; git show $S:x";
+    expect(decide(command).decision).toBe("allow");
   });
 
   it("denies past the cap when an expansion names the command", () => {

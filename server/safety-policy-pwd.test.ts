@@ -230,6 +230,89 @@ describe("a write through $PWD in the state root", () => {
   });
 });
 
+// A loop repeats its own body only: a command after its done runs once, in
+// the folder the line has reached (task b264ec06).
+describe("a loop that has ended keeps its place on the line", () => {
+  const LOOP = "for f in a b; do echo $f; done";
+  const changedFolder = reason('cd "$X"; touch x');
+
+  it.each([
+    `${LOOP}; ln -s $PWD/x /tmp/t-y/x; cd /tmp/t-y`,
+    `${LOOP}\ntouch $PWD/x\ncd /tmp/t-y`,
+    `${LOOP} | sort; touch x; cd /tmp/t-y && touch y`,
+    `S=/tmp/t-y; ${LOOP}; ln -s $PWD/a $S/a; cd $S`,
+    // In the loop's own body, where no command of the body moves.
+    "for f in a b; do touch $PWD/x; done; cd /tmp/t-y",
+    "while read f; do echo $f; done < l; touch $PWD/x; cd /tmp/t-y",
+    "until test -e l; do :; done; touch $PWD/x; cd /tmp/t-y",
+    "for ((i=0;i<2;i++)); do :; done; touch $PWD/x; cd /tmp/t-y",
+    "for f in a; do for g in b; do :; done; done; touch $PWD/x; cd /tmp/t-y",
+    "if true; then for f in a; do :; done; fi; touch $PWD/x; cd /tmp/t-y",
+    `time ${LOOP}; touch $PWD/x; cd /tmp/t-y`,
+    // A literal folder after a loop that moves.
+    "for f in a; do cd ..; done; cd /tmp/t-y && touch x",
+  ])("allows %p", (command) => {
+    expect(verdict(command)).toBe("allow");
+  });
+
+  it.each([
+    `cd ~/.isomux; ${LOOP}; touch $PWD/x; cd ${SAFE}`,
+    `cd ~/.isomux; ${LOOP}; touch x; cd ${SAFE}`,
+    `${LOOP}; cd ~/.isomux; touch $PWD/x; cd ${SAFE}`,
+    `${LOOP}; cd ~/.isomux; touch x; cd ${SAFE}`,
+    `${LOOP}; ln -s $PWD/x ~/.isomux/x; cd ${SAFE}`,
+  ])("denies the write in the state root: %p", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  // The write runs again after the cd, or the hook cannot tell that it does
+  // not.
+  const BODY = "touch x; cd ~/.isomux";
+  it.each([
+    `for f in a b; do ${BODY}; done`,
+    `for f in a b; do ${BODY}; done; cd ${SAFE}`,
+    `${LOOP}; for f in a b; do ${BODY}; done; cd ${SAFE}`,
+    `while true; do ${LOOP}; ${BODY}; done; cd ${SAFE}`,
+    `while ${LOOP}; do ${BODY}; done; cd ${SAFE}`,
+    `${LOOP}; { while :; do ${BODY}; done; }; cd ${SAFE}`,
+    // The folder a loop leaves is unknown.
+    `for f in a b; do cd ~/.isomux; done; touch x; cd ${SAFE}`,
+    `for f in a b; do cd "$X"; done; touch x; cd ${SAFE}`,
+    // time and coproc before the loop word.
+    `time for f in a b; do ${BODY}; done`,
+    `time -p while true; do ${BODY}; done`,
+    `! time until false; do ${BODY}; done`,
+    `if time for f in a b; do ${BODY}; done; then :; fi`,
+    `${LOOP}; time for f in a b; do ${BODY}; done; cd ${SAFE}`,
+    `${LOOP}; time -p while true; do ${BODY}; done; cd ${SAFE}`,
+    `${LOOP}; coproc for f in a b; do ${BODY}; done; cd ${SAFE}`,
+    `${LOOP}; coproc W while true; do ${BODY}; done; cd ${SAFE}`,
+    // do and done that are no loop words: data, or a case pattern.
+    `for f in a b; do :; "done"; ${BODY}; "do"; done; cd ${SAFE}`,
+    `for f in a b; do echo\n\\done\n${BODY}; done; cd ${SAFE}`,
+    `for f in a b; do case $f in\n(done)\ntouch x;;\n(do)\ncd ~/.isomux;;\nesac; done; cd ${SAFE}`,
+    `for f in a b; do case $f in\n(q)\n:;;\n(done)\n:;;\n(do)\n:;;\nesac; ${BODY}; done; cd ${SAFE}`,
+    `for f in a b; do coproc W case $f in\n(done)\n:;;\n(do)\n:;;\nesac; ${BODY}; done; cd ${SAFE}`,
+    `for f in a b; do case $f in\ndone) touch x;;\n*) cd ~/.isomux;; esac; done; cd ${SAFE}`,
+    // A do or a done of zsh's repeat.
+    `for f in a b; do repeat 2 do :; done; ${BODY}; done; cd ${SAFE}`,
+    `repeat 2; do ${LOOP}; ${BODY}; done; cd ${SAFE}`,
+    // The loop's cd runs in a child, or not at all.
+    `cd ~/.isomux; for f in a; do cd /tmp/t-y; done | cat; touch x; cd ${SAFE}`,
+    // A function body runs at the call.
+    `g(){ cd ~/.isomux; }; ${LOOP}; cd /tmp/t-y && g && touch x`,
+    `${LOOP}; g(){ cd ~/.isomux; }; cd /tmp/t-y && g && touch x`,
+    `${LOOP}; g(){ touch x; }; cd ~/.isomux; g; cd ${SAFE}`,
+    `for f in a; do eval 'g(){ cd ~/.isomux; }'; done; cd /tmp/t-y && g && touch x`,
+    `g(){ cd ~/.isomux; }; x=$(${LOOP}; cd /tmp/t-y && g && touch x)`,
+    `g(){ cd ~/.isomux; }; eval '${LOOP}; cd /tmp/t-y && g && touch x'`,
+    `g(){ cd ~/.isomux; }; export -f g; bash -c '${LOOP}; cd /tmp/t-y && g && touch x'`,
+    `alias done=:; ${LOOP}; ${BODY}; done; cd ${SAFE}`,
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(changedFolder);
+  });
+});
+
 describe("a write through $PWD in a folder the check does not know", () => {
   it.each([
     'cd "$X" && touch "$PWD/x"',

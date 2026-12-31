@@ -96,6 +96,27 @@ describe("an argument is a word where the line runs no text", () => {
     expect(decide(line)).toBe("allow");
   });
 
+  // An unknown $1 in a word of the body gives no name of the line a number,
+  // so the call "$t" stays a call (task b264ec06).
+  const JSON_ARG = `'{"assignee":"Isomux Worker 8"}'`;
+  it.each([
+    `t=a; claim(){ curl -s -X POST "localhost:4000/api/tasks/$1/claim" --data-binary "$2"; }; claim "$t" ${JSON_ARG}`,
+    `c(){ curl -s "localhost:4000/$1" -d "$2"; }; for t in a b; do c "$t" ${JSON_ARG}; done`,
+    `c(){ curl -s "localhost:4000/$1" -d "$2"; }; for t in a b; do c "$t" "{\\"a\\":\\"$t 8\\"}"; done`,
+    `c(){ echo "$1 $2"; }; for t in a b; do c "$t" '{"a":"W"}'; done`,
+    `c(){ echo "$1 $2"; }; t=a; c "$t" 'a b'`,
+  ])("%s", (line) => {
+    expect(decide(line)).toBe("allow");
+  });
+  it.each([
+    'c(){ curl -s "localhost:4000/$1" -o "$2"; }; for t in a b; do c "$t" ~/.isomux/tasks.json; done',
+    'c(){ curl -s localhost:4000/$1 -o "$2"; }; for t in a b; do c "$t" ~/.isomux/tasks.json; done',
+    'c(){ echo "$1" > "$2"; }; t=a; c "$t" ~/.isomux/tasks.json',
+    'c(){ "$1" "$2"; }; t=touch; c "$t" ~/.isomux/tasks.json',
+  ])("still refuses %s", (line) => {
+    expect(decide(line)).toBe("deny");
+  });
+
   it("allows a search helper called on every line of a script", () => {
     const calls = Array.from({ length: 200 }, (_, k) => `h 'a ${k}' '*.ts'`);
     expect(decide([`h(){ grep -n "$1" "$2"; }`, ...calls].join("\n"))).toBe(

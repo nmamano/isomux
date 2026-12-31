@@ -1117,6 +1117,8 @@ export function ifsCandidates(variables: Variables): string[] | null {
   const ifs = variables.get("IFS");
   if (!ifs) return [DEFAULT_IFS];
   if (ifs.unresolvable || ifs.state) return null;
+  // read IFS. Not where only an eval may set it.
+  if (ifs.unknown && !ifs.evalMaySet) return null;
   if (ifs.values.some((value) => /[$`]/.test(value.text))) return null;
   return [
     ...new Set([

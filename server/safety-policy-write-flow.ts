@@ -100,6 +100,7 @@ import {
   childVariables,
   collectVariables,
   LOOP_KEYWORDS,
+  loopStarts,
   withVariable,
 } from "./safety-policy-variables.ts";
 import {
@@ -2103,9 +2104,18 @@ function shellWriteFlow(
     }
   };
 
+  // Whether a loop that ended keeps its place on the line (closed, in walk):
+  // not in a payload, whose line outside may define a function, nor where a
+  // command may run text, which can define one or an alias.
+  let ordered: boolean | undefined;
+  const loopsEnd = () =>
+    (ordered ??= command === memo?.command && !runsShellText(command));
+
+  // top: the nodes are statements of the line, not of a substitution.
   const walk = (
     nodes: ShellSyntax[],
     directories: DirectorySet,
+    top = false,
   ): DirectoryFlow => {
     type Node =
       | {
@@ -2135,9 +2145,19 @@ function shellWriteFlow(
     let index = 0;
     let needsValue = true;
     let opaqueAt = Infinity;
-    const markOpaque = (at: number) => {
+    // The same without the loops, and the first case.
+    let unreadAt = Infinity;
+    const markOpaque = (at: number, loop = false) => {
       opaqueAt = Math.min(opaqueAt, at);
+      if (!loop) unreadAt = Math.min(unreadAt, at);
     };
+    // The loop words, do and done read so far, and the separators where each
+    // loop before them has ended. A loop without do and done never ends here,
+    // and one more done than do shows a loop the walk did not see.
+    const count = { loop: 0, do: 0, done: 0 };
+    let closed: number[] = [];
+    let strayDone = false;
+    const loopAts: number[] = [];
     const reduce = () => {
       const operator = operators.pop()!;
       const right = values.pop() ?? empty;
@@ -2177,13 +2197,28 @@ function shellWriteFlow(
         const head = candidates.length
           ? words.slice(0, words.length - candidates[0].args.length)
           : words;
+        if (head.some((word) => word.text === "function")) markOpaque(index);
+        const loops = Math.max(
+          head.filter((word) => LOOP_KEYWORDS.includes(word.text)).length,
+          loopStarts(words),
+        );
+        if (loops) {
+          markOpaque(index, true);
+          loopAts.push(index);
+        }
+        count.loop += loops;
+        // A case pattern can be the word do or done.
         if (
-          head.some(
-            (word) =>
-              word.text === "function" || LOOP_KEYWORDS.includes(word.text),
+          candidates.some(
+            (one) =>
+              one.name === "case" ||
+              (one.coproc && one.args[0]?.text === "case"),
           )
         )
-          markOpaque(index);
+          unreadAt = Math.min(unreadAt, index);
+        const first = token.words[0]?.raw;
+        if (first === "do" || first === "done") count[first]++;
+        if (count.done > count.do) strayDone = true;
         append({ kind: "simple", command: token });
       } else if (token.operator === "(") {
         if (!needsValue) markOpaque(index);
@@ -2208,8 +2243,11 @@ function shellWriteFlow(
         } else if (
           (token.operator === ";" || token.operator === "\n") &&
           parens.length === 0
-        )
+        ) {
           separators.push(index);
+          if (count.loop === count.do && count.do === count.done)
+            closed.push(index);
+        }
         // & ends one and-or list and makes it a job; the list after it runs
         // in the parent as after ;.
         let operator = token.operator;
@@ -2249,10 +2287,11 @@ function shellWriteFlow(
     // token, so it does not split again.
     const split = separators.findLast((at) => at < opaqueAt);
     if (opaque && split !== undefined) {
-      const prefix = walk(nodes.slice(0, split), directories);
+      const prefix = walk(nodes.slice(0, split), directories, top);
       return walk(
         nodes.slice(split + 1),
         unionDirectories(prefix.success, prefix.failure),
+        top,
       );
     }
     // Opaque syntax has no complete command grammar. A keyword list here
@@ -2260,7 +2299,7 @@ function shellWriteFlow(
     // The shell removes quotes, so 'cd' runs cd; eval can run one. A literal
     // directory command wins over a command name from an expansion.
     let movedBy: string | null = null;
-    const hasDirectoryChange = nodes.some((node) => {
+    const changesDirectory = (node: ShellSyntax) => {
       if (!("words" in node)) return false;
       const words = node.words.filter((word) => !word.redirect);
       if (words.some((word) => DIRECTORY_COMMANDS.includes(word.text)))
@@ -2271,7 +2310,29 @@ function shellWriteFlow(
           movedBy ??= nameWord.raw ?? nameWord.text;
       }
       return false;
-    });
+    };
+    // A loop runs its body again, but no statement after its end: each such
+    // statement is walked on its own, in the folders the ones before it
+    // leave (task b264ec06). A loop with a directory command leaves an
+    // unknown one.
+    closed = closed.filter((at) => at < unreadAt);
+    if (closed.length && top && opaque && !strayDone && loopsEnd()) {
+      let folders = directories;
+      let from = 0;
+      for (const at of closed) {
+        const statement = nodes.slice(from, at);
+        const flow = walk(statement, folders, true);
+        folders = unionDirectories(flow.success, flow.failure);
+        if (
+          loopAts.some((loop) => from <= loop && loop < at) &&
+          statement.some(changesDirectory)
+        )
+          folders = unionDirectories(folders, new Set([UNKNOWN_DIRECTORY]));
+        from = at + 1;
+      }
+      return walk(nodes.slice(from), folders, true);
+    }
+    const hasDirectoryChange = nodes.some(changesDirectory);
     let result = unchanged(directories);
     const pending: Array<() => void> = [];
     const schedule = (
@@ -2377,7 +2438,7 @@ function shellWriteFlow(
       ? unreadFolders(folders)
       : null;
   };
-  const flow = walk(syntax, start);
+  const flow = walk(syntax, start, true);
   // The names were read with $PWD as the folders the line starts in. Where
   // the line gives one a value from it elsewhere, read the line once more,
   // with $PWD as the folders of each such command. pwdAt stops a third read.
