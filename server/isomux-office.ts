@@ -671,6 +671,7 @@ import { type StorageRoots } from "./storage-usage.ts";
 import { updateHandlers } from "./routes/handlers/update.ts";
 import { triggerUpdate } from "./update-trigger.ts";
 import type { ReleaseCheckNow } from "./release-check.ts";
+import { keepStateBeforeUpdate } from "./state-before-update.ts";
 import { readUpdateConf } from "./update-conf.ts";
 import { viewHandlers } from "./routes/handlers/view.ts";
 import { preferencesHandlers } from "./routes/handlers/preferences.ts";
@@ -7910,6 +7911,20 @@ export async function runOfficeMain(): Promise<void> {
   if (bootMode === "move") {
     await startMoveLockedOfficeFromBoot();
     return;
+  }
+  // Before the first step that writes to the state root.
+  try {
+    bootStep("keepStateBeforeUpdate", () =>
+      keepStateBeforeUpdate({
+        stateRoot: STATE_ROOT,
+        conf: readUpdateConf(),
+      }),
+    );
+  } catch (err) {
+    console.error(
+      `[update] refusing to start: could not copy the previous release's settings and tasks: ${errMessage(err)}`,
+    );
+    process.exit(1);
   }
   // Before anything reads PATH: agents and terminals inherit it.
   bootStep("PATH", () => {

@@ -7,7 +7,7 @@ It found ten gaps (Findings), all fixed now: the spec models each fix as the cod
 ## Run it
 
 ```
-formal/update/check.sh              # every check, about 5 minutes with 6 workers
+formal/update/check.sh              # every check, about 20 minutes with 4 workers
 formal/update/check.sh good w-noop-restart   # some checks (a label in check.sh)
 ```
 
@@ -19,7 +19,8 @@ One step is one command that changes the disk, the service or a record: `git che
 
 - **The disk**: the checkout (old, new, half), its release tag, `node_modules`, `ui/dist`, `$BUN` and the Bun versions kept.
 - **The office**: stopped, or running the world it loaded at its start (code, `node_modules`, Bun), and whether it answers `/readyz`. The server loads its code at start; lazy imports are out of the model. `ui/dist` is served live, so a new `ui/dist` under an old server is a mix.
-- **The records** in `STATUS_DIR`: `installed-release`, `previous-release`, `deps-synced`, the installed updater copy, and `update-journal` (the old commit and Bun of an update in flight). `status.json` and `progress.json` are one value: the claim of the final message, or "running".
+- **The small state copy** (`<state root>-before-update`), when the old release cannot read new state: none, good, or stale (people used the office after it was made), and the mark of a restore that has begun. The restore is two steps (the mark, then the files), so a cut leaves a half old state.
+- **The records** in `STATUS_DIR`: `installed-release`, `previous-release`, `deps-synced`, the installed updater copy, and `update-journal` (the old commit and Bun of an update in flight, and the new commit once it is built and about to start). `status.json` and `progress.json` are one value: the claim of the final message, or "running".
 - **The installer**: the Caddy snapshot, the mask on a box whose claim it cannot verify (only when the sync runs apt: a package is missing or Caddy is below its pin), apt, the unmask, the restore, the firewall record backfill, one `ufw allow` per missing recorded rule, the unguarded steps after it (the browser, the sandbox, the user manager, the Caddyfile migration) as one step that can fail, and `outcome.json`. Its `converge_bun` is not modeled: `sync_bun` has already switched `$BUN`, so in today's updater it changes nothing.
 
 Between any two steps:
@@ -33,13 +34,13 @@ Then the same update runs again, up to three runs in all.
 
 ## Assumptions
 
-- The old release reads state the new one wrote (`StateBackCompat`; `release-design.md`). The check `assume-back-compat` shows the rollback rests on it.
+- The old release reads state the new one wrote (`StateBackCompat`; `release-design.md`), or the new one copies the old state at its first boot and the rollback puts it back (the `old-state` checks, where `StateBackCompat` is FALSE).
 - The new release answers `/readyz` on a coherent world when it is good (`NewGood`); on an incoherent world it may or may not.
 - The old release does not run on the new Bun (`OldRunsOnNewBun` is FALSE where the new release pins another Bun).
 
 ## What the model leaves out
 
-Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`, a second target release, two updaters at once (the flock refuses the second), apt's own package state, the needrestart rule the sync writes before the Caddy snapshot (`configure_needrestart`: a failure only adds a warning to the outcome), the readiness poll's timing (the already-on-target check sees the office as the code does: the unit runs and `/readyz` answers), the release banner, and an older installed updater: every run is today's `update.sh`. The ordering the room knows (an `update.sh` change lands on the second update, an `install.sh` change on the first) shows as the record of the installed updater: `Converges` asks that after a landed update it is the target's.
+Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`, a second target release (also a run back to the old release by hand after a cut), an old release that answers on the new state with an empty task board, a copy that cannot be removed (`scripts/update-sh-state.test.ts` holds these three), two updaters at once (the flock refuses the second), apt's own package state, the needrestart rule the sync writes before the Caddy snapshot (`configure_needrestart`: a failure only adds a warning to the outcome), the readiness poll's timing (the already-on-target check sees the office as the code does: the unit runs and `/readyz` answers), the release banner, and an older installed updater: every run is today's `update.sh`. An updater from before v2026.10.8 hands over to it in the target's deps mode, before it changes anything (`hand_over_old_updater`), and `deploy/install-hand-over.test.ts` holds that step. The ordering the room knows (an `update.sh` change lands on the second update, an `install.sh` change on the first) shows as the record of the installed updater: `Converges` asks that after a landed update it is the target's.
 
 ## Properties
 
@@ -50,6 +51,8 @@ Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`,
 | `NoHalfState`            | Quiet, on a box that is not broken: the disk holds one release whole, and a running office runs that release.                                                                           |
 | `OfficeUp`               | Quiet, on a box that is not broken: the office answers, or the status says it is down.                                                                                                  |
 | `StateReadable`          | The running release reads the state root.                                                                                                                                               |
+| `StateWhole`             | A run that ends with "updated" or "rolled back" leaves no half restored state and no copy that a later run could put back.                                                              |
+| `NoWorkLost`             | A restore never replaces work done on an office that answered, when the run began, on a whole release that the journal names. Other work goes to a folder of its own.                   |
 | `FailedStartRestoresOld` | A run in which the new release failed to start ends on the old release, or says the recovery failed.                                                                                    |
 | `StatusTruthful`         | The final message's claim holds ("updated", "rolled the code back ... and it is running", "the service is still running", "already on X" ...).                                          |
 | `FirewallOnlyRecorded`   | An update opens only rules it recorded and never turns ufw on.                                                                                                                          |
@@ -60,12 +63,12 @@ Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`,
 
 ## Checks
 
-| Label                    | Model                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Expected                |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `good`, `bad`, `claimed` | The new release good or bad; the office claimed or not.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Every property holds.   |
-| `deep`, `deep-bad`       | As above, with four runs, two failures and two kills.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Every property holds.   |
-| `assume-back-compat`     | The old release cannot read new state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Breaks `StateReadable`. |
-| `w-*`                    | Witnesses: an update, a rollback, a build restore, a repair, a second start, a restart of an office the already-on-target check found down, a record that check found lagging and wrote, a landed update whose updater refresh failed, a dependency failure that says the office is down, a restored rule in the note, a masked Caddy, a landing after a signal, a landing and a rollback after a kill, a full rollback when a retry fails in the deps phase or the build, a sync that restores Caddy from an earlier sync's snapshot file, and a retry that keeps the note of a restored rule. | TLC reaches each.       |
+| Label                        | Model                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Expected              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `good`, `bad`, `claimed`     | The new release good or bad; the office claimed or not.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Every property holds. |
+| `deep`, `deep-bad`           | As above, with four runs, two failures and two kills.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Every property holds. |
+| `old-state`, `old-state-bad` | The old release cannot read new state; the new one keeps the copy. `old-state-deep` and `old-state-deep-bad`: the same with four runs, two failures and two kills.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Every property holds. |
+| `w-*`                        | Witnesses: an update, a rollback, a build restore, a repair, a second start, a restart of an office the already-on-target check found down, a record that check found lagging and wrote, a landed update whose updater refresh failed, a dependency failure that says the office is down, a restored rule in the note, a masked Caddy, a landing after a signal, a landing and a rollback after a kill, a full rollback when a retry fails in the deps phase or the build, a sync that restores Caddy from an earlier sync's snapshot file, a retry that keeps the note of a restored rule, an old release that runs on its own state again, a retry that finishes a restore a cut stopped, and a retry that takes a running new release as the one to go back to. | TLC reaches each.     |
 
 ## Findings
 
@@ -82,16 +85,22 @@ Each finding was a property the code broke. All ten are fixed:
 - **F6, the already-on-target exit trusted the tag alone.** The repair arm writes the tag before its restart. After a kill between the stop and the start, the retry said "already on X; nothing to do" while the office was down, and never wrote a lagging record. The exit now checks that the unit runs and `/readyz` answers (else the arm restarts the office), and that `installed-release` and the installed updater name the target (else it writes them, with no restart).
 - **F10, a failure in finalize reported a landed update as failed.** The updater refresh's unguarded `mktemp` exited under `set -e` with no final status. Every step of the refresh is guarded now; a failure is a warning in the final status, and the next run of the same update installs the updater.
 
+The `old-state` checks shaped the small state copy before it shipped. A retry first took any answering office on a clean checkout with the right Bun as the release to go back to, and TLC showed a mix that passes: new code on the old packages, after a cut between the checkout and the install. So the journal's built line decides. It is written while the office is stopped, just before the start, and removed before the next run's first change.
+
 ## State counts
 
-Distinct states and time with 6 workers on a desktop box, one `check.sh` run. The CI-yield service paused the run while Isomux CI ran, so `good` and `deep` took longer than their state counts need.
+Distinct states and time with 3 workers on a shared Linux test box; `claimed` and the `deep` checks with 4 workers on a desktop box, which paused the two `old-state-deep` runs for other work.
 
-| Check      | Distinct states | Time       |
-| ---------- | --------------- | ---------- |
-| `good`     | 764,721         | 1 min 19 s |
-| `bad`      | 858,470         | 9 s        |
-| `claimed`  | 726,266         | 8 s        |
-| `deep`     | 8,486,645       | 5 min 20 s |
-| `deep-bad` | 8,261,071       | 1 min 53 s |
+| Check                | Distinct states | Time       |
+| -------------------- | --------------- | ---------- |
+| `good`               | 837,537         | 1 min 1 s  |
+| `bad`                | 927,918         | 1 min 6 s  |
+| `old-state`          | 850,353         | 1 min 7 s  |
+| `old-state-bad`      | 1,211,950       | 1 min 26 s |
+| `claimed`            | 797,842         | 1 min 15 s |
+| `deep`               | 9,495,720       | 1 min 12 s |
+| `deep-bad`           | 8,796,228       | 57 s       |
+| `old-state-deep`     | 9,156,968       | 6 min 4 s  |
+| `old-state-deep-bad` | 14,296,466      | 5 min 41 s |
 
 A witness stops at its first trace, so its count changes with the worker count.

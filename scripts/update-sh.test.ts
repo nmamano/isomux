@@ -887,7 +887,9 @@ describe("update.sh failure ladders", () => {
     const names = progress().phases?.map(([p]) => p) ?? [];
     expect(names.slice(-2)).toEqual(["readiness", "recovery-failed"]);
     // The box is not the old world: the record stays for the retry.
-    expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=1.3.11\n`);
+    expect(readJournal()).toBe(
+      `commit=${fx.oldCommit}\nbun=1.3.11\nbuilt=${fx.newCommit}\n`,
+    );
   });
 });
 

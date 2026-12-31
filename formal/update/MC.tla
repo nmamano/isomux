@@ -44,4 +44,10 @@ W_RecordsCaughtUp == ~(Ended /\ status = "repaired" /\ noop = "lag" /\ UpOn("New
 W_RefreshFailed == ~(Ended /\ status = "updated" /\ updater # "New" /\ UpOn("New"))
 \* A failed dependency sync says the office is down when it is.
 W_DepsDown == ~(Ended /\ status = "depsDown")
+\* A rollback puts the copy back, and the old release runs on it.
+W_StateRestored == ~(pc = "rb_drop" /\ UpOn("Old"))
+\* A run finishes a restore that a cut stopped, and lands.
+W_RestoreFinished == ~(pc = "st_state" /\ kills > 0)
+\* A run takes an office that answers as the release to go back to.
+W_ReleaseAccepted == ~(pc = "settle" /\ inherited)
 =============================================================================

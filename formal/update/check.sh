@@ -73,7 +73,7 @@ tlc() {
 }
 
 # Every invariant the model must hold.
-ALL="TypeOK NoHalfState OfficeUp StateReadable FailedStartRestoresOld StatusTruthful FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
+ALL="TypeOK NoHalfState OfficeUp StateReadable StateWhole NoWorkLost FailedStartRestoresOld StatusTruthful FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
 
 # derive <base> <out> <invariants> <overrides...>: <base>.cfg with each
 # Key=Value override applied and only those invariants.
@@ -136,7 +136,13 @@ bad MCBad ALL holds
 claimed MCClaimed ALL holds
 deep MCGood ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
 deep-bad MCBad ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
-assume-back-compat MCBad StateReadable violated StateBackCompat=FALSE
+old-state MCGood ALL holds StateBackCompat=FALSE
+old-state-bad MCBad ALL holds StateBackCompat=FALSE
+old-state-deep MCGood ALL holds StateBackCompat=FALSE MaxRuns=4 MaxFaults=2 MaxKills=2
+old-state-deep-bad MCBad ALL holds StateBackCompat=FALSE MaxRuns=4 MaxFaults=2 MaxKills=2
+w-state-restored MCBad W_StateRestored violated StateBackCompat=FALSE
+w-restore-finished MCGood W_RestoreFinished violated StateBackCompat=FALSE
+w-release-accepted MCGood W_ReleaseAccepted violated StateBackCompat=FALSE
 w-updated MCGood W_Updated violated
 w-rolled-back MCGood W_RolledBack violated
 w-build-restored MCGood W_BuildRestored violated

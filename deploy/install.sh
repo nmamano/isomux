@@ -125,6 +125,8 @@ UPDATE_CONF=/etc/isomux/update.conf
 # The in-UI update trigger (install_updater, write_update_unit).
 UPDATE_UNIT=/etc/systemd/system/isomux-update@.service
 UPDATE_STATE_DIR=/var/lib/isomux-update
+# How long hand_over_old_updater waits for the old run to end.
+HANDOVER_WAIT_SECONDS=60
 # Keeps needrestart from restarting the office's units after a package
 # upgrade (configure_needrestart). zz- sorts it after other snippets.
 NEEDRESTART_CONF=/etc/needrestart/conf.d/zz-isomux.conf
@@ -7082,6 +7084,113 @@ EOF
   systemctl daemon-reload
 }
 
+# Writes scripts/update.sh of the release tag $1 to the file $2. From the
+# root-owned trust repo, as in install_updater; fails when the release has none.
+target_updater_to() {
+  git -C "$UPDATE_STATE_DIR/trust.git" cat-file -p "refs/tags/$1:scripts/update.sh" >"$2" 2>/dev/null &&
+    [[ -s $2 ]]
+}
+
+# An updater from before v2026.10.8 stops the office, packs its whole state
+# (minutes for each GB) and only then starts the new version. It runs this
+# release's deps mode before that stop, so here the target's updater takes its
+# place: this function installs it, ends the old run and starts the update
+# again. The old run has changed nothing yet.
+#
+# It returns only when the caller is no such updater. Any other end is not 0,
+# so an old run that is still there stops in its own deps failure, with the
+# office up on the old version, and never goes on into its stop.
+hand_over_old_updater() {
+  local pid=$PPID mark='fail_snapshot() {' arg target="" tags=0 downgrade=""
+  local calver='^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$'
+  local -a args=()
+  mapfile -d '' -t args 2>/dev/null <"/proc/$pid/cmdline" || args=()
+  for arg in ${args[@]+"${args[@]}"}; do
+    if [[ $arg =~ $calver ]]; then
+      target=$arg
+      tags=$((tags + 1))
+    elif [[ $arg == --allow-downgrade ]]; then
+      downgrade=1
+    fi
+  done
+  # bash keeps the script it runs open as fd 255: the text that really runs,
+  # also when the installed file is another. An interactive shell has its
+  # terminal there, and a read of that would wait for a key.
+  if [[ -f /proc/$pid/fd/255 ]]; then
+    grep -qsxF "$mark" "/proc/$pid/fd/255" || return 0
+  else
+    [[ -n $target ]] && grep -qsxF "$mark" "$UPDATER_PATH" || return 0
+  fi
+
+  step hand-over
+  FAILURE_HINT="The office still runs its old version. Start the update again."
+  ((tags == 1)) || die "could not tell which release the old updater installs"
+  local tmp unit="isomux-update@$target.service"
+  tmp=$(mktemp "$UPDATER_PATH.XXXXXXXXXX") ||
+    die "could not write the new updater beside $UPDATER_PATH"
+  # With the mark in the new one too, the update would hand itself over again.
+  if ! target_updater_to "$target" "$tmp" || grep -qxF "$mark" "$tmp"; then
+    rm -f "$tmp"
+    die "$target has no updater that can take over"
+  fi
+  if ! { chmod 755 "$tmp" && sync "$tmp" && mv -fT "$tmp" "$UPDATER_PATH"; }; then
+    rm -f "$tmp"
+    die "could not install the new updater at $UPDATER_PATH"
+  fi
+  write_update_unit || die "could not write $UPDATE_UNIT"
+
+  if grep -q "/${unit//./\\.}\$" "$SELF_CGROUP_FILE" 2>/dev/null; then
+    # The update button's unit. systemd ends this run and starts the new one
+    # in one job.
+    printf '%s\n' "The updater of $target takes over, so the update starts again." |
+      systemd-cat -t isomux-update 2>/dev/null || true
+    trap '' TERM INT HUP
+    systemctl restart --no-block "$unit" || die "could not start the update again"
+    wait_for_old_run_end "$pid" || die "the old updater did not end"
+    drop_hand_over_leftovers
+    exit 1
+  fi
+
+  # A shell. The unit cannot carry the flag.
+  [[ -z $downgrade ]] ||
+    die "the updater of $target is now installed; run the same command again"
+  # From v2026.9.1 on the old updater holds this output back, so the person's
+  # terminal is the old run's stdout. >> keeps a log file they write it to.
+  { exec 8>>"/proc/$pid/fd/1"; } 2>/dev/null || exec 8>&1
+  printf '%s\n' "The updater of $target takes over. The update goes on in the background." \
+    "To follow it: journalctl -fu $unit" >&8 2>/dev/null || true
+  # sudo sends HUP when its command ends.
+  trap '' TERM INT HUP
+  kill -TERM "$pid" || die "could not end the old updater"
+  wait_for_old_run_end "$pid" || die "the old updater did not end"
+  # The new run's deps mode takes this installer's lock.
+  exec 9>&-
+  systemctl start --no-block "$unit" ||
+    printf '%s\n' "The update did not start. The office still runs its old version. Run the same command again." >&8 2>/dev/null || true
+  drop_hand_over_leftovers
+  exit 1
+}
+
+# A zombie counts as gone: its files, the update lock among them, are closed.
+wait_for_old_run_end() {
+  local deadline=$((SECONDS + HANDOVER_WAIT_SECONDS))
+  while [[ -e /proc/$1/exe ]]; do
+    ((SECONDS < deadline)) || return 1
+    sleep 0.2
+  done
+}
+
+# What the old run would have removed: its copy of this installer, and the file
+# that holds this output (from v2026.9.1 on). The end of a good run removes the
+# failure sentinel.
+drop_hand_over_leftovers() {
+  local output
+  output=$(readlink "/proc/$$/fd/1") || output=""
+  [[ $output != /tmp/isomux-deps-output.* ]] || rm -f -- "$output"
+  [[ $0 != /tmp/isomux-deps.* ]] || rm -f -- "$0"
+  [[ -z $FAILURE_SENTINEL ]] || rm -f -- "$FAILURE_SENTINEL"
+}
+
 # Fresh installs resolve to v2026.8.22 or newer, where the distinctive
 # server/isomux-office.ts entry point exists. Older units keep using the
 # server/index.ts back-compat shim because dependency-only updates do not
@@ -11236,6 +11345,8 @@ ISOMUX_CONTAINER_SECCOMP_LICENSE
 # additive dependencies and installer-owned policy without restarting the
 # office, enabling a disabled firewall, changing UFW defaults, guessing an SSH
 # port, or creating swap.
+#   - hand_over_old_updater first: under an updater from before v2026.10.8 the
+#     sync does not run here, but in the new updater's own run.
 #   - converge_bun, not install_bun: the release's pinned Bun goes beside the
 #     old one, which stays for a rollback (release-design.md, "Bun
 #     invariant"). The running office keeps the file it started from.
@@ -11262,6 +11373,8 @@ deps_only() {
   # here. It exists on every box the updater runs on (the installer created it).
   id -u "$SERVICE_USER" >/dev/null 2>&1 ||
     die "no $SERVICE_USER account on this box; it does not look like an Isomux install"
+  # Before any change. As a plain command: an exit in it ends the installer.
+  hand_over_old_updater
   # Before install_packages: its apt run is what starts needrestart.
   if ! (set -Ee; configure_needrestart); then
     log "warning: could not write $NEEDRESTART_CONF; a package upgrade can restart the office"
@@ -11393,6 +11506,7 @@ deps_only() {
 bun_only() {
   step bun-only
   converge_bun "$BUN_VERSION" "${ISOMUX_BUN_LINK:-$BUN_LINK}" "${ISOMUX_BUN_DIR:-$BUN_DIR}"
+  [[ -z $FAILURE_SENTINEL ]] || rm -f "$FAILURE_SENTINEL"
 }
 
 

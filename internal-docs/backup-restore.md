@@ -681,10 +681,13 @@ an older updater moved aside after a failed release. It is a directory, not
 a tarball.
 
 The current updater leaves the state root in place and, when a release
-fails its readiness poll, rolls back the code only. It writes nothing to
+fails its readiness poll, rolls back the code only. An update from a release
+before v2026.10.11 is the exception: the rollback also puts back the files at
+the top of the state root, from `~/.isomux-before-update`, and keeps the ones
+it replaced in `~/.isomux-replaced-by-rollback-<time>` (`release-design.md`,
+"Small state copy"). The updater writes nothing to
 `/var/lib/isomux-update/snapshots`, and it deletes nothing there either. The
-update to the first release with this updater still runs the old one and
-takes one last snapshot. The daily backup above is the copy to restore from.
+daily backup above is the copy to restore from.
 Delete the leftovers by hand when you no longer need them:
 
 ```

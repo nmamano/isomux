@@ -452,8 +452,10 @@ or a commit and was never updated has no record and no release tag in
 7. On failed readiness, roll back the code: stop and wait inactive (never
    rebuild under a live or crash-looping process), point Bun back at the old
    version, check out the previous tag, reinstall, build, start, report in the
-   status file. The state root
-   stays as the new version left it.
+   status file. `git clean` then removes the files a newer build wrote and an
+   older `.gitignore` does not name, or the next update would refuse the
+   checkout as dirty. The state root stays as the new version left it, but see
+   "Small state copy".
 8. Finalize: record the previous and the installed release, prune old Bun
    versions, refresh the installed updater, record the dependency sync and
    remove the journal. A crash before the journal goes sends the retry down
@@ -463,7 +465,8 @@ or a commit and was never updated has no record and no release tag in
 
 **Interrupted updates.** Before its first change (the Bun switch), the
 updater writes `$STATUS_DIR/update-journal`: the commit and the Bun the box
-ran. It removes the journal when the update lands or rolls back. A kill, a
+ran. Just before it starts the target it adds the target's commit (`built=`),
+and the next run takes that line out before its first change. It removes the journal when the update lands or rolls back. A kill, a
 power loss, a stop signal or a failed recovery leaves it, and the next run
 takes the old release from it instead of from the checkout. That run owns the
 changes in the checkout (a killed `git checkout` leaves a half tree and its
@@ -484,8 +487,42 @@ recovery. A stop during finalize lets the update finish. The update unit's
 it, and the dependency sync writes it to a box that has the unit.
 
 The code-only rollback rests on three things: releases keep state readable
-by the previous release, a migration copies the files it touches before it
-changes them (`server/migrations.ts`), and the daily backup covers the rest.
+by older releases, back to v2026.10.11, a migration copies the files it touches
+before it changes them (`server/migrations.ts`), and the daily backup covers the
+rest.
+
+**Small state copy.** A release before v2026.10.11 cannot use what a newer one
+writes: its task board is `tasks.json`, which the newer one deletes, and
+v2026.8.22 to v2026.8.27 do not start with an OpenCode agent in `agents.json`.
+So the newer release copies the regular files at the top of the state root to
+`<state root>-before-update` at its first boot there, before it writes anything
+(`server/state-before-update.ts`), and does not start when it cannot. Only an
+office with an `update.conf` that names its state root makes the copy; a
+container makes none. The rollback puts the copy back between the stop and the
+old code (`restore_small_state`), and keeps what it replaces in
+`<state root>-replaced-by-rollback-<time>`. A mark beside the state root covers
+the restore, so a run after a cut finishes it before it starts any release.
+Folders stay as they are: old releases read newer logs and app records, and a
+sign-in that was renewed must not go back. The updater drops the copy when the
+update lands or rolls back, always after the journal, and leaves the three
+newest replaced folders when an update lands. A retry after a cut can find an
+office that answers on a release the journal names. People may have worked on
+it, so that release becomes the one to go back to, and the copy goes. The old
+release counts only when `office.sqlite` is not there: some old releases answer
+on the newer state, with an empty task board. A person who goes back to an old
+release by hand after a cut gets the copy too, before that release starts.
+
+**An older installed updater.** An updater from before v2026.10.8 stops the
+office, packs the whole state root, and on a failed update unpacks it again. It
+runs the target's deps-only mode before that stop, so the target's installer
+takes the update over there (`hand_over_old_updater`): it installs the target's
+updater from `trust.git`, and restarts the update unit (started by the button)
+or ends the old run and starts the unit (a terminal). The office stays up. If
+the hand-over fails, the old run stops too, with the office on its old version.
+With `--allow-downgrade` it only installs the updater, and the person runs the
+command again. It does not reach v2026.7.23 (its updater runs no installer), a
+box without apt, or a user-kind install. An updater from v2026.10.8 to
+v2026.10.10 has the short stop but does not put the small state copy back.
 
 **Role of the daily backups** (`~/isomux-backups`, 7-day retention): the
 only full copy of the state. They are up to 24h stale and date-only-named.

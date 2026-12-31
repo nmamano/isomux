@@ -19,7 +19,7 @@ REPAIR_PHASES == <<"deps", "restart", "readiness", "finalize">>
 ON_ERROR_ARMS == {<<"deps", "fail_deps">>, <<"checkout", "fail_build">>, <<"install", "fail_build">>, <<"build", "fail_build">>, <<"stop", "fail_ready">>, <<"start", "fail_ready">>, <<"readiness", "fail_ready">>}
 \* update.sh git_finalize, in order: the record writes, the Bun prune, the
 \* installed-updater refresh and the journal. deps-synced is the last record.
-FINALIZE_ORDER == <<"record_previous_release", "record_installed_release", "prune_bun", "refresh_installed_updater", "record_deps_synced", "clear_update_journal">>
+FINALIZE_ORDER == <<"record_previous_release", "record_installed_release", "prune_bun", "refresh_installed_updater", "record_deps_synced", "clear_update_journal", "drop_small_state", "prune_replaced_state">>
 \* update.sh repair_finalize, in order: the already-on-target arm's
 \* finalize, after its restart or for a record that lags.
 REPAIR_FINALIZE_ORDER == <<"record_installed_release", "refresh_installed_updater", "record_deps_synced">>
@@ -73,7 +73,8 @@ CONSTANTS
     NewGood,          \* the new release answers /readyz on a coherent world
     NewPinsNewBun,    \* the new release pins another Bun than the old one
     OldRunsOnNewBun,  \* the old release runs on the new Bun
-    StateBackCompat,  \* the old release reads state the new one wrote
+    StateBackCompat,  \* the old release reads state the new one wrote; if
+                      \* not, the new one copies it at its first boot
     Claimed,          \* the office has an owner (install_packages leaves caddy alone)
     InitShapes,       \* the boxes a run can start on (see Init)
     MaxRuns,          \* updater runs in all (the first and the retries)
@@ -134,6 +135,10 @@ VARIABLES
     \* (code, node_modules, Bun), whether it answers /readyz, and the newest
     \* release whose boot migrated the state root.
     svcOn, loaded, svcReady, stateV,
+    \* The small state copy (SMALL_STATE_COPY): "none", "good", or "stale"
+    \* once people used the office after it was made; and the mark of a
+    \* restore that has begun (SMALL_STATE_MARK): the state is half old.
+    copy, mark,
     \* Root-owned records in STATUS_DIR: installed-release, previous-release,
     \* deps-synced, the installed updater copy, and the journal of F1.
     instRel, prevRel, depsSynced, updater, journal,
@@ -155,10 +160,13 @@ VARIABLES
     rbKind, failPhase, iSnap, iMasked, iMsgs, sig,
     \* History and budgets.
     runs, faults, kills, terms, reboots, lastEnd, runClean, newFailed,
-    broken, restoredFor, init0
+    broken, restoredFor, init0,
+    \* A restore put a copy back over newer work, though the office answered on
+    \* a whole release when the run began.
+    lostWork, wasWhole
 
 disk == <<checkout, tag, nm, ui, bun, bunDir>>
-office == <<svcOn, loaded, svcReady, stateV>>
+office == <<svcOn, loaded, svcReady, stateV, copy, mark>>
 records == <<instRel, prevRel, depsSynced, updater, journal>>
 notes == <<status, outcome, shownNote>>
 fw == <<ufwOn, rules, fwRecord>>
@@ -166,7 +174,7 @@ proxy == <<cActive, cEnabled, cMasked, pSnap>>
 proc == <<pc, arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart,
           rbKind, failPhase, iSnap, iMasked, iMsgs, sig>>
 hist == <<runs, faults, kills, terms, reboots, lastEnd, runClean, newFailed,
-          broken, restoredFor, init0>>
+          broken, restoredFor, init0, lostWork, wasWhole>>
 vars == <<disk, office, records, notes, fw, proxy, proc, hist>>
 
 \* A snapshot, the journal: a set with one record, or {} for none.
@@ -185,6 +193,7 @@ OutcomeWrite(m) ==
 NoWorld == [code |-> "none", nm |-> "none", bun |-> "none"]
 DiskWorld == [code |-> checkout, nm |-> nm, bun |-> bun]
 Coherent(w) == w.code \in Releases /\ w.nm = w.code /\ BunOk(w.code, w.bun)
+CopyThere == copy # "none"
 \* The disk holds release r whole: what a reboot loads, and the UI it serves.
 DiskIs(r) == checkout = r /\ nm = r /\ ui = r /\ BunOk(r, bun)
 Up == svcOn /\ svcReady /\ Coherent(loaded)
@@ -201,20 +210,20 @@ Quiet == pc = "idle"
 (***************************************************************************)
 InstallerPcs == {"i_snap", "i_mask", "i_apt", "i_unmask", "i_restore",
                  "i_backfill", "i_fw", "i_rest", "i_out"}
-RollbackPcs == {"rb_stop", "rb_bun", "rb_checkout", "rb_install", "rb_build",
+RollbackPcs == {"rb_stop", "rb_keep", "rb_state", "rb_drop", "rb_bun", "rb_checkout", "rb_install", "rb_build",
                 "rb_start", "rb_ready"}
 RepairErrorPcs == {"re_tag", "re_stop", "re_start"}
 HandlerPcs == RollbackPcs \cup RepairErrorPcs
 
 \* The phase update.sh is in at each pc (enter_phase), for on_error.
 PhaseOf(p) ==
-    CASE p = "validate" -> "validate"
+    CASE p \in {"validate", "settle"} -> "validate"
       [] p \in {"fetch", "tagref"} -> "fetch"
       [] p \in {"journal", "bun", "r_bun"} \cup InstallerPcs -> "deps"
       [] p \in {"checkout1", "checkout2"} -> "checkout"
       [] p \in {"install1", "install2"} -> "install"
       [] p \in {"build1", "build2"} -> "build"
-      [] p = "stop" -> "stop"
+      [] p \in {"stop", "j_built", "st_state"} -> "stop"
       [] p = "start" -> "start"
       [] p \in {"ready", "r_ready"} -> "readiness"
       [] p \in {"r_stop", "r_start"} -> "restart"
@@ -226,16 +235,17 @@ PhaseOf(p) ==
 \* leaves the installed updater as it was. restore_caddy_state, the outcome write and the backfill are
 \* guarded or best effort.
 FaultPcs == {"fetch", "bun", "i_apt", "i_fw", "i_rest", "checkout1", "checkout2",
-             "install1", "install2", "build1", "build2", "stop", "start",
+             "install1", "install2", "build1", "build2", "stop", "st_state", "start",
              "ready", "fin_refresh", "r_fin_refresh", "r_bun", "r_stop", "r_start", "r_ready",
-             "rb_stop", "rb_bun", "rb_checkout", "rb_install", "rb_build",
+             "rb_stop", "rb_keep", "rb_state", "rb_bun", "rb_checkout", "rb_install", "rb_build",
              "rb_start", "rb_ready", "re_tag", "re_start"}
 
 \* The finalize steps in the code's order (FINALIZE_ORDER and
 \* REPAIR_FINALIZE_ORDER), each the model's pc for that function.
 MoveFinPc == [record_deps_synced |-> "fin_deps", record_installed_release |-> "fin_inst",
               record_previous_release |-> "fin_prev", prune_bun |-> "fin_prune",
-              refresh_installed_updater |-> "fin_refresh", clear_update_journal |-> "fin_journal"]
+              refresh_installed_updater |-> "fin_refresh", clear_update_journal |-> "fin_journal",
+              drop_small_state |-> "fin_copy", prune_replaced_state |-> "fin_kept"]
 RepairFinPc == [record_deps_synced |-> "r_fin_deps", record_installed_release |-> "r_fin_inst",
                 refresh_installed_updater |-> "r_fin_refresh"]
 MoveFin == [i \in 1..Len(FINALIZE_ORDER) |-> MoveFinPc[FINALIZE_ORDER[i]]] \o <<"done">>
@@ -246,7 +256,7 @@ NextIn(s, p) == LET i == CHOOSE j \in 1..Len(s) : s[j] = p IN s[i + 1]
 (* Helpers.                                                                *)
 (***************************************************************************)
 StopSvc == /\ svcOn' = FALSE /\ svcReady' = FALSE /\ loaded' = NoWorld
-           /\ UNCHANGED <<stateV, shownNote>>
+           /\ UNCHANGED <<stateV, copy, mark, shownNote>>
 
 \* systemctl start: the process loads the code, node_modules and Bun on the
 \* disk. A new release migrates the state at its boot. It answers /readyz on
@@ -255,10 +265,15 @@ StopSvc == /\ svcOn' = FALSE /\ svcReady' = FALSE /\ loaded' = NoWorld
 StartSvc ==
     LET w == DiskWorld
         sv == IF w.code = "New" THEN "New" ELSE stateV
-        readable == ~(w.code = "Old" /\ sv = "New") \/ StateBackCompat
-    IN /\ svcOn' = TRUE /\ loaded' = w /\ stateV' = sv
+        \* Half a restore (the mark) is no state of either release.
+        readable == ~mark /\ (~(w.code = "Old" /\ sv = "New") \/ StateBackCompat)
+    IN /\ svcOn' = TRUE /\ loaded' = w /\ stateV' = sv /\ UNCHANGED mark
+       \* server/state-before-update.ts: the new release's first boot on old
+       \* state copies it first; never over a copy, never under the mark.
+       /\ copy' = IF ~StateBackCompat /\ w.code = "New" /\ stateV = "Old" /\ ~CopyThere /\ ~mark
+                  THEN "good" ELSE copy
        /\ svcReady' \in IF Coherent(w)
-                        THEN {(w.code = "Old" \/ NewGood) /\ readable}
+                        THEN IF mark THEN BOOLEAN ELSE {(w.code = "Old" \/ NewGood) /\ readable}
                         ELSE BOOLEAN
        \* server/update-checker.ts reads outcome.json once at boot and shows
        \* it only for the release it runs, with at least one message.
@@ -289,7 +304,7 @@ EndRun(claim) == EndRunC(claim, runClean)
 \* run wrote the journal and the office runs: then the deps and build arms
 \* touch nothing but what this run changed. Otherwise (a journal from an
 \* earlier run, or the office down) they roll back in full.
-OldWorldKnown == ~inherited /\ svcOn
+OldWorldKnown == ~inherited /\ svcOn /\ ~CopyThere
 
 \* on_error in update.sh: where a failure (or a stop
 \* signal) at pc p goes. Returns the next pc; the effects are in Fail.
@@ -344,7 +359,7 @@ Init ==
       /\ checkout = r /\ tag = (shape = "unsynced") /\ nm = r /\ ui = r
       /\ bun = Pin(r) /\ bunDir = {Pin(r)}
       /\ svcOn = TRUE /\ loaded = [code |-> r, nm |-> r, bun |-> Pin(r)]
-      /\ svcReady = TRUE /\ stateV = r
+      /\ svcReady = TRUE /\ stateV = r /\ copy = "none" /\ mark = FALSE
       /\ instRel = "Old" /\ prevRel = "none"
       /\ depsSynced = IF shape = "untagged" THEN "New" ELSE "Old"
       \* An older updater refreshed its installed copy from the release it
@@ -368,7 +383,7 @@ Init ==
       /\ iMsgs = {} /\ sig = FALSE
       /\ runs = 0 /\ faults = 0 /\ kills = 0 /\ terms = 0 /\ reboots = 0
       /\ lastEnd = "none" /\ runClean = TRUE /\ newFailed = FALSE /\ broken = FALSE
-      /\ restoredFor = FALSE
+      /\ restoredFor = FALSE /\ lostWork = FALSE /\ wasWhole = FALSE
       /\ init0 = [shape |-> shape, ufw |-> ufwOn, rules |-> rules,
                   ca |-> ca]
 
@@ -382,9 +397,14 @@ StartRun ==
     /\ status' = "running" /\ runClean' = TRUE /\ newFailed' = FALSE /\ sig' = FALSE
     /\ iSnap' = {} /\ iMasked' = FALSE /\ iMsgs' = {} /\ rbKind' = "none"
     /\ failPhase' = "none" /\ arm' = "none"
-    /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, proxy,
+    \* Days can pass before a run: an office that answers was used since.
+    /\ copy' = IF CopyThere /\ Answers THEN "stale" ELSE copy
+    \* The journal's built line is the proof the updater goes by.
+    /\ wasWhole' = (Up /\ ~mark /\ DiskIs(loaded.code)
+                    /\ (journal # {} => loaded.code \in {Snap(journal).from, Snap(journal).built}))
+    /\ UNCHANGED <<disk, svcOn, loaded, svcReady, stateV, mark, records, outcome, shownNote, fw, proxy,
                    oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart,
-                   faults, kills, terms, reboots, lastEnd, broken, restoredFor, init0>>
+                   faults, kills, terms, reboots, lastEnd, broken, restoredFor, init0, lostWork>>
 
 (***************************************************************************)
 (* The steps. Each names its code on a `code:` line.                       *)
@@ -396,19 +416,37 @@ Validate ==
     \* or rolls it back (checkout --force, git clean) instead of refusing.
     /\ IF checkout = "Mixed" /\ journal = {}
        THEN \* "checkout is dirty ... refusing to update over local changes"
-            EndRun("dirty") /\ UNCHANGED <<oldCommit, oldBun, inherited, prevAtStart>>
-       ELSE /\ pc' = "fetch"
+            EndRun("dirty") /\ UNCHANGED <<journal, oldCommit, oldBun, inherited, prevAtStart>>
+       ELSE \* settle_small_state: an office that answers on a clean checkout
+            \* with the Bun it pins becomes the release to go back to.
+            \* A journal that names a release that makes the copy itself: an
+            \* earlier run took it over, so the copy only goes.
+            LET taken == journal # {} /\ CopyThere /\ ~mark /\ Snap(journal).from = "New"
+                accept == journal # {} /\ CopyThere /\ ~mark /\ ~taken /\ Answers
+                          /\ checkout \in {Snap(journal).from, Snap(journal).built}
+                          /\ checkout \in Releases /\ bun = Pin(checkout)
+                leftover == journal = {} /\ CopyThere /\ ~mark
+            IN
+            /\ pc' = IF accept \/ taken \/ leftover THEN "settle" ELSE "fetch"
+            /\ journal' = IF accept THEN {[from |-> checkout, bun |-> bun, built |-> checkout]} ELSE journal
             \* The journal of an earlier run names where the update came from.
             /\ inherited' = (journal # {})
-            /\ oldCommit' = IF journal # {} THEN Snap(journal).from ELSE checkout
-            /\ oldBun' = IF journal # {} THEN Snap(journal).bun ELSE bun
+            /\ oldCommit' = IF journal' # {} THEN Snap(journal').from ELSE checkout
+            /\ oldBun' = IF journal' # {} THEN Snap(journal').bun ELSE bun
             \* git_release_gate: PREV_RELEASE is the installed-release record.
             /\ prevAtStart' = instRel
             /\ UNCHANGED <<status, lastEnd, broken>>
-    /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, proxy, arm, hadTag,
+    /\ UNCHANGED <<disk, office, instRel, prevRel, depsSynced, updater, outcome, shownNote, fw, proxy, arm, hadTag,
                    needDeps, needBun, noop, rbKind, failPhase, iSnap, iMasked, iMsgs, sig,
                    runs, faults, kills, terms, reboots, runClean, newFailed,
-                   restoredFor, init0>>
+                   restoredFor, init0, lostWork, wasWhole>>
+
+\* code: scripts/update.sh settle_small_state
+Settle ==
+    /\ pc = "settle" /\ pc' = "fetch" /\ copy' = "none"
+    /\ UNCHANGED <<disk, svcOn, loaded, svcReady, stateV, mark, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited,
+                   hadTag, needDeps, needBun, noop, prevAtStart, rbKind, failPhase,
+                   iSnap, iMasked, iMsgs, sig, hist>>
 
 \* The trust fetch of the tag. Nothing to undo.
 \* code: scripts/update.sh main
@@ -448,14 +486,18 @@ TagRef ==
     /\ UNCHANGED <<checkout, nm, ui, bun, bunDir, office, records, outcome, shownNote,
                    fw, proxy, oldCommit, oldBun, inherited, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms, reboots,
-                   runClean, newFailed, restoredFor, init0>>
+                   runClean, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* Record where the update came from, before the first change (F1).
 \* code: scripts/update.sh git_prepare
 Journal ==
     /\ pc = "journal" /\ pc' = "bun"
-    /\ journal' = IF journal = {} THEN {[from |-> oldCommit, bun |-> oldBun]} ELSE journal
-    /\ UNCHANGED <<disk, office, instRel, prevRel, depsSynced, updater, notes, fw, proxy,
+    /\ journal' = IF journal = {} THEN {[from |-> oldCommit, bun |-> oldBun, built |-> "none"]}
+                  \* The built line of an earlier run goes before any change.
+                  ELSE {[Snap(journal) EXCEPT !.built = "none"]}
+    \* So does the record of an earlier sync for the target.
+    /\ depsSynced' = IF depsSynced = "New" THEN "none" ELSE depsSynced
+    /\ UNCHANGED <<disk, office, instRel, prevRel, updater, notes, fw, proxy,
                    arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart,
                    rbKind, failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
@@ -567,7 +609,7 @@ IFw ==
     /\ UNCHANGED <<disk, office, records, status, shownNote, ufwOn, fwRecord, proxy, arm, oldCommit,
                    oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, sig, runs, faults, kills, terms, reboots, lastEnd,
-                   runClean, newFailed, broken, init0>>
+                   runClean, newFailed, broken, init0, lostWork, wasWhole>>
 
 \* The unguarded steps between the firewall and the outcome
 \* (install_browser, configure_codex_sandbox, configure_bwrap_apparmor,
@@ -590,6 +632,16 @@ IOut ==
     /\ UNCHANGED <<disk, office, records, status, shownNote, fw, proxy, arm, oldCommit,
                    oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, hist>>
+
+\* git_state: the journal's built line, written while the office is stopped,
+\* before the target starts.
+\* code: scripts/update.sh write_update_journal
+Built ==
+    /\ pc = "j_built" /\ pc' = IF mark THEN "st_state" ELSE "start"
+    /\ journal' = {[Snap(journal) EXCEPT !.built = checkout]}
+    /\ UNCHANGED <<disk, office, instRel, prevRel, depsSynced, updater, notes, fw, proxy, arm,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind,
+                   failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* git checkout --detach: the working tree changes file by file.
 \* code: scripts/update.sh git_prepare
@@ -624,8 +676,17 @@ Build ==
 Stop ==
     /\ pc \in {"stop", "r_stop"}
     /\ StopSvc
-    /\ pc' = IF pc = "stop" THEN "start" ELSE "r_start"
+    /\ pc' = IF pc = "r_stop" THEN "r_start" ELSE "j_built"
     /\ UNCHANGED <<disk, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited, hadTag,
+                   needDeps, needBun, noop, prevAtStart, rbKind, failPhase, iSnap, iMasked,
+                   iMsgs, sig, hist>>
+
+\* git_state: a restore that a cut stopped ends before the target starts.
+\* code: scripts/update.sh git_state
+FinishRestore ==
+    /\ pc = "st_state" /\ pc' = "start"
+    /\ stateV' = "Old" /\ mark' = FALSE
+    /\ UNCHANGED <<disk, svcOn, loaded, svcReady, copy, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited, hadTag,
                    needDeps, needBun, noop, prevAtStart, rbKind, failPhase, iSnap, iMasked,
                    iMsgs, sig, hist>>
 
@@ -654,12 +715,12 @@ Ready ==
     /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, noop, prevAtStart, iSnap, iMasked, iMsgs, sig,
                    runs, faults, kills, terms, reboots, lastEnd, runClean, broken,
-                   restoredFor, init0>>
+                   restoredFor, init0, lostWork, wasWhole>>
 
 \* git_finalize, one record per step.
 \* code: scripts/update.sh git_finalize
 Finalize ==
-    /\ pc \in {"fin_deps", "fin_inst", "fin_prev", "fin_prune", "fin_refresh", "fin_journal"}
+    /\ pc \in {"fin_deps", "fin_inst", "fin_prev", "fin_prune", "fin_refresh", "fin_journal", "fin_copy", "fin_kept"}
     /\ CASE pc = "fin_deps" -> depsSynced' = "New" /\ UNCHANGED <<instRel, prevRel, updater, journal, bunDir>>
          [] pc = "fin_inst" -> instRel' = "New" /\ UNCHANGED <<depsSynced, prevRel, updater, journal, bunDir>>
          [] pc = "fin_prev" ->
@@ -670,8 +731,10 @@ Finalize ==
               bunDir' = bunDir \cap {bun, oldBun} /\ UNCHANGED <<depsSynced, instRel, prevRel, updater, journal>>
          [] pc = "fin_refresh" -> updater' = "New" /\ UNCHANGED <<depsSynced, instRel, prevRel, journal, bunDir>>
          [] pc = "fin_journal" -> journal' = {} /\ UNCHANGED <<depsSynced, instRel, prevRel, updater, bunDir>>
+         [] pc \in {"fin_copy", "fin_kept"} -> UNCHANGED <<depsSynced, instRel, prevRel, updater, journal, bunDir>>
+    /\ copy' = IF pc = "fin_copy" THEN "none" ELSE copy
     /\ pc' = NextIn(MoveFin, pc)
-    /\ UNCHANGED <<checkout, tag, nm, ui, bun, office, notes, fw, proxy, arm, oldCommit,
+    /\ UNCHANGED <<checkout, tag, nm, ui, bun, svcOn, loaded, svcReady, stateV, mark, notes, fw, proxy, arm, oldCommit,
                    oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, hist>>
 
@@ -683,7 +746,7 @@ Done ==
     /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, proxy, arm, oldCommit,
                    oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms, reboots,
-                   runClean, newFailed, restoredFor, init0>>
+                   runClean, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* The repair arm's finalize, then write_status ok.
 \* code: scripts/update.sh git_prepare
@@ -699,7 +762,7 @@ RepairFinalize ==
     /\ UNCHANGED <<disk, office, prevRel, journal, outcome, shownNote, fw, proxy, arm,
                    oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms,
-                   reboots, runClean, newFailed, restoredFor, init0>>
+                   reboots, runClean, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* on_error's deps arm: restore_bun, then die with what the run sees of the
 \* service ("still running OLD" only when it answers).
@@ -717,7 +780,7 @@ DepsFail ==
                    updater, outcome, shownNote,
                    fw, proxy, arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun,
                    noop, prevAtStart, rbKind, failPhase, iSnap, iMasked, iMsgs, sig, runs,
-                   faults, kills, terms, reboots, runClean, newFailed, restoredFor, init0>>
+                   faults, kills, terms, reboots, runClean, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* fail_build and fail_ready: (stop, wait_inactive,) restore_old_code
 \* (restore_bun, checkout, install, build), (start, ready_poll).
@@ -725,38 +788,53 @@ DepsFail ==
 Rollback ==
     /\ pc \in RollbackPcs
     /\ CASE pc = "rb_stop" ->
-              StopSvc /\ pc' = "rb_bun"
-              /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, journal, status, lastEnd, broken>>
+              /\ StopSvc
+              /\ pc' = IF CopyThere THEN "rb_keep" ELSE "rb_bun"
+              /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, journal, status, lastEnd, broken, lostWork>>
+         \* restore_small_state: what it replaces is kept and the mark set,
+         [] pc = "rb_keep" ->
+              /\ mark' = TRUE /\ pc' = "rb_state"
+              /\ lostWork' = (lostWork \/ (copy = "stale" /\ wasWhole /\ ~mark))
+              /\ UNCHANGED <<disk, svcOn, loaded, svcReady, stateV, copy, shownNote, journal, status, lastEnd, broken>>
+         \* then the files go back and the mark goes.
+         [] pc = "rb_state" ->
+              /\ stateV' = "Old" /\ mark' = FALSE /\ pc' = "rb_bun"
+              /\ UNCHANGED <<disk, svcOn, loaded, svcReady, copy, shownNote, journal, status, lastEnd, broken, lostWork>>
          [] pc = "rb_bun" ->
               /\ IF bun # oldBun /\ oldBun \in bunDir THEN bun' = oldBun ELSE UNCHANGED bun
               /\ pc' = "rb_checkout"
-              /\ UNCHANGED <<checkout, tag, nm, ui, bunDir, office, shownNote, journal, status, lastEnd, broken>>
+              /\ UNCHANGED <<checkout, tag, nm, ui, bunDir, office, shownNote, journal, status, lastEnd, broken, lostWork>>
          [] pc = "rb_checkout" ->
               checkout' = oldCommit /\ pc' = "rb_install"
-              /\ UNCHANGED <<tag, nm, ui, bun, bunDir, office, shownNote, journal, status, lastEnd, broken>>
+              /\ UNCHANGED <<tag, nm, ui, bun, bunDir, office, shownNote, journal, status, lastEnd, broken, lostWork>>
          [] pc = "rb_install" ->
               nm' = oldCommit /\ pc' = "rb_build"
-              /\ UNCHANGED <<checkout, tag, ui, bun, bunDir, office, shownNote, journal, status, lastEnd, broken>>
+              /\ UNCHANGED <<checkout, tag, ui, bun, bunDir, office, shownNote, journal, status, lastEnd, broken, lostWork>>
          [] pc = "rb_build" ->
               /\ ui' = oldCommit
               /\ IF rbKind = "build"
                  THEN \* "old version restored, service untouched"
                       EndRun("restoredUntouched") /\ journal' = {}
-                 ELSE pc' = "rb_start" /\ UNCHANGED <<journal, status, lastEnd, broken>>
-              /\ UNCHANGED <<checkout, tag, nm, bun, bunDir, office, shownNote>>
+                 ELSE pc' = "rb_start" /\ UNCHANGED <<journal, status, lastEnd, broken, lostWork>>
+              /\ UNCHANGED <<checkout, tag, nm, bun, bunDir, office, shownNote, lostWork>>
          [] pc = "rb_start" ->
               StartSvc /\ pc' = "rb_ready"
-              /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, journal, status, lastEnd, broken>>
+              /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, journal, status, lastEnd, broken, lostWork>>
          [] pc = "rb_ready" ->
               /\ IF svcReady
                  THEN \* "rolled the code back to OLD and it is running"
-                      EndRun("rolledBack") /\ journal' = {}
+                      /\ journal' = {}
+                      /\ IF CopyThere THEN pc' = "rb_drop" /\ UNCHANGED <<status, lastEnd, broken>>
+                                      ELSE EndRun("rolledBack")
                  ELSE EndRun("recoveryFailed") /\ UNCHANGED journal
-              /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, office, shownNote>>
+              /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, office, shownNote, lostWork>>
+         [] pc = "rb_drop" ->
+              /\ copy' = "none" /\ EndRun("rolledBack")
+              /\ UNCHANGED <<disk, svcOn, loaded, svcReady, stateV, mark, shownNote, journal, lostWork>>
     /\ UNCHANGED <<instRel, prevRel, depsSynced, updater, outcome, fw, proxy, arm,
                    oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms,
-                   reboots, runClean, newFailed, restoredFor, init0>>
+                   reboots, runClean, newFailed, restoredFor, init0, wasWhole>>
 
 \* repair_error: restore the provisional tag, then by phase: deps ->
 \* on_error's deps arm; restart -> one more stop and start; readiness and
@@ -786,7 +864,7 @@ RepairError ==
     /\ UNCHANGED <<checkout, nm, ui, bun, bunDir, records, outcome, fw, proxy, arm,
                    oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms,
-                   reboots, runClean, newFailed, restoredFor, init0>>
+                   reboots, runClean, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* A step fails: the ERR trap. In the installer, report_failure runs first.
 \* code: scripts/update.sh on_error
@@ -799,7 +877,7 @@ Fault ==
     /\ GoHandler(pc)
     /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, noop, prevAtStart, iSnap, iMasked, iMsgs, sig,
-                   runs, kills, terms, reboots, restoredFor, init0>>
+                   runs, kills, terms, reboots, restoredFor, init0, lostWork, wasWhole>>
 
 \* A stop signal (systemctl stop of the unit, Ctrl-C, a clean reboot). The
 \* unit's control group gets TERM: the installer child runs report_failure
@@ -819,7 +897,7 @@ Term ==
        ELSE sig' = TRUE /\ GoHandler(pc)
     /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, noop, prevAtStart, iSnap, iMasked, iMsgs, runs,
-                   faults, kills, reboots, newFailed, restoredFor, init0>>
+                   faults, kills, reboots, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* The boot: isomux starts from the disk (Restart=always, WantedBy
 \* multi-user.target), caddy if enabled and not masked.
@@ -844,7 +922,7 @@ Kill ==
           /\ Boot /\ UNCHANGED <<cEnabled, cMasked, pSnap>>
     /\ UNCHANGED <<disk, records, status, outcome, fw, arm, oldCommit, oldBun, inherited, hadTag,
                    needDeps, needBun, noop, prevAtStart, rbKind, failPhase, iSnap, iMasked, iMsgs,
-                   sig, runs, faults, terms, reboots, newFailed, restoredFor, init0>>
+                   sig, runs, faults, terms, reboots, newFailed, restoredFor, init0, lostWork, wasWhole>>
 
 \* A reboot while no updater runs (the boot after a clean reboot's TERM).
 Reboot ==
@@ -855,16 +933,16 @@ Reboot ==
     /\ lastEnd' = "reboot"
     /\ UNCHANGED <<disk, records, status, outcome, ufwOn, rules, fwRecord, cEnabled,
                    cMasked, pSnap, proc, runs, faults, kills, terms, runClean,
-                   newFailed, broken, restoredFor, init0>>
+                   newFailed, broken, restoredFor, init0, lostWork, wasWhole>>
 
 \* Nothing runs and no budget is left: the model rests. A stuck updater is
 \* a deadlock.
 Rest == Quiet /\ UNCHANGED vars
 
 Next ==
-    \/ StartRun \/ Validate \/ Fetch \/ TagRef \/ Journal \/ SyncBun
+    \/ StartRun \/ Validate \/ Settle \/ Built \/ Fetch \/ TagRef \/ Journal \/ SyncBun
     \/ ISnap \/ IMask \/ IApt \/ IUnmask \/ IRestore \/ IBackfill \/ IFw \/ IRest \/ IOut
-    \/ Checkout \/ Install \/ Build \/ Stop \/ Start \/ Ready
+    \/ Checkout \/ Install \/ Build \/ Stop \/ FinishRestore \/ Start \/ Ready
     \/ Finalize \/ Done \/ RepairFinalize \/ DepsFail \/ Rollback \/ RepairError
     \/ Fault \/ Term \/ Kill \/ Reboot \/ Rest
 
@@ -891,18 +969,28 @@ OfficeUp == (Quiet /\ Sound) => (Up \/ status \in DownClaims)
 
 \* The running release reads the state root.
 StateReadable == (svcOn /\ loaded.code = "Old" /\ stateV = "New") => StateBackCompat
+\* A run that says the office runs leaves no half restored state, and no copy
+\* that a later run could put back.
+StateWhole ==
+    (Ended /\ status \in {"updated", "rolledBack"}) => (~mark /\ copy = "none")
+\* A restore never replaces work done on an office that answered, when the run
+\* began, on a whole release that the journal names. (Other work is kept in a
+\* folder of its own.)
+NoWorkLost == ~lostWork
 
 \* On a box that ran the old release, a run in which the new release failed
-\* to start ends on the old release, or says the recovery failed. (On a box
+\* to start ends on the old release, or says the recovery failed. (A run can
+\* also go back to a new release that was already in use: Validate. On a box
 \* an older updater moved, the new release is the one it ran: nothing older
 \* is on the disk to go back to.)
 FailedStartRestoresOld ==
-    (Ended /\ newFailed /\ init0.shape = "fresh") => (UpOn("Old") \/ status = "recoveryFailed")
+    (Ended /\ newFailed /\ init0.shape = "fresh" /\ oldCommit = "Old") => (UpOn("Old") \/ status = "recoveryFailed")
 
 \* The final message's claim holds.
 ClaimHolds(c) ==
     CASE c \in {"updated", "repaired", "already"} -> UpOn("New")
-      [] c = "rolledBack" -> UpOn("Old")
+      \* "rolled the code back to X": the release the run went back to.
+      [] c = "rolledBack" -> UpOn(oldCommit)
       [] c = "restoredUntouched" -> DiskIs("Old") /\ (svcOn => loaded = DiskWorld)
       [] c = "depsUnchanged" -> Up /\ loaded.code = checkout
       [] c = "depsDown" -> ~Up
@@ -940,7 +1028,10 @@ Landed ==
     THEN /\ UpOn("New") /\ DiskIs("New") /\ loaded = DiskWorld /\ tag
          /\ instRel = "New" /\ depsSynced = "New" /\ updater = "New"
          /\ journal = {} /\ status \in OkClaims
-         /\ init0.shape = "fresh" => (prevRel = "Old" /\ (NewPinsNewBun => "OldBun" \in bunDir))
+         \* A run that took the running new release over (Settle) records no
+         \* previous release: the old one could not use the state.
+         /\ (init0.shape = "fresh" /\ (StateBackCompat \/ oldCommit = "Old")) =>
+              (prevRel = "Old" /\ (NewPinsNewBun => "OldBun" \in bunDir))
          \* A tag-only repair or the already-on-target exit runs no sync.
          /\ needDeps => FirewallRestored
          /\ CaddyBack
@@ -954,9 +1045,9 @@ TypeOK ==
     /\ bun \in {"OldBun", "NewBun"} /\ bunDir \subseteq {"OldBun", "NewBun"}
     /\ svcOn \in BOOLEAN /\ svcReady \in BOOLEAN /\ stateV \in Releases
     /\ pc \in {"idle", "validate", "fetch", "tagref", "journal", "bun", "r_bun",
-               "checkout1", "checkout2", "install1", "install2", "build1", "build2",
-               "stop", "start", "ready", "r_stop", "r_start", "r_ready", "d_bun",
+               "j_built", "checkout1", "checkout2", "install1", "install2", "build1", "build2",
+               "stop", "st_state", "settle", "start", "ready", "r_stop", "r_start", "r_ready", "d_bun",
                "fin_deps", "fin_inst", "fin_prev", "fin_prune", "fin_refresh",
-               "fin_journal", "done", "r_fin_deps", "r_fin_inst", "r_fin_refresh",
+               "fin_journal", "fin_copy", "fin_kept", "done", "r_fin_deps", "r_fin_inst", "r_fin_refresh",
                "r_done"} \cup InstallerPcs \cup HandlerPcs
 =============================================================================

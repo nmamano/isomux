@@ -71,7 +71,9 @@
 # The office is down only between the stop and the readiness poll. There is
 # no state snapshot: a rollback restores the code and leaves the state root
 # as the new version left it. Releases keep state readable by older versions,
-# migrations copy the files they touch, and the daily backup covers the rest.
+# back to v2026.10.11; for an older one the rollback also puts back the files
+# at the top of the state root (see "Small state copy"). Migrations copy the
+# files they touch, and the daily backup covers the rest.
 #
 # Progress and the final result are written to $STATUS_DIR/status.json. The
 # lock holder also publishes a safe-fields-only copy (attempt, phase, result,
@@ -119,6 +121,9 @@ OLD_BUN_VERSION=""
 BUN_SWITCH_FAILED=""
 # Set when a journal from an earlier run names the old release (git_validate).
 JOURNALED=""
+# The commit an update in flight installed, built and is about to start; ""
+# before that.
+BUILT_COMMIT=""
 # Set in the already-on-target arm, which has nothing to roll back.
 REPAIR_ARM=""
 # Set when a stop signal started the recovery, so the final message names the
@@ -127,6 +132,11 @@ SIGNALED=""
 CALVER_RE='^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$'
 BUN_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.+-]*)?$'
 DEPS_WARNING=""
+SMALL_STATE_COPY=""
+SMALL_STATE_MARK=""
+SMALL_STATE_REPLACED=""
+# Set once a restore ran, for the final message.
+SMALL_STATE_RESTORED=""
 # System kind: the office service user can read this directory but not write
 # it. install.sh publishes outcome.json in the same directory.
 PROGRESS_PUBLIC_DIR=/var/lib/isomux-update-public
@@ -337,6 +347,13 @@ load_config() {
   TRUST_REPO=$STATUS_DIR/trust.git
   INSTALLED_RELEASE=$STATUS_DIR/installed-release
   JOURNAL=$STATUS_DIR/update-journal
+  # Beside the state root, the service user's own: the small state copy, the
+  # mark of its restore, and the prefix of what a restore replaced.
+  if [[ $DEPLOYMENT_KIND == git && -n ${STATE_ROOT:-} ]]; then
+    SMALL_STATE_COPY=$STATE_ROOT-before-update
+    SMALL_STATE_MARK=$STATE_ROOT-before-update.restoring
+    SMALL_STATE_REPLACED=$STATE_ROOT-replaced-by-rollback
+  fi
 }
 
 # git/bun act on the checkout as the service user in system mode (the repo is
@@ -615,12 +632,14 @@ write_release_record() {
 write_installed_release() { write_release_record "$1" "$INSTALLED_RELEASE"; }
 
 # The journal: the commit and the Bun the box ran before this update, written
-# before the first change. fsync before the rename, so a power loss leaves the
+# before the first change; then, just before the start of the target, its commit
+# too. fsync before the rename, so a power loss leaves the
 # old journal or the whole new one, never an empty file.
 write_update_journal() {
   local tmp
   tmp=$(mktemp "$STATUS_DIR/.update-journal.XXXXXXXXXX" 2>/dev/null) || return 1
   if { printf 'commit=%s\nbun=%s\n' "$OLD_COMMIT" "$OLD_BUN_VERSION" >"$tmp" &&
+    { [[ -z $BUILT_COMMIT ]] || printf 'built=%s\n' "$BUILT_COMMIT" >>"$tmp"; } &&
     sync "$tmp" && mv -fT "$tmp" "$JOURNAL"; } 2>/dev/null; then
     sync "$STATUS_DIR" 2>/dev/null || true
     return 0
@@ -629,23 +648,26 @@ write_update_journal() {
   return 1
 }
 
-# A journal from an earlier run sets JOURNALED, OLD_COMMIT and OLD_BUN_VERSION.
-# Only a whole journal counts: exactly a commit of this checkout and an empty
-# or well-formed Bun version (it becomes a path in restore_bun). Any other is
-# ignored, so the run acts as if there were none.
+# A journal from an earlier run sets JOURNALED, OLD_COMMIT, OLD_BUN_VERSION and
+# BUILT_COMMIT. Only a whole journal counts: exactly a commit of this checkout,
+# an empty or well-formed Bun version (it becomes a path in restore_bun) and, or
+# not, a built commit. Any other is ignored, so the run acts as if there were
+# none.
 read_update_journal() {
   [[ -e $JOURNAL ]] || return 0
   local -a lines=()
   mapfile -t lines <"$JOURNAL" 2>/dev/null || lines=()
-  local commit=${lines[0]:-} bun=${lines[1]:-}
+  local commit=${lines[0]:-} bun=${lines[1]:-} built=${lines[2]:-}
   commit=${commit#commit=}
   bun=${bun#bun=}
-  if [[ ${#lines[@]} -eq 2 && ${lines[0]} == commit=* && ${lines[1]} == bun=* ]] &&
+  if [[ ${#lines[@]} -ge 2 && ${#lines[@]} -le 3 && ${lines[0]} == commit=* && ${lines[1]} == bun=* ]] &&
+    [[ ${#lines[@]} -eq 2 || $built =~ ^built=[0-9a-f]{40}$ ]] &&
     [[ $commit =~ ^[0-9a-f]{40}$ ]] && [[ -z $bun || $bun =~ $BUN_VERSION_RE ]] &&
     as_repo_user git -C "$REPO_DIR" cat-file -e "$commit^{commit}" 2>/dev/null; then
     JOURNALED=1
     OLD_COMMIT=$commit
     OLD_BUN_VERSION=$bun
+    BUILT_COMMIT=${built#built=}
   else
     log "warning: ignoring $JOURNAL: it does not name a commit of this checkout and a Bun version"
   fi
@@ -805,28 +827,169 @@ check_public_front_door() {
   fi
 }
 
+# --- Small state copy ---------------------------------------------------------
+#
+# A release from before v2026.10.11 cannot use the state a newer one leaves: its
+# task board is a file the newer one deletes, and the oldest do not start. So
+# the newer release copies the files at the top of the state root at its first
+# boot, before it writes (server/state-before-update.ts), and a rollback puts
+# them back. A copy means that newer code has started on this state. Logs and
+# the other folders stay as they are.
+#
+# Order, so that a cut at any moment leaves a run that can go on: a restore
+# holds a mark from before its first file to after its last, and starts again
+# from the first file; the journal goes (or names the running release) before
+# the copy goes, and the copy goes in one step (a rename), because a half copy
+# must never go back. What a restore replaces is kept, each time in a new
+# folder, which has its name only when it is whole.
+#
+# The service user owns all of it and does all the work on it.
+
+small_state_there() {
+  [[ -n $SMALL_STATE_COPY ]] && as_repo_user test -d "$SMALL_STATE_COPY"
+}
+small_state_restoring() {
+  [[ -n $SMALL_STATE_COPY ]] && as_repo_user test -e "$SMALL_STATE_MARK"
+}
+
+# Puts the copy back, with the office stopped. The copy stays.
+restore_small_state() {
+  small_state_there || small_state_restoring || return 0
+  log "putting back the settings and tasks from before the update"
+  # shellcheck disable=SC2016 # it runs in the service user's shell
+  as_repo_user bash -c '
+    set -euo pipefail
+    shopt -s nullglob dotglob
+    umask 077
+    root=$1 copy=$2 mark=$3 kept=$4 tmp=$5 n=2
+    if [[ ! -d $copy ]]; then
+      rm -f -- "$mark"
+      exit 0
+    fi
+    # Two restores can come in one second.
+    while [[ -e $kept ]]; do kept=$4-$n n=$((n + 1)); done
+    rm -rf -- "$tmp"
+    mkdir -- "$tmp"
+    for f in "$root"/*; do
+      [[ -f $f && ! -L $f ]] || continue
+      cp -p -- "$f" "$tmp/"
+      sync -- "$tmp/${f##*/}"
+    done
+    sync -- "$tmp"
+    mv -T -- "$tmp" "$kept"
+    : >"$mark"
+    sync -- "$mark" "$(dirname -- "$mark")"
+    for f in "$copy"/*; do
+      [[ -f $f && ! -L $f ]] || continue
+      cp -p -- "$f" "$root/.isomux-restore.tmp"
+      sync -- "$root/.isomux-restore.tmp"
+      mv -fT -- "$root/.isomux-restore.tmp" "$root/${f##*/}"
+    done
+    # The write-ahead files first: a new database must never meet an old one.
+    for f in "$root"/*-wal "$root"/*-shm "$root"/*; do
+      [[ -f $f && ! -L $f && ! -e $copy/${f##*/} ]] || continue
+      rm -f -- "$f"
+    done
+    sync -- "$root"
+    rm -f -- "$mark"
+    sync -- "$(dirname -- "$mark")"
+  ' restore "$STATE_ROOT" "$SMALL_STATE_COPY" "$SMALL_STATE_MARK" \
+    "$SMALL_STATE_REPLACED-$(date +%Y%m%d-%H%M%S)" "$SMALL_STATE_REPLACED.tmp" || return 1
+  SMALL_STATE_RESTORED=1
+}
+
+# Never while the journal names the release the copy belongs to.
+remove_small_state() {
+  [[ -n $SMALL_STATE_COPY ]] || return 0
+  # shellcheck disable=SC2016 # it runs in the service user's shell
+  as_repo_user bash -c '
+    rm -rf -- "$1.tmp" "$1.removed" || exit 1
+    [[ -d $1 ]] || exit 0
+    mv -T -- "$1" "$1.removed" && rm -rf -- "$1.removed"
+  ' remove "$SMALL_STATE_COPY"
+}
+# At the end of a run, where a copy that stays changes nothing yet.
+drop_small_state() {
+  remove_small_state && return 0
+  add_deps_warning "could not remove $SMALL_STATE_COPY*; remove it before the next update"
+  log "warning: could not remove $SMALL_STATE_COPY*; remove it before the next update"
+}
+
+# After an update that landed: the three newest folders of a restore stay. One
+# that a cut left half filled goes.
+prune_replaced_state() {
+  [[ -n $SMALL_STATE_REPLACED ]] || return 0
+  # shellcheck disable=SC2016 # it runs in the service user's shell
+  as_repo_user bash -c '
+    shopt -s nullglob
+    rm -rf -- "$1.tmp"
+    folders=("$1"-[0-9]*)
+    for ((i = 0; i < ${#folders[@]} - 3; i++)); do rm -rf -- "${folders[i]}"; done
+  ' prune "$SMALL_STATE_REPLACED" || log "warning: could not remove old $SMALL_STATE_REPLACED folders"
+}
+
+# A run that finds a copy no restore is using. Without a journal the copy is a
+# leftover: the office went on without it. With one that names a release that
+# makes the copy itself, an earlier run took that release over and was cut
+# before the copy went; the copy is of the release before, so it must not go
+# back. With any other journal, an office that answers, on a clean checkout and
+# with the Bun it pins, has been used since the copy, and this update goes back
+# to that office: to the old release, whose own state the earlier run put back,
+# or to a newer one that the earlier run installed and built whole. An office
+# can also answer on new code with the old packages, and the old release can
+# answer on the newer one's state (office.sqlite is there) with an empty task
+# board: neither is an office to go back to. $1: the changes in the checkout.
+makes_state_copy() {
+  as_repo_user git -C "$REPO_DIR" cat-file -e "$1:server/state-before-update.ts" 2>/dev/null
+}
+pinned_bun() {
+  as_repo_user git -C "$REPO_DIR" cat-file -p "$1:package.json" 2>/dev/null |
+    sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' | head -1
+}
+settle_small_state() {
+  ! small_state_restoring || return 0
+  if [[ -n $JOURNALED ]] && small_state_there && ! makes_state_copy "$OLD_COMMIT"; then
+    local head
+    head=$(as_repo_user git -C "$REPO_DIR" rev-parse HEAD)
+    [[ $head != "$OLD_COMMIT" ]] || ! as_repo_user test -e "$STATE_ROOT/office.sqlite" || return 0
+    [[ -z $1 && ($head == "$OLD_COMMIT" || $head == "$BUILT_COMMIT") && $(pinned_bun HEAD) == "$(bun_running)" ]] &&
+      office_answers "$READY_TIMEOUT_S" || return 0
+    OLD_COMMIT=$head
+    OLD_BUN_VERSION=$(bun_running)
+    write_update_journal ||
+      die "could not record the release this update replaces in $JOURNAL; nothing was changed"
+  fi
+  # Not a warning here: this update could put the leftover back when it fails.
+  remove_small_state ||
+    die "could not remove $SMALL_STATE_COPY*, a leftover of an earlier update; remove it, then update again"
+}
+
 # --- Recovery ladders -------------------------------------------------------
 
 # Re-point the checkout at the old commit and rebuild its world. Used by every
 # recovery path; node_modules and ui/dist are dirty from the moment the target
 # install/build started, so recovery must redo both for the OLD commit.
-# --force and, after an earlier run, git clean (untracked files that are not
-# ignored; never node_modules or ui/dist): the run refused a dirty checkout,
-# or owns its changes by the journal, so every change in it is the updater's.
-# A half checkout writes new files without recording them in the index.
+# --force and git clean (untracked files that are not ignored; never
+# node_modules or ui/dist): the run refused a dirty checkout, or owns its
+# changes by the journal, so every change in it is the updater's. A half
+# checkout writes new files without recording them in the index, and an old
+# .gitignore does not know every output of a newer build: left there, the next
+# update refuses the checkout as dirty.
 restore_old_code() {
   restore_bun || true
   as_repo_user git -C "$REPO_DIR" checkout -q --detach --force "$OLD_COMMIT" &&
-    { [[ -z $JOURNALED ]] || as_repo_user git -C "$REPO_DIR" clean -fdq; } &&
+    as_repo_user git -C "$REPO_DIR" clean -fdq &&
     as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' install --frozen-lockfile" &&
     as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' run build:ui"
 }
 
 # True when the box is the world this update started from: this run wrote the
-# journal (no earlier run left one) and the office runs. Then a deps or build
-# failure undoes only what this run changed; otherwise it rolls back in full.
+# journal (no earlier run left one), the office runs, and it did not start again
+# on newer code in the middle of this run (a copy is there). Then a deps or
+# build failure undoes only what this run changed; otherwise it rolls back in
+# full.
 old_world_known() {
-  [[ -z $JOURNALED ]] && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null
+  [[ -z $JOURNALED ]] && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null && ! small_state_there
 }
 
 # The first command of every recovery (on_error, fail_build, fail_ready,
@@ -878,9 +1041,16 @@ fail_ready() {
     enter_phase recovery-failed
     die "update to $TARGET_TAG $failed, and the service would not stop for the rollback; stop the service, then run the update again to finish or roll back the update"
   fi
+  if ! restore_small_state; then
+    enter_phase recovery-failed
+    die "update to $TARGET_TAG $failed, and the settings and tasks from before the update could not be put back; look at the updater's log, then run the update again to finish or roll back the update"
+  fi
+  local kept=""
+  [[ -z $SMALL_STATE_RESTORED ]] || kept="; settings and tasks are as they were before the update (the files of $TARGET_TAG are in $SMALL_STATE_REPLACED-*)"
   if restore_old_code && svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
     clear_update_journal
-    die "update to $TARGET_TAG $failed; rolled the code back to $OLD_DESC and it is running"
+    drop_small_state
+    die "update to $TARGET_TAG $failed; rolled the code back to $OLD_DESC and it is running$kept"
   else
     enter_phase recovery-failed
     die "update to $TARGET_TAG $failed and the rollback did not come up; look at the service log, then run the update again to finish or roll back the update"
@@ -974,6 +1144,7 @@ git_validate() {
     if ((count > 5)); then shown+=" and $((count - 5)) more"; fi
     die "checkout is dirty: $REPO_DIR (changed: $shown) - refusing to update over local changes; commit, stash or remove them, then update again"
   fi
+  settle_small_state "$changes"
   [[ -n $JOURNALED ]] || OLD_COMMIT=$(as_repo_user git -C "$REPO_DIR" rev-parse HEAD)
   OLD_DESC=$(as_repo_user git -C "$REPO_DIR" describe --tags --always --match 'v*' "$OLD_COMMIT")
   [[ -z $JOURNALED ]] || log "an earlier update did not finish; it started from $OLD_DESC"
@@ -1194,11 +1365,16 @@ git_prepare() {
 
   # Bun first, so a dependency failure after it can point $BUN back. It
   # publishes as the deps phase: a running office knows no other name for it.
+  # The built line of an earlier run goes: from here on no release is whole.
   phase deps
-  if [[ -z $JOURNALED ]]; then
+  if [[ -z $JOURNALED || -n $BUILT_COMMIT ]]; then
+    BUILT_COMMIT=""
     write_update_journal ||
       die "could not record the release this update replaces in $JOURNAL; nothing was changed"
   fi
+  # A sync that is cut leaves its work half done, so the record of an earlier
+  # one for this release goes first.
+  if deps_synced_for "$target_commit"; then rm -f "$STATUS_DIR/deps-synced"; fi
   sync_bun
   sync_system_deps "$target_commit"
 
@@ -1219,8 +1395,23 @@ git_prepare() {
 
  }
 
-# Git installs keep the state root in place: nothing to do while stopped.
-git_state() { :; }
+# Git installs keep the state root in place. Only a restore that a cut stopped
+# has work here: the target must not start on half of it. The journal's built
+# line comes while the office is stopped, so an office that answers later runs
+# that release. Without the line, a retry goes back to the old one.
+#
+# A person can also go back by hand after a cut: a target from before the copy
+# gets its own state, or it would show an empty task board.
+git_state() {
+  BUILT_COMMIT=$target_commit
+  write_update_journal || true
+  if small_state_restoring; then
+    restore_small_state
+  elif small_state_there && ! makes_state_copy "$target_commit"; then
+    restore_small_state
+    add_deps_warning "settings and tasks are as they were before the newer release ran; its files are in $SMALL_STATE_REPLACED-*"
+  fi
+}
 
 git_ready() {
   ready_poll "$READY_TIMEOUT_S" || fail_ready
@@ -1239,6 +1430,8 @@ git_finalize() {
   refresh_installed_updater
   record_deps_synced "$target_commit"
   clear_update_journal
+  drop_small_state
+  prune_replaced_state
  }
 
 # Container operations use only installer-owned paths and trusted release files.

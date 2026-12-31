@@ -263,6 +263,8 @@ case $1 in
       echo migrated > "$TEST_STATE_ROOT/migrated-marker"
       echo PROFILE_AUTH_CANARY_MIGRATED > "$TEST_STATE_ROOT/opencode/profiles/shared/data/opencode/auth.json"
     fi
+    # A test's own office, which decides by itself whether it answers.
+    if [[ -x $ON_START ]]; then "$ON_START"; fi
     ;;
   is-enabled)
     if [[ -n \${STUB_DISABLED:-} ]]; then echo disabled; exit 1; fi
@@ -371,6 +373,7 @@ READY_TIMEOUT_S=${opts.lateReadyPolls ? 3 : 0}
     READY_FLAG: readyFlag,
     TEST_STATE_ROOT: stateRoot,
     SIGNAL_DIR: signalDir,
+    ON_START: join(base, "on-start"),
     READY_AFTER_STARTS: String(opts.readyAfterStarts ?? 1),
     FAIL_STARTS: String(opts.failStarts ?? 0),
     CADDY_ACTIVE: opts.caddyActive === false ? "0" : "1",

@@ -286,8 +286,8 @@ describe("Update.tla conformance block", () => {
   });
 
   // Each step of a finalize order is a function of update.sh, called in
-  // that order, and the body calls no other record, prune, refresh, write or
-  // clear function.
+  // that order, and the body calls no other record, prune, refresh, write,
+  // clear or drop function.
   function expectFinalizeOrder(fn: string, constant: string): void {
     const text = body(UPDATE, fn);
     const order = seqOf(constant);
@@ -299,7 +299,7 @@ describe("Update.tla conformance block", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     const calls = [
       ...text.matchAll(
-        /^\s*((?:record|prune|refresh|write|clear)_[a-z_]+)\b/gm,
+        /^\s*((?:record|prune|refresh|write|clear|drop)_[a-z_]+)\b/gm,
       ),
     ].map((m) => m[1]!);
     expect(sorted(new Set(calls))).toEqual(sorted(order));

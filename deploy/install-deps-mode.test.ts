@@ -281,6 +281,8 @@ for f in ${FORBIDDEN.join(" ")}; do eval "$f() { echo FORBIDDEN:$f; }"; done
 # process; those are pinned in install-sh.test.ts), but deps_only's own die
 # calls must still stop it - so mark and exit on the ones that matter.
 die() { echo "DIE: $*"; case "$*" in *[Cc]addy*) exit 1 ;; esac; }
+# Its own test: install-hand-over.test.ts.
+hand_over_old_updater() { :; }
 install_packages() { echo "install_packages"; ${apt}; ${opts.packagesFail ? "report_failure; exit 1" : "true"}; }
 configure_oom_protection() { echo "configure_oom_protection $*"; echo "configure_oom_protection $*" >> "$STUB_LOG"; :; }
 outcome_add() { echo "OUTCOME: $*"; }
