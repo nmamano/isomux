@@ -193,6 +193,9 @@ export interface RunOptions {
   // tells no one else.
   isolate?: boolean;
   processCap?: number;
+  // The run rejects with the code ETIMEDOUT after this time, and its process
+  // group gets SIGKILL. It does not wait for the process to end.
+  timeoutMs?: number;
 }
 
 export interface RunResult {
@@ -370,6 +373,7 @@ export function exitStatus(code: number | null, signal: string | null): number {
 export function collectRun(
   child: AgentChild,
   output: "pipe" | "ignore" = "pipe",
+  timeoutMs?: number,
 ): Promise<RunResult> {
   const keep = output === "pipe";
   const out: Buffer[] = [];
@@ -381,13 +385,28 @@ export function collectRun(
   const text = (chunks: Buffer[]) => Buffer.concat(chunks).toString("utf8");
   return new Promise((resolve, reject) => {
     let failed = false;
+    const timer =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            failed = true;
+            endLateChild(child);
+            reject(
+              Object.assign(
+                new Error(`the command did not end in ${timeoutMs} ms`),
+                { code: "ETIMEDOUT" },
+              ),
+            );
+          }, timeoutMs);
     child.once("error", (error: Error) => {
+      clearTimeout(timer);
       failed = true;
       const said = text(err).trim();
       if (said) error.message = `${error.message}: ${said}`;
       reject(error);
     });
     child.once("close", (code: number | null, signal: string | null) => {
+      clearTimeout(timer);
       if (failed || child.pid === undefined) return;
       resolve({
         exitCode: exitStatus(code, signal),
@@ -396,6 +415,14 @@ export function collectRun(
       });
     });
   });
+}
+
+// SIGKILL for its group, with no wait: a process stuck in the kernel, or a
+// runner that does not answer, never reports an end. A runner's child gets a
+// moment to pass the signal on, then its connection goes too.
+function endLateChild(child: AgentChild & { dispose?: () => void }): void {
+  child.signalGroup("SIGKILL");
+  if (child.dispose) setTimeout(() => child.dispose?.(), 1_000).unref();
 }
 
 // A member's agent space, in their home (AgentHost.agentRoot).
@@ -528,7 +555,7 @@ async function runLocal(
 ): Promise<RunResult> {
   const refusal = memberEnvRefusal(undefined, options.env);
   if (refusal) throw refusal;
-  const output = options.output ?? "pipe";
+  const { output = "pipe", timeoutMs } = options;
   if (options.isolate)
     return collectRun(
       spawnLocalChild(argv, {
@@ -536,7 +563,15 @@ async function runLocal(
         ...{ isolate: true, processCap: options.processCap, probe: true },
       }),
       output,
+      timeoutMs,
     );
+  if (timeoutMs !== undefined) {
+    // It leads a group of its own, which the limit ends.
+    const child = spawnLocalChild(argv, { cwd: options.cwd, env: options.env });
+    child.stdin.on("error", () => {});
+    child.stdin.end();
+    return collectRun(child, output, timeoutMs);
+  }
   const env = options.env ?? process.env;
   // The shared OpenCode server comes from here too, by its start helper.
   const proc = Bun.spawn(localGuard.argvFor(argv, { env, cwd: options.cwd }), {

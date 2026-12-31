@@ -123,6 +123,78 @@ describe("process isolation probe", () => {
     expect((await probeProcessIsolation(deps)).available).toBe(false);
   });
 
+  // Task 5b6c710b: a probe that hangs held the port of the office shut. What
+  // bwrap's command prints decides which second check runs outside.
+  // MUTANTS: a limit for each run (dies on the second one's time); a time-out
+  // of a second check read as its answer (dies on timedOut: "available", or
+  // "apparmor" for good).
+  describe("under a limit", () => {
+    const line = (over: Record<string, string>) =>
+      Object.entries({
+        ...{ self: "2", pids: "3", systemctl: "0", apparmor: "", canary: "" },
+        ...{ uid: "1000", kernel: "6.8.0", userns: "user:[2]", prlimit: "1" },
+        ...over,
+      })
+        .map(([key, value]) => `${key}=${value}\n`)
+        .join("");
+    const late = () =>
+      Promise.reject(Object.assign(new Error("late"), { code: "ETIMEDOUT" }));
+    // The first run takes 100 ms; every run after it does not end.
+    async function probeWith(stdout: string | null) {
+      const limits: (number | undefined)[] = [];
+      const probe = await probeProcessIsolation(
+        {
+          platform: "linux",
+          env: {},
+          async run(_argv, options) {
+            limits.push(options?.timeoutMs);
+            if (stdout === null || limits.length > 1) return late();
+            await Bun.sleep(100);
+            return { exitCode: 0, stdout, stderr: "" };
+          },
+        },
+        5_000,
+      );
+      return { limits, probe };
+    }
+
+    it("a bwrap that does not end is a time-out, and no answer of the host", async () => {
+      const { probe, limits } = await probeWith(null);
+      expect(limits).toEqual([5_000]);
+      expect(probe).toMatchObject({
+        available: false,
+        reason: "denied",
+        timedOut: true,
+      });
+    });
+
+    it.each([
+      ["systemctl outside", line({ systemctl: "1" })],
+      ["the AppArmor label outside", line({ apparmor: "bwrap (enforce)" })],
+      ["the user namespace outside", line({ prlimit: "0" })],
+    ])(
+      "%s has only the time that is left, and its time-out is one of the probe",
+      async (_what, stdout) => {
+        const { probe, limits } = await probeWith(stdout);
+        expect(limits.length).toBe(2);
+        expect(limits[1]).toBeGreaterThan(0);
+        expect(limits[1]).toBeLessThanOrEqual(4_910);
+        expect(probe).toMatchObject({
+          available: false,
+          reason: "denied",
+          timedOut: true,
+        });
+      },
+    );
+
+    it("an answer in time has no mark of a time-out", async () => {
+      const { deps } = hostWithBwrap(script("bwrap", "echo no >&2; exit 1"));
+      const probe = await probeProcessIsolation(deps, 5_000);
+      expect(probe).toMatchObject({ available: false, reason: "denied" });
+      expect(probe).not.toHaveProperty("timedOut");
+    });
+  });
+
   // Linux counts tasks per user namespace from 5.14, and only there can a
   // session have a limit of its own.
   it.skipIf(!pidNamespaces)(

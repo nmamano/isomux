@@ -66,6 +66,7 @@ interface World {
   failRestart: Set<string>;
   failRestore: Set<string>;
   failStates: boolean;
+  failReload: boolean;
   deps: AppUrlReconcileDeps;
 }
 
@@ -80,6 +81,7 @@ function world(over: Partial<Omit<World, "deps">> = {}): World {
     failRestart: new Set(),
     failRestore: new Set(),
     failStates: false,
+    failReload: false,
     deps: null as unknown as AppUrlReconcileDeps,
     ...over,
   };
@@ -94,8 +96,13 @@ function world(over: Partial<Omit<World, "deps">> = {}): World {
       if (w.failRestore.has(name)) throw new Error("read-only filesystem");
       w.units.set(name, contents);
     },
-    regenerate: (app) => {
-      w.calls.push(`regenerate:${app.name}`);
+    reloadUnits: () => {
+      w.calls.push("reload");
+      if (w.failReload) throw new Error("systemd refused");
+      return true;
+    },
+    regenerateFiles: (app) => {
+      w.calls.push(`write:${app.name}`);
       if (w.failRegenerate.has(app.name)) throw new Error("cannot write unit");
       w.units.set(app.name, unitFor(app, w.domain));
     },
@@ -138,7 +145,7 @@ describe("app-urls: convergence", () => {
     const w = oneApp({ wrote: null, domain: DOMAIN });
     const report = reconcileAppUrls(w.deps);
 
-    expect(w.calls).toEqual(["regenerate:hello", "restart:hello"]);
+    expect(w.calls).toEqual(["write:hello", "reload", "restart:hello"]);
     expect(w.units.get("hello")).toContain(
       'Environment="ISOMUX_APP_URL=https://hello.office.example"',
     );
@@ -153,7 +160,7 @@ describe("app-urls: convergence", () => {
     const w = oneApp({ wrote: DOMAIN, domain: null });
     reconcileAppUrls(w.deps);
 
-    expect(w.calls).toEqual(["regenerate:hello", "restart:hello"]);
+    expect(w.calls).toEqual(["write:hello", "reload", "restart:hello"]);
     expect(w.units.get("hello")).not.toContain("ISOMUX_APP_URL");
   });
 
@@ -186,7 +193,7 @@ describe("app-urls: convergence", () => {
 
     const report = reconcileAppUrls(w.deps);
 
-    expect(w.calls).toEqual(["regenerate:hello"]);
+    expect(w.calls).toEqual(["write:hello", "reload"]);
     expect(w.units.get("hello")).toContain(
       'Environment="ISOMUX_APP_HOST=127.0.0.1"',
     );
@@ -207,7 +214,7 @@ describe("app-urls: convergence", () => {
 
     const report = reconcileAppUrls(w.deps);
 
-    expect(w.calls).toEqual(["regenerate:hello", "restart:hello"]);
+    expect(w.calls).toEqual(["write:hello", "reload", "restart:hello"]);
     expect(report.converged).toEqual(["hello"]);
     expect(report.restarted).toEqual(["hello"]);
   });
@@ -221,7 +228,7 @@ describe("app-urls: convergence", () => {
     const off = oneApp({ wrote: null, domain: null });
     off.units.set("hello", emptyUnit);
     reconcileAppUrls(off.deps);
-    expect(off.calls).toContain("regenerate:hello");
+    expect(off.calls).toContain("write:hello");
     expect(off.units.get("hello")).not.toContain("ISOMUX_APP_URL");
 
     const on = oneApp({ wrote: null, domain: DOMAIN });
@@ -243,7 +250,7 @@ describe("app-urls: convergence", () => {
       `${unitFor(app, DOMAIN)}Environment="ISOMUX_APP_URL="\n`,
     );
     reconcileAppUrls(w.deps);
-    expect(w.calls).toContain("regenerate:hello");
+    expect(w.calls).toContain("write:hello");
     expect(w.units.get("hello")).toBe(unitFor(app, DOMAIN));
   });
 });
@@ -265,8 +272,8 @@ describe("app-urls: what it refuses to disturb", () => {
       const report = reconcileAppUrls(w.deps);
       expect(w.calls).toEqual(
         restarted
-          ? ["regenerate:hello", "restart:hello"]
-          : ["regenerate:hello"],
+          ? ["write:hello", "reload", "restart:hello"]
+          : ["write:hello", "reload"],
       );
       expect(w.units.get("hello")).toContain("ISOMUX_APP_URL");
       expect(report.converged).toEqual(["hello"]);
@@ -277,7 +284,7 @@ describe("app-urls: what it refuses to disturb", () => {
     const w = oneApp({ wrote: null, domain: DOMAIN });
     w.failStates = true;
     const report = reconcileAppUrls(w.deps);
-    expect(w.calls).toEqual(["regenerate:hello"]);
+    expect(w.calls).toEqual(["write:hello", "reload"]);
     expect(report.restarted).toEqual([]);
   });
 
@@ -307,7 +314,7 @@ describe("app-urls: failure", () => {
     const report = reconcileAppUrls(w.deps);
     expect(report.failed).toEqual(["a"]);
     expect(report.converged).toEqual(["b"]);
-    expect(w.calls).toEqual(["regenerate:a", "regenerate:b", "restart:b"]);
+    expect(w.calls).toEqual(["write:a", "write:b", "reload", "restart:b"]);
   });
 
   it("puts the previous unit back when the restart fails, so the drift stays visible", () => {
@@ -321,9 +328,11 @@ describe("app-urls: failure", () => {
 
     const report = reconcileAppUrls(w.deps);
     expect(w.calls).toEqual([
-      "regenerate:hello",
+      "write:hello",
+      "reload",
       "restart:hello",
       "restore:hello",
+      "reload",
     ]);
     expect(w.units.get("hello")).toBe(before);
     expect(report.failed).toEqual(["hello"]);
@@ -338,11 +347,59 @@ describe("app-urls: failure", () => {
     w.failRestore.add("hello");
 
     const report = reconcileAppUrls(w.deps);
-    expect(w.calls).toEqual([
-      "regenerate:hello",
+    expect(w.calls.slice(0, 4)).toEqual([
+      "write:hello",
+      "reload",
       "restart:hello",
       "restore:hello",
     ]);
     expect(report.failed).toEqual(["hello"]);
+  });
+
+  const several = () => {
+    const apps = ["a", "b", "c"].map((name) =>
+      record({ name, hostLabel: name }),
+    );
+    const w = world({ apps, domain: DOMAIN });
+    for (const app of apps) w.units.set(app.name, unitFor(app, null));
+    for (const app of apps) w.states.set(app.name, "running");
+    return { w, old: new Map(w.units) };
+  };
+
+  // A reload takes about half a second (task 5b6c710b).
+  // MUTANTS: a reload for each app, or for each unit put back; an app restarted
+  // before the reload.
+  it("reloads once for all the units it wrote, and once for all it put back", () => {
+    const { w, old } = several();
+    w.failRestart.add("a").add("c");
+    const report = reconcileAppUrls(w.deps);
+    const reloads = w.calls.flatMap((c, i) => (c === "reload" ? [i] : []));
+    expect(reloads).toEqual([3, w.calls.length - 1]);
+    expect(w.calls.slice(0, 3).every((c) => c.startsWith("write:"))).toBe(true);
+    expect([report.converged, report.failed.sort()]).toEqual([
+      ["b"],
+      ["a", "c"],
+    ]);
+    expect(["a", "c"].map((name) => w.units.get(name))).toEqual(
+      ["a", "c"].map((name) => old.get(name)),
+    );
+    expect(w.units.get("b")).not.toBe(old.get("b"));
+  });
+
+  // MUTANT: the units stay new (dies: no later boot sees that the apps hold an
+  // old address).
+  it("puts every unit back and restarts nothing when systemd does not load them", () => {
+    const { w, old } = several();
+    w.failReload = true;
+    const report = reconcileAppUrls(w.deps);
+    expect(w.calls.filter((c) => c.startsWith("restart:"))).toEqual([]);
+    expect(new Map(w.units)).toEqual(old);
+    expect([report.converged, report.failed.sort()]).toEqual([
+      [],
+      ["a", "b", "c"],
+    ]);
+    // The next boot does it.
+    w.failReload = false;
+    expect(reconcileAppUrls(w.deps).restarted.sort()).toEqual(["a", "b", "c"]);
   });
 });

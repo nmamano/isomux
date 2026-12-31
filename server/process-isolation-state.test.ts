@@ -11,15 +11,18 @@ import type { RunOptions, RunResult } from "./agent-host.ts";
 import type { ProcessIsolationProbeDeps } from "./process-isolation.ts";
 import {
   processIsolationNow,
+  PROCESS_ISOLATION_PROBE_TIMING,
   reportIsolationSetupFailure,
   runProcessIsolationProbe,
   sessionIsolationForm,
   setProcessIsolationProbe,
   setProcessIsolationProbeDeps,
+  setProcessIsolationProbeTiming,
   setProcessIsolationSwitch,
 } from "./process-isolation-state.ts";
 
 afterEach(() => {
+  setProcessIsolationProbeTiming(PROCESS_ISOLATION_PROBE_TIMING);
   setProcessIsolationProbe(null);
   setProcessIsolationSwitch(() => true);
 });
@@ -148,5 +151,133 @@ describe("a failed bwrap setup", () => {
     expect(many.runs()).toBe(one.runs());
     expect(processIsolationNow()).toEqual({ state: "off", reason: "denied" });
     expect(sessionIsolationForm({ agentType: "claude" })).toBeNull();
+  });
+});
+
+// Task 5b6c710b. "No isolation" is held until the next office start, so one slow
+// moment at boot would leave every agent of that run without its namespace.
+describe("a probe that does not end in time", () => {
+  type Answer = "late" | "denied" | "works";
+  // One timer at most waits at a time; next() runs it.
+  function rig(...answers: Answer[]) {
+    const limits: (number | undefined)[] = [];
+    const waits: number[] = [];
+    let timer: (() => void) | null = null;
+    setProcessIsolationProbeTiming({
+      limitMs: 1_000,
+      retryLimitMs: 6_000,
+      retryDelaysMs: [5, 60, 300],
+      after(ms, run) {
+        expect(timer).toBeNull();
+        waits.push(ms);
+        timer = run;
+        return () => {
+          if (timer === run) timer = null;
+        };
+      },
+    });
+    setProcessIsolationProbeDeps(() => ({
+      platform: "linux",
+      env: {},
+      async run(_argv, options) {
+        limits.push(options?.timeoutMs);
+        const answer = answers.shift() ?? "late";
+        await Bun.sleep(1);
+        if (answer === "late")
+          throw Object.assign(new Error("late"), { code: "ETIMEDOUT" });
+        if (answer === "denied")
+          return { exitCode: 1, stdout: "", stderr: "bwrap: no" };
+        const stdout = "self=2\npids=3\nsystemctl=0\napparmor=\nprlimit=1\n";
+        return { exitCode: 0, stdout, stderr: "" };
+      },
+    }));
+    return {
+      limits,
+      waits,
+      pending: () => timer !== null,
+      async next() {
+        const run = timer;
+        timer = null;
+        run?.();
+        await Bun.sleep(20);
+      },
+    };
+  }
+
+  // MUTANTS: no try after a time-out; the boot's short limit for each try; the
+  // series goes on after an answer.
+  it("reads as off, and is tried again until the host answers", async () => {
+    const o = rig("late", "late", "works");
+    expect(await runProcessIsolationProbe()).toEqual({
+      state: "off",
+      reason: "denied",
+    });
+    expect(sessionIsolationForm({ agentType: "claude" })).toBeNull();
+    await o.next();
+    expect(processIsolationNow().state).toBe("off");
+    await o.next();
+    expect(processIsolationNow()).toEqual({ state: "on" });
+    expect(sessionIsolationForm({ agentType: "claude" })).toBe("session");
+    expect([o.waits, o.limits, o.pending()]).toEqual([
+      [5, 60],
+      [1_000, 6_000, 6_000],
+      false,
+    ]);
+  });
+
+  // A stuck probe can leave a process each time.
+  // MUTANT: the series ends, or goes back to its first wait.
+  it("stays at its longest wait while the host does not answer", async () => {
+    const o = rig();
+    await runProcessIsolationProbe();
+    for (let i = 0; i < 4; i++) await o.next();
+    expect(o.waits).toEqual([5, 60, 300, 300, 300]);
+  });
+
+  // MUTANT: every "off" is tried again.
+  it("a refusal of the host is not tried again, at boot or in the series", async () => {
+    const boot = rig("denied");
+    await runProcessIsolationProbe();
+    expect([boot.waits, boot.pending()]).toEqual([[], false]);
+
+    const later = rig("late", "denied");
+    await runProcessIsolationProbe();
+    await later.next();
+    expect([later.waits, later.pending()]).toEqual([[5], false]);
+    expect(processIsolationNow()).toEqual({ state: "off", reason: "denied" });
+  });
+
+  // MUTANTS: two series (dies in after()); the setup failure probes beside a
+  // try that runs (dies on the count).
+  it("shares one probe and one series with a failed bwrap setup", async () => {
+    const o = rig("late", "late", "works");
+    await runProcessIsolationProbe();
+    const both = [reportIsolationSetupFailure(), reportIsolationSetupFailure()];
+    await Promise.all(both);
+    expect([o.limits.length, o.pending()]).toEqual([2, true]);
+    await o.next();
+    expect([processIsolationNow().state, o.limits.length]).toEqual(["on", 3]);
+    expect(o.pending()).toBe(false);
+  });
+
+  // MUTANT: an answer leaves the series as it is (dies: a try still waits, and
+  // the next series starts at a long wait).
+  it("ends the series when another probe has the answer", async () => {
+    const o = rig("late", "works", "late");
+    await runProcessIsolationProbe();
+    expect(o.pending()).toBe(true);
+    await reportIsolationSetupFailure();
+    expect([processIsolationNow().state, o.pending()]).toEqual(["on", false]);
+    await reportIsolationSetupFailure();
+    expect(o.waits).toEqual([5, 5]);
+  });
+
+  // MUTANT: an old try writes over the state of the next test, or office.
+  it("ends the tries that wait when the timing is replaced", async () => {
+    const o = rig("late");
+    await runProcessIsolationProbe();
+    expect(o.pending()).toBe(true);
+    setProcessIsolationProbeTiming(PROCESS_ISOLATION_PROBE_TIMING);
+    expect(o.pending()).toBe(false);
   });
 });

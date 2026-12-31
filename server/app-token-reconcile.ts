@@ -67,7 +67,8 @@ export interface AppTokenReconcileDeps {
   reloadUnits(appNames: readonly string[]): boolean;
   unitInjectsToken(appName: string): boolean;
   provisionToken(appName: string, raw: string): void;
-  regenerate(app: AppRecord): void;
+  // Files only: reloadUnits then runs once for all of them.
+  regenerateFiles(app: AppRecord): void;
   states(appNames: readonly string[]): Map<string, AppRuntime>;
   restart(appName: string): void;
   // An app not to check now (its owner's own OS user is not ready): it is
@@ -141,7 +142,49 @@ export function reconcileAppTokens(
     }
   }
 
+  // The units that do not read their app's token file: written before tokens
+  // existed, or never. Files first, and always before minting: a token written
+  // for a unit that cannot reference it would leave a healthy-looking pair that
+  // injects nothing, which is the one state this pass could not tell from
+  // success. One reload for all of them: each takes about half a second.
+  //
+  // For an app whose install never wrote a unit this CREATES one, not enabled
+  // and not started. That is deliberate and it is the honest outcome of the same
+  // rule: the generated files converge on the record, activation is nobody's
+  // business but the user's.
+  const written: string[] = [];
+  const unwired = new Set<string>();
+  const failWrite = (names: readonly string[], err: unknown) => {
+    for (const name of names) {
+      report.failed.push(name);
+      console.error(
+        `[app-tokens] "${name}" could not be given a token at boot:`,
+        err,
+      );
+    }
+  };
   for (const app of apps) {
+    if (isIsolated(app) || deps.unitInjectsToken(app.name)) continue;
+    unwired.add(app.name);
+    try {
+      deps.regenerateFiles(app);
+      written.push(app.name);
+    } catch (err) {
+      failWrite([app.name], err);
+    }
+  }
+  if (written.length > 0) {
+    try {
+      deps.reloadUnits(written);
+    } catch (err) {
+      // systemd does not hold the new units, so none of them gets a token.
+      failWrite(written, err);
+    }
+  }
+  const broken = new Set(report.failed);
+
+  for (const app of apps) {
+    if (broken.has(app.name)) continue;
     // An isolated app has no token (app-isolation.ts): what is left of one
     // goes, and nothing gives it a new one.
     if (isIsolated(app)) {
@@ -174,27 +217,13 @@ export function reconcileAppTokens(
     const hadCredential =
       current !== null || deps.tokens.names().includes(app.name);
     const paired = current !== null && deps.tokens.matches(app.name, current);
-    const wired = deps.unitInjectsToken(app.name);
-    if (paired && wired) continue;
+    if (paired) {
+      // The token itself was fine - do not rotate what works.
+      if (unwired.has(app.name)) report.rewired.push(app.name);
+      continue;
+    }
 
     try {
-      if (!wired) {
-        // The unit does not read this app's token file - it was written before
-        // tokens existed, or never written at all. Files first, and always
-        // before minting: a token written for a unit that cannot reference it
-        // would leave a healthy-looking pair that injects nothing, which is the
-        // one state this pass could not tell from success.
-        //
-        // For an app whose install never wrote a unit this CREATES one, not
-        // enabled and not started. That is deliberate and it is the honest
-        // outcome of the same rule: the generated files converge on the record,
-        // activation is nobody's business but the user's.
-        deps.regenerate(app);
-        if (paired) {
-          report.rewired.push(app.name);
-          continue; // the token itself was fine - do not rotate what works
-        }
-      }
       provision(deps, app);
       report.provisioned.push(app.name);
       const state = before.get(app.name)?.state ?? "unknown";

@@ -1291,6 +1291,7 @@ export class RunnerAgentHost implements AgentHost {
         ...(isolate ? { isolate, processCap, probe: true } : {}),
       }),
       output,
+      options.timeoutMs,
     );
   }
 

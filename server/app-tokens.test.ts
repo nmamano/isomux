@@ -218,6 +218,7 @@ interface FakeSupervisorFiles {
   restarted: string[];
   failProvision: boolean;
   failRegenerate: boolean;
+  failReload: boolean;
   failRestart: boolean;
 }
 
@@ -232,6 +233,7 @@ function reconcileDeps(
     readToken: (name: string) => files.tokens.get(name) ?? null,
     reloadUnits: () => {
       files.reloads += 1;
+      if (files.failReload) throw new Error("no user manager here");
       return true;
     },
     removeToken: (name: string) => {
@@ -243,7 +245,7 @@ function reconcileDeps(
       if (files.failProvision) throw new Error("disk full");
       files.tokens.set(name, raw);
     },
-    regenerate: (app: AppRecord) => {
+    regenerateFiles: (app: AppRecord) => {
       if (files.failRegenerate) throw new Error("systemd refused");
       files.regenerated.push(app.name);
       files.wired.add(app.name);
@@ -277,6 +279,7 @@ const files = (
   restarted: [],
   failProvision: false,
   failRegenerate: false,
+  failReload: false,
   failRestart: false,
   ...over,
 });
@@ -342,9 +345,7 @@ describe("app-tokens: boot reconciliation", () => {
     expect(report.rewired).toEqual(["hello"]);
     expect(report.provisioned).toEqual([]);
     expect(f.regenerated).toEqual(["hello"]);
-    // Files only. `regenerate` is the no-activation verb by construction (the
-    // supervisor test pins that it issues daemon-reload and nothing else), and
-    // nothing else was called here at all.
+    // Files only: nothing is started, stopped or restarted.
     expect(f.removed).toEqual([]);
     expect(f.restarted).toEqual([]);
     // The token was fine, so it is left exactly as it was - rotating it would
@@ -389,7 +390,7 @@ describe("app-tokens: boot reconciliation", () => {
     );
     const report = reconcileAppTokens({
       ...deps,
-      regenerate: (app) => {
+      regenerateFiles: (app) => {
         if (app.name === "alpha") throw new Error("systemd refused");
         f.regenerated.push(app.name);
       },
@@ -461,17 +462,61 @@ describe("app-tokens: boot reconciliation makes systemd's view current", () => {
 
   it("carries on with the per-app work when the reload fails", () => {
     // A reload that refuses is a reason an app might not be running; it is not
-    // a reason to leave a pre-token app without a token.
+    // a reason to leave an app whose unit reads its token file without a token.
     const s = store();
-    const f = files({ wired: new Set() });
-    const deps = reconcileDeps([record()], s, f);
-    const report = reconcileAppTokens({
-      ...deps,
-      reloadUnits: () => {
-        throw new Error("no user manager here");
-      },
-    });
+    const f = files({ failReload: true });
+    const report = reconcileAppTokens(reconcileDeps([record()], s, f));
     expect(report.reloaded).toBe(false);
     expect(report.provisioned).toEqual(["hello"]);
+  });
+
+  // A reload takes about half a second, and after an old release every unit can
+  // be stale (task 5b6c710b).
+  // MUTANTS: a reload for each app; none after the writes; the token written
+  // before the reload (dies: the order).
+  it("writes every stale unit, then reloads once, and only then gives the tokens", () => {
+    const s = store();
+    const f = files({ wired: new Set() });
+    const apps = [record({ name: "a" }), record({ name: "b" })];
+    const deps = reconcileDeps(apps, s, f);
+    const order: string[] = [];
+    reconcileAppTokens({
+      ...deps,
+      regenerateFiles: (app) => {
+        order.push(`write ${app.name}`);
+        deps.regenerateFiles(app);
+      },
+      reloadUnits: () => {
+        order.push("reload");
+        return deps.reloadUnits();
+      },
+      provisionToken: (name, raw) => {
+        order.push(`token ${name}`);
+        deps.provisionToken(name, raw);
+      },
+    });
+    // The first one is the check of what an earlier run left.
+    expect(order.slice(0, 4)).toEqual([
+      "reload",
+      "write a",
+      "write b",
+      "reload",
+    ]);
+    expect(order.slice(4).sort()).toEqual(["token a", "token b"]);
+  });
+
+  // MUTANTS: the token given anyway (dies: a pair that looks healthy behind a
+  // unit that systemd did not load); the failure ends the pass (dies: wired).
+  it("gives no token to an app whose new unit systemd did not load, and the next boot does", () => {
+    const s = store();
+    const f = files({ wired: new Set(["wired"]), failReload: true });
+    const apps = [record({ name: "stale" }), record({ name: "wired" })];
+    const report = reconcileAppTokens(reconcileDeps(apps, s, f));
+    expect([report.failed, report.provisioned]).toEqual([["stale"], ["wired"]]);
+    expect([s.names(), [...f.tokens.keys()]]).toEqual([["wired"], ["wired"]]);
+
+    f.failReload = false;
+    reconcileAppTokens(reconcileDeps(apps, s, f));
+    expect(s.matches("stale", f.tokens.get("stale") ?? "")).toBe(true);
   });
 });

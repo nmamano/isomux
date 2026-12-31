@@ -54,7 +54,7 @@ async function goHttpsAndRestart(
 const urlPassEffects = (srv: TestServer): string[] =>
   srv.appSupervisor.calls.filter(
     (c) =>
-      c.startsWith("regenerate:") ||
+      c.startsWith("regenerateFiles:") ||
       c.startsWith("restart:") ||
       c.startsWith("restoreUnitFile:"),
   );
@@ -106,8 +106,8 @@ describe("app URLs: the office gains a domain", () => {
 
     // Both units are rewritten; only the running app is bounced, and once.
     expect(urlPassEffects(srv).sort()).toEqual([
-      "regenerate:hello",
-      "regenerate:idle",
+      "regenerateFiles:hello",
+      "regenerateFiles:idle",
       "restart:hello",
     ]);
     for (const name of ["hello", "idle"]) {

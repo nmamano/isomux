@@ -369,7 +369,8 @@ export interface IsolationReconcileDeps {
     | "removeToken"
     | "stop"
     | "restart"
-    | "regenerate"
+    | "regenerateFiles"
+    | "reloadUnits"
     | "states"
   >;
 }
@@ -385,6 +386,14 @@ export function reconcileAppIsolation(deps: IsolationReconcileDeps): {
   const { supervisor, tokens } = deps;
   const report = { fixed: [] as string[], failed: [] as string[] };
   const withHash = new Set(tokens.names());
+  const written: { app: AppRecord; wanted: boolean }[] = [];
+  const failed = (name: string, error: unknown) => {
+    if (!report.failed.includes(name)) report.failed.push(name);
+    console.error(
+      `[app-isolation] "${name}" could not be brought in line:`,
+      error,
+    );
+  };
   for (const app of deps.list()) {
     if (deps.skip?.(app)) continue;
     const { name } = app;
@@ -410,21 +419,32 @@ export function reconcileAppIsolation(deps: IsolationReconcileDeps): {
       const state = supervisor.states([name]).get(name)?.state;
       supervisor.stop(name);
       dropToken();
-      supervisor.regenerate(app);
+      supervisor.regenerateFiles(app);
       // shouldRun: a switch that a crash cut short had stopped the app.
-      // A restart: a start would only take back a stop that is still queued,
-      // and the old process would go on.
       const wanted =
         state === "running" || state === "starting" || app.shouldRun === true;
-      if (wanted && deps.mayRun(app)) supervisor.restart(name);
-      report.fixed.push(name);
+      written.push({ app, wanted });
     } catch (error) {
-      if (!report.failed.includes(name)) report.failed.push(name);
-      console.error(
-        `[app-isolation] "${name}" could not be brought in line:`,
-        error,
-      );
+      failed(name, error);
     }
   }
+  if (written.length === 0) return report;
+  // One reload for all of them, before any starts: an update can change the unit
+  // of every sandboxed app.
+  try {
+    supervisor.reloadUnits(written.map(({ app }) => app.name));
+  } catch (error) {
+    for (const { app } of written) failed(app.name, error);
+    return report;
+  }
+  for (const { app, wanted } of written)
+    try {
+      // A restart: a start would only take back a stop that is still queued,
+      // and the old process would go on.
+      if (wanted && deps.mayRun(app)) supervisor.restart(app.name);
+      report.fixed.push(app.name);
+    } catch (error) {
+      failed(app.name, error);
+    }
   return report;
 }

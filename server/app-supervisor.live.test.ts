@@ -281,7 +281,8 @@ suite("app-supervisor against real systemd", () => {
         readUnitFile: (n: string) => supervisor!.readUnitFile(n),
         restoreUnitFile: (n: string, c: string) =>
           supervisor!.restoreUnitFile(n, c),
-        regenerate: (a: AppRecord) => supervisor!.regenerate(a),
+        regenerateFiles: (a: AppRecord) => supervisor!.regenerateFiles(a),
+        reloadUnits: (n: readonly string[]) => supervisor!.reloadUnits(n),
         states: (names: readonly string[]) => supervisor!.states(names),
         restart: (n: string) => supervisor!.restart(n),
       };

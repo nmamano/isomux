@@ -208,9 +208,10 @@ describe("routes/apps REST: app tokens", () => {
     // Still the same plaintext in the app's environment file, and boot touched
     // nothing: reconciliation hashed it, found the pair healthy, and left it.
     expect(srv.appSupervisor.tokenFiles.get("hello")).toBe(raw);
-    // Only the runtime read and boot reload: the pair was healthy and the unit
+    // Only the runtime reads and boot reload: the pair was healthy and the unit
     // wired, so nothing was rewritten, rotated or activated.
     expect(srv.appSupervisor.calls.slice(before)).toEqual([
+      "states:hello",
       "states:hello",
       "reloadUnits",
     ]);
@@ -250,8 +251,10 @@ describe("routes/apps REST: app tokens", () => {
     const did = srv.appSupervisor.calls.slice(before);
     expect(did).toEqual([
       "states:hello",
+      "states:hello",
       "reloadUnits",
-      "regenerate:hello",
+      "regenerateFiles:hello",
+      "reloadUnits",
       "provisionToken:hello",
     ]);
   });
@@ -276,6 +279,7 @@ describe("routes/apps REST: app tokens", () => {
     expect(officeTokens().lookup(old)).toBeNull();
     expect(officeTokens().lookup(fresh)?.appName).toBe("hello");
     expect(srv.appSupervisor.calls.slice(before)).toEqual([
+      "states:hello",
       "states:hello",
       "reloadUnits",
       "provisionToken:hello",

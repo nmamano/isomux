@@ -512,6 +512,7 @@ import {
 } from "./secret-store.ts";
 import { scrubPatterns } from "./secret-proxy/scrub.ts";
 import { appSecretsDir, createAppSecrets } from "./app-secrets.ts";
+import { officeAppCallsClosed } from "./app-call-limit.ts";
 import {
   appProxySecretsOf,
   productionAppProxySecret,
@@ -797,12 +798,11 @@ import {
   appProcessStarted,
   stopAppsThatMayNotRun,
   appWidgetMetadata,
-  appOwnerReachable,
-  startAppsAfterLock,
-  seedAppRunIntent,
+  finishAppBoot,
   bootApps,
   retryAppsAfterMachineBoot,
-  stopAppBootRetry,
+  type AppBootTiming,
+  stopAppBoot,
   isolatedAppRefusal,
   publicAppsRoutes,
   publicAppsOf,
@@ -1049,15 +1049,16 @@ const appSecrets = createAppSecrets({
     regenerateFiles: (record) => appSupervisor.regenerateFiles(record),
     reloadUnits: (names) => appSupervisor.reloadUnits(names),
     states: (names) => appSupervisor.states(names),
-    restart: (name) => {
+    restart: (name, options) => {
       // The switch starts it, and it then reads its new file.
       if (isolationStopping(name)) return;
-      appSupervisor.restart(name);
+      appSupervisor.restart(name, options);
       appProcessStarted(name);
     },
   },
   dir: appSecretsDir(STATE_ROOT),
   fileFor: (app) => appSupervisor.secretsFile(app),
+  hold: officeAppCallsClosed,
   skip: (app) => !appSupervisor.ownerReady(app.userId),
   proxySecret: productionAppProxySecret,
   oauthOwned: (scope) => {
@@ -7034,14 +7035,9 @@ function runBackgroundBoot(
   agentManager.setMemberCeilingClamp(memberCeiling.clampedGrant);
   agentManager.setSessionFolderRefusal(sessionFolderRefusal);
   agentManager.setPlacementFolderRefusal(cwdFolderRefusal);
-  // The first boot after an unlock starts the apps the lock stopped. An
-  // isolated member's start at their runner's connect (reconcileMemberApps).
-  startAppsAfterLock((name) => {
-    const app = appRegistry.get(name);
-    return !app || appOwnerReachable(app);
-  });
-  // Then records from before the run intent existed get one.
-  if (appHostingUnsupported() === null) seedAppRunIntent();
+  // The first boot after an unlock starts the apps the lock stopped, among
+  // others.
+  finishAppBoot();
   try {
     finishMoveAtBoot();
   } catch (err) {
@@ -7385,6 +7381,8 @@ export interface StartServerOpts {
   // The clock of the retries of failed apps after a boot of the machine
   // (server/app-boot-retry.ts). With it they run also under skipSchedulers.
   appBootRetry?: AppBootRetrySeams;
+  // The limits of the app work at boot (office-apps.ts). Tests make them short.
+  appBootTiming?: AppBootTiming;
   // The Enterprise Contract seat service (server/enterprise-seats.ts). Tests
   // point it at a fake service and shorten the timeout; production uses
   // cloud.isomux.com and 10 s.
@@ -7430,7 +7428,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   // Before any await too: a pending email sign-in job must not mint or send
   // against the next boot's state.
   stopEmailSignInQueue();
-  stopAppBootRetry();
+  stopAppBoot();
   // Force-close active sockets and stop accepting, freeing the (ephemeral) port
   // before the next harness boot.
   extensionService?.stop();
@@ -7679,7 +7677,7 @@ export async function startServer(
   if (appsOff !== null) {
     console.log(`[apps] app hosting is off: ${appsOff}`);
   } else {
-    await bootApps({ step, appSecrets });
+    await bootApps({ step, appSecrets, timing: opts.appBootTiming });
     if (opts.appBootRetry || !opts.skipSchedulers)
       step("retryAppsAfterMachineBoot", () =>
         retryAppsAfterMachineBoot(opts.appBootRetry),

@@ -84,6 +84,9 @@ export interface AppSecretsDeps {
   // through their runner (app-supervisor-router.ts); null for an app whose
   // file is in `dir`. Throws when the owner's host is not ready.
   fileFor?: (app: AppRecord) => AppSecretsFile | null;
+  // No sync now: the host of the office's apps does not answer, so no app could
+  // restart to read a new file. The later pass of the boot syncs again.
+  hold?: () => boolean;
   // An app not to write now (its owner's own OS user is not ready); its
   // owner's connect syncs again.
   skip?: (app: AppRecord) => boolean;
@@ -189,7 +192,11 @@ export function createAppSecrets(deps: AppSecretsDeps) {
   // member's unit that named the office user's bun), and one whose memory or
   // CPU limits are not the app's (written before apps stated them).
   // Only then: in a container the unit check is a subprocess per app.
+  // `boot` also queues the restarts: an app that ignores SIGTERM takes ten
+  // seconds to end, and the port opens after them.
   function run(boot: boolean): void {
+    if (deps.hold?.()) return;
+    const how = boot ? { queue: true } : undefined;
     let apps: AppRecord[];
     try {
       apps = deps.apps();
@@ -299,7 +306,7 @@ export function createAppSecrets(deps: AppSecretsDeps) {
       // A stopped or failed app reads the file at its next start.
       if (state !== "running" && state !== "starting") continue;
       try {
-        deps.supervisor.restart(name);
+        deps.supervisor.restart(name, how);
       } catch {
         log(
           `[app-secrets] the app "${name}" could not be restarted to read its secrets`,
@@ -312,7 +319,7 @@ export function createAppSecrets(deps: AppSecretsDeps) {
     for (const name of pathFixed) {
       if (states.get(name)?.state !== "failed") continue;
       try {
-        deps.supervisor.restart(name);
+        deps.supervisor.restart(name, how);
       } catch {
         log(
           `[app-secrets] the app "${name}" could not be restarted with its new PATH`,

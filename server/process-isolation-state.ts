@@ -58,23 +58,92 @@ export function setProcessIsolationProbeDeps(
   probeDeps = deps;
 }
 
+// The limit of the probe at boot, and the tries in the background after a probe
+// that did not end in time.
+export interface ProcessIsolationProbeTiming {
+  limitMs: number;
+  retryLimitMs: number;
+  // One wait each, the last one again and again. It is long: a probe stuck in
+  // the kernel survives its SIGKILL, so each try can leave a process.
+  retryDelaysMs: readonly number[];
+  // Runs `run` once after `ms`. The answer cancels it.
+  after(ms: number, run: () => void): () => void;
+}
+
+export const PROCESS_ISOLATION_PROBE_TIMING: ProcessIsolationProbeTiming = {
+  limitMs: 10_000,
+  retryLimitMs: 60_000,
+  retryDelaysMs: [5_000, 60_000, 5 * 60_000, 60 * 60_000],
+  after: (ms, run) => {
+    const timer = setTimeout(run, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  },
+};
+let probeTiming = PROCESS_ISOLATION_PROBE_TIMING;
+// The try that waits, and how many tries the series had.
+let cancelRetry: (() => void) | null = null;
+let retries = 0;
+
+// Tests make it short. Ends the tries that wait, and returns the timing it
+// replaces.
+export function setProcessIsolationProbeTiming(
+  timing: ProcessIsolationProbeTiming,
+): ProcessIsolationProbeTiming {
+  const previous = probeTiming;
+  probeTiming = timing;
+  endRetries();
+  return previous;
+}
+
+function endRetries(): void {
+  cancelRetry?.();
+  cancelRetry = null;
+  retries = 0;
+}
+
+// "No isolation" holds until the next office start, so a probe that did not end
+// in time runs again in the background. Answers the wait.
+function retryLater(): number {
+  const { retryDelaysMs, retryLimitMs } = probeTiming;
+  const ms = retryDelaysMs[Math.min(retries++, retryDelaysMs.length - 1)];
+  cancelRetry?.();
+  cancelRetry = probeTiming.after(ms, () => {
+    cancelRetry = null;
+    void probeAgain(retryLimitMs);
+  });
+  return ms;
+}
+
 export function processIsolationNow(): ProcessIsolationStatus {
   return processIsolationStatus(probe, readSwitch());
 }
 
 // Runs the probe and stores its result. Boot awaits it before it resumes
 // agents. Never rejects: a probe that cannot run leaves isolation off.
-export async function runProcessIsolationProbe(): Promise<ProcessIsolationStatus> {
+export async function runProcessIsolationProbe(
+  limitMs: number = probeTiming.limitMs,
+): Promise<ProcessIsolationStatus> {
+  const timing = probeTiming;
   let result: ProcessIsolationProbe;
   try {
-    result = await probeProcessIsolation(probeDeps());
+    result = await probeProcessIsolation(probeDeps(), limitMs);
   } catch (error) {
     result = { available: false, reason: "denied", detail: String(error) };
   }
+  // The timing was replaced meanwhile (tests): not this probe's state any more.
+  if (timing !== probeTiming) return processIsolationNow();
+  const late = !result.available && result.timedOut === true;
+  const wasRetry = retries > 0;
+  let next = "";
+  if (late) next = `; it is checked again in ${retryLater() / 1000} s`;
+  else endRetries();
   if (!result.available)
     console.warn(
-      `[process-isolation] off (${result.reason}): ${result.detail}`,
+      `[process-isolation] off (${late ? "no answer" : result.reason}): ${result.detail}${next}`,
     );
+  else if (wasRetry)
+    console.log("[process-isolation] on: each agent gets it at its next start");
   setProcessIsolationProbe(result);
   return processIsolationNow();
 }
@@ -83,7 +152,11 @@ export async function runProcessIsolationProbe(): Promise<ProcessIsolationStatus
 // again, once for every failure in flight. The next spawn follows the new
 // result.
 export function reportIsolationSetupFailure(): Promise<ProcessIsolationStatus> {
-  reprobe ??= runProcessIsolationProbe().finally(() => {
+  return probeAgain(probeTiming.limitMs);
+}
+
+function probeAgain(limitMs: number): Promise<ProcessIsolationStatus> {
+  reprobe ??= runProcessIsolationProbe(limitMs).finally(() => {
     reprobe = null;
   });
   return reprobe;

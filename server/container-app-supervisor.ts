@@ -13,9 +13,15 @@ import {
   appHostEnvDirective,
   appUrlEnvDirective,
   computeAppPath,
+  programAnswers,
   type AppRuntime,
   type AppSupervisor,
 } from "./app-supervisor.ts";
+import {
+  APP_CALL_REFUSED,
+  officeAppCallMs,
+  officeAppCallTimedOut,
+} from "./app-call-limit.ts";
 import { isIsolated } from "./app-isolation.ts";
 import type { AppRecord } from "../shared/types.ts";
 
@@ -30,12 +36,21 @@ export function createContainerAppSupervisor(
   record: (appName: string) => AppRecord | null = () => null,
 ): AppSupervisor {
   function rpc<T>(op: string, args: Record<string, unknown> = {}): T {
+    const timeout = officeAppCallMs(20_000);
+    if (timeout === 0)
+      throw new AppSupervisorError("supervisor_failed", APP_CALL_REFUSED);
     const reply = spawnSync("python3", [client, "client", socketPath], {
       input: JSON.stringify({ op, ...args }),
       encoding: "utf8",
-      timeout: 20_000,
+      timeout,
+      killSignal: "SIGKILL",
       maxBuffer: 2 * 1024 * 1024,
     });
+    if (
+      reply.error &&
+      (reply.error as NodeJS.ErrnoException).code === "ETIMEDOUT"
+    )
+      officeAppCallTimedOut(timeout);
     // Never include stderr, command text, or token-bearing requests in errors.
     if (reply.error || reply.status !== 0)
       throw new AppSupervisorError(
@@ -119,6 +134,7 @@ export function createContainerAppSupervisor(
     // definitions.json, which the backup keeps) at each launch.
     ensureLauncher: () => "ok",
     readUnitFile: (name) => rpc("descriptor.read", { name }),
+    // The supervisor holds the descriptor: there is nothing to reload.
     restoreUnitFile: (name, descriptor) =>
       rpc("descriptor.restore", { name, descriptor }),
     reloadUnits: () => {
@@ -135,11 +151,17 @@ export function createContainerAppSupervisor(
       refuseIsolated(record(name));
       rpc("start", { name });
     },
-    stop: (name) => rpc("stop", { name }),
-    restart: (name) => {
+    stop: (name, { queue } = {}) =>
+      rpc("stop", { name, ...(queue ? { queue } : {}) }),
+    restart: (name, { queue } = {}) => {
       refuseIsolated(record(name));
-      rpc("restart", { name });
+      rpc("restart", { name, ...(queue ? { queue } : {}) });
     },
+    answers: () =>
+      programAnswers(
+        ["python3", client, "client", socketPath],
+        JSON.stringify({ op: "ping" }),
+      ),
     states: (names) =>
       new Map(
         Object.entries(rpc<Record<string, AppRuntime>>("states", { names })),

@@ -717,7 +717,8 @@ function bootDeps(worlds: World[], over: Partial<BootDeps> = {}): BootDeps {
       removeToken: (name) => of(name).deps.supervisor.removeToken(name),
       stop: (name) => of(name).deps.supervisor.stop(name),
       restart: (name) => of(name).restart(),
-      regenerate: (app) => of(app.name).deps.supervisor.regenerate(app),
+      regenerateFiles: (app) => of(app.name).deps.supervisor.regenerate(app),
+      reloadUnits: () => true,
       states: (names) =>
         new Map(
           names.map((name) => [
@@ -850,6 +851,52 @@ describe("app-isolation: boot", () => {
     expect(report).toEqual({ fixed: ["next"], failed: ["bad"] });
     expect(bad.running).toBeNull();
     expect(next.running).toBe("isolated");
+  });
+
+  // An update can change what every sandboxed unit must say (task 5b6c710b).
+  // MUTANTS: a reload for each app; a restart before the reload (dies: the
+  // process starts from the old unit).
+  it("reloads once for all the units it wrote, before any app starts", () => {
+    const worlds = [openApp("a"), openApp("b"), openApp("c")];
+    const deps = bootDeps(worlds);
+    let reloads = 0;
+    const report = reconcileAppIsolation({
+      ...deps,
+      supervisor: {
+        ...deps.supervisor,
+        reloadUnits: () => {
+          reloads++;
+          expect(worlds.map((w) => [w.unit, w.running])).toEqual(
+            worlds.map(() => ["isolated", null]),
+          );
+          return true;
+        },
+      },
+    });
+    expect([reloads, report.fixed.sort()]).toEqual([1, ["a", "b", "c"]]);
+    for (const world of worlds)
+      expect(world.facts()).toEqual(settled("isolated", true));
+  });
+
+  // MUTANT: the apps start on the unit that systemd still holds (dies: an open
+  // process under a record that says isolated).
+  it("starts no app when systemd does not load the new units", () => {
+    const open = openApp("open");
+    const deps = bootDeps([open]);
+    const report = reconcileAppIsolation({
+      ...deps,
+      supervisor: {
+        ...deps.supervisor,
+        reloadUnits: () => {
+          throw new Error("systemd refused");
+        },
+      },
+    });
+    expect(report).toEqual({ fixed: [], failed: ["open"] });
+    expect([open.running, open.steps.includes("restart")]).toEqual([
+      null,
+      false,
+    ]);
   });
 
   it("does not touch an app whose host is not ready", () => {

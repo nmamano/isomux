@@ -59,7 +59,7 @@
 // STATE_ROOT/secrets/apps/, which server/app-secrets.ts writes and this module
 // never touches.
 
-import { spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
@@ -74,6 +74,11 @@ import { appSecretsDir, appSecretsPath } from "./app-secrets.ts";
 import { timeZoneForUserId } from "./env-loader.ts";
 import { validTimeZone } from "../shared/time-zone.ts";
 import type { AppMemoryLimitHit, AppRecord } from "../shared/types.ts";
+import {
+  APP_CALL_REFUSED,
+  officeAppCallMs,
+  officeAppCallTimedOut,
+} from "./app-call-limit.ts";
 import { isIsolated } from "./app-isolation.ts";
 import {
   readyFilePath,
@@ -116,6 +121,8 @@ const VITE_ALLOWED_HOST_ENV_VAR = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS";
 // Only AUTOMATIC restarts wait; an explicit restart through the API does not.
 const APP_RESTART_SEC = 2;
 const APP_STOP_TIMEOUT_SEC = 10;
+// How long the old process of a queued restart may still end.
+const COMES_BACK_MS = (APP_STOP_TIMEOUT_SEC + 5) * 1000;
 
 // When to stop trying. An app whose command is simply broken must come to REST
 // in `failed`, where its state says so and the restart verb can pick it back
@@ -208,6 +215,8 @@ export interface SupervisorHost {
   // Is `path` there, as the user the apps run as? For the app's PATH
   // (computeAppPath). Absent: existsSync, as the office user.
   exists?(path: string): boolean;
+  // Does the user manager answer now? AppSupervisor.answers.
+  answers?(): Promise<boolean>;
   // A file of the cgroup tree (an absolute path under /sys/fs/cgroup), or null
   // when it cannot be read. Read by the office for every app, a member's too:
   // the files are readable by all. Absent: no sign of a slow app.
@@ -256,11 +265,18 @@ export function createSystemdHost(): SupervisorHost {
     run(argv) {
       // NEVER through a shell: every argument here is a unit name or a flag,
       // and a shell would put an app name (agent-chosen) in front of a parser.
+      const timeout = officeAppCallMs(SYSTEMCTL_LIMIT_MS);
+      if (timeout === 0)
+        return { code: 127, stdout: "", stderr: APP_CALL_REFUSED };
       const r = spawnSync(argv[0], argv.slice(1), {
         encoding: "utf-8",
-        timeout: 30_000,
+        timeout,
+        // A program that ignores SIGTERM would hold the server past the limit.
+        killSignal: "SIGKILL",
       });
       if (r.error) {
+        if ((r.error as NodeJS.ErrnoException).code === "ETIMEDOUT")
+          officeAppCallTimedOut(timeout);
         // ENOENT (no systemctl at all) and a timeout land here. Reported as a
         // non-zero run rather than thrown, so one failure shape reaches callers.
         return { code: 127, stdout: "", stderr: r.error.message };
@@ -271,7 +287,31 @@ export function createSystemdHost(): SupervisorHost {
         stderr: r.stderr ?? "",
       };
     },
+    answers: () =>
+      programAnswers(["systemctl", "--user", "show", "--property=Version"]),
   };
+}
+
+// Does the program exit 0 within ANSWERS_LIMIT_MS? Holds nobody, and does not
+// wait for the end of one that it killed.
+export function programAnswers(argv: string[], input = ""): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn(argv[0], argv.slice(1), {
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(false);
+    }, ANSWERS_LIMIT_MS);
+    const end = (answer: boolean) => {
+      clearTimeout(timer);
+      resolve(answer);
+    };
+    child.once("error", () => end(false));
+    child.once("exit", (code) => end(code === 0));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
 }
 
 // The unit names live in office-units.ts, so the safety policy can use them.
@@ -809,6 +849,16 @@ function stateFrom(
   }
 }
 
+// `queue`: only queue the job, and do not wait for the old process to end. A
+// later stop or teardown takes the place of a queued restart. An app with a
+// queued restart reads "starting" while its old process ends.
+export interface AppJobOptions {
+  queue?: boolean;
+}
+
+export const ANSWERS_LIMIT_MS = 5_000;
+const SYSTEMCTL_LIMIT_MS = 30_000;
+
 export interface AppSupervisor {
   // The unit name an app maps to. Exposed because the logs route and the tests
   // both need to name a unit without rebuilding the prefix rule.
@@ -865,7 +915,12 @@ export interface AppSupervisor {
   // same pass, and NOT a general unit writer: the only legal argument is
   // something readUnitFile returned for this same app, because anything else
   // would be a unit isomux cannot regenerate from the record.
-  restoreUnitFile(appName: string, contents: string): void;
+  // `reload: false`: only the file, for a caller that then calls reloadUnits once.
+  restoreUnitFile(
+    appName: string,
+    contents: string,
+    options?: { reload?: boolean },
+  ): void;
   // Make systemd re-read its unit files. No activation, no file writes: the
   // one thing an on-disk unit cannot tell you is whether the long-lived user
   // manager ever loaded it, and a unit written by a previous isomux run whose
@@ -876,9 +931,8 @@ export interface AppSupervisor {
   reloadUnits(appNames: readonly string[]): boolean;
   // Converge an app's generated files on its record - launcher, unit,
   // daemon-reload - and DO NOTHING ELSE. No enable, no start, no restart.
-  // Reinstall's file half without its activation half, for the one caller that
-  // must not change what is running: boot reconciliation, which fixes files
-  // under apps that are serving traffic.
+  // Reinstall's file half without its activation half, for a caller that must not
+  // change what is running, or that starts the app itself.
   regenerate(app: AppRecord): void;
   // regenerate without its daemon-reload, for a caller that writes many apps
   // and then calls reloadUnits once.
@@ -900,10 +954,13 @@ export interface AppSupervisor {
   // launcher, the token and the secrets file it owns.
   removeFiles?(appName: string): void;
   start(appName: string): void;
-  stop(appName: string): void;
-  restart(appName: string): void;
+  stop(appName: string, options?: AppJobOptions): void;
+  restart(appName: string, options?: AppJobOptions): void;
   // Runtime state for a set of apps, in ONE systemctl call, cached briefly.
   states(appNames: readonly string[]): Map<string, AppRuntime>;
+  // Does systemd (or the container's supervisor) answer now? Async, so a hang
+  // holds nobody, and it ends in ANSWERS_LIMIT_MS. Absent: it always does (tests).
+  answers?(): Promise<boolean>;
   // Does the supervisor, asked now and not from a cache, PROVE that nothing
   // runs for this app? The check delete relies on, for a caller that refuses
   // rather than throws: a query that fails is false, never a throw.
@@ -1122,8 +1179,25 @@ export function createAppSupervisor(
   const systemctl = (...args: string[]) => ["systemctl", "--user", ...args];
   // start, stop and restart: on a no-block host they only queue the job.
   const noBlock = options.noBlock === true;
-  const job = (verb: "start" | "stop" | "restart", unit: string) =>
-    noBlock ? systemctl(verb, "--no-block", unit) : systemctl(verb, unit);
+  const job = (
+    verb: "start" | "stop" | "restart",
+    unit: string,
+    queue = false,
+  ) =>
+    noBlock || queue
+      ? systemctl(verb, "--no-block", unit)
+      : systemctl(verb, unit);
+  // Apps whose start is queued behind the end of their old process, with the
+  // time that this can still be so. systemd says "deactivating" for them as for
+  // an app that stops for good.
+  const comesBack = new Map<string, number>();
+  const noteComesBack = (appName: string, queued: boolean) => {
+    if (queued) comesBack.set(appName, now() + COMES_BACK_MS);
+    else comesBack.delete(appName);
+  };
+  const isComingBack = (appName: string, props: Map<string, string>) =>
+    props.get("ActiveState") === "deactivating" &&
+    now() < (comesBack.get(appName) ?? 0);
   const sleep = options.sleep ?? sleepSync;
 
   // systemd's way of saying the unit is not there. Matched narrowly and only
@@ -1397,6 +1471,7 @@ export function createAppSupervisor(
     for (const appName of appNames) {
       const props = byUnit.get(unitName(appName));
       const runtime = props ? runtimeFrom(props) : UNKNOWN_RUNTIME;
+      if (props && isComingBack(appName, props)) runtime.state = "starting";
       const hit = props ? memoryLimitHit(appName, props, runtime) : null;
       const startError = startErrors.get(appName);
       result.set(appName, {
@@ -1491,7 +1566,7 @@ export function createAppSupervisor(
       return host.readFile(unitPath(appName));
     },
 
-    restoreUnitFile(appName, contents) {
+    restoreUnitFile(appName, contents, { reload = true } = {}) {
       const isolated = isolatedRecord(appName);
       if (isolated) {
         refuseUnlessSandboxed(isolated);
@@ -1501,10 +1576,11 @@ export function createAppSupervisor(
       stage("the app's previous unit file could not be restored", () =>
         host.writeFile(unitPath(appName), contents),
       );
-      must(
-        systemctl("daemon-reload"),
-        "systemd could not reload the app's restored unit",
-      );
+      if (reload)
+        must(
+          systemctl("daemon-reload"),
+          "systemd could not reload the app's restored unit",
+        );
       // systemd is holding different bytes than it was a moment ago.
       invalidate();
     },
@@ -1648,6 +1724,7 @@ export function createAppSupervisor(
               job("restart", unit),
               "the app could not be restarted into its updated command",
             );
+            noteComesBack(app.name, noBlock);
           } else if (
             load === "loaded" &&
             (active === "inactive" ||
@@ -1688,6 +1765,7 @@ export function createAppSupervisor(
         //    is not running - after an install that never wrote a unit, stop
         //    legitimately fails and there is nothing to stop.
         const stopped = host.run(job("stop", unit));
+        comesBack.delete(appName);
         if (stopped.code !== 0) {
           assertNotRunning(
             appName,
@@ -1765,6 +1843,7 @@ export function createAppSupervisor(
     },
 
     removeFiles(appName) {
+      comesBack.delete(appName);
       try {
         stage("the app's generated files could not be removed", () => {
           host.removeFile(unitPath(appName));
@@ -1788,6 +1867,7 @@ export function createAppSupervisor(
         try {
           clearStartLimit(appName);
           must(job("start", unitName(appName)), "the app could not be started");
+          noteComesBack(appName, noBlock);
         } finally {
           // In a finally, not after the call: systemctl can change state and
           // still exit non-zero, so a cached read is stale on the failure path
@@ -1800,23 +1880,28 @@ export function createAppSupervisor(
     // NOT wrapped in remember: a stop is something somebody asked for, so it
     // neither produces a start error nor clears one. An app that failed and was
     // then stopped on purpose should still be able to say why it failed.
-    stop(appName) {
+    stop(appName, { queue } = {}) {
       try {
-        must(job("stop", unitName(appName)), "the app could not be stopped");
+        must(
+          job("stop", unitName(appName), queue),
+          "the app could not be stopped",
+        );
+        comesBack.delete(appName);
       } finally {
         invalidate();
       }
     },
 
-    restart(appName) {
+    restart(appName, { queue = false } = {}) {
       remember(appName, () => {
         refuseUnsafeStart(appName);
         try {
           clearStartLimit(appName);
           must(
-            job("restart", unitName(appName)),
+            job("restart", unitName(appName), queue),
             "the app could not be restarted",
           );
+          noteComesBack(appName, noBlock || queue);
         } finally {
           invalidate();
         }
@@ -1838,6 +1923,8 @@ export function createAppSupervisor(
       cachedAt = now();
       return read;
     },
+
+    ...(host.answers ? { answers: () => host.answers!() } : {}),
 
     provablyNotRunning(appName) {
       return isProvablyNotRunning(showUnit(appName).props);

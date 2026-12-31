@@ -28,12 +28,12 @@
     {
       "path": "server/office-apps.ts",
       "symbols": {
-        "stopAppsThatMayNotRun": "d35e16adee9aaebe9ad9ae4bd16e6647deb2eb2f118104f112845e0974f28a69",
+        "stopAppsThatMayNotRun": "0c72194421b0b10f7dad311587fb26a0030f5039449006b7d5a0f4df45bf9755",
         "refuseAppThatMayNotRun": "338c85709767d7d03351931185cccb741b3f6cc0419d646010a6b2c62a682d60",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
         "updateAppOwner": "67451a48a5f12bd991eebb2fe236923ebe4821718043748d28c4f10b7971b341",
-        "bootApps": "fb1a56c8380bc18233e0e671c2b1a6dc49e9d2bacd4383fbefb5e1ab48dc226c",
-        "reconcileMemberApps": "49ebbc1c6c71410a0afdeb943fd922ede8dc42bb8ed0afaacf99b0feacc966f7",
+        "bootApps": "fb64311e4d702ae6dca6b9e512f19298b012d9c26dd628ea463e366a3fa5793c",
+        "reconcileMemberApps": "920a95f3c5314a222cb403f6ebac3fd8a0583602465b2d52768d54ebc041ab6a",
         "putBackAppsOf": "5ed161f5bdf13b3c05eea2a2c253b8c00700b9e1d566cb005daee74876bccd3e"
       }
     },
@@ -136,7 +136,7 @@
         "switchApp": "459cd41bcddaf989bb92e580aecc79ade6df5bacf5c795cf6dbfef66d3a8eaff",
         "watch": "029894ef874e79b30a6b17aff00708de6dedb3b1f4d5466489c83694c2e58df4",
         "isolationChanging": "376571c48950fa73cd6c557d47d321ee7add3053d46a2f7ba9a4b0be1346583f",
-        "reconcileAppIsolation": "3f8e1e6f50879df070c8c50647d837c227691b170a3879ba239f0656e75cae33"
+        "reconcileAppIsolation": "1455b8c97fad43f5660edc112d707b6caa38beafe7cd2ec143b3babee852debc"
       }
     },
     {
@@ -156,7 +156,7 @@
       "path": "server/app-supervisor-router.ts",
       "symbols": {
         "createAppSupervisorRouter.installAs": "2abb28e5029a77e606cb27f61f4a7de231f4ab7622a3ea574cff7782890c506f",
-        "createAppSupervisorRouter.startAs": "699c37097495c34132eae31aff0f52ba5adbff51edd34ac23b4ad0ec8eceb739"
+        "createAppSupervisorRouter.startAs": "cbf246a3b116e6e9c9068fd146b49519bcefa842ab43c3c472acfba2ef3d5526"
       }
     },
     {

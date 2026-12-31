@@ -22,6 +22,7 @@ import {
   AppSupervisorError,
   createAppSupervisor,
   UNKNOWN_RUNTIME,
+  type AppJobOptions,
   type AppRuntime,
   type AppSupervisor,
 } from "./app-supervisor.ts";
@@ -331,10 +332,14 @@ export function createAppSupervisorRouter(
     installStopped(app);
     throw refusal;
   }
-  function startAs(verb: "start" | "restart", appName: string): void {
+  function startAs(
+    verb: "start" | "restart",
+    appName: string,
+    options?: AppJobOptions,
+  ): void {
     const refusal = deps.startRefusal(appName);
     if (refusal) throw refusal;
-    byName(appName)[verb](appName);
+    byName(appName)[verb](appName, options);
   }
 
   // An app the office's own supervisor runs: no owner, or an owner with no
@@ -387,8 +392,8 @@ export function createAppSupervisorRouter(
     ensureLauncher: (app) =>
       supervisorFor(routeOwner(app.userId)).ensureLauncher(app),
     readUnitFile: (appName) => byName(appName).readUnitFile(appName),
-    restoreUnitFile: (appName, contents) =>
-      byName(appName).restoreUnitFile(appName, contents),
+    restoreUnitFile: (appName, contents, options) =>
+      byName(appName).restoreUnitFile(appName, contents, options),
     // Each manager checks only its own apps' units.
     reloadUnits: (appNames) => {
       const owners = deps.anyIsolated()
@@ -440,10 +445,12 @@ export function createAppSupervisorRouter(
       route.supervisor.removeFiles(appName);
     },
     start: (appName) => startAs("start", appName),
-    stop: (appName) => {
-      if (!appNeverOn(appName)) byName(appName).stop(appName);
+    stop: (appName, options) => {
+      if (!appNeverOn(appName)) byName(appName).stop(appName, options);
     },
-    restart: (appName) => startAs("restart", appName),
+    restart: (appName, options) => startAs("restart", appName, options),
+    // Of the office's own apps: a member's runner has its own connect.
+    answers: async () => (await deps.office.answers?.()) ?? true,
     states: (appNames) => {
       if (!deps.anyIsolated()) return deps.office.states(appNames);
       const owners = deps.owners(appNames);

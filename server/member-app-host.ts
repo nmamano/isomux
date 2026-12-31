@@ -11,6 +11,7 @@
 // for BREAKER_MS every call throws at once, with no call.
 
 import { dirname, join } from "node:path";
+import { memberAppCallCut, memberAppCallMs } from "./app-call-limit.ts";
 import {
   AppSupervisorError,
   readCgroupFile,
@@ -168,7 +169,14 @@ export function createMemberAppHost(
     input?: Buffer,
   ): NonNullable<SyncReply> {
     if (now() < openUntil) throw notReady();
-    const answer = call(request, input, boundMs);
+    const ms = memberAppCallMs(boundMs);
+    const answer = ms === 0 ? null : call(request, input, ms);
+    // The limit of the office's boot gave it less than its time: that says
+    // nothing of the runner, and the later pass asks again.
+    if (!answer && ms < boundMs) {
+      memberAppCallCut();
+      throw notReady();
+    }
     if (!answer) {
       openUntil = now() + breakerMs;
       console.error(

@@ -21,7 +21,11 @@ import {
   appRunRefusal,
   appsMayRunFor,
 } from "./app-may-run.ts";
-import { AppSupervisorError, type AppSupervisor } from "./app-supervisor.ts";
+import {
+  AppSupervisorError,
+  type AppJobOptions,
+  type AppSupervisor,
+} from "./app-supervisor.ts";
 import type { AppOsUserReach, AppRecord } from "../shared/types.ts";
 import { getUserById } from "./users.ts";
 import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
@@ -62,6 +66,17 @@ import {
   startWantedApps,
 } from "./app-run-intent.ts";
 import { reconcileAppUrls } from "./app-url-reconcile.ts";
+import {
+  LATER_APP_PASS_TIMING,
+  startLaterAppPass,
+  type LaterAppPassTiming,
+} from "./app-boot-later.ts";
+import {
+  closeOfficeAppCalls,
+  openAppCallLimit,
+  openOfficeAppCalls,
+  type AppCallLimit,
+} from "./app-call-limit.ts";
 import type { AppSecrets } from "./app-secrets.ts";
 import { productionAppProxySecret } from "./app-proxy-secret.ts";
 import { readMovedIn } from "./office-move-swap.ts";
@@ -126,6 +141,7 @@ export function refuseAppThatMayNotRun(name: string): void {
 // is enabled, so a reboot starts it again.
 export function stopAppsThatMayNotRun(
   which: (app: AppRecord) => boolean,
+  options?: AppJobOptions,
 ): void {
   let apps: ReturnType<typeof appRegistry.list>;
   try {
@@ -144,7 +160,7 @@ export function stopAppsThatMayNotRun(
         `[ceiling] the folder rules made no choice for the app ${app.name} (${mayRun.failure}), so it stops.`,
       );
     try {
-      appSupervisor.stop(app.name);
+      appSupervisor.stop(app.name, options);
     } catch (err) {
       // A stop of an app with no unit fails, and nothing runs.
       if (appSupervisor.provablyNotRunning(app.name)) continue;
@@ -184,6 +200,12 @@ export function appOwnerReachable(app: AppRecord): boolean {
 }
 const appsWaitLogged = new Set<string>();
 
+// How the boot passes stop and restart an app: systemd does the wait. An app
+// that ignores SIGTERM takes ten seconds to end, and the port opens after them.
+const QUEUED: AppJobOptions = { queue: true };
+const restartQueued = (name: string): void =>
+  appSupervisor.restart(name, QUEUED);
+
 // What the boot passes work on: not an app whose move out of its sandbox waits
 // for its stop.
 function appSettled(app: AppRecord): boolean {
@@ -205,9 +227,21 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   // An app that is part of a move is the move's to stop and to start.
   const theirs = (app: AppRecord) => app.userId === userId && !appMoving(app);
   if (!appRegistry.list().some(theirs)) return;
+  passApps(theirs, appSecrets);
+}
+
+// The boot passes once more, after the port is open. `later`: for the later pass,
+// with the apps that had no unit before any pass wrote one, and its limit.
+// Answers the apps whose first start failed, and whether the limit cut a pass
+// that writes files: a running app can then have new files and an old process.
+function passApps(
+  theirs: (app: AppRecord) => boolean,
+  appSecrets: AppSecrets,
+  later?: { noUnit: readonly string[]; cut: () => boolean },
+): { notStarted: string[]; filesCut: boolean } {
   // First, so no pass finds an app running that may not run.
-  stopAppsThatMayNotRun(theirs);
-  const noUnit = appsWithoutUnitAtBoot(theirs);
+  stopAppsThatMayNotRun(theirs, QUEUED);
+  const noUnit = later?.noUnit ?? appsWithoutUnitAtBoot(theirs);
   // Before the pass that stops an app that may not run in a sandbox now.
   moveOutPrivateApps(theirs);
   const settled = (app: AppRecord) =>
@@ -217,19 +251,25 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   reconcileAppTokensAtBoot(settled);
   reconcileAppUrlsAtBoot(settled);
   appSecrets.syncNow({ boot: true });
+  const filesCut = later?.cut() ?? false;
   restartAppsWithLostLaunchers(failedApps);
   putBackAppsAfterMove(settled);
-  startWantedAppsAtBoot(noUnit);
+  const notStarted = startWantedAppsAtBoot(noUnit);
   startAppsAfterLock((name) => {
     const app = appRegistry.get(name);
     return !!app && theirs(app);
-  });
+  }, later?.cut);
   seedAppRunIntent(settled);
+  return { notStarted, filesCut };
 }
 
 // Starts the apps a lock stopped (restartAppsAfterLock) whose owner is
 // `reachable`; the others wait for a later call.
-export function startAppsAfterLock(reachable: (name: string) => boolean): void {
+// `keepFailed`: as in restartAppsAfterLock.
+export function startAppsAfterLock(
+  reachable: (name: string) => boolean,
+  keepFailed?: () => boolean,
+): void {
   try {
     const apps = lockdownApps(appSupervisor);
     const started = restartAppsAfterLock(
@@ -254,6 +294,7 @@ export function startAppsAfterLock(reachable: (name: string) => boolean): void {
         return typeof mayRun === "boolean" ? mayRun : "unknown";
       },
       reachable,
+      keepFailed,
     );
     if (started.length > 0)
       console.log(
@@ -490,7 +531,11 @@ function reconcileAppIsolationAtBoot(
       refusal: isolatedAppRefusal,
       mayRun: (app) => appMayRun(app) === true,
       tokens: appTokens,
-      supervisor: appSupervisor,
+      supervisor: {
+        ...appSupervisor,
+        stop: (name) => appSupervisor.stop(name, QUEUED),
+        restart: restartQueued,
+      },
     });
     if (report.fixed.length + report.failed.length > 0)
       console.log(
@@ -501,17 +546,24 @@ function reconcileAppIsolationAtBoot(
   }
 }
 
-// Writes every app's launcher and unit again from its record.
+// Writes every app's launcher and unit again from its record, then reloads once.
 function regenerateAppsAfterMoveIn(): void {
+  const written: string[] = [];
   for (const app of appRegistry.list().filter(appOwnerReachable)) {
     try {
-      appSupervisor.regenerate(app);
+      appSupervisor.regenerateFiles(app);
+      written.push(app.name);
     } catch (err) {
       console.error(
         `[move-in] could not write the unit of the app ${app.name} again:`,
         err,
       );
     }
+  }
+  try {
+    appSupervisor.reloadUnits(written);
+  } catch (err) {
+    console.error("[move-in] systemd could not load the app units:", err);
   }
 }
 
@@ -549,8 +601,8 @@ function restartAppsWithLostLaunchers(names: readonly string[]): void {
   startFailedApps(names, "[app-launchers] boot");
 }
 
-function startFailedApps(names: readonly string[], when: string): void {
-  if (names.length === 0) return;
+function startFailedApps(names: readonly string[], when: string): string[] {
+  if (names.length === 0) return [];
   const report = restartFailedApps(names, {
     locked: () => officeLockedNow(),
     mayRun: (name) => {
@@ -558,13 +610,14 @@ function startFailedApps(names: readonly string[], when: string): void {
       return !!app && !appOwnerGone(app.userId) && appMayRun(app) === true;
     },
     restart: (name) => {
-      appSupervisor.restart(name);
+      restartQueued(name);
       appProcessStarted(name);
     },
   });
   console.log(
     `${when}: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
   );
+  return report.failed;
 }
 
 // Before any boot pass writes a unit: the apps with no unit on their host,
@@ -603,7 +656,7 @@ function putBackAppsAfterMove(
         appSupervisor.installStopped(app);
       },
       restart: (app) => {
-        appSupervisor.restart(app.name);
+        restartQueued(app.name);
         appProcessStarted(app.name);
       },
       done: (name) => void appRegistry.update(name, { ranBeforeMove: null }),
@@ -638,8 +691,9 @@ function putBackAppsOf(userId: string): void {
 // After the launcher, token, URL and secrets passes: the apps that had no
 // unit and whose record says they should run are installed (written,
 // enabled, started), unless the office is locked or the app may not run.
-function startWantedAppsAtBoot(names: readonly string[]): void {
-  if (names.length === 0) return;
+// Answers the ones whose install failed.
+function startWantedAppsAtBoot(names: readonly string[]): string[] {
+  if (names.length === 0) return [];
   const report = startWantedApps(names, {
     locked: () => officeLockedNow(),
     get: (name) => appRegistry.get(name),
@@ -653,6 +707,7 @@ function startWantedAppsAtBoot(names: readonly string[]): void {
     console.log(
       `[apps] boot: ${report.started.length} app(s) with no unit started, ${report.skipped.length} skipped, ${report.failed.length} failed`,
     );
+  return report.failed;
 }
 
 // Records written before the run intent existed get one from the app's
@@ -704,9 +759,9 @@ function reconcileAppTokensAtBoot(
       reloadUnits: (names) => appSupervisor.reloadUnits(names),
       unitInjectsToken: (name) => appSupervisor.unitInjectsToken(name),
       provisionToken: (name, raw) => appSupervisor.provisionToken(name, raw),
-      regenerate: (record) => appSupervisor.regenerate(record),
+      regenerateFiles: (record) => appSupervisor.regenerateFiles(record),
       states: (names) => appSupervisor.states(names),
-      restart: (name) => appSupervisor.restart(name),
+      restart: restartQueued,
     });
     const touched =
       report.provisioned.length + report.rewired.length + report.pruned.length;
@@ -737,10 +792,11 @@ function reconcileAppUrlsAtBoot(
       expectedUrl: (app) => appPublicUrl(app.hostLabel, appHostDomain()),
       readUnitFile: (name) => appSupervisor.readUnitFile(name),
       restoreUnitFile: (name, contents) =>
-        appSupervisor.restoreUnitFile(name, contents),
-      regenerate: (record) => appSupervisor.regenerate(record),
+        appSupervisor.restoreUnitFile(name, contents, { reload: false }),
+      regenerateFiles: (record) => appSupervisor.regenerateFiles(record),
+      reloadUnits: (names) => appSupervisor.reloadUnits(names),
       states: (names) => appSupervisor.states(names),
-      restart: (name) => appSupervisor.restart(name),
+      restart: restartQueued,
     });
     if (report.converged.length + report.failed.length > 0) {
       console.log(
@@ -752,51 +808,316 @@ function reconcileAppUrlsAtBoot(
   }
 }
 
+// The limits of the app work around the boot. Tests make them short.
+export interface AppBootTiming {
+  // All app calls before the port, and finishAppBoot.
+  limitMs: number;
+  // Of it, the wait for the apps that may not run to end. More than the units'
+  // own stop limit (APP_STOP_TIMEOUT_SEC in app-supervisor.ts).
+  stopWaitMs: number;
+  // One later pass (app-boot-later.ts).
+  laterLimitMs: number;
+  later: LaterAppPassTiming;
+}
+
+export const APP_BOOT_TIMING: AppBootTiming = {
+  limitMs: 20_000,
+  stopWaitMs: 12_000,
+  laterLimitMs: 10_000,
+  later: LATER_APP_PASS_TIMING,
+};
+
+// What the boot's limit left for the later pass.
+interface AppBootWork {
+  appSecrets: AppSecrets;
+  timing: AppBootTiming;
+  // The apps with no unit before the first pass wrote one. null: not read yet, or
+  // the limit cut the read. An app that could not be read counts as one with a
+  // unit, so a cut list lacks apps.
+  noUnit: readonly string[] | null;
+  // The apps that ran before passes that were cut, with their createdAt: any of
+  // them can have new files and an old process. Each restarts once.
+  owed: Map<string, number>;
+  // The units after a move-in are not written yet.
+  movedIn: boolean;
+  // Failed apps that had their one start.
+  tried: Set<string>;
+}
+
+let bootWork: AppBootWork | null = null;
+let bootLimit: AppCallLimit | null = null;
+let cancelLaterPass: (() => void) | null = null;
+
+// The apps that run now, by name with their createdAt. ADVISORY: never throws.
+function runningApps(
+  only: (app: AppRecord) => boolean,
+): ReadonlyMap<string, number> {
+  try {
+    const apps = appRegistry.list().filter(only);
+    const states = appSupervisor.states(apps.map((app) => app.name));
+    return new Map(
+      apps
+        .filter((app) => {
+          const state = states.get(app.name)?.state;
+          return state === "running" || state === "starting";
+        })
+        .map((app) => [app.name, app.createdAt]),
+    );
+  } catch (err) {
+    console.error("[apps] boot: could not read which apps run:", err);
+    return new Map();
+  }
+}
+
+// The apps that must be at rest when the port opens: they may not run, or they
+// must run in a sandbox and there is none now. ADVISORY: never throws.
+function appsThatMustRest(): string[] {
+  try {
+    return appRegistry
+      .list()
+      .filter(
+        (app) =>
+          appOwnerReachable(app) &&
+          (appMayRun(app) !== true || isolatedAppRefusal(app) !== null),
+      )
+      .map((app) => app.name);
+  } catch (err) {
+    console.error("[apps] boot: could not read which apps must stop:", err);
+    return [];
+  }
+}
+
+// Their stops are queued. Waits for their end, for `ms` at most, and names the
+// ones that are still up.
+async function waitForStops(ms: number, limit: AppCallLimit): Promise<void> {
+  let up = appsThatMustRest();
+  const end = performance.now() + ms;
+  while (up.length > 0 && !limit.cut()) {
+    up = up.filter((name) => !appSupervisor.provablyNotRunning(name));
+    if (up.length === 0 || performance.now() >= end) break;
+    await Bun.sleep(100);
+  }
+  if (up.length > 0)
+    console.error(
+      `[apps] boot: these apps may not run, and Isomux could not confirm that they stopped: ${up.join(", ")}`,
+    );
+}
+
+// The app work of the boot after the port is open: the apps a lock stopped and
+// the run intent of old records, under the rest of the boot's limit. When the
+// limit cut the passes, the later pass does what is left.
+export function finishAppBoot(): void {
+  const limit = bootLimit;
+  const work = bootWork;
+  bootLimit = null;
+  bootWork = null;
+  try {
+    if (!limit?.cut()) {
+      // An isolated member's start at their runner's connect
+      // (reconcileMemberApps).
+      startAppsAfterLock(
+        (name) => {
+          const app = appRegistry.get(name);
+          return !app || appOwnerReachable(app);
+        },
+        () => limit?.cut() ?? false,
+      );
+      // Then records from before the run intent existed get one.
+      if (appHostingUnsupported() === null) seedAppRunIntent();
+    }
+  } finally {
+    limit?.end();
+  }
+  if (!work || !limit?.cut()) return;
+  console.error(
+    "[apps] boot: the app work took too long; the rest runs in the background once the server's app service answers",
+  );
+  cancelLaterPass = startLaterAppPass(
+    {
+      answers: async () => {
+        const answer = (await appSupervisor.answers?.()) ?? true;
+        if (!answer && cancelLaterPass) closeOfficeAppCalls();
+        return answer;
+      },
+      open: openOfficeAppCalls,
+      pass: () => {
+        const result = laterPass(work);
+        if (!result.cut) cancelLaterPass = null;
+        return result;
+      },
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        timer.unref();
+        return () => clearTimeout(timer);
+      },
+      log: (line) => console.error(line),
+    },
+    work.timing.later,
+  );
+}
+
+// One pass over what the boot left (app-boot-later.ts). Synchronous.
+function laterPass(work: AppBootWork): { cut: boolean; progress: boolean } {
+  // The lock stops the process, and the unlock's boot does the rest.
+  if (officeLockedNow()) return { cut: false, progress: false };
+  const limit = openAppCallLimit(work.timing.laterLimitMs);
+  const amount = () => (work.noUnit?.length ?? Infinity) + work.owed.size;
+  const before = amount();
+  try {
+    const theirs = (app: AppRecord) =>
+      appOwnerReachable(app) && !appMoving(app) && !isolationChanging(app.name);
+    const noUnit = work.noUnit ?? appsWithoutUnitAtBoot(theirs);
+    if (!limit.cut()) work.noUnit = noUnit;
+    const running = runningApps(theirs);
+    if (!limit.cut()) {
+      if (work.movedIn) regenerateAppsAfterMoveIn();
+      work.movedIn &&= limit.cut();
+      const { notStarted, filesCut } = passApps(theirs, work.appSecrets, {
+        noUnit,
+        cut: () => limit.cut(),
+      });
+      // A failure of its own is not tried again.
+      work.noUnit = limit.cut() ? notStarted : [];
+      if (filesCut)
+        for (const [name, createdAt] of running) work.owed.set(name, createdAt);
+      else restartOwedApps(work, limit, theirs);
+    }
+    if (!limit.cut()) {
+      const names = failedAppsToRetry({
+        list: () => appRegistry.list(),
+        skip: (app) => !theirs(app) || work.tried.has(app.name),
+        states: (all) => appSupervisor.states(all),
+      });
+      const failed = startFailedApps(names, "[apps] after a cut boot");
+      for (const name of names)
+        if (!limit.cut() || !failed.includes(name)) work.tried.add(name);
+    }
+  } finally {
+    limit.end();
+  }
+  return { cut: limit.cut(), progress: amount() < before };
+}
+
+// Each app that a cut pass may have left with an old process restarts once, when
+// it is still the same app, meant to run, and may run. An app that ended by
+// itself since then starts again too: nothing here reads its state.
+function restartOwedApps(
+  work: AppBootWork,
+  limit: AppCallLimit,
+  only: (app: AppRecord) => boolean,
+): void {
+  for (const [name, createdAt] of [...work.owed]) {
+    const app = appRegistry.get(name);
+    if (
+      app?.createdAt === createdAt &&
+      app.shouldRun !== false &&
+      app.archived !== true &&
+      app.ranBeforeMove === undefined &&
+      only(app) &&
+      appMayRun(app) === true
+    )
+      try {
+        restartQueued(name);
+        appProcessStarted(name);
+      } catch (err) {
+        if (limit.cut()) return;
+        console.error(`[apps] the app "${name}" could not be restarted:`, err);
+      }
+    work.owed.delete(name);
+  }
+}
+
+// At the stop of the server: nothing of its boot goes on.
+export function stopAppBoot(): void {
+  stopAppBootRetry();
+  cancelLaterPass?.();
+  cancelLaterPass = null;
+  bootLimit?.end();
+  bootLimit = null;
+  bootWork = null;
+  openOfficeAppCalls();
+}
+
 // The app passes of startServer, before the listener. startServer skips them
-// when app hosting is off.
+// when app hosting is off. All their calls have one limit, which goes on to
+// finishAppBoot: an updater waits 90 s for GET /readyz, and then rolls back. When
+// it ends, no other pass starts, so none writes a token or a secret for an app
+// that it could not restart.
 export async function bootApps({
   step,
   appSecrets,
+  timing = APP_BOOT_TIMING,
 }: {
   step: BootStep;
   appSecrets: AppSecrets;
+  timing?: AppBootTiming;
 }): Promise<void> {
+  const limit = (bootLimit = openAppCallLimit(timing.limitMs));
+  const work: AppBootWork = (bootWork = {
+    appSecrets,
+    timing,
+    noUnit: null,
+    owed: new Map(),
+    movedIn: false,
+    tried: new Set(),
+  });
+  const pass = (name: string, run: () => void): void => {
+    if (!limit.cut()) step(name, run);
+  };
+  const running = step("runningApps", () => runningApps(appOwnerReachable));
   // The apps that may not run: a box reboot starts their enabled units, and a
   // crash can come between a pack save and its stops. First, so no pass below
   // finds one running. An isolated member's apps get this at their runner's
   // connect (reconcileMemberApps).
-  step("stopAppsThatMayNotRun", () => stopAppsThatMayNotRun(appOwnerReachable));
+  pass("stopAppsThatMayNotRun", () =>
+    stopAppsThatMayNotRun(appOwnerReachable, QUEUED),
+  );
   // Before any pass below writes a unit: the apps with none (a restore onto a
   // new box). The ones meant to run start at the end.
-  const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
+  pass("appsWithoutUnitAtBoot", () => {
+    const noUnit = appsWithoutUnitAtBoot();
+    if (!limit.cut()) work.noUnit = noUnit;
+  });
   // Before anything can start an app: one that must run in a sandbox and does
   // not is stopped here.
-  step("moveOutPrivateApps", () => moveOutPrivateApps(appOwnerReachable));
-  step("reconcileAppIsolationAtBoot", () => reconcileAppIsolationAtBoot());
+  pass("moveOutPrivateApps", () => moveOutPrivateApps(appOwnerReachable));
+  pass("reconcileAppIsolationAtBoot", () => reconcileAppIsolationAtBoot());
   // The first boot after a move-in (slice 2c-1): the app units came with
   // the old office's home and name its machine (the app's address, PATH).
-  if (step("readMovedIn", () => readMovedIn(STATE_ROOT))?.report.units === null)
-    step("regenerateAppsAfterMoveIn", regenerateAppsAfterMoveIn);
+  work.movedIn =
+    step("readMovedIn", () => readMovedIn(STATE_ROOT))?.report.units === null;
+  if (work.movedIn)
+    pass("regenerateAppsAfterMoveIn", () => {
+      regenerateAppsAfterMoveIn();
+      work.movedIn = limit.cut();
+    });
   // A restore from backup has no launchers (backup-exclusions.ts): they
   // are written before the token pass restarts anything.
-  const failedApps = step("reconcileAppLaunchersAtBoot", () =>
-    reconcileAppLaunchersAtBoot(),
-  );
-  step("reconcileAppTokensAtBoot", () => reconcileAppTokensAtBoot());
+  let failedApps: string[] = [];
+  pass("reconcileAppLaunchersAtBoot", () => {
+    failedApps = reconcileAppLaunchersAtBoot();
+  });
+  pass("reconcileAppTokensAtBoot", () => reconcileAppTokensAtBoot());
   // Then their addresses, on the units the pass above may just have written.
-  step("reconcileAppUrlsAtBoot", () => reconcileAppUrlsAtBoot());
+  pass("reconcileAppUrlsAtBoot", () => reconcileAppUrlsAtBoot());
   // Then their vault secrets: a lost file is written again, and a unit
   // written before app secrets existed gets its line.
-  await step("appSecrets.sync", () => appSecrets.sync({ boot: true }));
+  pass("appSecrets.sync", () => appSecrets.syncNow({ boot: true }));
+  if (limit.cut()) work.owed = new Map(running);
   // Last: the apps that failed with no launcher start with their token,
   // address and secrets in place.
-  step("restartAppsWithLostLaunchers", () =>
+  pass("restartAppsWithLostLaunchers", () =>
     restartAppsWithLostLaunchers(failedApps),
   );
   // Then the apps that a move left down.
-  step("putBackAppsAfterMove", () => putBackAppsAfterMove());
+  pass("putBackAppsAfterMove", () => putBackAppsAfterMove());
   // Then the apps that had no unit and were meant to run.
-  step("startWantedAppsAtBoot", () => startWantedAppsAtBoot(noUnit));
+  pass("startWantedAppsAtBoot", () => {
+    const failed = startWantedAppsAtBoot(work.noUnit ?? []);
+    work.noUnit = limit.cut() ? failed : [];
+  });
+  // Their stops overlap the passes above.
+  await step("waitForStops", () => waitForStops(timing.stopWaitMs, limit));
   // A member's apps move with their OS user (member-app-move.ts).
   step("setMemberAppMoveDeps", () =>
     setMemberAppMoveDeps({
@@ -844,7 +1165,9 @@ export function retryAppsAfterMachineBoot(
   stopAppBootRetry();
   cancelAppBootRetry = startAppBootRetry({
     ...seams,
-    retry: () =>
+    retry: () => {
+      // The later pass starts them, when their host answers.
+      if (cancelLaterPass) return;
       startFailedApps(
         failedAppsToRetry({
           list: () => appRegistry.list(),
@@ -853,7 +1176,8 @@ export function retryAppsAfterMachineBoot(
           states: (names) => appSupervisor.states(names),
         }),
         "[apps] after a boot of the machine",
-      ),
+      );
+    },
   });
 }
 

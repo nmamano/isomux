@@ -308,6 +308,18 @@ first app step of a boot stops the ones that run. One start is outside the rule:
 systemd starts an enabled unit at a reboot of the server, before the office can
 check it.
 
+The app work before the port opens has one limit of 20 seconds, because an
+updater waits 90 seconds for `GET /readyz` and then rolls back
+(`server/app-call-limit.ts`). A boot pass only queues its stops and restarts: an
+app that ignores SIGTERM takes 10 seconds to end, and systemd, or the container's
+supervisor, does that wait. A later stop or delete takes the place of a queued
+restart, and until the old process has ended the app reads "starting". The port
+waits for the end of an app that may not run, for 12 seconds at most; the log
+names one that is still up. When the limit ends, no other pass starts. The same
+passes run again after the port is open, once systemd has answered an async
+question (`server/app-boot-later.ts`). While it does not answer, every other call
+to it is refused at once, so none blocks the server.
+
 Stop and archive also disable the unit, so a reboot does not start the app, and
 start and restart enable it again (`keepAppOff` and `prepareAppStart` in
 `server/office-apps.ts`). A stop that Isomux makes itself, for a lock, a move or

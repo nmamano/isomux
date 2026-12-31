@@ -31,6 +31,8 @@ START_LIMIT = 5
 START_WINDOW = 60
 # Seconds an app monitor has to start its app before it gets one SIGTERM.
 READY_TIMEOUT = 30
+# Seconds an app monitor has to end its app and write its receipt.
+HALT_TIMEOUT = 12
 # Seconds a client has to send its whole control request.
 REQUEST_TIMEOUT = 2
 # Office restart delay: doubles per exit up to the maximum, and returns to the
@@ -255,6 +257,10 @@ class Supervisor:
         self.live = {}
         # name -> [launch time, readiness SIGTERM sent]
         self.launched = {}
+        # name -> the time when its monitor, asked to end the app, must be gone
+        self.halting = {}
+        # The halting apps that start again when their old process is gone.
+        self.relaunch = set()
         self.runtime = {}
         self.attempts = {}
         self.next_start = {}
@@ -324,6 +330,10 @@ class Supervisor:
     def tick(self):
         for name, proc in list(self.live.items()):
             if proc.poll() is None:
+                if name in self.halting:
+                    if time.monotonic() > self.halting[name]:
+                        raise SupervisionFatal("App cleanup did not finish; name and port remain reserved")
+                    continue
                 launched = self.launched[name]
                 if self.runtime[name]["state"] != "starting":
                     continue
@@ -348,6 +358,12 @@ class Supervisor:
             self.runtime[name].pop("memoryLimitHit", None)
             if result.get("memoryLimitMb"):
                 self.runtime[name]["memoryLimitHit"] = {"limitMb": result["memoryLimitMb"], "stopped": True}
+            if self.halting.pop(name, None) is not None:
+                self.runtime[name]["state"] = "stopped"
+                if name in self.relaunch:
+                    self.relaunch.discard(name)
+                    self.start_asked(name)
+                continue
             self.runtime[name]["state"] = "failed" if code else "stopped"
             if code and self.records[name]["wanted"]:
                 self.runtime[name]["restartCount"] += 1
@@ -359,30 +375,34 @@ class Supervisor:
 
     def start_asked(self, name):
         """A start somebody asked for: a new start window, and the restart
-        count and the memory sign of the earlier run go."""
+        count and the memory sign of the earlier run go. While the old process
+        still ends, the start waits for that."""
+        if name in self.halting:
+            self.relaunch.add(name)
+            return
         self.attempts[name] = []
         self.runtime[name]["restartCount"] = 0
         self.runtime[name].pop("memoryLimitHit", None)
         self.launch(name)
 
-    def halt(self, name):
+    def ask_halt(self, name):
+        """Ask the app to end, with no wait: tick sees its end. A later ask
+        moves no deadline. A start that waited for the end is dropped."""
         self.next_start.pop(name, None)
+        self.relaunch.discard(name)
         proc = self.live.get(name)
-        if proc is not None:
+        if proc is None:
+            self.runtime.setdefault(name, {"restartCount": 0})["state"] = "stopped"
+        elif name not in self.halting:
             proc.terminate()
-            deadline = time.monotonic() + 12
-            while proc.poll() is None:
-                if time.monotonic() > deadline:
-                    raise SupervisionFatal("App cleanup did not finish; name and port remain reserved")
-                time.sleep(0.02)
-            # tick validates the cleanup receipt. Temporarily suppress auto restart.
-            wanted = self.records[name]["wanted"]
-            self.records[name]["wanted"] = False
-            try:
-                self.tick()
-            finally:
-                self.records[name]["wanted"] = wanted
-        self.runtime.setdefault(name, {"restartCount": 0})["state"] = "stopped"
+            self.halting[name] = time.monotonic() + HALT_TIMEOUT
+
+    def halt(self, name):
+        self.ask_halt(name)
+        # tick validates the cleanup receipt and holds the deadline.
+        while name in self.live:
+            self.tick()
+            time.sleep(0.02)
 
     def call(self, request):
         self.tick()
@@ -396,7 +416,9 @@ class Supervisor:
             self.validate_definition(definition)
             name = definition["name"]
             old = self.records.get(name)
-            was_active = name in self.live or name in self.next_start
+            # An app that a queued stop still ends is at rest.
+            was_active = name in self.next_start or (
+                name in self.live and (name not in self.halting or name in self.relaunch))
             self.records[name] = {"definition": definition, "wanted": old["wanted"] if old else op != "regenerate"}
             self.save()
             self.runtime.setdefault(name, {"state": "stopped", "restartCount": 0})
@@ -448,7 +470,11 @@ class Supervisor:
             self.records[name]["wanted"] = op in ("start", "restart")
             self.save()  # Stop intent survives a crash during cleanup.
             if op != "start":
-                self.halt(name)
+                # The caller need not wait for the old process to end.
+                if request.get("queue") is True and op != "delete":
+                    self.ask_halt(name)
+                else:
+                    self.halt(name)
             if op in ("start", "restart"):
                 self.start_asked(name)
             if op == "delete":

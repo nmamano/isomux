@@ -998,6 +998,100 @@ except OSError:
   }
 }, 30_000);
 
+// Task 5b6c710b: queued stops and restarts. The office start asks for one
+// after the other, and each app that ignores SIGTERM took two seconds.
+const STUBBORN = () => `trap '' TERM; exec ${process.execPath} app.ts`;
+
+// The app runs, and its old process still answers after the call.
+async function queued(verb: "stop" | "restart") {
+  supervisor.install({ ...app, command: STUBBORN() });
+  const old = await appResponse(1);
+  supervisor[verb](app.name, { queue: true });
+  // The enabling condition of every case: nothing has ended yet.
+  expect(alive(old.pid)).toBe(true);
+  return old;
+}
+const starts = () =>
+  Number(readFileSync(join(root, "data", "counter"), "utf8"));
+
+// MUTANTS: queue is not read (dies: the old process is gone); the start comes
+// with the call and not with the exit (dies: "running" with two processes, or
+// the old secrets).
+test("a queued restart returns at once, and the new process has what its files held then", async () => {
+  const old = await queued("restart");
+  expect(state()?.state).not.toBe("stopped");
+  expect(supervisor.provablyNotRunning(app.name)).toBe(false);
+  supervisor.provisionToken(app.name, "synthetic-token-two");
+  const next = await appResponse(2, 15_000);
+  expect(next.token).toBe("synthetic-token-two");
+  expect(alive(old.pid)).toBe(false);
+  await until(() => state()?.state === "running", "the app is not running");
+  expect(state()).toEqual({ state: "running", restartCount: 0 });
+}, 30_000);
+
+// MUTANTS: the queued start goes on after a stop or a delete; a start or a
+// reinstall while the old process ends is lost; a reinstall counts an app that a
+// queued stop ends as one that runs. A stop and an install end the app in the
+// same way as the delete and the reinstall here.
+for (const [first, then, act, runs] of [
+  [
+    "restart",
+    "a queued stop",
+    () => supervisor.stop(app.name, { queue: true }),
+    1,
+  ],
+  ["restart", "a delete", () => supervisor.teardown(app.name), 1],
+  ["stop", "a start", () => supervisor.start(app.name), 2],
+  // It keeps what was asked, as for an app at rest.
+  ["stop", "a reinstall", () => supervisor.reinstall(app), 1],
+  ["restart", "a reinstall", () => supervisor.reinstall(app), 2],
+] satisfies ["stop" | "restart", string, () => void, number][])
+  test(`${then} after a queued ${first} takes its place`, async () => {
+    const old = await queued(first);
+    act();
+    await until(() => !alive(old.pid), "the old process did not end");
+    if (runs === 2) {
+      expect((await appResponse(2, 15_000)).count).toBe(2);
+      return;
+    }
+    // Longer than a launch and the restart delay of this file.
+    await Bun.sleep(1_000);
+    expect([starts(), await response()]).toEqual([1, null]);
+    expect(state()?.state).toBe(then === "a delete" ? "unknown" : "stopped");
+    expect(supervisor.provablyNotRunning(app.name)).toBe(true);
+  }, 30_000);
+
+// MUTANT: the intent is saved when the process has ended.
+test("a queued stop holds over a restart of the container", async () => {
+  await queued("stop");
+  await closeDaemon();
+  await boot();
+  expect(state()?.state).toBe("stopped");
+  await Bun.sleep(500);
+  expect(starts()).toBe(1);
+}, 30_000);
+
+// MUTANTS: a queued stop has no deadline; each later call starts it again.
+test("a queued stop that does not finish stops the container at its first deadline", async () => {
+  await closeDaemon();
+  await boot([], "pipe", { patch: { HALT_TIMEOUT: 2 } });
+  const monitor = await installCanaryApp();
+  // It can neither end the app nor write its receipt.
+  process.kill(monitor, "SIGSTOP");
+  const from = performance.now();
+  try {
+    while (
+      rawRpc({ op: "stop", name: app.name, queue: true }, 3_000)?.ok === true
+    ) {
+      expect(performance.now() - from).toBeLessThan(10_000);
+      await Bun.sleep(300);
+    }
+    await daemonExit();
+  } finally {
+    if (alive(monitor)) process.kill(monitor, "SIGKILL");
+  }
+}, 40_000);
+
 // A container cannot nest the sandbox. The refusal comes before any call: with
 // no supervisor there, every other verb says that it is unavailable.
 test("an isolated app is never written or started in a container", () => {

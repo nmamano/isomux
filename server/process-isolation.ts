@@ -23,6 +23,8 @@ export type ProcessIsolationProbe =
       available: false;
       reason: Exclude<ProcessIsolationReason, "turned_off">;
       detail: string;
+      // The probe did not end in its limit, so this is no answer of the host.
+      timedOut?: true;
     };
 
 export type ProcessIsolationStatus =
@@ -64,6 +66,48 @@ const MAX_PROBE_PIDS = 5;
 
 export async function probeProcessIsolation(
   deps: ProcessIsolationProbeDeps,
+  // For all its runs together.
+  limitMs?: number,
+): Promise<ProcessIsolationProbe> {
+  try {
+    return await probeHost(
+      limitMs === undefined ? deps : { ...deps, run: limited(deps, limitMs) },
+    );
+  } catch (error) {
+    if (!isTimeout(error)) throw error;
+    return {
+      available: false,
+      reason: "denied",
+      detail: `the check did not end in ${(limitMs ?? 0) / 1000} s`,
+      timedOut: true,
+    };
+  }
+}
+
+const isTimeout = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException | null)?.code === "ETIMEDOUT";
+
+// The runs of `deps`, each with the time that the earlier ones left.
+function limited(
+  deps: ProcessIsolationProbeDeps,
+  limitMs: number,
+): ProcessIsolationProbeDeps["run"] {
+  let left = limitMs;
+  return async (argv, options) => {
+    if (left < 1)
+      throw Object.assign(new Error("no time is left"), { code: "ETIMEDOUT" });
+    const start = performance.now();
+    try {
+      return await deps.run(argv, { ...options, timeoutMs: Math.ceil(left) });
+    } finally {
+      left -= performance.now() - start;
+    }
+  };
+}
+
+// A run that ends at its limit throws, from every step: it is no answer.
+async function probeHost(
+  deps: ProcessIsolationProbeDeps,
 ): Promise<ProcessIsolationProbe> {
   if (deps.platform !== "linux")
     return {
@@ -78,6 +122,7 @@ export async function probeProcessIsolation(
       isolate: true,
     });
   } catch (error) {
+    if (isTimeout(error)) throw error;
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT")
       return {
@@ -161,7 +206,8 @@ async function countsTasksPerSession(
     });
     const own = outside.stdout.trim();
     return outside.exitCode === 0 && own !== "" && own !== inside;
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) throw error;
     return false;
   }
 }
@@ -180,7 +226,8 @@ async function apparmorLabel(deps: ProcessIsolationProbeDeps): Promise<string> {
   try {
     const outside = await deps.run(["cat", APPARMOR_LABEL], { env: deps.env });
     return outside.exitCode === 0 ? outside.stdout.trim() : "";
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) throw error;
     return "";
   }
 }
@@ -194,7 +241,8 @@ async function systemctlWorks(
       { env: deps.env, output: "ignore" },
     );
     return outside.exitCode === 0;
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) throw error;
     return false;
   }
 }

@@ -171,8 +171,8 @@ describe("the office start", () => {
         sup.unitsMissingRuntimePath.add(`${who}-failed`);
       }
       sup.unitIsolationCurrent = (app) => !old.has(app.name);
-      const regenerate = sup.regenerate.bind(sup);
-      sup.regenerate = (app) => {
+      const regenerate = sup.regenerateFiles.bind(sup);
+      sup.regenerateFiles = (app) => {
         regenerate(app);
         old.delete(app.name);
       };

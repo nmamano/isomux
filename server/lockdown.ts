@@ -342,6 +342,9 @@ export function restartAppsAfterLock(
   apps: LockdownApps,
   mayRun: (name: string) => boolean | "unknown",
   reachable: (name: string) => boolean = () => true,
+  // Asked after a start that failed: keep the name in
+  // LOCKDOWN_WAITING_APPS_FILE (the boot's limit refused the call).
+  keepFailed: (name: string) => boolean = () => false,
 ): string[] {
   // The enabled bit first, with or without a record of stopped apps (the
   // unlock of an older release drops that one and keeps this one).
@@ -395,6 +398,7 @@ export function restartAppsAfterLock(
       started.push(name);
     } catch (err) {
       console.error(`[lockdown] the app ${name} did not start:`, err);
+      if (keepFailed(name)) kept.push(name);
     }
   }
   if (kept.length > 0)

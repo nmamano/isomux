@@ -148,9 +148,9 @@ export function lockedAppSupervisor(
   // host with a new breaker.
   return {
     ...router,
-    stop: (appName) => {
+    stop: (appName, options) => {
       try {
-        router.stop(appName);
+        router.stop(appName, options);
       } catch (error) {
         const owner = deps.owners([appName]).get(appName);
         if (owner && held.delete(owner)) failedAt.set(owner, now());

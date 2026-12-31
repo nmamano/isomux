@@ -53,8 +53,10 @@ export interface AppUrlReconcileDeps {
   expectedUrl(app: AppRecord): string | null;
   // The supervisor's raw-unit seam + its file/activation verbs.
   readUnitFile(appName: string): string | null;
+  // Only the file. Both writes are followed by one reloadUnits for all.
   restoreUnitFile(appName: string, contents: string): void;
-  regenerate(app: AppRecord): void;
+  regenerateFiles(app: AppRecord): void;
+  reloadUnits(appNames: readonly string[]): boolean;
   states(appNames: readonly string[]): Map<string, AppRuntime>;
   restart(appName: string): void;
 }
@@ -149,18 +151,38 @@ export function reconcileAppUrls(
     );
   }
 
-  for (const { app, previous, urlDrifted, hostChanged } of drifted) {
-    const state = before.get(app.name)?.state ?? "unknown";
+  // Every file first, and then one reload: each takes about half a second.
+  const written: typeof drifted = [];
+  for (const entry of drifted) {
+    const { name } = entry.app;
     try {
-      deps.regenerate(app);
+      deps.regenerateFiles(entry.app);
+      written.push(entry);
     } catch (err) {
-      report.failed.push(app.name);
+      report.failed.push(name);
       console.error(
-        `[app-urls] "${app.name}" unit could not be updated with its hostname environment:`,
+        `[app-urls] "${name}" unit could not be updated with its hostname environment:`,
         err,
       );
-      continue;
     }
+  }
+  if (written.length === 0) return report;
+  try {
+    deps.reloadUnits(written.map((entry) => entry.app.name));
+  } catch (err) {
+    console.error(
+      "[app-urls] boot: systemd could not load the updated units; putting the previous ones back so the next boot retries:",
+      err,
+    );
+    for (const { app } of written) report.failed.push(app.name);
+    putBack(deps, written);
+    return report;
+  }
+
+  const notRestarted: typeof drifted = [];
+  for (const entry of written) {
+    const { app, urlDrifted, hostChanged } = entry;
+    const state = before.get(app.name)?.state ?? "unknown";
     // A host assignment that appears is staged without a restart because no
     // running process can hold a value that did not exist. An assignment that
     // changes restarts because a running process may hold the old value. An app
@@ -182,27 +204,47 @@ export function reconcileAppUrls(
       report.restarted.push(app.name);
     } catch (err) {
       report.failed.push(app.name);
+      notRestarted.push(entry);
       console.error(
         `[app-urls] "${app.name}" could not be restarted onto its hostname environment; putting its previous unit back so the next boot retries:`,
         err,
       );
-      // The launcher regenerate also rewrote is byte-identical - it is derived
-      // from the record's command, and no record changed here - so the unit is
-      // the whole rollback. What the app's state ends up as is systemd's
-      // answer to a restart that failed, and is reported as such by the
-      // supervisor; this only restores what the pass itself changed.
-      try {
-        deps.restoreUnitFile(app.name, previous);
-      } catch (restoreErr) {
-        // The one unrepairable outcome: the app runs on an old environment
-        // behind a unit that claims otherwise.
-        console.error(
-          `[app-urls] "${app.name}" unit could NOT be put back: it now claims a hostname environment the running app does not have, and no later boot will notice. Restart it to fix:`,
-          restoreErr,
-        );
-      }
     }
   }
+  putBack(deps, notRestarted);
 
   return report;
+}
+
+// The launcher regenerateFiles also rewrote is byte-identical - it is derived
+// from the record's command, and no record changed here - so the unit is the
+// whole rollback. What the app's state ends up as is systemd's answer to a
+// restart that failed, and is reported as such by the supervisor; this only
+// restores what the pass itself changed.
+function putBack(
+  deps: AppUrlReconcileDeps,
+  entries: readonly { app: AppRecord; previous: string }[],
+): void {
+  if (entries.length === 0) return;
+  for (const { app, previous } of entries) {
+    try {
+      deps.restoreUnitFile(app.name, previous);
+    } catch (err) {
+      // The one unrepairable outcome: the app runs on an old environment
+      // behind a unit that claims otherwise.
+      console.error(
+        `[app-urls] "${app.name}" unit could NOT be put back: it now claims a hostname environment the running app does not have, and no later boot will notice. Restart it to fix:`,
+        err,
+      );
+    }
+  }
+  try {
+    deps.reloadUnits(entries.map(({ app }) => app.name));
+  } catch (err) {
+    // The files are back, so the next boot sees the drift and reloads.
+    console.error(
+      "[app-urls] boot: systemd could not load the previous units:",
+      err,
+    );
+  }
 }

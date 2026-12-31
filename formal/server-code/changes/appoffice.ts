@@ -19,7 +19,11 @@ export const appoffice: Changes = {
         text.replace(/from "\.\/([a-z-]+)\.ts"/g, (from, file) =>
           OUTSIDE.includes(file) ? `from ${stand("apps-outside.ts")}` : from,
         ),
-      edit(["Bun.sleep(ms)", "modelSleep(ms)"]),
+      edit(
+        ["Bun.sleep(ms)", "modelSleep(ms)"],
+        // The boot's wait for stops: a planted start leaves an app up there.
+        ["Bun.sleep(100)", "modelSleep(100)"],
+      ),
       (text) =>
         `import { sleep as modelSleep } from ${stand("apps-outside.ts")};\n${text}`,
     ),

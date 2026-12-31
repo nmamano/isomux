@@ -83,7 +83,7 @@
     {
       "path": "server/office-apps.ts",
       "symbols": {
-        "stopAppsThatMayNotRun": "d35e16adee9aaebe9ad9ae4bd16e6647deb2eb2f118104f112845e0974f28a69"
+        "stopAppsThatMayNotRun": "0c72194421b0b10f7dad311587fb26a0030f5039449006b7d5a0f4df45bf9755"
       }
     },
     {
