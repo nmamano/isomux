@@ -19,6 +19,7 @@ import {
   type AskEntry,
   type AskRuleSave,
   type InstructionsScope,
+  type McpSignInWire,
 } from "../shared/types.ts";
 import { isRunnableCommand } from "../shared/runnable-command.ts";
 import { ASK_RULE_LINE_MAX, askAgentId } from "./asks.ts";
@@ -49,6 +50,9 @@ export interface AskAudienceDeps {
   // registration reaches (osUserReach in app-public.ts). askMemberWire gives it
   // to office owners only.
   appOsUser?: (name: string, createdAt: number) => AppOsUserReach | undefined;
+  // The servers that the member's card for lost MCP sign-ins lists
+  // (mcp-sign-in-lost.ts).
+  mcpSignInsOf?: (userId: string) => McpSignInWire[];
 }
 
 // The agent's suggested rule an answer may save (task 4898c572), or null:

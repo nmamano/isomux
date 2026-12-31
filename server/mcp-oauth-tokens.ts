@@ -23,6 +23,12 @@ function scopeKey(scope: SecretScope): string {
   return scope.kind === "office" ? "office" : `user:${scope.userId}`;
 }
 
+function scopeOfKey(key: string): SecretScope {
+  return key === "office"
+    ? { kind: "office" }
+    : { kind: "user", userId: key.slice("user:".length) };
+}
+
 export function oauthTokenKey(
   scope: SecretScope,
   name: string,
@@ -78,12 +84,8 @@ export function listOAuthAccessTokens(): {
     // (the field rules), and a normalized URL has none either.
     const first = key.indexOf("\n");
     const second = key.indexOf("\n", first + 1);
-    const scopeKey = key.slice(0, first);
     out.push({
-      scope:
-        scopeKey === "office"
-          ? { kind: "office" }
-          : { kind: "user", userId: scopeKey.slice("user:".length) },
+      scope: scopeOfKey(key.slice(0, first)),
       name: key.slice(first + 1, second),
       url: key.slice(second + 1),
       accessToken: cached.accessToken,
@@ -131,6 +133,17 @@ export function markOAuthSignInNeeded(scope: SecretScope, name: string): void {
 
 export function oauthSignInNeeded(scope: SecretScope, name: string): boolean {
   return signInNeeded.has(registrationPrefix(scope, name));
+}
+
+// The registrations whose sign-in is lost.
+export function listOAuthSignInNeeded(): {
+  scope: SecretScope;
+  name: string;
+}[] {
+  return [...signInNeeded].map((prefix) => {
+    const [scope, name] = prefix.split("\n");
+    return { scope: scopeOfKey(scope), name };
+  });
 }
 
 // What the office knows of a registration's sign-in. "unknown": a sign-in is

@@ -15,14 +15,21 @@ let running: {
   timer: ReturnType<typeof setInterval>;
 } | null = null;
 
-export function startMcpOAuthRefresh(oauth: McpOAuth): void {
+// `passed` runs after each pass.
+export function startMcpOAuthRefresh(
+  oauth: McpOAuth,
+  passed: () => void,
+): void {
   endMcpOAuthRefresh();
   // A backstop: the refresher catches its own failures.
   const refresh = () => {
     noteLoopActivity("timer", "mcp-oauth-refresh");
-    void oauth.refreshDue().catch(() => {
-      console.error("[mcp] an OAuth refresh pass failed");
-    });
+    void oauth
+      .refreshDue()
+      .catch(() => {
+        console.error("[mcp] an OAuth refresh pass failed");
+      })
+      .then(passed);
   };
   refresh();
   running = { oauth, timer: setInterval(refresh, MCP_OAUTH_TICK_MS) };

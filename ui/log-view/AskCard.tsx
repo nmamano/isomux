@@ -414,7 +414,7 @@ function ReplyAskCard({
   // does not have. A step on the Integrations page that the card draws
   // (AskStepBlock) is done there, so its link, kept for older clients, is
   // not drawn.
-  const stepView = useStepView(entry.step, entry.memberUserId);
+  const stepView = useStepView(entry);
   const link = stepView ? null : askLinkFor(entry.link);
   // An outside page opens in a new tab and needs no office opener.
   const outside = !stepView && outsideLinkFor(entry.link) !== null;

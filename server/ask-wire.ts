@@ -14,8 +14,10 @@ import type {
   AskAutomateRuleWire,
   AskPage,
   AskPageWire,
+  McpSignInWire,
 } from "../shared/types.ts";
 import type { AskAgentWire } from "../shared/contract-shapes.ts";
+import { MCP_SIGN_IN_OFFICE } from "./mcp-sign-in-lost.ts";
 import { ringsNobody } from "./asks.ts";
 import {
   type AskAudienceDeps,
@@ -65,6 +67,7 @@ export function askMemberWire(
     ...(isWaitingCard({ office: entry.office, page })
       ? { companyWaitingCard: true as const }
       : {}),
+    ...mcpSignInsWire(entry, audience),
     ...automateRuleWire(entry, memberName, audience),
     ...appOsUserWire(entry, audience, readerId),
   };
@@ -75,6 +78,17 @@ function withoutSendTry({
   ...messaging
 }: NonNullable<AskEntry["messaging"]>) {
   return messaging;
+}
+
+// The servers of a card for lost MCP sign-ins.
+function mcpSignInsWire(
+  { office, memberUserId }: Pick<AskEntry, "office" | "memberUserId">,
+  audience: AskAudienceDeps,
+): { mcpSignIns?: McpSignInWire[] } {
+  if (office?.feature !== MCP_SIGN_IN_OFFICE.feature || !memberUserId)
+    return {};
+  const mcpSignIns = audience.mcpSignInsOf?.(memberUserId) ?? [];
+  return mcpSignIns.length > 0 ? { mcpSignIns } : {};
 }
 
 // What a break-out from the sandbox reaches, with the ask that opens the app.

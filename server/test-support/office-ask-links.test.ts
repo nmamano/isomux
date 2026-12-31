@@ -23,6 +23,10 @@ import { failurePageKey } from "../cronjob-failure-notice.ts";
 import { openEmailCapPage } from "../mail/email-sign-in.ts";
 import { openMailFailurePage } from "../mail/mail-failure-page.ts";
 import * as managers from "../office-managers.ts";
+import {
+  MCP_SIGN_IN_CARD_KEY,
+  MCP_SIGN_IN_OFFICE,
+} from "../mcp-sign-in-lost.ts";
 import { SIGN_IN_LINKS_OFFICE } from "../sign-in-link-key.ts";
 import { UNKNOWN_EMAIL_OFFICE } from "../unknown-email-key.ts";
 import { getUserByName, listUsers } from "../users.ts";
@@ -55,6 +59,8 @@ it("each office ask that names a page links to it, on the wire and not in the fi
   openEmailCapPage(store, 5);
   const claude = officePager(store, CLAUDE_SIGN_IN_OFFICE);
   claude.raise(id, "claude:1", "claude", "");
+  const mcp = officePager(store, MCP_SIGN_IN_OFFICE, { ring: false });
+  mcp.raise(id, MCP_SIGN_IN_CARD_KEY, "mcp", "");
   const company = officePager(store, COMPANY_SIGN_IN_OFFICE);
   company.raise(id, PAUSED_CARD_KEY, "paused", "");
   company.raise(id, UNCHECKED_CARD_KEY, "unchecked", "");
@@ -86,6 +92,7 @@ it("each office ask that names a page links to it, on the wire and not in the fi
     [diskSpaceCardKey("low", "/")]: "/settings/storage",
     "mail:failures": "/settings/mail",
     "claude:1": "/integrations/providers",
+    [MCP_SIGN_IN_CARD_KEY]: "/integrations/mcp",
     [PAUSED_CARD_KEY]: "/settings/sign-in",
     [UNCHECKED_CARD_KEY]: "/settings/sign-in",
     [SEATS_CARD_KEY]: "/settings/enterprise",

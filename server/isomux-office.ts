@@ -763,6 +763,7 @@ import {
   providerAccountManager,
   claudeSignInEnds,
   diskSpaceWarnings,
+  mcpSignInLost,
   appSupervisor,
   extensionService,
   extensionSessions,
@@ -1103,6 +1104,7 @@ onOAuthTokensChanged(
       .catch(() => console.log("[secret-proxy] oauth_change_failed"))
       .then(stepsChanged),
 );
+onOAuthTokensChanged(() => mcpSignInLost?.check());
 // Step asks (task c71cb60f): made with the routes. Every hook that may have done
 // a step calls stepsChanged; before the restore no agent could hear the close.
 let stepAsks: StepAsks | undefined;
@@ -1160,6 +1162,7 @@ const askAudience: AskAudienceDeps = {
     );
   },
   appOsUser: registeredAppReach,
+  mcpSignInsOf: (userId) => mcpSignInLost?.serversOf(userId) ?? [],
 };
 // Also the rule for computer use (office-managers.ts runComputerAction).
 export function mayUseExtension(member: string, agentId: string): boolean {
@@ -3942,6 +3945,7 @@ function buildExecutorDeps(
       memberCanSeeRoom: askAudience.canSeeRoom,
       canWriteInstructions: askAudience.canWriteInstructions,
       appOsUser: askAudience.appOsUser,
+      mcpSignInsOf: askAudience.mcpSignInsOf,
       memberRoomHidden: askAudience.roomHidden,
       roomMemberIds: askAudience.roomMemberIds,
       // The terminal panel's gate (terminalAllowed), then the agent's access.
@@ -7139,7 +7143,8 @@ function runBackgroundBoot(
     startOfficeCompanyChecks();
   }
 
-  if (!startOpts.skipSchedulers && mcpOAuth) startMcpOAuthRefresh(mcpOAuth);
+  if (!startOpts.skipSchedulers && mcpOAuth)
+    startMcpOAuthRefresh(mcpOAuth, () => mcpSignInLost?.check());
 
   // The daily backup of the state root, as the backup settings say. See
   // server/backup.ts. Each copy also holds each isolated member's agent
@@ -7398,6 +7403,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   endMcpOAuthRefresh();
   claudeSignInEnds?.stop();
   diskSpaceWarnings?.stop();
+  mcpSignInLost?.stop();
   officeLoginSync()?.close();
   await server.stop(true);
   // Editor file-watches are keyed by connectionId in editorWatchers; the WS

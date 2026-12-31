@@ -110,6 +110,8 @@ export interface AsksDeps {
   // What a break-out from an app's sandbox reaches, for the member wire
   // (AskAudienceDeps.appOsUser).
   appOsUser?: AskAudienceDeps["appOsUser"];
+  // The servers of the card for lost MCP sign-ins, for the member wire.
+  mcpSignInsOf?: AskAudienceDeps["mcpSignInsOf"];
   // Every member who reaches a room.
   roomMemberIds(roomId: string): string[];
   isOfficeOwner(userId: string): boolean;

@@ -12,6 +12,7 @@ import {
   COMPANY_SIGN_IN_OFFICE,
   SEATS_CARD_KEY,
 } from "./company-sign-in/card-keys.ts";
+import { MCP_SIGN_IN_OFFICE } from "./mcp-sign-in-lost.ts";
 import {
   MAIL_FAILURE_PAGE_KEY,
   MAIL_OFFICE,
@@ -36,6 +37,8 @@ export function officeAskLink({
       return "/settings/storage";
     case CLAUDE_SIGN_IN_OFFICE.feature:
       return "/integrations/providers";
+    case MCP_SIGN_IN_OFFICE.feature:
+      return "/integrations/mcp";
     case COMPANY_SIGN_IN_OFFICE.feature:
       return page?.key === SEATS_CARD_KEY
         ? "/settings/enterprise"

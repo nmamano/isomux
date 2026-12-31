@@ -13,6 +13,11 @@ import {
   type OfficeClaudeSignInEnds,
 } from "./office-claude-sign-in-ends.ts";
 import { DISK_SPACE_OFFICE } from "./disk-space-warning.ts";
+import { MCP_SIGN_IN_OFFICE } from "./mcp-sign-in-lost.ts";
+import {
+  createOfficeMcpSignInLost,
+  type OfficeMcpSignInLost,
+} from "./office-mcp-sign-in-lost.ts";
 import {
   createOfficeDiskSpaceWarnings,
   readFolderDisk,
@@ -379,6 +384,8 @@ export let providerAccountManager: ProviderAccountManager;
 // startServer starts its checks.
 export let claudeSignInEnds: OfficeClaudeSignInEnds;
 export let diskSpaceWarnings: OfficeDiskSpaceWarnings;
+// The Inbox card for lost sign-ins to MCP servers (task f4c08421).
+export let mcpSignInLost: OfficeMcpSignInLost | undefined;
 // The app supervisor is injectable for one specific reason: systemd is
 // MACHINE-GLOBAL. Every other collaborator a test injects is about determinism
 // or cost; this one is about a test run being unable to write a unit file, stop
@@ -435,6 +442,15 @@ export function officePager(
   { ring = true, keepUnsaved }: { ring?: boolean; keepUnsaved?: true } = {},
 ) {
   return {
+    // Throws when the asks cannot be read.
+    isOpen(userId: string, key: string): boolean {
+      return (
+        store.openPaged(
+          { kind: "office", feature: office.feature, memberUserId: userId },
+          key,
+        ) !== null
+      );
+    },
     // Closes the open page of `userId` with this key, if any.
     close(userId: string, key: string) {
       try {
@@ -1099,6 +1115,10 @@ export function createManagers(
     soon: officePager(asks, CLAUDE_SIGN_IN_OFFICE, { ring: false }),
     ended: officePager(asks, CLAUDE_SIGN_IN_OFFICE),
   });
+  mcpSignInLost = createOfficeMcpSignInLost(
+    asks,
+    officePager(asks, MCP_SIGN_IN_OFFICE, { ring: false }),
+  );
   diskSpaceWarnings = createOfficeDiskSpaceWarnings({
     agentFolders: () =>
       deps.agentsRestored()
@@ -1197,6 +1217,8 @@ export function createManagers(
           (e) =>
             // A paged ask has its own alarm.
             (e.page === undefined || ringsNobody(e)) &&
+            // Nothing waits: the agents work on without the server.
+            e.office?.feature !== MCP_SIGN_IN_OFFICE.feature &&
             // The member answered it: it waits for its agent.
             e.simplifyRequestedAt === undefined &&
             e.automateRequest === undefined &&

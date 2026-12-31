@@ -2856,6 +2856,7 @@ export const zh: Catalog = {
   "asks.action.button.osUserOn": "开启系统用户",
   "asks.action.button.osUserOff": "关闭系统用户",
   "asks.action.button.instructionsLine": "添加这一行",
+  "asks.step.officeServer": "办公室",
   "asks.step.others": "只有 {member} 能完成这一步。",
   "asks.step.othersUnknown": "只有这条请示的成员能完成这一步。",
   "asks.action.self": "这就是发出请示的智能体。",
@@ -3979,6 +3980,12 @@ export const zh: Catalog = {
     "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：新建一个「完全访问」令牌，并仅限 {agent} 所在的房间，它可以在该房间中执行你能执行的操作；或者请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
   "apiTokenAsk.refused.bodyPack":
     "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
+  "mcpSignInAsk.title.one": "{names} 需要重新登录",
+  "mcpSignInAsk.title.other": "{names} 需要重新登录",
+  "mcpSignInAsk.body.one": "在此之前，你的智能体无法使用相关工具。",
+  "mcpSignInAsk.body.other": "在此之前，你的智能体无法使用相关工具。",
+  "mcpSignInAsk.officeBody.one": "在此之前，智能体无法使用相关工具。",
+  "mcpSignInAsk.officeBody.other": "在此之前，智能体无法使用相关工具。",
   "webhookAsk.signature.title": "Webhook“{name}”拒绝了投递",
   "webhookAsk.signature.body":
     "连续多次投递的签名缺失或错误。如果你认识发送方，请将该 Webhook 的密钥重新粘贴到发送方。密钥在「自动化」页面的 Webhook 标签页中。",

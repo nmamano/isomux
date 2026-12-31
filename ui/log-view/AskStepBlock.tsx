@@ -20,7 +20,7 @@ import { officeLinkFor } from "../../shared/office-links.ts";
 import { DEFAULT_GITHUB_SYNC_SECRET } from "../../shared/github-sync.ts";
 import {
   isActionStep,
-  type AskStep,
+  type AskMemberWire,
   type GithubLinkWire,
   type StepAskRequest,
 } from "../../shared/types.ts";
@@ -35,6 +35,11 @@ import { startMcpSignIn } from "../integrations/sign-in-return.ts";
 import type { Target } from "../integrations/target.ts";
 import { AskSignInResult } from "./ask-sign-in.ts";
 
+export interface McpSignInServer {
+  target: Target;
+  name: string;
+}
+
 // What the card draws for a step: its control, who does it, or null for a
 // step this card cannot draw (a later release's kind, a server of a member
 // the store does not know), which keeps the ask's link. AskCard reads it to
@@ -47,19 +52,44 @@ export type StepView =
       scope: "personal" | "office";
     }
   | { kind: "browser-pairing" }
-  | { kind: "mcp-sign-in"; target: Target; name: string }
+  // One server of a step ask, or those of the office's card for lost
+  // sign-ins (task f4c08421).
+  | { kind: "mcp-sign-in"; servers: McpSignInServer[] }
   | { kind: "github-link"; roomId: string };
 
-export function useStepView(
-  step: AskStep | undefined,
-  memberUserId: string | undefined,
-): StepView | null {
+export function useStepView({
+  step,
+  memberUserId,
+  mcpSignIns,
+}: Pick<
+  AskMemberWire,
+  "step" | "memberUserId" | "mcpSignIns"
+>): StepView | null {
   const { sessionContext, users } = useAppState();
-  if (!step || isActionStep(step)) return null;
   const viewer = sessionContext?.userId ?? null;
   const own = !!viewer && viewer === memberUserId;
   const nameOf = (userId: string | undefined) =>
     [...users.values()].find((u) => u.id === userId)?.name ?? null;
+  // Whose server a sign-in is for, or null for a member the store does not
+  // know.
+  const targetOf = (
+    scope: "personal" | "office",
+    owner: string | undefined,
+  ): Target | null => {
+    if (scope === "office") return { kind: "office" };
+    const self = !!owner && owner === viewer;
+    const username = self ? (sessionContext?.username ?? null) : nameOf(owner);
+    if (!owner || username === null) return null;
+    return self ? { kind: "self", username } : { kind: "member", username };
+  };
+  if (mcpSignIns) {
+    const servers = mcpSignIns.flatMap(({ scope, name }) => {
+      const target = targetOf(scope, memberUserId);
+      return target ? [{ target, name }] : [];
+    });
+    return servers.length > 0 ? { kind: "mcp-sign-in", servers } : null;
+  }
+  if (!step || isActionStep(step)) return null;
   const others = (): StepView => ({
     kind: "others",
     step: step.kind,
@@ -73,21 +103,10 @@ export function useStepView(
     case "browser-pairing":
       return own ? { kind: step.kind } : others();
     case "mcp-sign-in": {
-      if (step.scope === "office")
-        return { kind: step.kind, target: { kind: "office" }, name: step.name };
-      const owner = step.ownerUserId;
-      const self = !!owner && owner === viewer;
-      const username = self
-        ? (sessionContext?.username ?? null)
-        : nameOf(owner);
-      if (!owner || username === null) return null;
-      return {
-        kind: step.kind,
-        target: self
-          ? { kind: "self", username }
-          : { kind: "member", username },
-        name: step.name,
-      };
+      const target = targetOf(step.scope, step.ownerUserId);
+      return (
+        target && { kind: step.kind, servers: [{ target, name: step.name }] }
+      );
     }
     case "github-link":
       return { kind: step.kind, roomId: step.roomId };
@@ -122,8 +141,7 @@ export function AskStepBlock({
       control = (
         <AskMcpSignIn
           askId={askId}
-          target={view.target}
-          name={view.name}
+          servers={view.servers}
           isMobile={isMobile}
         />
       );
@@ -183,22 +201,24 @@ function AskProviderSignIn({
   );
 }
 
-// The Sign in of an MCP server, and the result of one that came back to
-// this ask.
+// The Sign in of each MCP server, and the result of one that came back to
+// this ask. The way back does not say which server it was for.
 function AskMcpSignIn({
   askId,
-  target,
-  name,
+  servers,
   isMobile,
 }: {
   askId: string;
-  target: Target;
-  name: string;
+  servers: McpSignInServer[];
   isMobile: boolean;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
   const returned = useContext(AskSignInResult);
+  const only = servers.length === 1 ? servers[0].name : null;
+  const mixed =
+    servers.some((s) => s.target.kind === "office") &&
+    servers.some((s) => s.target.kind !== "office");
   const [busy, setBusy] = useState(false);
   // A fixed code from the way back, or the text of a refused start.
   const [failure, setFailure] = useState<
@@ -215,7 +235,7 @@ function AskMcpSignIn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function signIn() {
+  async function signIn({ target, name }: McpSignInServer) {
     setBusy(true);
     setFailure(null);
     try {
@@ -246,30 +266,57 @@ function AskMcpSignIn({
           }}
         >
           {"code" in failure
-            ? signInErrorText(i18n, failure.code, name)
+            ? signInErrorText(i18n, failure.code, only)
             : failure.text}
         </p>
       )}
-      <button
-        type="button"
-        data-ask-mcp-sign-in=""
-        disabled={busy}
-        onClick={() => void signIn()}
-        style={{
-          padding: isMobile ? "8px 14px" : "5px 14px",
-          borderRadius: 8,
-          border: "none",
-          background: "var(--accent-text)",
-          color: "var(--bg-base)",
-          fontSize: 12,
-          fontWeight: 600,
-          cursor: "pointer",
-        }}
-      >
-        {failure
-          ? t("settings.mcpServers.signInAgain")
-          : t("settings.mcpServers.signIn")}
-      </button>
+      <div style={{ display: "grid", gap: 6 }}>
+        {servers.map((server) => {
+          const scope = server.target.kind === "office" ? "office" : "personal";
+          return (
+            <div
+              key={`${scope}:${server.name}`}
+              data-ask-mcp-server={`${scope}:${server.name}`}
+              style={{ display: "flex", alignItems: "center", gap: 10 }}
+            >
+              {only === null && (
+                <span
+                  style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}
+                >
+                  <Data>{server.name}</Data>
+                  {mixed && scope === "office" && (
+                    <span style={{ color: "var(--text-muted)" }}>
+                      {" · "}
+                      {t("asks.step.officeServer")}
+                    </span>
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                data-ask-mcp-sign-in=""
+                disabled={busy}
+                onClick={() => void signIn(server)}
+                style={{
+                  flexShrink: 0,
+                  padding: isMobile ? "8px 14px" : "5px 14px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: "var(--accent-text)",
+                  color: "var(--bg-base)",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {failure && only !== null
+                  ? t("settings.mcpServers.signInAgain")
+                  : t("settings.mcpServers.signIn")}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </>
   );
 }

@@ -456,6 +456,13 @@ export interface AskCommandRun {
   output?: string;
 }
 
+// A server on the card for lost MCP sign-ins: the member's own, or the
+// office's.
+export interface McpSignInWire {
+  name: string;
+  scope: "personal" | "office";
+}
+
 // An ask as a route or push sends it: the opening session stays server-side.
 // `members`: everyone it is for now, by name (always sent by the server).
 export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
@@ -475,6 +482,9 @@ export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   // The owners' card about people who wait for an owner: the card reads the list
   // from GET /api/company-sign-in/waiting.
   companyWaitingCard?: true;
+  // The office's card for lost MCP sign-ins (task f4c08421): the servers that
+  // wait for one. Derived, never stored.
+  mcpSignIns?: McpSignInWire[];
   // The agent's suggested rule as the card offers it with the answer (task
   // 4898c572): where it would be saved now, and the names of the ask's
   // members who may change those instructions. Derived, never stored.
