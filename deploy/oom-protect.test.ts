@@ -91,6 +91,7 @@ function fakeProc(
   const score = join(d, "oom_score_adj");
   writeFileSync(score, `${opts.score ?? "0"}\n`);
   if (opts.readOnlyScore) chmodSync(score, 0o444);
+  writeFileSync(join(d, "comm"), `${comm}\n`);
   writeFileSync(join(d, "cgroup"), `${opts.cgroup ?? "0::/init.scope"}\n`);
   writeFileSync(
     join(d, "status"),
@@ -248,14 +249,13 @@ describe("stamp_pid: the readback that this task exists for", () => {
   });
 });
 
-describe("find_user_isomux_pid: the server, not the agents beside it", () => {
+describe("find_user_isomux_pid: the unit's first process, not the agents in it", () => {
   const USER_CG =
     "0::/user.slice/user-1000.slice/user@1000.service/app.slice/isomux.service";
 
   it("picks the service root over its own descendants", async () => {
-    // The office and everything it spawns share one cgroup. Stamping an agent
-    // instead of the server would protect exactly the wrong process, so the
-    // one whose parent sits outside the cgroup is the one that counts.
+    // The office and everything it spawns share one cgroup, so the one whose
+    // parent sits outside the cgroup is the one that counts.
     const root = mkdtempSync(join(dir, "proc-user-"));
     fakeProc(root, 500, { cgroup: USER_CG, ppid: 1 });
     fakeProc(root, 501, { cgroup: USER_CG, ppid: 500, comm: "claude" });
@@ -278,7 +278,13 @@ describe("find_user_isomux_pid: the server, not the agents beside it", () => {
 
   it("stamps and confirms a user-level office when there is one", async () => {
     const root = mkdtempSync(join(dir, "proc-user2-"));
-    fakeProc(root, 500, { cgroup: USER_CG, ppid: 1, score: "100" });
+    // An ExecStart that runs the server itself: one process, no outer bun.
+    fakeProc(root, 500, {
+      cgroup: USER_CG,
+      ppid: 1,
+      comm: "isomux",
+      score: "100",
+    });
     const { out } = await run(root, `configure_user_level_office`);
     expect(out).toContain("found a user-level office (pid 500)");
     expect(out).toContain("oom_score_adj=-500 confirmed");
@@ -309,53 +315,187 @@ describe("--restamp: what the timer runs every minute", () => {
     return { out: out + err, exit: await proc.exited };
   }
 
-  it("fails the run when the stamp could not be verified", async () => {
-    // systemd is the only thing watching this. Exiting 0 on a refused write
-    // would write a minute-by-minute history of success for protection that is
-    // not there - the same lie about a written-but-ineffective value that
-    // started all of this (task c5b4e89e).
-    const root = mkdtempSync(join(dir, "proc-restamp-refused-"));
-    fakeProc(root, 500, {
-      cgroup: USER_CG,
-      ppid: 1,
+  // The unit of docs/hosting/blocks/service.md: the user manager starts
+  // "bun run dev", and the server is a process below that bun (task a7fd02df).
+  const MANAGER = 90;
+  const OUTER = 500;
+  const SERVER = 501;
+
+  function fakeManager(root: string): void {
+    fakeProc(root, MANAGER, {
+      cgroup: "0::/user.slice/user-1000.slice/user@1000.service/init.scope",
+      comm: "systemd",
       score: "100",
-      readOnlyScore: true,
     });
-    const { out, exit } = await runRestamp(root);
-    expect(out).toContain("kill order NOT applied");
-    expect(exit).toBe(1);
+  }
+
+  function fakeOuter(
+    root: string,
+    opts: Parameters<typeof fakeProc>[2] = {},
+  ): void {
+    const own = { ppid: MANAGER, starttime: 8000, score: "200" };
+    fakeProc(root, OUTER, { cgroup: USER_CG, ...own, ...opts });
+  }
+
+  function fakeServer(
+    root: string,
+    opts: Parameters<typeof fakeProc>[2] = {},
+  ): void {
+    const own = { ppid: OUTER, starttime: 9000, score: "200" };
+    fakeProc(root, SERVER, {
+      ...{ cgroup: USER_CG, comm: "isomux" },
+      ...own,
+      ...opts,
+    });
+  }
+
+  const scoreOf = (root: string, pid: number): string =>
+    readFileSync(join(root, String(pid), "oom_score_adj"), "utf8").trim();
+
+  /** The pids the output calls the office itself, with a confirmed score. */
+  const confirmedOffices = (out: string): string[] =>
+    [
+      ...out.matchAll(
+        /^\[[\w-]+\] +user-level office \(pid (\d+)\).*confirmed/gm,
+      ),
+    ].map((m) => m[1]);
+
+  it.each([
+    ["200", "200", ["501"]],
+    // What the tool left behind before it knew the two apart.
+    ["-500", "200", ["501"]],
+    // The outer bun's end stops the unit, and the server with it.
+    ["200", "-500", null],
+  ])(
+    "protects the server and the bun that started it (outer at %s, server at %s)",
+    async (outer, server, confirmed) => {
+      const root = mkdtempSync(join(dir, "proc-restamp-pair-"));
+      fakeManager(root);
+      fakeOuter(root, { score: outer });
+      fakeServer(root, { score: server });
+      const first = await runRestamp(root);
+      expect([scoreOf(root, OUTER), scoreOf(root, SERVER)]).toEqual([
+        "-500",
+        "-500",
+      ]);
+      if (confirmed) expect(confirmedOffices(first.out)).toEqual(confirmed);
+      expect(confirmedOffices(first.out)).not.toContain(String(OUTER));
+      expect(first.exit).toBe(0);
+      // The whole login session is not this tool's to protect.
+      expect(scoreOf(root, MANAGER)).toBe("100");
+      // The timer's next run has nothing to do, and says nothing.
+      expect(await runRestamp(root)).toEqual({ out: "", exit: 0 });
+    },
+  );
+
+  it("protects a shell between the two as well", async () => {
+    const root = mkdtempSync(join(dir, "proc-restamp-shell-"));
+    fakeManager(root);
+    fakeOuter(root);
+    fakeProc(root, 510, {
+      ...{ cgroup: USER_CG, ppid: OUTER, comm: "sh" },
+      ...{ starttime: 8500, score: "200" },
+    });
+    fakeServer(root, { ppid: 510 });
+    const { exit } = await runRestamp(root);
+    expect([OUTER, 510, SERVER].map((pid) => scoreOf(root, pid))).toEqual([
+      "-500",
+      "-500",
+      "-500",
+    ]);
+    expect(exit).toBe(0);
   });
 
-  it("succeeds, through main, when it really did re-apply the score", async () => {
-    const root = mkdtempSync(join(dir, "proc-restamp-main-"));
-    fakeProc(root, 500, { cgroup: USER_CG, ppid: 1, score: "100" });
-    const { out, exit } = await runRestamp(root);
-    expect(out).toContain("oom_score_adj=-500 confirmed");
-    expect(exit).toBe(0);
-    expect(
-      readFileSync(join(root, "500", "oom_score_adj"), "utf8").trim(),
-    ).toBe("-500");
+  it("claims nothing for the office while the UI builds, and stamps the server once it is there", async () => {
+    const root = mkdtempSync(join(dir, "proc-restamp-building-"));
+    fakeManager(root);
+    fakeOuter(root);
+    const building = await runRestamp(root);
+    expect(scoreOf(root, OUTER)).toBe("-500");
+    expect(building.out).toContain(`pid ${OUTER}`);
+    expect(confirmedOffices(building.out)).toEqual([]);
+    expect(building.exit).toBe(0);
+    expect(await runRestamp(root)).toEqual({ out: "", exit: 0 });
+
+    fakeServer(root);
+    const running = await runRestamp(root);
+    expect(scoreOf(root, SERVER)).toBe("-500");
+    expect(confirmedOffices(running.out)).toEqual([String(SERVER)]);
+    expect(running.exit).toBe(0);
   });
 
-  it("succeeds silently, through main, when there is nothing to do", async () => {
-    const root = mkdtempSync(join(dir, "proc-restamp-main-quiet-"));
-    fakeProc(root, 500, { cgroup: USER_CG, ppid: 1, score: "-500" });
-    const { out, exit } = await runRestamp(root);
-    expect(out.trim()).toBe("");
-    expect(exit).toBe(0);
-  });
+  it.each([
+    ["the server", SERVER, OUTER],
+    ["the outer bun", OUTER, SERVER],
+  ])(
+    "fails the run when the stamp of %s could not be verified, and still stamps the other",
+    async (_what, refused, other) => {
+      // systemd is the only thing watching this. Exiting 0 on a refused write
+      // would write a minute-by-minute history of success for protection that
+      // is not there - the same lie about a written-but-ineffective value that
+      // started all of this (task c5b4e89e).
+      const root = mkdtempSync(join(dir, "proc-restamp-refused-"));
+      fakeManager(root);
+      fakeOuter(root, { readOnlyScore: refused === OUTER });
+      fakeServer(root, { readOnlyScore: refused === SERVER });
+      const { out, exit } = await runRestamp(root);
+      expect(out).toContain("kill order NOT applied");
+      expect(confirmedOffices(out)).toEqual(
+        other === SERVER ? [String(SERVER)] : [],
+      );
+      expect(scoreOf(root, other)).toBe("-500");
+      expect(exit).toBe(1);
+    },
+  );
+
+  // An agent can run an office of its own, whose server has the same name.
+  // Their pids are below the server's, so neither the order of /proc nor the
+  // name alone finds the right one.
+  it.each([
+    // One group: what an agent started is younger than the server.
+    { shape: "a unit in one group", office: "", agents: "", start: 10000 },
+    // Split: one that outlived an earlier start of the unit can be older.
+    {
+      ...{ shape: "a split unit", office: "/office", agents: "/agents" },
+      start: 7000,
+    },
+  ])(
+    "leaves the agents and their own offices alone in $shape",
+    async ({ office, agents, start }) => {
+      const root = mkdtempSync(join(dir, "proc-restamp-agents-"));
+      fakeManager(root);
+      fakeOuter(root, { cgroup: USER_CG + office });
+      fakeServer(root, { cgroup: USER_CG + office });
+      const theirs = { cgroup: USER_CG + agents, score: "300" };
+      const claude = { ppid: SERVER, comm: "claude", starttime: start };
+      fakeProc(root, 400, { ...theirs, ...claude });
+      const scratch = { comm: "isomux", starttime: start + 1 };
+      fakeProc(root, 401, { ...theirs, ...scratch, ppid: 400 });
+      // An orphan: its parent is the user manager, as the outer bun's is.
+      fakeProc(root, 402, { ...theirs, ...scratch, ppid: MANAGER });
+      const { out, exit } = await runRestamp(root);
+      expect([OUTER, SERVER].map((pid) => scoreOf(root, pid))).toEqual([
+        "-500",
+        "-500",
+      ]);
+      expect([400, 401, 402].map((pid) => scoreOf(root, pid))).toEqual([
+        "300",
+        "300",
+        "300",
+      ]);
+      expect(confirmedOffices(out)).toEqual([String(SERVER)]);
+      expect(exit).toBe(0);
+    },
+  );
 
   it("leaves a full run best-effort when a stamp is refused", async () => {
     // The opposite call from the timer's: an interactive run has earlyoom, the
     // tiers, swappiness and swap still to do, and aborting over one refused
     // write would cost the operator all of it. The warning is the signal there.
     const root = mkdtempSync(join(dir, "proc-full-refused-"));
-    fakeProc(root, 500, {
-      cgroup: USER_CG,
-      ppid: 1,
-      score: "100",
-      readOnlyScore: true,
-    });
+    fakeManager(root);
+    fakeOuter(root, { readOnlyScore: true });
+    fakeServer(root, { readOnlyScore: true });
     const { out } = await run(
       root,
       `configure_user_level_office; echo "rc=$?"`,

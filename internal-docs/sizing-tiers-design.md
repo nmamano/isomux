@@ -188,7 +188,8 @@ also reproduces on an unrelated box, so it is not a quirk of this one.
 already runs as root, and root is not subject to that restriction: it can write
 the score onto the running process directly (verified - `0` to `-500` on a live
 unprivileged process). So the tool now finds a user-level office by its cgroup
-and stamps it from root. Two limits are stated in its output rather than papered
+and stamps it from root: the server, and the processes that started it in the
+unit (`bun run dev`), whose end would stop the unit. Two limits are stated in its output rather than papered
 over: the value is lost when the office restarts until the tool runs again, and
 agents started after the stamp inherit the server's new score, because a score is
 inherited at fork.

@@ -598,7 +598,7 @@ EOF
 # table's job. And on a user-level
 # office (systemctl --user) the -500 from the unit file does not apply: Ubuntu's
 # user manager lacks the privilege to lower scores, the write fails silently,
-# and everything runs at 100. This script repairs the running server from root
+# and everything runs at 100. This script repairs the running office from root
 # instead, and installs a timer that repeats the repair after every office
 # restart. `systemctl show` echoes the configured value either way; only
 # /proc/PID/oom_score_adj tells the truth, which is why every write below is
@@ -688,10 +688,15 @@ EOF
 # clean. The server reads 100.
 #
 # Root is not subject to that limit and can write the score straight onto the
-# running process, which is what this does. Because it is written to a process
-# rather than to a config, it dies with it: an office that restarts comes back at
-# 100 again. The re-stamp timer further down is what puts it back, so nobody has
-# to re-run this tool by hand after every restart.
+# running processes, which is what this does: the server, and what started it
+# in the unit. The unit of docs/hosting/blocks/service.md runs "bun run dev", so
+# the server is a child of the unit's first process. When that one is killed,
+# systemd stops the unit and the server with it, so both need the score.
+#
+# Because the score is written to a process rather than to a config, it dies
+# with it: an office that restarts comes back at 100 again. The re-stamp timer
+# further down is what puts it back, so nobody has to re-run this tool by hand
+# after every restart.
 #
 # The other half of the problem - ordering the office's own agents against the
 # office - is not solved here at all. The office does that for itself, on every
@@ -703,12 +708,13 @@ EOF
 # putting every process in that operator's login session under the same
 # protection - a policy decision this script does not get to make on its own.
 
-# Print the pid of a running user-level isomux service, if there is one.
+# Print the pid of the first process of a running user-level isomux service, if
+# there is one. That is the server only when the unit starts it directly.
 #
 # Found by cgroup rather than by asking systemd: there is no user D-Bus session
 # to reach into from here, and this works the same whether the operator happens
-# to be logged in or not. The service and everything it spawns share one cgroup,
-# so the server is the one whose parent is outside it.
+# to be logged in or not. The first process is the one whose parent is outside
+# the unit.
 find_user_isomux_pid() {
   local proc pid ppid
   for proc in "$PROC_ROOT"/[0-9]*; do
@@ -725,29 +731,78 @@ find_user_isomux_pid() {
   return 1
 }
 
+# Print the pid of the office server in a running user-level isomux service.
+#
+# By its name (server/process-name.ts). An agent can run an office of its own,
+# and in a unit that is not split it is in the same group, also as an orphan.
+# The unit's server is older than all it starts, so the oldest one counts.
+find_user_office_server() {
+  local file pid comm start best="" best_start=""
+  while IFS= read -r file; do
+    pid=${file%/cgroup}
+    pid=${pid##*/}
+    read -r comm 2>/dev/null <"$PROC_ROOT/$pid/comm" || continue
+    [[ $comm == isomux ]] || continue
+    grep -qs '/isomux\.service/agents$' "$file" && continue
+    start=$(proc_starttime "$pid") || continue
+    [[ $start =~ ^[0-9]+$ ]] || continue
+    if [[ -z $best ]] || ((start < best_start)); then
+      best=$pid
+      best_start=$start
+    fi
+  done < <(grep -ls '/user@[0-9]*\.service/.*/isomux\.service' "$PROC_ROOT"/[0-9]*/cgroup)
+  [[ -n $best ]] || return 1
+  printf '%s\n' "$best"
+}
+
+# Print the pid of each process between this one and the unit's edge, from this
+# one up. The user manager is outside the unit and keeps its score.
+user_office_ancestors() {
+  local pid=$1
+  while pid=$(awk '/^PPid:/ { print $2 }' "$PROC_ROOT/$pid/status" 2>/dev/null) &&
+    grep -qs '/user@[0-9]*\.service/.*/isomux\.service' "$PROC_ROOT/$pid/cgroup"; do
+    printf '%s\n' "$pid"
+  done
+}
+
 configure_user_level_office() {
-  local pid current
-  pid=$(find_user_isomux_pid) || return 0
-  current=$(cat "$PROC_ROOT/$pid/oom_score_adj" 2>/dev/null) || current=""
+  local server first="" pid what rc=0
+  local -a pids=() todo=()
+  if server=$(find_user_office_server); then
+    mapfile -t pids < <(user_office_ancestors "$server")
+    pids=("$server" "${pids[@]}")
+  else
+    # "bun run dev" builds the UI before it starts the server. The process that
+    # becomes the server can exist by now and keeps its old score: the next
+    # --restamp finds it by its new name.
+    server=""
+    first=$(find_user_isomux_pid) || return 0
+    pids=("$first")
+  fi
   # The timer below runs this every $RESTAMP_INTERVAL. When the office has not
   # restarted there is nothing to do, and nothing worth a line in the journal.
-  if [[ -n $RESTAMP && $current == "$OFFICE_SCORE" ]]; then
-    return 0
+  for pid in "${pids[@]}"; do
+    [[ -n $RESTAMP && $(cat "$PROC_ROOT/$pid/oom_score_adj" 2>/dev/null) == "$OFFICE_SCORE" ]] ||
+      todo+=("$pid")
+  done
+  ((${#todo[@]})) || return 0
+  if [[ -n $server ]]; then
+    log "found a user-level office (pid $server); setting its kill order from root"
+  else
+    log "found a user-level Isomux service (pid $first), but no running office server in it yet; setting the kill order of its first process"
   fi
-  log "found a user-level office (pid $pid); setting its kill order from root"
-  if stamp_pid "$pid" "$OFFICE_SCORE" "user-level office"; then
-    return 0
-  fi
+  for pid in "${todo[@]}"; do
+    what="process that starts the user-level office"
+    [[ $pid != "$server" ]] || what="user-level office"
+    stamp_pid "$pid" "$OFFICE_SCORE" "$what" || rc=1
+  done
   # In the timer's mode systemd is the only thing watching, so an attempted but
   # unverified stamp has to come back as a failed run. Exiting 0 here would
   # record a minute-by-minute history of success for protection that is not
   # there, which is the exact shape of the bug this whole tool came from.
   # The full install path stays best-effort: it has other work to finish, and
   # stamp_pid has already said what went wrong either way.
-  if [[ -n $RESTAMP ]]; then
-    return 1
-  fi
-  return 0
+  [[ -z $RESTAMP ]] || return "$rc"
 }
 
 # Keeping that stamp applied --------------------------------------------------
