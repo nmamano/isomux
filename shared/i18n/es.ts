@@ -6312,6 +6312,8 @@ Cosas que puedes hacer por él:
     "Este navegador no puede mostrar notificaciones push.",
   "push.settings.blocked":
     "Las notificaciones de Isomux están bloqueadas en los ajustes de este navegador.",
+  "push.settings.blockedInApp":
+    "Las notificaciones de Isomux están desactivadas en los ajustes de este teléfono.",
   "push.settings.failed":
     "No se pudieron cambiar las notificaciones de este dispositivo.",
   "push.settings.otherDevices": "Otros dispositivos ({count})",

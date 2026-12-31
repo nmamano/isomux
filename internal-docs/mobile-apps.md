@@ -80,7 +80,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; a call whose connection drops while the phone is locked (Wi-Fi to mobile data) comes back only at the unlock, so let it come back by itself; behind the lock, the call does not notice a voice session that hears nothing, because the page looks for sound only once a second; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
 3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Still to do: QR scanner, demo inside, files up and down on Android.
 4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) The other messages come with tasks 5 and 7. An office without the channel has dark bars on Android. Still to do: in the first visit after a sign-in, Back (on the iPhone the swipe from the edge) loads the sign-in page again and ends a call with no question.
-5. Notifications: relay, office, both phones.
+5. Notifications: relay, office, the page (built), Android, iPhone.
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
 7. Share to an agent.
 8. (Built: consent, Report.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review, and the iPhone's privacy manifest, which must give a reason for UserDefaults.
@@ -100,22 +100,22 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | `{type:"hello", signedIn, takes:[...]}` | Answers `hello`. The page sends it at each load, once it can take messages, also at the sign-in, again when `signedIn` changes with no load, and when Back brings the page out of the browser's memory. `takes` holds the types that the page understands. Each `hello` starts from zero, with no call. |
 | `{type:"theme", color:"#rrggbb"}` | Colors the bars on Android, until the next load. The iPhone reads the page's theme color itself, and has no "theme" in its `takes`. |
 | `{type:"call", on:true, text}`, `{type:"call", on:false}` | Whether the call has the microphone: "off" also when it stops and waits for Continue. Android starts and ends the microphone service; `text` stands in its notification ("Call with Ana's agent"). A new load, the end of the page's process and leaving the office end it too. Both phones ask the person before they leave an office with a call. |
-| `{type:"badge", count}` | Remembers the count for this office. The icon shows the sum of all offices; the count of an office that is not open is the last one it sent. |
+| `{type:"badge", count}` | The iPhone remembers the count for this office. The icon shows the sum of all offices; the count of an office that is not open is the last one it sent. Android has no "badge" in its `takes`: its launcher puts a mark of its own on the icon while a notification stands. |
 | `{type:"recording", on}` | While it is on, a notification of this office shows only "Isomux", as in the browser (`ui/sw.js`). |
-| `{type:"notifications", want:"on"\|"off"\|"state"\|"saved", key}` | See "Notifications on and off". |
+| `{type:"notifications", want:"on"\|"off"\|"state"\|"saved", key}` | See "Notifications on and off". Only "off" can have an empty `key`. |
 | `{type:"share-read", id, file, offset}` | Answers one `share-part`. |
 | `{type:"share-end", id}` | Forgets the shared files. |
 
 | From the shell | What it says |
 | --- | --- |
-| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. The shell can say it again: the page then sends its color and its call again, and no `hello`. Android does so at the start of each load, because it hears of the load late, when the new page can have spoken already. |
-| `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, save?, replaces?}` | One answer for each question, in their order, but none for "saved"; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. "failed": the relay did not answer. |
-| `{type:"open", path}` | The person tapped a notification of this office. The page goes there. |
+| `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. The shell can say it again: the page then sends its color, its call, its badge and its recording mode again, asks for the state of the notifications, and sends no `hello`. Android does so at the start of each load, because it hears of the load late, when the new page can have spoken already. Both phones do so when they have a new address for notifications, because a page can stay open for days, and when the person comes back with another choice in the phone's settings for notifications. |
+| `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, save?, replaces?}` | One answer for each question, in their order, but none for "saved"; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. It is an answer to "state" too, and has the `device` when there is a registration, so that a sign-out finds it. "failed": the relay did not answer. |
+| `{type:"open", path}` | The person tapped a notification of this office. The page goes there with a new load, which ends a call. So with a call the shell first asks, as before it leaves the office, sends `call-end`, and sends `open` after the page's "off" or after 1 second. |
 | `{type:"call-end"}` | The person ended the call in Android's notification, or by leaving the office. The page sends what still waits and then `{type:"call", on:false}`. The shell leaves then, or after 1 second. |
 | `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true` until `share-end`. |
 | `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
 
-- The page sends `badge` and `recording` after each `hello`.
+- The page sends `badge` and `recording` after each `hello`, of either side, and `badge` also after the answer "on" to "on", because "off" has set it to 0.
 - `open`: the page resolves `path` against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. Neither one joins texts. When another office is open, the app changes to the office of the notification.
 - A share belongs to one office. Its id is random, and for another office it is an unknown id.
 - An office that is signed in and whose `takes` has no "share" cannot take a file: the app says that the office needs an update. The same holds for a page that has loaded and sends no `hello` for 20 seconds.
@@ -128,7 +128,8 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 
 - **"on":** with a registration for this `key`, the answer has its `device`. With none, the app asks the person first, in its own words and with the office's whole address, and only then comes the phone's own question. The phone asks once for the whole app, so without the app's question a second office could turn itself on. Then the app registers at the relay.
 - **"state":** the same answer, but it never asks and never registers.
-- **"off":** deletes the registration with its keys, and sets the badge to 0. A `key` that is not the one of the registration does the same: the office has new keys. So does taking the office out of the app. At a sign-out in the app the page removes the device at the office and sends "off": the first alone may not reach the office, and the second alone leaves an iPhone with "New message in Isomux".
+- **One question at a time:** the page asks "state" or "on" only when the one before has its answer. A `hello` of the page drops an open question on both sides, and the shell sends no answer to it. A second `hello` of the shell drops nothing. The page skips an answer whose `want` is not the one of its open question. "off" and "saved" never wait.
+- **"off":** deletes the registration with its keys, and sets the badge to 0. A `key` that is not the one of the registration does the same: the office has new keys. So does taking the office out of the app. At a sign-out in the app the page removes the device at the office, with `replaces` (below) also the old one, and sends "off": the first alone may not reach the office, and the second alone leaves an iPhone with "New message in Isomux".
 - **`device`** is `{endpoint, keys:{p256dh, auth}, label}`, the body that the office's route for a push device takes today.
 - **`save:true`** stands in each answer until the page sends "saved". When the device is in this member's list, the page sends "saved". When it is not, the page saves it by itself only for an answer with `replaces` (below). Without `replaces`, the first try did not reach the office, and another member can be signed in now: it shows as Off, and the next press saves it. Without `save`, a device that is not in this member's list also shows as Off, and the page sends nothing: it was removed there, and the office sends it no more, or another member is signed in now. A list that did not load is not an empty list.
 - **A press on the button** always works. The page sends `asked:true` with the device, and the device belongs to who turned it on last, as today.
@@ -136,13 +137,13 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 **A new address.** The app registers again when Apple or Google gives the phone a new token, and when it is opened with a registration older than 30 days. Only the address is new: the key pair, the secret and the id stay, because the office sends to the old address until the swap. The old address would still work, so the office must swap the two: the answer has `save:true` and `replaces`, the id (`pushDeviceId`) of the last device that the page confirmed with "saved". With no such device there is no `replaces`. The page sends the new device with that id, and the member does nothing. The office's route checks in this order:
 
 1. The new device is already in this member's list: yes, and nothing changes. The answer to the first try was lost.
-2. With `asked:true`: it saves the new device, and takes the old one out of every member's list.
+2. With `asked:true`: it saves the new device, and takes the old one out of this member's list, and out of another member's list when the secret (`auth`) is the same. The id alone is no secret: the server's log has it.
 3. The old one is in this member's list, also as ended: it changes both in one step.
 4. Else it answers 409 and changes nothing: the member removed the old one, or another member is signed in. The page shows Off and sends nothing.
 
 Without `replaces`, the route does what it does today.
 
-**An ended device** (below) counts as removed for everything else. What removes a member's devices removes the ended ones too: a sign-out in the app, the end of all their sessions, the removal of the member. Else a phone that was signed out would swap itself in again. When the answer has no `save` and its device is an ended one, the page shows Off, and a press sends "off" and then "on": "on" alone gives the same dead address.
+**An ended device** (below) has `ended:true` in the member's list (`PushDevice`), and counts as removed for everything else. What removes a member's devices removes the ended ones too: a sign-out in the app, the end of all their sessions, the removal of the member. Else a phone that was signed out would swap itself in again. When the answer has no `save` and its device is an ended one, the page shows Off, and a press sends "off" and then "on": "on" alone gives the same dead address.
 
 ### Phone, relay and office
 

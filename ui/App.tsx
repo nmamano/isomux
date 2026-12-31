@@ -66,6 +66,7 @@ import {
   syncAppBadge,
   useInboxCounts,
 } from "./inbox.ts";
+import { keepAppPush } from "./app-push.ts";
 import { useAsksSync, useOthersAsksSync } from "./asks-sync.ts";
 import { useRingNotificationsSync } from "./ask-notifications.ts";
 import { useRouteAskPrefetch } from "./route-ask-data.ts";
@@ -664,6 +665,11 @@ export function App({ routing = true }: { routing?: boolean }) {
   useEffect(() => {
     if (connected) syncAppBadge(unseenInboxCount);
   }, [connected, unseenInboxCount]);
+  // In our phone app: a new address of the phone reaches the office with no
+  // press of the member.
+  useEffect(() => {
+    if (persistUser) return keepAppPush(persistUser);
+  }, [persistUser]);
 
   // Phone swipes walk the tab bar in order, the Lobby included (Nil): the
   // order lives in swipeTarget. Selecting a room closes the lobby; opening the

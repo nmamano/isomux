@@ -11,6 +11,7 @@ import type { NavAction } from "./components/NavActions.tsx";
 import { openAsks, visibleAsks } from "./asks-sync.ts";
 import { useInboxSeen } from "./inbox-seen.ts";
 import { apiFetch } from "./api.ts";
+import { tellBadge } from "./app-channel.ts";
 import type { AskMemberWire, PagerEntry } from "../shared/types.ts";
 import { agentInboxItems, type AgentInboxItem } from "./inbox-agent-items.ts";
 
@@ -149,10 +150,12 @@ export function documentTitle(label: string | null, unseen: number): string {
 }
 
 /**
- * The installed app's icon badge (navigator.setAppBadge): the unseen Inbox
- * count, cleared at 0. Does nothing where the API is absent or refuses.
+ * The icon badge of the installed app (navigator.setAppBadge) and of our phone
+ * app: the unseen Inbox count, cleared at 0. Does nothing where the API is
+ * absent or refuses.
  */
 export function syncAppBadge(count: number): void {
+  tellBadge(count);
   if (typeof navigator === "undefined" || !("setAppBadge" in navigator)) return;
   try {
     // Called on navigator itself: a detached method throws Illegal invocation.

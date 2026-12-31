@@ -6146,6 +6146,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "push.settings.unsupported": "This browser cannot show push notifications.",
   "push.settings.blocked":
     "Notifications for Isomux are blocked in this browser's settings.",
+  "push.settings.blockedInApp":
+    "Notifications for Isomux are off in this phone's settings.",
   "push.settings.failed": "Could not change notifications on this device.",
   "push.settings.otherDevices": "Other devices ({count})",
   "push.settings.remove": "Remove",
