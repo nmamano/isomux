@@ -133,6 +133,35 @@ button:active {
   color: #ffa198;
 }
 
+/* The demo fills the screen, over the button that ends it. */
+main:has([data-step="demo"]) {
+  max-width: none;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+main:has([data-step="demo"]) > img {
+  display: none;
+}
+
+#screen[data-step="demo"] {
+  flex: 1;
+  gap: 0;
+}
+
+iframe {
+  flex: 1;
+  width: 100%;
+  border: 0;
+}
+
+button[data-action="demo-close"] {
+  min-height: 44px;
+  padding-block: 8px;
+  border-radius: 0;
+}
+
 /* An office of the list. */
 .row {
   display: grid;

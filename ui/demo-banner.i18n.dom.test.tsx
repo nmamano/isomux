@@ -5,7 +5,7 @@
 // deriving them from site-url.ts would let the implementation approve itself.
 // isomux.com is a domain literal, not copy.
 
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
@@ -37,4 +37,16 @@ it("has one link, to the site in the visitor's language, in the same tab", () =>
       links: [{ label: "isomux.com", href: EXPECTED[language], target: null }],
     });
   }
+});
+
+// There the demo stands in a frame of the app: the site would open inside it, with
+// no way back.
+it("has words and no link in our phone app", () => {
+  const agent = spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (Linux; Android 16; wv) Chrome/140.0.0.0 Mobile IsomuxApp/1",
+  );
+  const view = render(onLanguage("en", <DemoBanner onHeight={() => {}} />));
+  agent.mockRestore();
+  expect(view.container.querySelector("a")).toBeNull();
+  expect(view.container.textContent).not.toBe("");
 });

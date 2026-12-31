@@ -17,6 +17,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "keepOffices", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "takeTap", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "hasShare", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "forgetHistory", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "openOutside", returnType: CAPPluginReturnPromise),
   ]
   private var office: OfficeViewController?
@@ -219,6 +220,9 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       call.resolve(["waits": newest != nil && newest?.office == nil])
     }
   }
+
+  /// Android's Back needs it. Nothing leads back through the history here.
+  @objc func forgetHistory(_ call: CAPPluginCall) { call.resolve() }
 
   @objc func openOutside(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)), url.scheme == "https"

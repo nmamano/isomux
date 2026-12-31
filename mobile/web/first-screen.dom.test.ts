@@ -88,6 +88,7 @@ function start({
   // The last one is what the phone has for a notification.
   const keptForPhone: unknown[] = [];
   const outside: string[] = [];
+  let historyForgotten = 0;
   const root = document.createElement("div");
   document.body.append(root);
   mountFirstScreen(root, {
@@ -112,6 +113,7 @@ function start({
       request: (options) => held(requests, options),
       openOffice: (office) => held(opens, { ...office }),
       forget: (office) => held(forgets, { ...office }),
+      forgetHistory: () => void historyForgotten++,
       openOutside: (url) => void outside.push(url),
     },
     storage: {
@@ -225,6 +227,8 @@ function start({
     saysShared: () =>
       root.querySelector<HTMLElement>("[data-shared]")?.hidden === false,
     urls: () => opens.map((open) => open.asked.url),
+    // How often the phone was told that Back has nothing to go through.
+    historyForgotten: () => historyForgotten,
     // Nobody took the last tap.
     tapWaits: () => tap !== null,
     expectList(...offices: { origin: string; name: string | null }[]) {
@@ -1304,4 +1308,49 @@ it("says that there is no camera, and Cancel still leads back", async () => {
 
 it("offers no scanner in a web view without a camera", () => {
   expect(start().control("scan")).toBeNull();
+});
+
+// ----- the demo -----
+
+for (const [label, leave] of [
+  ["its button", (app) => app.press("demo-close")],
+  // As the browser does it for Back.
+  ["Back", () => window.dispatchEvent(new PopStateEvent("popstate"))],
+  ["a notification of an office that is gone", (app) => app.tap(TAP)],
+] satisfies [string, (app: ReturnType<typeof start>) => unknown][])
+  it(`leaves the demo by ${label}, and with it the steps that Back could take`, async () => {
+    const steps = window.history.length;
+    const app = start();
+    await app.begin("open");
+    // The test page loads no frame, and says so.
+    const says = spyOn(console, "error").mockImplementation(() => {});
+    app.press("demo");
+    says.mockRestore();
+    expect(app.step()).toBe("demo");
+    const frame = app.root.querySelector("iframe")!;
+    // The build puts it there, and asks nobody for it.
+    expect(frame.getAttribute("src")).toBe("demo/index.html");
+    // Back leaves the demo, not the app.
+    expect(window.history.length).toBe(steps + 1);
+    expect(app.historyForgotten()).toBe(0);
+    await leave(app);
+    app.expectEmptyField();
+    expect(app.root.querySelector("iframe")).toBeNull();
+    expect(app.historyForgotten()).toBe(1);
+  });
+
+it("keeps what the person typed when Back comes with no demo", async () => {
+  const app = start();
+  await app.begin("open");
+  app.type("office.example");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(app.field().value).toBe("office.example");
+});
+
+it("offers the demo to a person without an office only", async () => {
+  const app = start({ stored: [ANAS] });
+  await app.begin("stay");
+  expect(app.control("demo")).toBeNull();
+  app.press("add");
+  expect(app.control("demo")).toBeNull();
 });

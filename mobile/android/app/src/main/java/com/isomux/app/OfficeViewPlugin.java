@@ -170,6 +170,14 @@ public class OfficeViewPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void forgetHistory(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            getBridge().getWebView().clearHistory();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void openOutside(PluginCall call) {
         Uri url = Uri.parse(call.getString("url", ""));
         if (!"https".equals(url.getScheme())) {

@@ -3,7 +3,14 @@
 //   bun build.ts          the app of the stores: https offices only
 //   bun build.ts --test   also takes an http office, for the phone tests
 
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { extensionCatalogs } from "../scripts/build-browser-extension.ts";
 import { CATALOGS, translatorFor } from "../shared/i18n/translate.ts";
@@ -26,6 +33,37 @@ const result = await Bun.build({
 if (!result.success) throw new AggregateError(result.logs, "build failed");
 for (const file of ["index.html", "style.css", "mark.svg"])
   copyFileSync(join(WEB, file), join(DIST, file));
+
+// The demo of isomux.com, which needs no network here. It keeps its address, /demo/.
+const ROOT = join(import.meta.dir, "..");
+const demo = Bun.spawnSync(
+  ["bun", "scripts/build-demo.ts", join(DIST, "demo")],
+  { cwd: ROOT, stdout: "ignore", stderr: "inherit" },
+);
+if (!demo.success) throw new Error("the demo's build failed");
+const demoPage = join(DIST, "demo/index.html");
+// What only the site has: its chat, its analytics, and what a link to it shows.
+const SITE_ONLY =
+  '[src="/chatbot.js"], [src="/analytics.js"], [href="/chatbot.css"], #chat-widget, link[rel="icon"], link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]';
+const cleaned = new HTMLRewriter()
+  .on(SITE_ONLY, { element: (element) => void element.remove() })
+  .transform(readFileSync(demoPage, "utf8"));
+const outside = [...cleaned.matchAll(/(?:src|href)="(?!\/demo\/)[^"]*"/g)];
+if (outside.length > 0)
+  throw new Error(`the demo asks for ${outside.map(([it]) => it).join(", ")}`);
+writeFileSync(demoPage, cleaned);
+// The app itself keeps the demo out from under the camera and the phone's edges.
+for (const name of readdirSync(join(DIST, "demo")))
+  if (/\.(js|css|html)$/.test(name)) {
+    const file = join(DIST, "demo", name);
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replace(
+        /env\(safe-area-inset-\w+(?:, *0px)?\)/g,
+        "0px",
+      ),
+    );
+  }
 
 // The phone's own words for a share: it can come before the first screen ever ran.
 const LANGUAGES = Object.keys(CATALOGS) as SupportedLanguageCode[];

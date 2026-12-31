@@ -131,6 +131,11 @@ mountFirstScreen(document.getElementById("screen")!, {
     async forget(office) {
       await Capacitor.nativePromise("OfficeView", "forget", office);
     },
+    forgetHistory() {
+      Capacitor.nativePromise("OfficeView", "forgetHistory", {}).catch(
+        () => {},
+      );
+    },
     openOutside(url) {
       Capacitor.nativePromise("OfficeView", "openOutside", { url }).catch(
         () => {},

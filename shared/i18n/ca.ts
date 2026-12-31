@@ -6271,6 +6271,7 @@ Coses que pots fer per ell:
   "preAuth.signOutBlocked.heading": "Tancament de sessió bloquejat",
   "preAuth.signOutBlocked.lastOwnerSession":
     "Tancament de sessió rebutjat: aquesta és l'última sessió activa d'un propietari de l'oficina. Crea una altra invitació per a tu i accepta-la en un altre dispositiu abans de tornar-ho a provar.",
+  "demo.banner.app": "Aquesta és una oficina de demostració",
   "demo.banner.short": "Això és una demo. Aconsegueix la teva oficina a {site}",
   "demo.banner.long":
     "Aquesta és una oficina de demostració. Aconsegueix la teva, amb Claude, Codex i altres, a {site}",
@@ -6504,6 +6505,8 @@ Coses que pots fer per ell:
     "A la teva oficina, des d'un altre dispositiu, obre Configuració → Tu → Dispositiu nou.",
   "mobile.scan.noCamera":
     "La càmera no està disponible. Revisa la configuració del telèfon.",
+  "mobile.demo": "Mira una oficina de demostració",
+  "mobile.demo.close": "Surt de la demostració",
   "mobile.looking": "S'està cercant l'oficina…",
   "mobile.cancel": "Cancel·la",
   "mobile.open": "Obre",

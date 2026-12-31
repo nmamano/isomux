@@ -69,6 +69,9 @@ export interface Native {
   // deletes the cookies of its host. Cookies know no port, so false when another
   // office of the list has the same host.
   forget(office: { origin: string; signOut: boolean }): Promise<void>;
+  // Android's Back goes through the history of this page. The steps of the demo
+  // stay in it when the demo is gone. The iPhone has no such way back.
+  forgetHistory(): void;
   // Opens a page in the phone's browser.
   openOutside(url: string): void;
 }

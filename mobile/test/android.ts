@@ -1165,6 +1165,37 @@ async function opensTheCamera() {
   await atStep(first, "type");
 }
 
+// ----- the demo -----
+
+// A page of the app, with no office. Back goes the way that the person came, step
+// by step, and then out of the app.
+async function opensTheDemo() {
+  await clearApp();
+  const first = await (await startApp()).firstScreen();
+  await press(first, "demo");
+  const demo = first.frameLocator("iframe");
+  await demo.locator("[data-overview-tab]").waitFor();
+  await shot("10-demo");
+  const chat = demo.locator("[data-members-chat-list]");
+  await demo.locator("[data-lobby-chat-fab]").click();
+  await chat.waitFor();
+  await shot("10-demo-chat");
+  await goBack();
+  await chat.waitFor({ state: "detached" });
+  await atStep(first, "demo");
+  await goBack();
+  await atStep(first, "type");
+  // The steps of the demo are over, also those that Back did not go through.
+  await press(first, "demo");
+  await demo.locator("[data-lobby-chat-fab]").click();
+  await chat.waitFor();
+  await press(first, "demo-close");
+  await atStep(first, "type");
+  assert.equal(await inFront(), ".MainActivity");
+  await goBack();
+  await until("the app behind", async () => (await inFront()) === null);
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
@@ -1178,6 +1209,7 @@ for (const scenario of [
   takesWhatOtherAppsShare,
   savesAndAttachesFiles,
   opensTheCamera,
+  opensTheDemo,
 ]) {
   try {
     await scenario();

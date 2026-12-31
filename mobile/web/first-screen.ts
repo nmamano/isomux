@@ -44,6 +44,8 @@ export type Step =
   | { at: "report" }
   // text: what the person had typed.
   | { at: "scan"; text: string }
+  // The demo office, which is a page of the app.
+  | { at: "demo" }
   | { at: "open"; address: Address; name: string | null };
 
 // The offices of this phone, as [{origin, name}], the last opened one first.
@@ -72,7 +74,7 @@ const REFUSAL_DATA: Partial<Record<Refusal, string>> = {
 
 // Draws the screen in `root`, which carries data-step (the step's name). The
 // controls carry data-action: "look", "scan", "open", "change" (another address),
-// "guide", "offices" (to the list), "add", "report", and in the row of an office
+// "guide", "demo", "demo-close", "offices" (to the list), "add", "report", and in the row of an office
 // "pick", "remove", "remove-yes" and "remove-no". The field is the only input. The
 // refusal carries data-refusal, a row data-office and its line data-problem, and
 // each office that shows data-name and data-origin. With an office from last
@@ -87,7 +89,13 @@ export function mountFirstScreen(
   let closing: Promise<void> | null = null;
 
   function show(next: Step): void {
+    const leavesDemo = step?.at === "demo" && next.at !== "demo";
     step = next;
+    drawStep(next);
+    if (leavesDemo) native.forgetHistory();
+  }
+
+  function drawStep(next: Step): void {
     if (next.at === "consent") return drawConsent(next);
     if (next.at === "report") return drawReport();
     if (next.at === "scan") return drawScan(next.text);
@@ -261,6 +269,11 @@ export function mountFirstScreen(
     switch (now.at) {
       case "type":
         return drawType(now.text, now.refusal);
+      case "demo":
+        return [
+          element("iframe", { src: "demo/index.html", title: "Isomux" }),
+          button("demo-close", t("mobile.demo.close"), () => show(list())),
+        ];
       case "looking":
         return [
           drawOffice(null, now.address.origin),
@@ -348,7 +361,17 @@ export function mountFirstScreen(
           () => {},
         );
       lookForShare();
-      return [shared, form, ...scan, help];
+      return [
+        shared,
+        form,
+        ...scan,
+        button("demo", t("mobile.demo"), () => {
+          // Back goes to the step before the demo.
+          window.history.pushState(null, "");
+          show({ at: "demo" });
+        }),
+        help,
+      ];
     }
     return [
       form,
@@ -431,6 +454,9 @@ export function mountFirstScreen(
       if (step?.at !== "report") show(list());
     });
     native.onTap(() => void tapped());
+    window.addEventListener("popstate", () => {
+      if (step?.at === "demo") show(list());
+    });
     const started = native.start().catch(() => "stay" as const);
     const [last] = stored();
     native.keepOffices(stored());

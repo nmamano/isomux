@@ -3,6 +3,7 @@
   "appName": "Isomux",
   "webDir": "dist",
   "backgroundColor": "#0a0e16",
+  "appendUserAgent": "IsomuxApp/1",
   "plugins": {
     "SystemBars": { "style": "DARK" }
   }

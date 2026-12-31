@@ -74,6 +74,15 @@ jobs:
           adb="$ANDROID_HOME/platform-tools/adb"
           bun mobile/test/office.ts > office.log 2>&1 &
           timeout 120 sh -c 'until grep -q ^ready office.log; do sleep 1; done'
+          # The emulator's own graphics driver crashes (exit 139) when a web page
+          # draws much with it, as the demo does. Only here: the app has no such
+          # setting.
+          # The first seconds after the start can close the line.
+          for _ in $(seq 1 10); do "$adb" root && break; sleep 3; done
+          "$adb" wait-for-device
+          "$adb" shell "echo 'webview --disable-gpu-rasterization' > /data/local/tmp/webview-command-line; chmod 644 /data/local/tmp/webview-command-line"
+          for _ in $(seq 1 10); do "$adb" unroot && break; sleep 3; done
+          "$adb" wait-for-device
           # The office and its door, at the same address on the phone.
           for port in 4170 4171 4174 4175 4176 4177 4178 4179 4180; do
             "$adb" reverse "tcp:$port" "tcp:$port"
@@ -129,7 +138,7 @@ jobs:
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build-ios CODE_SIGN_IDENTITY=- -quiet
       - name: Start a simulator
-        timeout-minutes: 12
+        timeout-minutes: 35
         run: |
           curl -sSfL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c
@@ -144,6 +153,15 @@ jobs:
           xcrun simctl install "$phone" build-ios/Build/Products/Debug-iphonesimulator/App.app
           xcrun simctl launch "$phone" com.isomux.app
           for _ in $(seq 1 90); do pgrep -f com.apple.WebKit.WebContent && break; sleep 2; done
+          # A new simulator works on its own things for 10 to 20 minutes, with a load
+          # of 600 to 900. Until then the phone loses taps, and iOS's own share sheet
+          # can stay empty.
+          for _ in $(seq 1 120); do
+            load=$(sysctl -n vm.loadavg | awk '{ print int($2) }')
+            echo "$(date +%T) load $load"
+            [ "$load" -lt 100 ] && break
+            sleep 10
+          done
       - name: Sign in to an office
         timeout-minutes: 70
         run: |

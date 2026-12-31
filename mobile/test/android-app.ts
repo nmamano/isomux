@@ -387,12 +387,18 @@ export async function pickFile(name: string): Promise<void> {
 
 // The app's service: what Android lets it use while the app is out of sight.
 export async function service(): Promise<"none" | "microphone" | "other"> {
+  const name = `${APP_ID}/.CallService`;
   const services = String(
-    await device.shell(`dumpsys activity services ${APP_ID}/.CallService`),
+    await device.shell(`dumpsys activity services ${name}`),
   );
-  if (!services.includes("ServiceRecord{")) return "none";
+  // Android also names the last service of any app that hung.
+  const ours = services
+    .split("ServiceRecord{")
+    .slice(1)
+    .find((record) => record.split("}")[0].includes(name));
+  if (!ours) return "none";
   // FOREGROUND_SERVICE_TYPE_MICROPHONE is 0x80.
-  return /isForeground=true .*\btypes=(0x)?0*80\b/.test(services)
+  return /isForeground=true .*\btypes=(0x)?0*80\b/.test(ours)
     ? "microphone"
     : "other";
 }

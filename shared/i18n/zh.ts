@@ -5578,6 +5578,7 @@ export const zh: Catalog = {
   "preAuth.signOutBlocked.heading": "退出登录被阻止",
   "preAuth.signOutBlocked.lastOwnerSession":
     "退出登录被拒绝：这是最后一个活动的办公室所有者会话。请先为自己生成另一个邀请，在其他设备上接受后再重试。",
+  "demo.banner.app": "这是演示办公室",
   "demo.banner.short": "这是演示。到 {site} 搭建你自己的办公室",
   "demo.banner.long":
     "这是演示办公室。到 {site} 搭建你自己的办公室，可用 Claude、Codex 等智能体",
@@ -5789,6 +5790,8 @@ export const zh: Catalog = {
   "mobile.scan": "扫描二维码",
   "mobile.scan.where": "在另一台设备上的办公室中，打开“设置 → 你 → 新设备”。",
   "mobile.scan.noCamera": "无法使用相机。请检查手机的设置。",
+  "mobile.demo": "参观演示办公室",
+  "mobile.demo.close": "退出演示",
   "mobile.looking": "正在查找办公室…",
   "mobile.cancel": "取消",
   "mobile.open": "打开",
