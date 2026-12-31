@@ -56,6 +56,7 @@ Each property is checked at every step. The bounds are in the next section.
 | `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                                    |
 | `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                                  |
 | `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.                |
+| `TokenWriteBound`         | An agent below Standard writes to an API token only when that token wrote to it, or when the token's own room limit names its room. |
 | `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).                   |
 | `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                          |
 | `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                                     |
@@ -90,28 +91,31 @@ A property that holds because a step is unreachable proves nothing. Each witness
 | `W_LaunderedTaint`                                     | Under `injectable`, untrusted text comes back as shared text with no mark, and keeps its untrusted origin.                                                                 |
 | `W_InstructionsOutliveRaise`, `W_MessageOutlivesRaise` | The accepted behaviour below is still reachable, through instructions and through a message.                                                                               |
 | `W_RelayAfterRaise`                                    | An agent the accepted behaviour raised passes the text to another agent of its manager, above the pack's level, in a message or in the instructions of an agent it spawns. |
+| `W_LimitedAnswersToken`, `W_LimitedWritesFirst`        | An agent below Standard writes to an API token that wrote to it, or first to one that is limited to its room.                                                              |
 | `W_MessageOutsideRooms`                                | An agent or an app messages an agent in a room its manager does not reach.                                                                                                 |
+
+Two mutants put another rule in place of `StopRule`, and each must break `TokenWriteBound` in `MCTaintPrompt`: `NoStopRule` lets an agent below Standard write to every token of its manager, and `PackRoomLimit` reads the rooms of the member's pack as the token's own limit.
 
 ## Bounds
 
 Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut. A CI part of `MCPack` has the same bound and the same states before the last step.
 
-Last full run, 2026-12-05, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db, 06452ac6 and 333ed613 changed the model: its numbers are from that run. `MCTaintPrompt` and the prompt witnesses ran again after task 1e0d0e5f, with 4 workers: 12.7M distinct states, 14 min.
+Last full run, 2026-12-31, TLA+ 1.7.4, 4 workers (5 for the two taint models) on a machine that paused them for other work, so the times are upper bounds. `MCFull` was not part of it: it last ran on 2026-12-03, before tasks df0026db, 06452ac6, 333ed613, 1e0d0e5f and 4e85b97d changed the model, and its numbers are from that run.
 
-| Model                             | MaxSteps | Distinct states | Time   |
-| --------------------------------- | -------- | --------------- | ------ |
-| `Trace`                           |          | 19,880          | 3 s    |
-| `MCPack`                          | 5        | 20.3M           | 9 min  |
-| `MCTaintPrompt`                   | 5        | 12.7M           | 8 min  |
-| `MCTaintInjectable`               | 5        | 10.9M           | 14 min |
-| `MCMembers`                       | 5        | 22.4M           | 14 min |
-| `MCIsolated`                      | 5        | 9.3M            | 6 min  |
-| The 13 witnesses                  | 5        |                 | 11 min |
-| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min |
+| Model                             | MaxSteps | Distinct states | Time    |
+| --------------------------------- | -------- | --------------- | ------- |
+| `Trace`                           |          | 19,880          | 3 s     |
+| `MCPack`                          | 5        | 20.3M           | 114 min |
+| `MCTaintPrompt`                   | 5        | 14.1M           | 45 min  |
+| `MCTaintInjectable`               | 5        | 12.4M           | 53 min  |
+| `MCMembers`                       | 5        | 22.5M           | 81 min  |
+| `MCIsolated`                      | 5        | 9.3M            | 13 min  |
+| The 15 witnesses                  | 5        |                 | 55 min  |
+| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min  |
 
 No config exercises these, so the model makes no claim for them:
 
-- The token presets `readOnly`, `talk` and `workRoom` (a token limited to rooms: the room-limit branches of `ReachRooms` and `OwnerReach`). The configs use `full`, `replies`, `repliesAgents` and `repliesAll`.
+- The token presets `readOnly`, `talk` and `workRoom` (agent management, tasks and asks write in one room). The configs use `full`, `agentsRoom` (agents write only, in one room: the token of a relay between two offices), `replies`, `repliesAgents` and `repliesAll`.
 - The packs Read only and Work with agents plus Web. The configs give Work with agents.
 - `APP_NEVER_INHERITED`: an app counts as a shell, so the capabilities it does not inherit change nothing the properties check.
 

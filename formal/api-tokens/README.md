@@ -4,6 +4,8 @@
 
 `TokenLog.tla` is a small second model: the log of one token and its record in `api-tokens.json`, while writes fail, callers try again and the office restarts. TLC checks that a message arrives once, that the right to reply follows the log, and that a client's read cursor misses no entry.
 
+`TokenRelay.tla` is a third small model: one agent of the token's member at Chat, Office or Standard, and one token, with sends and inbox writes in the store's lock while the office changes (task 4e85b97d, the relay between two offices). TLC checks that an agent below Standard writes to the token only as a reply, or when the token is limited to rooms with the agent's room among them.
+
 The `authority` model checks the same token limits in one step (what each preset may reach); this model checks what changes between the steps of one request and while a request waits.
 
 The model copies `resolveBearerIdentityUncapped` (`server/auth-middleware.ts`) with `resolveApiToken` and `withMemberPack` (the identity is stamped at resolve), the body read, the second resolve after it (`authenticateAgain` through `opts.resolveAgain`) and `authorizeRoute` of `server/routes/executor.ts`, the token send of `conversationHandlers` (`server/routes/handlers/conversation.ts`: `decide` authorizes again through `ctx.authorizeAgain` and takes the mark from `textIsPlain` inside the lock) and `sendMessage` of `server/agent-manager.ts` (acceptance before its first await), `sendApiTokenMessage`, `enqueueApiTokenInboxMessage`, `drainApiTokenInbox`, `revokeApiToken`, `revokeApiTokensOfUser`, `mintApiToken` with the gate of `server/member-removal.ts`, `apiTokenInboxSenderOf` and the `mutate` lock of `server/api-tokens.ts`, the precondition `apiTokenInboxTargetAvailable`, `apiTokenInboxSender` (`server/isomux-office.ts`) and `liveTokenSocket` (`server/api-token-connections.ts`), the member delete of `server/office-users-routes.ts`, and the token rules of `server/policy/rules/route.cedar` and `fit.cedar` as the decision tables of the conformance block.
@@ -37,7 +39,9 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 Times: 3 TLC workers on a desktop box, 2026-12-06. `MaxSteps` bounds the office changes of a behaviour (3 in Delete, 0 in WriteFail, 2 in the others); each request and inbox message runs once.
 
-**The log and the record** (`TokenLog`: 2 agents, one token with limits). Two inbox messages and one send, each called at most twice, the second time only after an error. In a call the save of `api-tokens.json`, the append to the log, both, or the read of the log can fail (at most 3 faults, and a failed save at the start counts as one); the owner can prune the log once a save followed its last line; the office restarts at most twice. It copies `commitEntry`, `appendLog`, `refreshLog`, and the scan of `ensureLoaded` (`scanLogSync`). The steps read `Answer` and `Arrivals`, which `TOKEN_LOG_OUTCOMES` writes out for the test. TLC finds 11,190 distinct states in 1 s.
+**The relay** (`TokenRelay`: 2 sends, 2 inbox writes, 2 office changes). The agent starts at Office. A write asks the precondition, which waits for the store's queued work, and then waits for the lock and reads the rule again. `TokenRelayFull` has a full token, `TokenRelayRoom` a token limited to r1. `WRITE_DECISION` holds the rule for every stop. In `ApiTokens` an inbox write is one of an agent at Standard (`INBOX_DECISION`): there the agent's level decides only the sends. TLC finds 67,821 and 37,468 distinct states.
+
+**The log and the record** (`TokenLog`: 2 agents, one token with limits). Two inbox messages and one send, each called at most twice, the second time only after an error. In a call the save of `api-tokens.json`, the append to the log, both, or the read of the log can fail (at most 3 faults, and a failed save at the start counts as one); the owner can prune the log once a save followed its last line; the office restarts at most twice. It copies `commitEntry`, `appendLog`, `refreshLog`, and the scan of `ensureLoaded` (`scanLogSync`). The steps read `Answer` and `Arrivals`, which `TOKEN_LOG_OUTCOMES` writes out for the test. TLC finds 13,141 distinct states in 1 s.
 
 ## What it proves
 
@@ -56,13 +60,27 @@ Times: 3 TLC workers on a desktop box, 2026-12-06. `MaxSteps` bounds the office 
 
 In `TokenLog`:
 
-| Property             | Claim                                                                                                                              |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `ArrivesOnce`        | A caller that tries again after an error never delivers its message twice.                                                         |
-| `HeardFollowsEntry`  | The token may answer each agent whose message arrived, also after a failed save, a restart and a prune.                            |
-| `HeardOnlyFromEntry` | A message that did not arrive gives no right to reply.                                                                             |
-| `SequencesRise`      | No sequence is given twice, and the log's sequences rise.                                                                          |
-| `CursorSafe`         | A client that reads after the sequence its send answered gets every later entry, also when the send's own entry is not in the log. |
+| Property             | Claim                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `ArrivesOnce`        | A caller that tries again after an error never delivers its message twice.                                                            |
+| `HeardFollowsEntry`  | The token may answer each agent whose message arrived, also after a failed save, a restart and a prune.                               |
+| `HeardOnlyFromEntry` | A message that did not arrive gives no right to reply.                                                                                |
+| `WroteFollowsSend`   | The office knows that the token wrote to the agent once the agent has the message, also after a restart when the entry is in the log. |
+| `WroteOnlyFromSend`  | A send that did not reach the agent gives it no right to write to the token.                                                          |
+| `SequencesRise`      | No sequence is given twice, and the log's sequences rise.                                                                             |
+| `CursorSafe`         | A client that reads after the sequence its send answered gets every later entry, also when the send's own entry is not in the log.    |
+
+A send that the agent took while the append failed has no entry: a restart then loses the agent's right to answer (witness `W_WroteLost`), unless another save kept it. The token writes again.
+
+In `TokenRelay`:
+
+| Property      | Claim                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RelayRule`   | An agent below Standard writes to the token only after a message of the token reached it, or when the token is limited to rooms and the agent is in one. Chat never does. |
+| `ToOwnToken`  | Each entry goes to a token of the agent's manager, from a room of the token that the manager can access.                                                                  |
+| `MarkHonest`  | The entry of an agent below Standard carries the limited mark, by its stop at the write, and no other entry does.                                                         |
+| `EndsBoth`    | An expired or revoked token delivers nothing to the agent, and takes nothing from it.                                                                                     |
+| `NoLostReply` | An agent that has the token's message is not refused because the office did not record that message yet.                                                                  |
 
 **Gaps.** No gap is open. A new one is declared in `KnownGaps` and excuses only an effect whose own facts show its window; its run in `check.sh` takes the flag out and must go red on its property.
 
@@ -111,6 +129,23 @@ In `TokenLog`:
 | `noTailRepair`              | the counter does not follow the log's last entry                      | `SequencesRise`      |
 | `counterFromLogOnly`        | the start takes the counter from the log alone                        | `SequencesRise`      |
 | `reserveOnAppendFail`       | a send with no entry answers a number of its own, kept only in memory | `CursorSafe`         |
+| `noWroteRecord`             | a send records nothing about the agent                                | `WroteFollowsSend`   |
+| `wroteUndoneOnFail`         | a failed save or append takes the agent's right back                  | `WroteFollowsSend`   |
+| `noWroteRepair`             | the start does not repair the right from the log                      | `WroteFollowsSend`   |
+| `wroteFromLogOnly`          | the start takes the right from the log alone                          | `WroteFollowsSend`   |
+| `wroteBeforeSend`           | the right is recorded before the log is read                          | `WroteOnlyFromSend`  |
+
+In `TokenRelay`:
+
+| Mutant                 | Defect put back                                      | Breaks                    |
+| ---------------------- | ---------------------------------------------------- | ------------------------- |
+| `noStopRule`           | an agent at Office writes as one at Standard         | `RelayRule`               |
+| `wroteAtAsk`           | the send is recorded before the agent has it         | `RelayRule`               |
+| `stopBeforeLock`       | the write uses the stop that the precondition read   | `RelayRule`, `MarkHonest` |
+| `noMark`               | the entry of an agent below Standard has no mark     | `MarkHonest`              |
+| `preNoWait`            | the precondition does not wait for the store's queue | `NoLostReply`             |
+| `noLiveInLock`         | the write does not check that the token is live      | `EndsBoth`                |
+| `noSendLiveCheckRelay` | the send does not check that the token is live       | `EndsBoth`                |
 
 ## Findings
 
@@ -129,7 +164,7 @@ With no gap declared, on properties no gap reaches in that model:
 
 ## What the tests pin
 
-`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and `apiTokenInboxSenderOf` over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `apiCapabilities()`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing). `conformance-log.test.ts` checks `TOKEN_LOG_OUTCOMES` of `TokenLog.tla` against the real store, with each write made to fail.
+`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and `apiTokenInboxSenderOf` over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `apiCapabilities()`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing). `conformance-log.test.ts` checks `TOKEN_LOG_OUTCOMES` of `TokenLog.tla` against the real store, with each write made to fail. `conformance-relay.test.ts` checks `WRITE_DECISION` of `TokenRelay.tla` against `apiTokenInboxSenderOf`, for every stop.
 
 ## What it leaves out
 

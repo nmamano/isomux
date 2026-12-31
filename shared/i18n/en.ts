@@ -4294,10 +4294,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "webhooks.counter.badSignature": "bad signature",
   "apiTokenAsk.refused.title":
     '{agent} refused a message from API token "{token}"',
-  "apiTokenAsk.refused.body":
-    "The message is lost: {agent} can do more than this token allows. To fix this, make a new Full access token limited to {agent}'s room. It can do what you can do in that room. Or have {agent}'s manager or an office owner set its access to Chat, where it has no tools.",
-  "apiTokenAsk.refused.bodyPack":
-    "The message is lost: {agent} can do more than this token allows. To fix this, have {agent}'s manager or an office owner set its access to Chat, where it has no tools.",
+  "apiTokenAsk.refused.writeFirst":
+    "The message is lost: {agent} can do more than this token allows. Ask {agent} to write to this token first (ID {id}). Then the token can reply to it.",
+  "apiTokenAsk.refused.newToken":
+    "The message is lost: {agent} can do more than this token allows. Make a new token limited to {agent}'s room, with a Custom pack that has only Agents and messages at Read and write. Then ask {agent} to write to that token first. For that, {agent} needs Office access or higher.",
+  "apiTokenAsk.refused.otherManager":
+    "The message is lost: {agent} can do more than this token allows. You do not manage {agent}, so it cannot write to your token. Ask its manager for a token, or use an agent that you manage.",
   "mcpSignInAsk.title": "`{name}` needs a new sign-in",
   "mcpSignInAsk.titleSeveral": "{count} MCP servers need a new sign-in",
   "mcpSignInAsk.body.one": "Your agents have no tools from it until then.",

@@ -57,6 +57,7 @@ export const MEMBER_ROWS: Record<string, RequestRow> = {
       limits: { areas: { agents: "read" }, rooms: [b.bob.room] },
     }),
   },
+  "apiTokenInbox.list": {},
   "apiTokenInbox.send": { body: () => text },
   "users.setInstructions": {
     body: async (b) => ({

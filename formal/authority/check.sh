@@ -121,10 +121,27 @@ check_witness() {
   fi
 }
 
+# A mutant: the model with one definition of the spec replaced breaks the
+# property that the definition is for.
+check_mutant() {
+  local base=$1 from=$2 to=$3 property=$4
+  local cfg="$work/$1-$3.cfg" log="$work/$1-$3.log" code
+  { cat "$here/$base.cfg"; echo "CONSTANT $from <- $to"; } >"$cfg"
+  code=$(tlc "$cfg" "$log")
+  if [ "$code" = 12 ] && grep -q "fails |-> {\"$property\"}" "$log"; then
+    echo "ok    $to ($base): breaks $property"
+  else
+    cp "$log" "$logs/$to.log"
+    echo "FAIL  $to ($base): TLC exit $code, $property was not broken; log in $logs/$to.log"
+    failed=1
+  fi
+}
+
 models=(Trace MCPack MCTaintPrompt MCTaintInjectable MCMembers MCIsolated)
 prompt_witnesses=(W_OwnerMakesPrivileged W_TokenSpawns W_NewMemberActs W_HookDrivesShell
   W_ScheduleDrivesShell W_SysTextDrivesSpawn W_InstructionsOutliveRaise
-  W_MessageOutlivesRaise W_RelayAfterRaise W_MessageOutsideRooms)
+  W_MessageOutlivesRaise W_RelayAfterRaise W_MessageOutsideRooms
+  W_LimitedAnswersToken W_LimitedWritesFirst)
 injectable_witnesses=(W_InjectionReachesShell W_PackedTextDrivesShell W_LaunderedTaint)
 
 if [ $# -gt 0 ]; then
@@ -133,5 +150,7 @@ else
   for name in "${models[@]}"; do check_model "$name"; done
   for w in "${prompt_witnesses[@]}"; do check_witness MCWitnessPrompt "$w"; done
   for w in "${injectable_witnesses[@]}"; do check_witness MCWitnessInjectable "$w"; done
+  check_mutant MCTaintPrompt StopRuleRead NoStopRule TokenWriteBound
+  check_mutant MCTaintPrompt RoomLimitRead PackRoomLimit TokenWriteBound
 fi
 exit $failed

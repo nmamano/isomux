@@ -20,6 +20,7 @@ import {
   type PackSender,
 } from "../../shared/pack-fit.ts";
 import type { UserRecord } from "../../shared/types.ts";
+import { agentOutsideTokenText } from "../api-token-refusals.ts";
 import type { Identity } from "./index.ts";
 import type { GuardDeps } from "./guards.ts";
 import { decide, type WriterFacts } from "../policy/core.ts";
@@ -438,9 +439,7 @@ function ceilingRefusal(
 
 const TARGET_OUTSIDE =
   "This agent has access outside yours. You can only reply to it, after it writes to you.";
-// A client such as a phone shortcut shows only this text.
-const TARGET_OUTSIDE_TOKEN =
-  "This agent can do more than this API token allows. The token can only reply to it. If you manage this agent, ask it to write to the token first. It needs Standard access or higher.";
+const TARGET_OUTSIDE_AGENT = `${TARGET_OUTSIDE} Ask your manager to have it write to you first.`;
 const FILES_OUTSIDE =
   "This agent has access outside yours, so you cannot open its files.";
 const RESULT_OUTSIDE =
@@ -496,8 +495,17 @@ export function agentWriteRefusal(
       : notFit(RESULT_OUTSIDE);
   }
   const agentId = params[fit.name] ?? "";
-  const targetOutside =
-    identity.scope === "api" ? TARGET_OUTSIDE_TOKEN : TARGET_OUTSIDE;
+  // A client such as a phone shortcut shows only this text.
+  const targetOutside = () =>
+    identity.scope === "api"
+      ? agentOutsideTokenText(
+          deps.apiTokenRefusalCase?.(identity.apiTokenId ?? "", agentId) ??
+            "otherManager",
+          identity.apiTokenId ?? "",
+        )
+      : identity.scope === "agent"
+        ? TARGET_OUTSIDE_AGENT
+        : TARGET_OUTSIDE;
   const reply =
     typeof route.tokenArea === "object" && route.tokenArea.reply === true;
   const facts = fitFacts(identity, agentId, deps);
@@ -505,7 +513,7 @@ export function agentWriteRefusal(
   if (!facts)
     return reply && heardFrom(identity, agentId, deps)
       ? null
-      : notFit(targetOutside);
+      : notFit(targetOutside());
   return decide(
     fitRequest(
       "agent.write",
@@ -519,7 +527,7 @@ export function agentWriteRefusal(
     ),
   ).allow
     ? null
-    : notFit(targetOutside);
+    : notFit(targetOutside());
 }
 
 function notFit(message: string): AgentWriteRefusal {

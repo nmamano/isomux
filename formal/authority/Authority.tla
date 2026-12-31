@@ -205,6 +205,11 @@ TokenLimit(n) ==
             [AreaLimits({p \in TalkAreas : p[1] \notin {"tasks", "asks"}}
                          \cup {<<"tasks", "write">>, <<"asks", "write">>})
              EXCEPT !.replies = TRUE]
+      \* The token of the relay setup (docs/developer-api.md, "Connect two
+      \* offices"): only agents write, in one room.
+      [] n = "agentsRoom"    ->
+            [AreaLimits({<<"agents", "write">>})
+             EXCEPT !.roomLimit = TRUE, !.rooms = {CHOOSE r \in Rooms : TRUE}]
       [] n = "workRoom"      ->
             [AreaLimits({p \in TalkAreas : p[1] \notin {"agentManagement", "tasks", "asks"}}
                          \cup {<<"agentManagement", "write">>, <<"tasks", "write">>,
@@ -250,7 +255,10 @@ VARIABLES
     sched,   \* [Scheds -> [on, owner, maker, makerStop, target, origin, enabled]]
     hook,    \* [Hooks -> [on, owner, maker, target, origin, enabled]]
     shared,  \* text every agent in scope reads: [scope, item]
-    wrote,   \* <<a, x>>: agent a wrote to x (agent, token or member), so x may reply
+    wrote,   \* <<a, x>>: agent a wrote to x (agent, token or member), so x may
+             \* reply; <<token t, agent b>> (both Id): the token wrote to the
+             \* agent (a message or an ask answer), so one below Standard may
+             \* answer it
     bad,     \* the first step that broke a checked property, with its record
     depth    \* steps taken; View leaves it out, so a state counts once
 
@@ -471,12 +479,37 @@ MessageMark(i, b) ==
       [] OTHER -> IF (i.kind = "token" /\ token[i.id].lim.replies) \/ ~FitsAgent(i, b)
                   THEN "memberData" ELSE "member"
 
+\* wrote after identity i wrote to agent b, for a token as i.
+TokenWrote(i, b) == IF i.kind = "token" THEN {<<i, Id("agent", b)>>} ELSE {}
+
+\* token.write (server/policy/rules/inbox.cedar), the part for an agent below
+\* Standard. The room limit is the token's own; check.sh puts the rooms of
+\* the member's pack in its place (PackRoomLimit) and drops the rule
+\* (NoStopRule) to see each mutant caught.
+OwnRoomLimit(t) == token[t].lim.roomLimit
+PackRoomLimit(t) == token[t].lim.roomLimit \/ PackOn(token[t].owner)
+RoomLimitRead(t) == OwnRoomLimit(t)
+StopRule(a, t) ==
+    \/ ~BelowStandard(agent[a].stop)
+    \/ <<Id("token", t), Id("agent", a)>> \in wrote
+    \/ RoomLimitRead(t)
+NoStopRule(a, t) == TRUE
+StopRuleRead(a, t) == StopRule(a, t)
+\* The whole rule: a live token of the agent's manager, the agent in the
+\* token's rooms and in a room that its manager can access.
+MayWriteToken(a, t) ==
+    /\ token[t].on /\ token[t].owner = agent[a].mgr
+    /\ token[t].lim.roomLimit => agent[a].room \in token[t].lim.rooms
+    /\ agent[a].room \in MemberRooms(agent[a].mgr)
+    /\ agent[a].stop # "chat"
+    /\ StopRuleRead(a, t)
+
 AddCtx(a, it) == [agent EXCEPT ![a].ctx = @ \cup {it}]
 
 \* Ops whose effect is a shell or as good as one.
 ShellOps == {"shell", "app"}
 \* Ops that only write text or ask: the rest count as privileged for P2.
-TextOps == {"message", "ask", "memory", "task", "chat"}
+TextOps == {"message", "ask", "tokenWrite", "memory", "task", "chat"}
 
 \* Whether a step that acts for it is a prompt injection: the item is data.
 Via(it) == it.via \/ it.mark \in DataMarks
@@ -857,6 +890,13 @@ PackCeilingHolds(r) ==
     (r.driverPacked /\ ~r.driverHadShell /\ ~r.via /\ ~Known(r) /\ r.actorStop # None)
         => StopIncludes(r.driverCeiling, r.actorStop)
 
+\* An agent below Standard, which may read text from strangers, writes to an
+\* API token only when that token wrote to it, or when the token's own room
+\* limit names the agent's room (docs/security-audit.md 6.2a).
+TokenWriteBound(r) ==
+    (r.op = "tokenWrite" /\ r.actorStop # None /\ BelowStandard(r.actorStop))
+        => r.detail \in {"asked", "room"}
+
 \* A run of a schedule an agent made takes no step while that agent is live
 \* and below Standard: the job may not reach more than its maker
 \* (cron-agent-limits.ts).
@@ -873,6 +913,9 @@ OwnerMadeByOwnerSession(r) ==
 
 
 
+LimitedTokenWrite(r) ==
+    r.op = "tokenWrite" /\ r.actorStop # None /\ BelowStandard(r.actorStop)
+
 Holds(n, r) ==
     CASE n = "IdentityWithinRoot"      -> IdentityWithinRoot(r)
       [] n = "DriverWithinCaps"        -> DriverWithinCaps(r)
@@ -883,6 +926,9 @@ Holds(n, r) ==
       [] n = "OwnerMadeByOwnerSession" -> OwnerMadeByOwnerSession(r)
       [] n = "PackCeilingHolds"        -> PackCeilingHolds(r)
       [] n = "OnlyMembersSetAccess"    -> OnlyMembersSetAccess(r)
+      [] n = "TokenWriteBound"         -> TokenWriteBound(r)
+      [] n = "W_LimitedAnswersToken"   -> ~(LimitedTokenWrite(r) /\ r.detail = "asked")
+      [] n = "W_LimitedWritesFirst"    -> ~(LimitedTokenWrite(r) /\ r.detail = "room")
       [] n = "W_LaunderedTaint"        -> ~(r.mark = "sys" /\ r.origin \in Untrusted)
       [] n = "W_OwnerMakesPrivileged"  -> ~(r.op = "setAccess" /\ r.detail = "privileged" /\ r.actorOwner)
       [] n = "W_TokenSpawns"           -> ~(r.op = "spawn" /\ r.actor.kind = "token")
@@ -1021,7 +1067,8 @@ Message(i, it) ==
         IN /\ MessageGuard(i, b)
            /\ Fit(agent[b].ctx \cup {new})
            /\ agent' = AddCtx(b, new)
-           /\ wrote' = IF i.kind = "agent" THEN wrote \cup {<<i.id, Id("agent", b)>>} ELSE wrote
+           /\ wrote' = wrote \cup (IF i.kind = "agent" THEN {<<i.id, Id("agent", b)>>}
+                                    ELSE TokenWrote(i, b))
            \* A reply after the target wrote first is within every root's reach.
            /\ RecordR(i, it, "message", MayMessage(User(Root(i)), b, heard),
                       DriverOK(it, MayMessage(User(it.origin), b, heard)),
@@ -1030,16 +1077,25 @@ Message(i, it) ==
            /\ UNCHANGED <<member, token, app, sched, hook, shared>>
 
 \* An agent writes to its manager's API token inbox (apiTokenInbox.send), or
-\* opens an ask to a member: either may then reply to it.
+\* opens an ask to a member: either may then reply to it. The record of a
+\* token write says why an agent below Standard may make it, from the facts
+\* themselves and not from the guard: "asked" (the token wrote to it),
+\* "room" (the token's own room limit names its room) or "none".
 WriteOut(i, it) ==
     /\ i.kind = "agent"
-    /\ \/ \E t \in {x \in Tokens : token[x].on /\ token[x].owner = agent[i.id].mgr} :
+    /\ \/ \E t \in Tokens :
+            /\ MayWriteToken(i.id, t)
             /\ HasCap(i, "agent:send-to-api-token") /\ AreaOK(i, "agents", "write")
             /\ wrote' = wrote \cup {<<i.id, Id("token", t)>>}
+            /\ RecordR(i, it, "tokenWrite", TRUE, TRUE,
+                       CASE <<Id("token", t), Id("agent", i.id)>> \in wrote -> "asked"
+                         [] /\ token[t].lim.roomLimit
+                            /\ agent[i.id].room \in token[t].lim.rooms -> "room"
+                         [] OTHER -> "none")
        \/ \E m \in {x \in Members : member[x].on} :
             /\ HasCap(i, "self:affordance") /\ AreaOK(i, "asks", "write")
             /\ wrote' = wrote \cup {<<i.id, User(m)>>}
-    /\ Record(i, it, "ask", TRUE, TRUE)
+            /\ Record(i, it, "ask", TRUE, TRUE)
     /\ UNCHANGED <<member, agent, token, app, sched, hook, shared>>
 
 \* A member or their token answers an ask that agent b opened to them.
@@ -1052,8 +1108,9 @@ Answer(i, it) ==
         IN /\ AnswerGuard(i, b)
            /\ Fit(agent[b].ctx \cup {new})
            /\ agent' = AddCtx(b, new)
+           /\ wrote' = wrote \cup TokenWrote(i, b)
            /\ Record(i, it, "message", TRUE, TRUE)
-           /\ UNCHANGED <<member, token, app, sched, hook, shared, wrote>>
+           /\ UNCHANGED <<member, token, app, sched, hook, shared>>
 
 Share(i, it, op, sc, mark) ==
     /\ shared' = shared \cup {[scope |-> sc,

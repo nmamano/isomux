@@ -7,13 +7,15 @@
 // office's readers.
 
 import type { Translator } from "../shared/i18n/translate.ts";
-import { packCountsForRule } from "../shared/pack-fit.ts";
+import type { ApiTokenRefusalCase } from "./api-tokens.ts";
 import { AGENT_DOES_NOT_FIT } from "./identity/agent-fit.ts";
 import type { RefusedCall } from "./routes/executor.ts";
 
 export interface ApiTokenRefusalNoticeDeps {
   // Takes the token's notice of the day, or null when none is due.
   claim: (tokenId: string) => { userId: string; name: string } | null;
+  // The next step the refusal leaves.
+  refusalCase: (tokenId: string, agentId: string) => ApiTokenRefusalCase;
   agentName: (agentId: string) => string | null;
   // Opens or re-raises the member's ask with this key.
   pageMember: (
@@ -30,6 +32,12 @@ export interface ApiTokenRefusalNoticeDeps {
 export function apiTokenPageKey(tokenId: string): string {
   return `api-token:${tokenId}`;
 }
+
+const BODY = {
+  writeFirst: "apiTokenAsk.refused.writeFirst",
+  newToken: "apiTokenAsk.refused.newToken",
+  otherManager: "apiTokenAsk.refused.otherManager",
+} as const satisfies Record<ApiTokenRefusalCase, string>;
 
 // Tells the token's member, when `call` is a message that the messaging rule
 // refused.
@@ -50,16 +58,13 @@ export function noticeApiTokenRefusal(
   const token = deps.claim(identity.apiTokenId);
   if (!token) return;
   const { t } = deps.translator(token.userId);
-  // A pack that counts limits each token of its member, so a Full access
-  // token is no sure fix for them.
-  const packed =
-    identity.memberPack && packCountsForRule(identity.memberPack.pack.areas);
   deps.pageMember(
     token.userId,
     apiTokenPageKey(identity.apiTokenId),
     t("apiTokenAsk.refused.title", { token: token.name, agent }),
-    t(packed ? "apiTokenAsk.refused.bodyPack" : "apiTokenAsk.refused.body", {
+    t(BODY[deps.refusalCase(identity.apiTokenId, params.id ?? "")], {
       agent,
+      id: identity.apiTokenId,
     }),
   );
 }

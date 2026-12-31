@@ -253,6 +253,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "office.copyMoveInLive": "rescue",
   "office.retryMoveIn": "rescue",
   "office.cancelMoveIn": "rescue",
+  "apiTokenInbox.list": "messaging",
   "apiTokenInbox.send": "messaging",
   "audit.list": "audit",
   "terminalRecordings.list": "audit",

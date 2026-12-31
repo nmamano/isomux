@@ -454,6 +454,25 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "target-job-owner.cedar",
     expect: "holds",
   },
+  // An agent and the inbox of an API token (task 4e85b97d).
+  {
+    name: "token.write: an agent below Standard writes only to a token that wrote to it or that is limited to rooms",
+    action: "token.write",
+    property: "token-write-limited.cedar",
+    expect: "holds",
+  },
+  {
+    name: "token.write: only to a live token of the agent's manager",
+    action: "token.write",
+    property: "token-write-manager.cedar",
+    expect: "holds",
+  },
+  {
+    name: "token.write: from a room of the token and of its member",
+    action: "token.write",
+    property: "token-write-room.cedar",
+    expect: "holds",
+  },
   // Who answers an ask (row 18, slice 18).
   {
     name: "ask.see: nobody outside the agent's room sees an ask with an agent",

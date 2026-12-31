@@ -39,6 +39,9 @@ import {
   ApiTokenOwnerGoneError,
   API_TOKEN_LOG_DIR,
   apiTokenHeardFrom,
+  apiTokenRefusalCase,
+  apiTokenWroteTo,
+  type ApiTokenInboxAgent,
   claimApiTokenRefusalNotice,
   loadApiTokens,
   sendApiTokenMessage,
@@ -51,6 +54,7 @@ import {
   revokeApiToken,
   revokeApiTokensOfUser,
   setApiTokenStreamSinks,
+  writableApiTokens,
 } from "./api-tokens.ts";
 import { beginMemberRemoval } from "./member-removal.ts";
 import * as redaction from "./log-redaction.ts";
@@ -1000,6 +1004,214 @@ describe("a disk that fails during a token's message", () => {
 
 // Task bde06d0f: the drain reads the time when it holds the store, as every
 // other call does.
+// Task 4e85b97d: the agents a token wrote to may answer it, also below
+// Standard. One call under each fault, and the restart after it, is the table
+// of formal/api-tokens/conformance-log.test.ts; the rule on top is
+// conformance-relay.test.ts.
+describe("the agents that a token wrote to", () => {
+  const send = (tokenId: string, targetAgentId: string, ok = true) =>
+    sendApiTokenMessage(
+      tokenId,
+      {
+        targetAgentId,
+        targetAgentName: "Relay",
+        targetRoomName: "Lab",
+        text: "request",
+      },
+      async () =>
+        ok
+          ? { ok: true }
+          : { ok: false, status: 409, code: "busy", message: "Busy" },
+    );
+  const reached = (tokenId: string) =>
+    ["a1", "a2", "a3"].filter((agentId) => apiTokenWroteTo(tokenId, agentId));
+  const edit = (
+    tokenId: string,
+    change: (record: Record<string, unknown>) => void,
+  ) => {
+    const all = JSON.parse(readFileSync(file, "utf8"));
+    change(all[tokenId]);
+    writeFileSync(file, JSON.stringify(all));
+  };
+  const reload = () => {
+    _testResetApiTokens();
+    loadApiTokens();
+  };
+
+  it("are kept for a token with full access too, one set per token, over a prune and a restart; a refused send adds none", async () => {
+    const { id } = (await mint()).apiToken;
+    const other = (await mint()).apiToken.id;
+    await send(id, "a1");
+    await send(id, "a1");
+    expect((await send(id, "a2", false)).ok).toBe(false);
+    // An agent that writes to the token is not one the token wrote to.
+    await inboxMessage(id, "from a1");
+    await inboxMessage(other, "from a1");
+    expect([reached(id), reached(other), reached("no-such-token")]).toEqual([
+      ["a1"],
+      [],
+      [],
+    ]);
+    assertTestStatePath(pathFor(id));
+    rmSync(pathFor(id)); // pruned
+    reload();
+    expect([reached(id), reached(other)]).toEqual([["a1"], []]);
+  });
+
+  it("a send that did not reach the log keeps the right once a later save has it", async () => {
+    const { id } = (await mint()).apiToken;
+    const call = await withTokenLogFault(id, "full", () => send(id, "a1"));
+    expect(call.value).toMatchObject({ ok: true });
+    await readInbox(id); // a drain saves the store
+    reload();
+    expect(reached(id)).toEqual(["a1"]);
+  });
+
+  it("come from the log for a token of an older release, and a damaged set gives nothing the log does not show", async () => {
+    const { id } = (await mint()).apiToken;
+    await send(id, "a1");
+    edit(id, (record) => delete record.wroteToAgentIds);
+    reload();
+    expect(reached(id)).toEqual(["a1"]);
+    for (const damaged of [["a2", 7], "a2", { a2: true }]) {
+      edit(id, (record) => (record.wroteToAgentIds = damaged));
+      const error = spyOn(console, "error").mockImplementation(() => undefined);
+      reload();
+      error.mockRestore();
+      expect({ damaged, reached: reached(id) }).toEqual({
+        damaged,
+        reached: ["a1"],
+      });
+    }
+    // The credential works on: the damage is not the token's end.
+    expect((await send(id, "a3")).ok).toBe(true);
+    expect(reached(id)).toEqual(["a1", "a3"]);
+  });
+
+  it("do not reach the browser", async () => {
+    const { id } = (await mint()).apiToken;
+    await send(id, "agent-off-the-wire");
+    // The enabling condition: the record holds the set.
+    expect(JSON.parse(readFileSync(file, "utf8"))[id]).toHaveProperty(
+      "wroteToAgentIds",
+    );
+    expect(JSON.stringify(listApiTokens("u1"))).not.toContain(
+      "agent-off-the-wire",
+    );
+  });
+});
+
+describe("the tokens an agent may write to, and the next step of a refusal", () => {
+  const relay = (
+    over: Partial<ApiTokenInboxAgent> = {},
+  ): ApiTokenInboxAgent => ({
+    id: "a1",
+    userId: "u1",
+    roomId: "r1",
+    access: "office",
+    privileged: false,
+    name: "Relay",
+    roomName: "Lab",
+    ...over,
+  });
+  const mintFor = async (
+    name: string,
+    rooms?: string[],
+    over: { userId?: string; now?: number; expiresInDays?: number } = {},
+  ) =>
+    (
+      await mintApiToken({
+        userId: "u1",
+        name,
+        expiresInDays: null,
+        ...(rooms ? { limits: { rooms } } : {}),
+        ...over,
+      })
+    ).apiToken.id;
+  const reach = () => true;
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("lists the live tokens of its manager that it may write to, newest first, and no other name", async () => {
+    const now = Date.now();
+    const old = await mintFor("Old", ["r1"], { now: now - 9_000 });
+    const fresh = await mintFor("Fresh", ["r2", "r1"], { now: now - 1_000 });
+    const answered = await mintFor("Answered", undefined, { now: now - 5_000 });
+    await mintFor("No room limit");
+    await mintFor("Other room", ["r2"]);
+    await mintFor("Other member", ["r1"], { userId: "u2" });
+    await mintFor("Expired", ["r1"], {
+      now: now - 31 * DAY,
+      expiresInDays: 30,
+    });
+    expect(await revokeApiToken("u1", await mintFor("Revoked", ["r1"]))).toBe(
+      true,
+    );
+    await sendApiTokenMessage(
+      answered,
+      {
+        targetAgentId: "a1",
+        targetAgentName: "Relay",
+        targetRoomName: "Lab",
+        text: "x",
+      },
+      async () => ({ ok: true }),
+    );
+    expect(writableApiTokens(relay(), reach)).toEqual([
+      { id: fresh, name: "Fresh" },
+      { id: answered, name: "Answered" },
+      { id: old, name: "Old" },
+    ]);
+    // Nothing for an agent that is gone, has no manager, or whose manager
+    // cannot access its room.
+    expect(writableApiTokens(null, reach)).toEqual([]);
+    expect(writableApiTokens(relay({ userId: null }), reach)).toEqual([]);
+    expect(writableApiTokens(relay(), () => false)).toEqual([]);
+  });
+
+  it("names the step that opens the way: a first write, a token for the agent's room, or another member's token", async () => {
+    const now = Date.now();
+    const open = await mintFor("No room limit");
+    const room = await mintFor("Room", ["r1"]);
+    const elsewhere = await mintFor("Other room", ["r2"]);
+    const dead = await mintFor("Expired", ["r1"], {
+      now: now - 31 * DAY,
+      expiresInDays: 30,
+    });
+    const rows: [string, string, ApiTokenInboxAgent | null, string][] = [
+      [
+        "Standard, no room limit",
+        open,
+        relay({ access: "standard" }),
+        "writeFirst",
+      ],
+      ["Office, the token's room", room, relay(), "writeFirst"],
+      ["Office, no room limit", open, relay(), "newToken"],
+      ["Office, outside the token's rooms", elsewhere, relay(), "newToken"],
+      [
+        "Standard, another manager",
+        open,
+        relay({ access: "standard", userId: "u2" }),
+        "otherManager",
+      ],
+      [
+        "Office, another manager",
+        room,
+        relay({ userId: "u2" }),
+        "otherManager",
+      ],
+      ["no manager", room, relay({ userId: null }), "otherManager"],
+      ["no agent", room, null, "otherManager"],
+      ["an expired token", dead, relay(), "otherManager"],
+    ];
+    expect(
+      rows.map(([name, id, agent]) => [
+        name,
+        apiTokenRefusalCase(id, agent, reach),
+      ]),
+    ).toEqual(rows.map(([name, , , want]) => [name, want]));
+  });
+});
+
 describe("a drain that waits for the store", () => {
   it("gives nothing to a token that expires during the wait", async () => {
     const start = Date.now();

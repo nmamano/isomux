@@ -10,6 +10,7 @@
 // username/cronjob lookups) is exercised with tiny fakes, and an integration T1
 // proves it agrees with the live rule-based ACL.
 //
+import type { ApiTokenRefusalCase } from "../api-tokens.ts";
 import type { Identity } from "./index.ts";
 import { roomAccess } from "../policy/rooms.ts";
 import type { CeilingManager, GuardDeps } from "./guards.ts";
@@ -107,6 +108,7 @@ export interface GuardDepsLiveReaders {
     id: string,
   ): string | null;
   apiTokenHeardFrom(tokenId: string, agentId: string): boolean;
+  apiTokenRefusalCase?(tokenId: string, agentId: string): ApiTokenRefusalCase;
   // A killed agent's last stop and its grant (agentManager.killedAgentGrant).
   killedAgentGrant?(agentId: string): Omit<FitTarget, "roomId"> | null;
   // agentManager.agentHeardFrom.
@@ -146,6 +148,10 @@ export function buildProductionGuardDeps(
 
     apiTokenHeardFrom(tokenId, agentId) {
       return live.apiTokenHeardFrom(tokenId, agentId);
+    },
+
+    apiTokenRefusalCase(tokenId, agentId) {
+      return live.apiTokenRefusalCase?.(tokenId, agentId) ?? "otherManager";
     },
 
     agentFitTarget(agentId) {

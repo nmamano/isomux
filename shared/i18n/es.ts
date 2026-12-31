@@ -4440,10 +4440,12 @@ Cosas que puedes hacer por él:
   "webhooks.counter.badSignature": "firma incorrecta",
   "apiTokenAsk.refused.title":
     '{agent} rechazó un mensaje del token de API "{token}"',
-  "apiTokenAsk.refused.body":
-    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Para solucionarlo, crea un token nuevo con Acceso completo, limitado a la sala de {agent}. Podrá hacer lo que tú puedes hacer en esa sala. O pide al responsable de {agent} o a un propietario de la oficina que ponga su acceso en Chat, donde no tiene herramientas.",
-  "apiTokenAsk.refused.bodyPack":
-    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Para solucionarlo, pide al responsable de {agent} o a un propietario de la oficina que ponga su acceso en Chat, donde no tiene herramientas.",
+  "apiTokenAsk.refused.writeFirst":
+    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Pide a {agent} que escriba primero a este token (ID {id}). Después el token puede responderle.",
+  "apiTokenAsk.refused.newToken":
+    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Crea un token nuevo limitado a la sala de {agent}, con un paquete Personalizado que tenga solo Agentes y mensajes en Lectura y escritura. Después pide a {agent} que escriba primero a ese token. Para eso, {agent} necesita el acceso Oficina o superior.",
+  "apiTokenAsk.refused.otherManager":
+    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. No eres responsable de {agent}, así que no puede escribir a tu token. Pide un token a su responsable, o usa un agente del que seas responsable.",
   "mcpSignInAsk.title": "`{name}` requiere un nuevo inicio de sesión",
   "mcpSignInAsk.titleSeveral":
     "{count} servidores MCP requieren un nuevo inicio de sesión",

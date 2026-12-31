@@ -555,6 +555,26 @@ export interface TargetJobFacts {
   ownsJob: boolean;
 }
 
+// token.write and token.list (server/policy/inbox.ts): an agent writes to the
+// inbox of an API token, and lists the tokens it may write to. stopRank: the
+// agent's live stop.
+export interface InboxWriterFacts {
+  stopRank: number;
+}
+// live: the token exists and has not expired. sameManager: its member manages
+// the agent. memberRoomAccess: that member can access the agent's room now.
+// roomLimited: the token's own limits name rooms (a member pack's rooms do not
+// count); roomInToken: the agent's room is one of them. wroteToAgent: the
+// token wrote to the agent.
+export interface TokenInboxFacts {
+  live: boolean;
+  sameManager: boolean;
+  memberRoomAccess: boolean;
+  roomLimited: boolean;
+  roomInToken: boolean;
+  wroteToAgent: boolean;
+}
+
 // ask.see and ask.ownerView (row 18, server/policy/asks.ts): who sees and
 // answers an ask (askVisibleTo), and an office owner who sees another
 // member's (askShownToOwnerAsOther). use "sudo" adds the owner role
@@ -893,6 +913,18 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "token.write";
+      principal: InboxWriterFacts;
+      resource: TokenInboxFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "token.list";
+      principal: InboxWriterFacts;
+      resource: Record<string, never>;
+      context: Record<string, never>;
+    }
+  | {
       action: "ask.see";
       principal: AskViewerFacts;
       resource: AskItemFacts;
@@ -1025,6 +1057,8 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "sender.echo",
   "target.reach",
   "target.job",
+  "token.write",
+  "token.list",
   "ask.see",
   "ask.ownerView",
   "ask.name",
@@ -1091,6 +1125,8 @@ export const ACTION_TYPES: Readonly<
   "sender.echo": { principal: "EchoSource", resource: "EchoMessage" },
   "target.reach": { principal: "TargetOwner", resource: "TargetAgent" },
   "target.job": { principal: "JobOwner", resource: "TargetJob" },
+  "token.write": { principal: "InboxWriter", resource: "TokenInbox" },
+  "token.list": { principal: "InboxWriter", resource: "TokenList" },
   "ask.see": { principal: "AskViewer", resource: "AskItem" },
   "ask.ownerView": { principal: "AskViewer", resource: "AskItem" },
   "ask.name": { principal: "AskOpener", resource: "AskNominee" },
@@ -1153,6 +1189,8 @@ export const POLICY_IDS = {
   senderMatchFactsInvalid: "sender-match-facts-invalid",
   targetFactsInvalid: "target-facts-invalid",
   jobFactsInvalid: "job-facts-invalid",
+  inboxFactsInvalid: "inbox-facts-invalid",
+  tokenListFactsInvalid: "token-list-facts-invalid",
   askFactsInvalid: "ask-facts-invalid",
   nameFactsInvalid: "name-facts-invalid",
   answerFactsInvalid: "answer-facts-invalid",
@@ -1188,6 +1226,8 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.senderMatchFactsInvalid,
   POLICY_IDS.targetFactsInvalid,
   POLICY_IDS.jobFactsInvalid,
+  POLICY_IDS.inboxFactsInvalid,
+  POLICY_IDS.tokenListFactsInvalid,
   POLICY_IDS.askFactsInvalid,
   POLICY_IDS.nameFactsInvalid,
   POLICY_IDS.answerFactsInvalid,

@@ -1,6 +1,7 @@
 // Which refusal tells a token's member, and what the ask holds (task
 // f02fee1f): the pure parts. The once-a-day claim is in api-tokens.test.ts,
-// the office's wiring in test-support/api-token-refusal-notices.test.ts.
+// the office's wiring in test-support/api-token-refusal-notices.test.ts, the
+// text of each case in test-support/routes-api-token-relay.test.ts.
 // Copy is never matched: a text is found by the names in it, or compared with
 // another text.
 
@@ -14,7 +15,6 @@ import { fail, type RefusedCall } from "./routes/executor.ts";
 import type { Identity } from "./identity/index.ts";
 import { API_ROUTES } from "./routes/table.ts";
 import { API_TOKEN_PRESETS } from "../shared/api-token-limits.ts";
-import type { MemberPack } from "../shared/pack-fit.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 
 const routeOf = (opId: string) => {
@@ -52,6 +52,7 @@ function rig({ due = true, language = "en" as "en" | "es" } = {}) {
     agentName: (agentId) => (agentId === "agent-1" ? "Scribe" : null),
     pageMember: (userId, key, title, body) =>
       paged.push({ userId, key, title, body }),
+    refusalCase: () => "writeFirst",
     translator: (userId) =>
       translatorFor(userId === "u-owner" ? language : "en"),
   };
@@ -129,24 +130,5 @@ describe("noticeApiTokenRefusal", () => {
     const [en, es] = [askFor(refused()), askFor(refused(), "es")];
     expect(es.title).not.toBe(en.title);
     expect(es.body).not.toBe(en.body);
-  });
-
-  it("offers a member whose pack caps the new token too another text than the others", () => {
-    const withPack = (pack: MemberPack) =>
-      askFor(
-        refused({
-          identity: { ...TOKEN, memberPack: { pack, rooms: ["r1"] } },
-        }),
-      ).body;
-    const { areas } = API_TOKEN_PRESETS.talkToAgents;
-    const plain = askFor(refused()).body;
-    expect(withPack({ areas, agentCeiling: "office" })).not.toBe(plain);
-    // A pack with a write that equals full access caps no token.
-    expect(
-      withPack({
-        areas: { ...areas, files: "write" },
-        agentCeiling: "office",
-      }),
-    ).toBe(plain);
   });
 });

@@ -213,7 +213,7 @@ describe("the refusal of a send to an agent that does not fit", () => {
     );
   const pack: MemberPack = { areas: COVERS, agentCeiling: "office" };
 
-  it("has its own text for an API token; an agent and a member keep theirs", () => {
+  it("has its own text for an API token, for an agent and for a member: each has another next step", () => {
     const token = refusal(tokenOf(API_TOKEN_PRESETS.talkToAgents, undefined));
     const agent = refusal({
       scope: "agent",
@@ -231,8 +231,9 @@ describe("the refusal of a send to an agent that does not fit", () => {
     } as Identity);
     for (const each of [token, agent, member])
       expect(each).toMatchObject({ status: 403, code: AGENT_DOES_NOT_FIT });
-    expect(member!.message).toBe(agent!.message);
-    expect(token!.message).not.toBe(agent!.message);
+    expect(
+      new Set([token, agent, member].map((each) => each!.message)).size,
+    ).toBe(3);
     // The same text for a member's token that their pack caps, and for a stop.
     expect(refusal(tokenOf(undefined, pack))!.message).toBe(token!.message);
     expect(

@@ -35,6 +35,10 @@
       "file": "e1c54bc34e67e407ba5440004016982765d31f532f701a27d0eebc321875f6b0"
     },
     {
+      "path": "server/policy/rules/inbox.cedar",
+      "file": "1b82cdf5c7bbfc2ba69535188bfae2eff606f51c18225b351ec4af01217cb3fb"
+    },
+    {
       "path": "server/identity/agent-fit.ts",
       "symbols": {
         "AGENT_WRITE_FIT_TABLE": "acdc96888a01ad7ba2622af41f4b81caf002dba76c60057423590575092b495e",
@@ -53,14 +57,14 @@
         "withManagerRooms": "75bf60638d9006385161f5583d2197a37160ca3a6082980b35b88dab5725752c",
         "agentStopRefusal": "e6fffc6caac1ffd5960718553fca4308146262d7223d32b35fe2bef7c78a9dd6",
         "ceilingRefusal": "1c43e676d4dcd3f5086337542071adfd4e40a008fad63ffc33103759ee440fce",
-        "agentWriteRefusal": "b221f64fbed0326237c2258a894d77cd9331394f6d9b17a8f3224453ce1245ab"
+        "agentWriteRefusal": "b3f299c2625262805d7204645a8a7171d091c6dd19125ec54ba206469a9a1694"
       }
     },
     {
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
-        "REACH_TABLE": "c22fe3d5490173bf5202bced4bf4b6b6d1d4afda617954a7d9bc2153b91ea8d6",
+        "REACH_TABLE": "3c8a60dd7dc229b568fd2b7f9d5bbc32a6f1732880a89921de06965422d1320b",
         "WS_REACH": "304d4df3727df99e4daebaf1f32be361bb5fe270484e0afe002982becb26f66c",
         "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
         "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",
@@ -98,7 +102,7 @@
     {
       "path": "server/routes/executor.ts",
       "symbols": {
-        "authorizeRoute": "1bb08c2a77ccd04e07d67c04f84c9d838c748e12a05ba9db0557273db43b6cab"
+        "authorizeRoute": "f4d9972060b61b49b02a5d9d390335997ab363f2d3f70ad3748b45047e473998"
       }
     },
     {

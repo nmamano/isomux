@@ -407,6 +407,29 @@ action "target.job" appliesTo {
   context: {},
 };
 
+// token.write and token.list: an agent writes to an API token's inbox, and
+// lists the tokens it may write to (server/policy/inbox.ts).
+entity InboxWriter = { stopRank: Long };
+entity TokenInbox = {
+  live: Bool,
+  sameManager: Bool,
+  memberRoomAccess: Bool,
+  roomLimited: Bool,
+  roomInToken: Bool,
+  wroteToAgent: Bool,
+};
+action "token.write" appliesTo {
+  principal: InboxWriter,
+  resource: TokenInbox,
+  context: {},
+};
+entity TokenList = {};
+action "token.list" appliesTo {
+  principal: InboxWriter,
+  resource: TokenList,
+  context: {},
+};
+
 // ask.see and ask.ownerView: who sees and answers an ask (row 18,
 // server/policy/asks.ts). use: "see" or "sudo". scope: "none", "personal"
 // or "office". kind: "none", "secret", "variable", "mcp-server",

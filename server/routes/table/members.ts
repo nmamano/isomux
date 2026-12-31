@@ -12,6 +12,7 @@ import type {
   ApiTokenListRes,
   ApiTokenInboxDrainReq,
   ApiTokenInboxDrainRes,
+  ApiTokenInboxListRes,
   ApiTokenInboxSendReq,
   ApiTokenInboxSendRes,
   RecoveryMintReq,
@@ -406,6 +407,15 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "agents", level: "write" },
     emits: ["log_entry"],
     preconditions: ["apiTokenInboxTargetAvailable"],
+  }),
+  // The tokens that an agent below Standard may write to, by name.
+  defineRoute<void, ApiTokenInboxListRes>({
+    opId: "apiTokenInbox.list",
+    method: "GET",
+    path: "/api/api-token-inboxes",
+    auth: cap("agent:send-to-api-token", "agentTokenSender"),
+    tokenArea: { area: "agents", level: "read" },
+    emits: [],
   }),
   defineRoute<ApiTokenInboxDrainReq, ApiTokenInboxDrainRes>({
     opId: "apiTokenInbox.drain",

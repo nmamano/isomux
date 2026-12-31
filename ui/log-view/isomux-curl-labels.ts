@@ -237,6 +237,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
     "/api/me/provider-accounts/*/callback",
     "apiCall.providerAccounts.signInCode",
   ],
+  ["GET", "/api/api-token-inboxes", "apiCall.apiTokens.list"],
   [
     "POST",
     "/api/api-token-inboxes/*/messages",

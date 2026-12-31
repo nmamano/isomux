@@ -56,6 +56,7 @@ module_of() {
   case $(basename "$1") in
     ApiTokens*) echo ApiTokens ;;
     TokenLog*) echo TokenLog ;;
+    TokenRelay*) echo TokenRelay ;;
     *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
   esac
 }
@@ -132,7 +133,8 @@ expect() {
   fi
 }
 
-models=(ApiTokensReach ApiTokensPack ApiTokensLife ApiTokensReplies ApiTokensInbox ApiTokensDelete ApiTokensWriteFail TokenLog)
+models=(ApiTokensReach ApiTokensPack ApiTokensLife ApiTokensReplies ApiTokensInbox ApiTokensDelete ApiTokensWriteFail TokenLog
+  TokenRelayFull TokenRelayRoom)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -154,6 +156,12 @@ witnesses=(
   TokenLog:W_SaveFailed TokenLog:W_SendNoLine TokenLog:W_SendUnreadable
   TokenLog:W_RetryOk TokenLog:W_EntryAfterSend TokenLog:W_Pruned
   TokenLog:W_HeardRepaired TokenLog:W_CounterRepaired
+  TokenLog:W_WroteRepaired TokenLog:W_WroteLost
+  TokenRelayFull:W_Reply TokenRelayFull:W_StandardWrite
+  TokenRelayFull:W_PreRefused TokenRelayFull:W_LockRefused
+  TokenRelayFull:W_SendRefused
+  TokenRelayRoom:W_FirstWrite TokenRelayRoom:W_Reply
+  TokenRelayRoom:W_TokenReplied TokenRelayRoom:W_LockRefused
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -196,6 +204,19 @@ mutants=(
   'noTailRepair:"noTailRepair":TokenLog:SequencesRise'
   'counterFromLogOnly:"counterFromLogOnly":TokenLog:SequencesRise'
   'reserveOnAppendFail:"reserveOnAppendFail":TokenLog:CursorSafe'
+  'noWroteRecord:"noWroteRecord":TokenLog:WroteFollowsSend'
+  'wroteUndoneOnFail:"wroteUndoneOnFail":TokenLog:WroteFollowsSend'
+  'noWroteRepair:"noWroteRepair":TokenLog:WroteFollowsSend'
+  'wroteFromLogOnly:"wroteFromLogOnly":TokenLog:WroteFollowsSend'
+  'wroteBeforeSend:"wroteBeforeSend":TokenLog:WroteOnlyFromSend'
+  'noStopRule:"noStopRule":TokenRelayFull:RelayRule'
+  'wroteAtAsk:"wroteAtAsk":TokenRelayFull:RelayRule'
+  'stopBeforeLock:"stopBeforeLock":TokenRelayFull:RelayRule'
+  'stopBeforeLockMark:"stopBeforeLock":TokenRelayRoom:MarkHonest'
+  'noMark:"noMark":TokenRelayRoom:MarkHonest'
+  'preNoWait:"preNoWait":TokenRelayFull:NoLostReply'
+  'noLiveInLock:"noLiveInLock":TokenRelayRoom:EndsBoth'
+  'noSendLiveCheckRelay:"noSendLiveCheck":TokenRelayFull:EndsBoth'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses (none is

@@ -4440,10 +4440,12 @@ Coses que pots fer per ell:
   "webhooks.counter.badSignature": "signatura incorrecta",
   "apiTokenAsk.refused.title":
     '{agent} ha rebutjat un missatge del token d\'API "{token}"',
-  "apiTokenAsk.refused.body":
-    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Per solucionar-ho, crea un token nou amb Accés complet, limitat a la sala de {agent}. Podrà fer el que tu pots fer en aquella sala. O demana al responsable de {agent} o a un propietari de l'oficina que posi el seu accés a Xat, on no té eines.",
-  "apiTokenAsk.refused.bodyPack":
-    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Per solucionar-ho, demana al responsable de {agent} o a un propietari de l'oficina que posi el seu accés a Xat, on no té eines.",
+  "apiTokenAsk.refused.writeFirst":
+    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Demana a {agent} que escrigui primer a aquest token (ID {id}). Després el token li pot respondre.",
+  "apiTokenAsk.refused.newToken":
+    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Crea un token nou limitat a la sala de {agent}, amb un paquet Personalitzat que tingui només Agents i missatges a Lectura i escriptura. Després demana a {agent} que escrigui primer a aquell token. Per a això, {agent} necessita l'accés Oficina o superior.",
+  "apiTokenAsk.refused.otherManager":
+    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. No ets responsable de {agent}, així que no pot escriure al teu token. Demana un token al seu responsable, o fes servir un agent del qual siguis responsable.",
   "mcpSignInAsk.title": "Cal tornar a iniciar la sessió a `{name}`",
   "mcpSignInAsk.titleSeveral":
     "Cal tornar a iniciar la sessió a {count} servidors MCP",

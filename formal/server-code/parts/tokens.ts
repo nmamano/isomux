@@ -23,6 +23,8 @@ export default () => {
       "server/api-token-connections.ts",
     ],
     body: `${functionText(office, "apiTokenInboxSender")}
+${functionText(office, "apiTokenInboxAgent")}
+${functionText(office, "apiTokenUnavailable")}
 const REFUSED_IN_LOCK = ${constant(office, "REFUSED_IN_LOCK")};
 const sockets: any = { ${member(office, "sessionsForApiToken", "liveEmitDeps")} };
 const routes: any = { ${member(office, "sendAsApi")}, ${member(office, "sendToInbox")} };

@@ -378,7 +378,7 @@ The member, or an owner for any member, revokes a token. Revocation and expiry h
 
 ### 5.4 Remote inbox
 
-An agent can reply to a token of the member who manages it, while that member can access the agent's room. The token reads replies over HTTP or a WebSocket that only receives. Replies are logged with secrets masked (section 8.3). Revocation does not delete the log.
+An agent can write to a token of the member who manages it, while that member can access the agent's room and the room is in the token's limit. An agent at Office, Folder or Web can do so only after the token wrote to it, or when the token is limited to rooms, and its entries carry the `limited` marker. An agent at Chat cannot. The token reads replies over HTTP or a WebSocket that only receives. Replies are logged with secrets masked (section 8.3). Revocation does not delete the log.
 
 ---
 
@@ -402,7 +402,7 @@ A privileged agent has the destructive reach of its member, and any shell can ac
 
 An agent's access is one stop on a slider: Chat, Office, Folder, Web, Standard and Privileged. Only its manager or an owner sets it. Below Standard the agent has no shell: it cannot read another agent's token or the office files.
 
-- **Office.** The agent reaches the office only through the office MCP server, with a limited token: agents and messages, tasks and asks, in its manager's rooms. Its tasks and messages carry the `limited` marker, never the same-manager marker. It writes only to agents whose access fits inside its own, and to others only as a reply. It spawns no agent. A scheduled message is checked again at delivery; one from an agent killed in the meantime is checked against its access at the kill, and goes without the same-manager marker. Chat has no office access.
+- **Office.** The agent reaches the office only through the office MCP server, with a limited token: agents and messages, tasks and asks, in its manager's rooms. Its tasks and messages carry the `limited` marker, never the same-manager marker. It writes only to agents whose access fits inside its own, and to others only as a reply. It writes to its manager's API tokens within the limits of section 5.4, so what it reads can leave the office through such a token: at Folder and Web, also the files of its folder. It spawns no agent. A scheduled message is checked again at delivery; one from an agent killed in the meantime is checked against its access at the kill, and goes without the same-manager marker. Chat has no office access.
 - **Tools.** Each engine gets only the tools of the stop. Isomux loads no settings, skills or plugins from the folder, and a hook denies every other tool. Folder adds file tools inside the agent's folder, and Web adds web search and fetch.
 - **Folder.** Reads stay inside the folder. Writes do not pass through symlinks and do not touch engine, repository or shell settings. The folder cannot be the home folder of the office or of a member with their own OS user, hold or sit inside the office state or any member's engine home, or overlap the folder of another agent, a schedule or an app. Agents below Standard of one room may share that room's folder.
 - **Web.** The agent can send what it reads to any site. Below Web, chat shows an image from an outside site as a link, so it sends nothing until a member clicks it.

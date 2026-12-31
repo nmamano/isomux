@@ -9,18 +9,21 @@
         "isLiveApiTokenOwnedBy": "7d4b0e230d39fa3e1d9fac30c2668e70c55cf6d1fe6b587e443a988fde154c9c",
         "apiTokenRoomsById": "c8efe30eba97c36a957c005286c2cc73897aa167755c39665c059fa9808a81f0",
         "apiTokenHeardFrom": "06d97ef0c41d01560b1f6a0b66a8149c87648cd09a8220bcce8884bae0953d84",
-        "enqueueApiTokenInboxMessage": "7e27bb467dddd3fd7877327389307403dfb12d5bbaaabead6b73635fd1a51fa6",
-        "sendApiTokenMessage": "ce8c7e9543ba1e0b46ca450bc687fe818483d1b8ec4b509e3d9cc8d2ccf7d127",
+        "enqueueApiTokenInboxMessage": "b1af5605ae3b08256bdb2278efc2d2a845e7afa8eea8fe6587c1f30524fcf8e3",
+        "sendApiTokenMessage": "aa8f0839c0e804fea7aa05b450f36403a6847ecfe2431dfec6bf2b78f0917ea6",
         "drainApiTokenInbox": "1a3df8650de953db82da704f9351fb5e61be8412b0f05a134fa74540c194a3a3",
         "revokeApiToken": "f2d2904c9c2385ae857dcb1b881cb3a58349cfd3ab186d6e128b5ff1ba5136db",
         "revokeApiTokensOfUser": "4d606f0439aa81b4c99e9f8faa1ac138ae391a07d343989322e2f4f8c4f0336c",
         "resolveApiToken": "cfaebd359e5b13c2217e2f5fd56d6f535af84d5c4334b77b913f22321005d303",
-        "apiTokenInboxSenderOf": "ff929283108b8e6594a1f2fe80bbc137e99e1e08a4e1a34547c1cb21b951700d",
-        "ensureLoaded": "7cab1e04e06b0b8bfef315aa9ace0f4398162f1f971be6ab49f035411f0284dc",
+        "apiTokenInboxSenderOf": "baf8eb496d9f47f9b4c8096d1d2e2e23e01ffa55ac37ef9cd997d556de802be1",
+        "ensureLoaded": "c1b929d69e8e93c81e0261912eec0cd65cf41f49050b03bf2782b7b90368f101",
         "appendLog": "5abff95035823efa1ff3f63e7d867be1852397ca24dd80da415deb3dd6bd4823",
         "refreshLog": "65ccf5722f63ccf45ea2359c03b26ea803ea1d9bb881ca71b0a2557e5f4448d8",
         "commitEntry": "2477342fc6793a2ecc31111e8ecd25bd6b76278bf7530931455ad982146bd981",
-        "scanLogSync": "7c3804bccf73a1f5e086f4b8038fa1351526da7a7b18ef6b89a45f3a972a7af0"
+        "scanLogSync": "7c3804bccf73a1f5e086f4b8038fa1351526da7a7b18ef6b89a45f3a972a7af0",
+        "apiTokenWroteTo": "6e96593c7db4a2e5bb0b81c0ffc22527f638a9db0c34c4180b170d967b5bcc06",
+        "afterQueuedTokenWork": "d9a4a91798d4f06666c419208b177c88d05667f0649638477494f03a2a71ec80",
+        "storedAgentIds": "0ca308cd7f6fab8825cb1f40c459937971f48b013d6b1b5f7cf2a906d45afc92"
       }
     },
     {
@@ -65,14 +68,14 @@
     {
       "path": "server/routes/executor.ts",
       "symbols": {
-        "authorizeRoute": "1bb08c2a77ccd04e07d67c04f84c9d838c748e12a05ba9db0557273db43b6cab",
+        "authorizeRoute": "f4d9972060b61b49b02a5d9d390335997ab363f2d3f70ad3748b45047e473998",
         "executeRoute": "43b1f43b7cfbbed46989a0b1505cf8fec64e1703abe1d86592e63540a479b9ac"
       }
     },
     {
       "path": "server/routes/handlers/api-tokens.ts",
       "symbols": {
-        "apiTokenHandlers": "cac63f2441283ef8774fe0edd30ed9daec644941ea010907b309d4aeda4fb665"
+        "apiTokenHandlers": "25b24e54f48394aa30baeea96ce6d7a82a38ff4eedcddf4001eeafb1cf6b2e4c"
       }
     },
     {
@@ -97,8 +100,9 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "apiTokenInboxSender": "15c657d2dc39198b6042df8934d7e755fa5fb30f78a091bdf9ca651c4d3faebe",
-        "memberHasRoomAccess": "fc11031945b6d70656d75ed87d0d1eed27481bdf502a2ff80e4cbd2bb8d01431"
+        "apiTokenInboxSender": "ec610eeef2f3870a5d2eef2c1c5bf682af6a893d46488d29b495f16fe43d6f77",
+        "memberHasRoomAccess": "fc11031945b6d70656d75ed87d0d1eed27481bdf502a2ff80e4cbd2bb8d01431",
+        "apiTokenInboxAgent": "deab3bb4b3112aadfcb2d9b3c0e23e5f82eefe3b20378f8eb6034f58a2c91e27"
       }
     },
     {
@@ -108,6 +112,16 @@
     {
       "path": "server/policy/rules/fit.cedar",
       "file": "fdca61f4c522078bd335befa977d72a6b12461a244b6ff20243aa374727d62cf"
+    },
+    {
+      "path": "server/policy/rules/inbox.cedar",
+      "file": "1b82cdf5c7bbfc2ba69535188bfae2eff606f51c18225b351ec4af01217cb3fb"
+    },
+    {
+      "path": "server/policy/inbox.ts",
+      "symbols": {
+        "tokenWriteRequest": "dd9d0e4af124c98403e8a42d3414e49c87aebf1c4f7c398d94ced50ba9747140"
+      }
     },
     {
       "path": "server/member-removal.ts",

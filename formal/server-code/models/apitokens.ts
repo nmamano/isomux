@@ -64,6 +64,7 @@ const KIND2: TokenKind = "full";
 const OWNER1: string = "ana";
 const OWNER2: string = "olga";
 const START2: boolean = true; // t2 exists at the start
+const ACCESS1: "chat" | "office" | "standard" = "chat"; // of a1 at the start
 const REQUESTS: number = 1;
 const POSTS: number = 1;
 const OPS: string = "a1 a2 owner drain"; // what a request asks
@@ -142,10 +143,10 @@ let agents: Record<
     name: string;
     roomId: string;
     userId: string;
-    access: "chat" | "standard";
+    access: "chat" | "office" | "standard";
   } | null
 > = {
-  a1: { id: "a1", name: "a1", roomId: "r1", userId: ana, access: "chat" },
+  a1: { id: "a1", name: "a1", roomId: "r1", userId: ana, access: ACCESS1 },
   a2: { id: "a2", name: "a2", roomId: "r2", userId: olga, access: "standard" },
 };
 let steps = 0;
@@ -178,6 +179,7 @@ let failedWrites = 0;
 let restarts = 0;
 let taking: { token: Token; agent: Agent; accept: () => void } | null = null;
 let wrote: string[] = [];
+let told: string[] = []; // the token's message is with the agent
 let entries = 0;
 let sent = 0;
 let faults = {
@@ -188,6 +190,7 @@ let faults = {
   repliesOnly: false,
   address: false,
   inboxReach: false,
+  inboxStop: false,
   removed: false,
   told: false,
 };
@@ -197,6 +200,8 @@ let seen = {
   mintRefused: false,
   drainRefused: false,
   refusedInLock: false,
+  limitedAnswer: false,
+  limitedFirst: false,
 };
 
 // What holds now, as the tables of ApiTokens.tla say it in words (RuleSend, RuleOwner, RuleInbox).
@@ -233,6 +238,15 @@ const maySend = (token: Token, agent: Agent) => {
     memberReaches(ownerOf(token), room) &&
     (!isReplies(token) || heard(token, agent)) &&
     (fits(token, agent) || heard(token, agent))
+  );
+};
+// An agent below Standard writes to a token that wrote to it, or to one limited to its room; at Chat to none.
+const stopMayPost = (token: Token, agent: Agent) => {
+  const access = agents[agent]?.access;
+  return (
+    access === "standard" ||
+    (access === "office" &&
+      (told.includes(token + agent) || KIND[token] === "roomR1"))
   );
 };
 const mayOwn = (token: Token) =>
@@ -277,7 +291,16 @@ const sendMemberMessage = (
     };
     if (!plain && isReplies(token)) seen = { ...seen, data: true };
     sent = sent + 1;
-    taking = { token, agent, accept: () => resolve({ ok: true }) };
+    taking = {
+      token,
+      agent,
+      accept: () => {
+        told = [...told, token + agent].filter(
+          (one, at, all) => all.indexOf(one) === at,
+        );
+        resolve({ ok: true });
+      },
+    };
   });
 const office = createTokenOffice({
   agentManager,
@@ -301,6 +324,12 @@ const entryBy = (token: Token, by: string) => {
     (one, at, all) => all.indexOf(one) === at,
   );
   entries = entries + 1;
+  if (agent?.access === "office")
+    seen = {
+      ...seen,
+      limitedAnswer: seen.limitedAnswer || KIND[token] !== "roomR1",
+      limitedFirst: seen.limitedFirst || !told.includes(token + by),
+    };
   faults = {
     ...faults,
     deadInbox: faults.deadInbox || !isLive(token),
@@ -310,6 +339,7 @@ const entryBy = (token: Token, by: string) => {
       !agent ||
       agent.userId !== ownerOf(token) ||
       !tokenHasRoom(token, agent.roomId),
+    inboxStop: faults.inboxStop || !stopMayPost(token, by as Agent),
     inboxReach:
       faults.inboxReach ||
       !agent ||
@@ -393,6 +423,7 @@ const handlers = new Map<string, any>(
         } else seen = { ...seen, drainRefused: true };
         return answer;
       },
+      inboxUnavailable: () => "",
       agentDisplay: agentManager.getAgentDisplay,
       agentManagerUserId: (id: string) => agents[id as Agent]?.userId ?? null,
       echoToAgent: () => {},
@@ -754,6 +785,7 @@ export const heardHonest = (): boolean =>
   );
 export const inboxToAddressee = (): boolean => !faults.address;
 export const inboxWithinReach = (): boolean => !faults.inboxReach;
+export const inboxByStop = (): boolean => !faults.inboxStop;
 export const noRemovedToken = (): boolean => !faults.removed;
 export const noTokenOfRemoved = (): boolean =>
   getUserById(ana) !== undefined || listApiTokens(ana).length === 0;

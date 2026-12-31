@@ -35,6 +35,10 @@ import {
   parseApiTokenLimits,
   type ApiTokenLimits,
 } from "../shared/api-token-limits.ts";
+import type { AgentAccess } from "../shared/agent-access.ts";
+import { agentSenderLabel } from "./policy/core.ts";
+import { agentSenderFacts, receiverFacts } from "./policy/facts.ts";
+import { mayWriteToToken, tokenWriteRequest } from "./policy/inbox.ts";
 
 // null means the token never expires.
 export const API_TOKEN_EXPIRY_DAYS = [30, 365, null] as const;
@@ -54,6 +58,9 @@ interface StoredApiToken extends ApiTokenWire {
   inbox?: ApiTokenInboxMessage[]; // Only retained if a legacy migration could not finish.
   // A token with limits: the agents that wrote to it, which it may answer.
   repliedAgentIds?: string[];
+  // The agents that this token wrote to (a message or an ask answer): an agent
+  // below Standard may answer it.
+  wroteToAgentIds?: string[];
   // When its member was last told that an agent refused one of its messages
   // (server/api-token-refusal-notice.ts).
   refusalNoticedAt?: number;
@@ -193,8 +200,10 @@ function ensureLoaded(): void {
       let logSequence = 0;
       let migrationFailed = false;
       const heard = new Set<string>();
+      const wroteTo = new Set<string>();
       try {
         const writers = new Set<string>();
+        const targets = new Set<string>();
         const hint = scanLogSync(id, (entry) => {
           pendingIds.delete(entry.id);
           if (
@@ -202,10 +211,17 @@ function ensureLoaded(): void {
             typeof entry.senderAgentId === "string"
           )
             writers.add(entry.senderAgentId);
+          if (
+            entry.direction === "to_agent" &&
+            typeof entry.targetAgentId === "string"
+          )
+            targets.add(entry.targetAgentId);
         });
         // A log that the scan quarantined (no tail) shows nothing.
         if (value.limits !== undefined && hint.tailSequence > 0)
           for (const agentId of writers) heard.add(agentId);
+        if (hint.tailSequence > 0)
+          for (const agentId of targets) wroteTo.add(agentId);
         if (hint.tailSequence === 0)
           for (const message of inbox) pendingIds.add(message.id);
         logSequence = hint.tailSequence;
@@ -226,27 +242,13 @@ function ensureLoaded(): void {
         (value.inbox !== undefined || lastSequence !== value.lastSequence)
       )
         migrated = true;
-      // A malformed set gives no right: it never widens what the token may do.
-      let repliedAgentIds: string[] | undefined;
-      if (value.repliedAgentIds !== undefined) {
-        if (
-          Array.isArray(value.repliedAgentIds) &&
-          value.repliedAgentIds.every((agentId) => typeof agentId === "string")
-        ) {
-          repliedAgentIds = value.repliedAgentIds;
-        } else {
-          console.error("Ignoring malformed API token replied agents:", id);
-          repliedAgentIds = [];
-        }
-      }
-      // Each agent in the log wrote to the token, so the token may answer it,
-      // also when the save after the entry failed. The stored set stays: a
-      // pruned log takes no right away.
-      for (const agentId of repliedAgentIds ?? []) heard.delete(agentId);
-      if (heard.size > 0) {
-        repliedAgentIds = [...(repliedAgentIds ?? []), ...heard];
-        migrated = true;
-      }
+      const repliedAgentIds = storedAgentIds(id, value.repliedAgentIds, heard);
+      const wroteToAgentIds = storedAgentIds(
+        id,
+        value.wroteToAgentIds,
+        wroteTo,
+      );
+      if (repliedAgentIds.repaired || wroteToAgentIds.repaired) migrated = true;
       const record: StoredApiToken = {
         id,
         userId: value.userId,
@@ -261,7 +263,12 @@ function ensureLoaded(): void {
           ? { limits: parseApiTokenLimits(value.limits)! }
           : {}),
         lastSequence,
-        ...(repliedAgentIds ? { repliedAgentIds } : {}),
+        ...(repliedAgentIds.ids
+          ? { repliedAgentIds: repliedAgentIds.ids }
+          : {}),
+        ...(wroteToAgentIds.ids
+          ? { wroteToAgentIds: wroteToAgentIds.ids }
+          : {}),
         ...(Number.isFinite(value.refusalNoticedAt)
           ? { refusalNoticedAt: value.refusalNoticedAt }
           : {}),
@@ -300,6 +307,33 @@ function ensureLoaded(): void {
       );
     }
   }
+}
+
+// A record's stored set of agents and the ones its log shows, so a right
+// holds also when the save after the entry failed. The stored set stays: a
+// pruned log takes no right away. A malformed set gives no right: it never
+// widens what the token or the agent may do.
+function storedAgentIds(
+  tokenId: string,
+  stored: unknown,
+  inLog: ReadonlySet<string>,
+): { ids: string[] | undefined; repaired: boolean } {
+  let ids: string[] | undefined;
+  if (stored !== undefined) {
+    if (
+      Array.isArray(stored) &&
+      stored.every((agentId) => typeof agentId === "string")
+    ) {
+      ids = stored;
+    } else {
+      console.error("Ignoring malformed API token agents:", tokenId);
+      ids = [];
+    }
+  }
+  const missing = [...inLog].filter((agentId) => !ids?.includes(agentId));
+  return missing.length > 0
+    ? { ids: [...(ids ?? []), ...missing], repaired: true }
+    : { ids, repaired: false };
 }
 
 function logPath(id: string): string {
@@ -646,6 +680,51 @@ export function apiTokenHeardFrom(tokenId: string, agentId: string): boolean {
   return tokens!.get(tokenId)?.repliedAgentIds?.includes(agentId) ?? false;
 }
 
+// Whether the token wrote to this agent. False for an unknown token.
+export function apiTokenWroteTo(tokenId: string, agentId: string): boolean {
+  ensureLoaded();
+  return tokens!.get(tokenId)?.wroteToAgentIds?.includes(agentId) ?? false;
+}
+
+// Runs after the token store work that is queued now, so a reply reads what
+// the send that caused it recorded.
+export function afterQueuedTokenWork(): Promise<void> {
+  return mutate(() => undefined);
+}
+
+// The live tokens that this agent may write to now, newest first.
+export function writableApiTokens(
+  agent: ApiTokenInboxAgent | null,
+  memberHasRoomAccess: (userId: string, roomId: string) => boolean,
+  now = Date.now(),
+): { id: string; name: string }[] {
+  if (!agent?.userId) return [];
+  return listApiTokens(agent.userId)
+    .filter(({ id }) =>
+      apiTokenInboxSenderOf(id, agent, memberHasRoomAccess, now),
+    )
+    .map(({ id, name }) => ({ id, name }));
+}
+
+// Why the token cannot write to the agent, as the next step it leaves:
+// "writeFirst": the agent may write to this token now, and then the token can
+// reply. "newToken": the member manages the agent, but it needs a token that is
+// limited to its room. "otherManager": no token of this member hears from it.
+export type ApiTokenRefusalCase = "writeFirst" | "newToken" | "otherManager";
+
+export function apiTokenRefusalCase(
+  tokenId: string,
+  agent: ApiTokenInboxAgent | null,
+  memberHasRoomAccess: (userId: string, roomId: string) => boolean,
+  now = Date.now(),
+): ApiTokenRefusalCase {
+  if (!agent?.userId || liveApiTokenOwner(tokenId, now) !== agent.userId)
+    return "otherManager";
+  return apiTokenInboxSenderOf(tokenId, agent, memberHasRoomAccess, now)
+    ? "writeFirst"
+    : "newToken";
+}
+
 // The writing agent as the office sees it now: its manager, name and room,
 // or null when it may not write to the token (apiTokenInboxSender in
 // server/isomux-office.ts).
@@ -653,22 +732,25 @@ export type ApiTokenInboxSender = {
   userId: string;
   name: string;
   roomName: string;
+  // Its message carries the limited mark (agentSenderLabel).
+  limited?: true;
 };
 
 // The agent as the inbox reads it: its manager (none for an unmanaged
-// agent), room and display.
+// agent), room, live stop and display.
 export type ApiTokenInboxAgent = {
+  id: string;
   userId: string | null;
   roomId: string;
+  access: AgentAccess;
+  privileged: boolean;
   name: string;
   roomName: string;
 };
 
-// Whether this agent may write to the token now, as the entry names it: the
-// token is live and its member manages the agent; a room-limited token takes
-// only agents in its rooms; and the member can access the agent's room now.
-// The office reads it in the precondition apiTokenInboxTargetAvailable and
-// again inside the lock.
+// Whether this agent may write to the token now, as the entry names it
+// (token.write of server/policy/rules/inbox.cedar). The office reads it in
+// the precondition apiTokenInboxTargetAvailable and again inside the lock.
 export function apiTokenInboxSenderOf(
   tokenId: string,
   agent: ApiTokenInboxAgent | null,
@@ -676,11 +758,29 @@ export function apiTokenInboxSenderOf(
   now = Date.now(),
 ): ApiTokenInboxSender | null {
   if (!agent?.userId) return null;
-  if (!isLiveApiTokenOwnedBy(tokenId, agent.userId, now)) return null;
-  const rooms = apiTokenRoomsById(tokenId);
-  if (rooms !== null && !rooms.includes(agent.roomId)) return null;
-  if (!memberHasRoomAccess(agent.userId, agent.roomId)) return null;
-  return { userId: agent.userId, name: agent.name, roomName: agent.roomName };
+  const owner = liveApiTokenOwner(tokenId, now);
+  const allowed = mayWriteToToken(
+    tokenWriteRequest(agent.access, {
+      live: owner !== null,
+      sameManager: owner === agent.userId,
+      memberRoomAccess: memberHasRoomAccess(agent.userId, agent.roomId),
+      wroteToAgent: apiTokenWroteTo(tokenId, agent.id),
+      rooms: apiTokenRoomsById(tokenId),
+      agentRoomId: agent.roomId,
+    }),
+  );
+  if (!allowed) return null;
+  // The token's member is the receiver.
+  const label = agentSenderLabel(
+    agentSenderFacts(agent),
+    receiverFacts(agent.userId),
+  );
+  return {
+    userId: agent.userId,
+    name: agent.name,
+    roomName: agent.roomName,
+    ...(label === "limited" ? { limited: true as const } : {}),
+  };
 }
 
 export const API_TOKEN_REFUSAL_NOTICE_GAP_MS = 24 * 60 * 60 * 1000;
@@ -755,6 +855,7 @@ export async function enqueueApiTokenInboxMessage(input: {
       senderAgentId: input.senderAgentId,
       senderAgentName: sender.name,
       senderRoomName: sender.roomName,
+      ...(sender.limited ? { limited: true as const } : {}),
     };
     // A token with limits may answer this agent from now on (replies only,
     // and the pack rule of server/identity/agent-fit.ts). Undone if the entry
@@ -830,8 +931,16 @@ export async function sendApiTokenMessage(
     // it again. Without its line in the log the answer carries the end of the
     // log, so a client that reads after it misses no later entry.
     try {
+      const to = typeof target === "function" ? target() : target;
+      // The agent may answer from now on, also when the entry does not reach
+      // the log. The save of the entry keeps it.
+      if (!record.wroteToAgentIds?.includes(to.targetAgentId))
+        record.wroteToAgentIds = [
+          ...(record.wroteToAgentIds ?? []),
+          to.targetAgentId,
+        ];
       commitEntry(record, {
-        ...(typeof target === "function" ? target() : target),
+        ...to,
         direction: "to_agent",
         id,
         sentAt,

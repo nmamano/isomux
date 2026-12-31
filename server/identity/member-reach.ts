@@ -403,6 +403,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
   ...Object.fromEntries(
     [
       "tasks.history",
+      "apiTokenInbox.list",
       "tasks.list",
       "tasks.get",
       "tasks.create",

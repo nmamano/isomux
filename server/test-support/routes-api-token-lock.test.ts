@@ -167,21 +167,28 @@ async function office() {
     entered.push(input.tokenId);
     return realEnqueue(input);
   });
+  // An agent's write waits twice: its precondition reads the rule after the
+  // store's queued work, then the write waits for the lock and reads it again.
+  let inPrecondition = 0;
+  const realAfterQueued = apiTokens.afterQueuedTokenWork;
+  const afterQueuedSpy = spyOn(
+    apiTokens,
+    "afterQueuedTokenWork",
+  ).mockImplementation(() => {
+    inPrecondition += 1;
+    return realAfterQueued();
+  });
   restores.push(() => {
     sendSpy.mockRestore();
     enqueueSpy.mockRestore();
+    afterQueuedSpy.mockRestore();
   });
 
   // The holder: Morgan's own token, used only to hold the lock.
   const holder = await mint(owner.rawSessionId);
 
-  // Runs `request` so that it waits for the token store lock, makes `change`
-  // while it waits, then frees the lock and returns its answer.
-  const duringWait = async (
-    tokenId: string,
-    request: () => Promise<Res>,
-    change: () => unknown,
-  ): Promise<Res> => {
+  // Queues a send that holds the lock until it is released.
+  const hold = () => {
     let release!: () => void;
     const gate = new Promise<UserSendAcceptance>((resolve) => {
       release = () =>
@@ -189,7 +196,7 @@ async function office() {
     });
     let inLock!: () => void;
     const held = new Promise<void>((resolve) => (inLock = resolve));
-    const holding = realSend(
+    const done = realSend(
       holder.id,
       {
         targetAgentId: "none",
@@ -202,22 +209,57 @@ async function office() {
         return gate;
       },
     );
-    await held;
+    return { held, release, done };
+  };
+
+  // Runs `request` so that it waits for the token store lock, makes `change`
+  // while it waits, then frees the lock and returns its answer. An agent's
+  // write waits in its precondition first: `at` picks which of its two waits
+  // sees the change.
+  const duringWait = async (
+    tokenId: string,
+    request: () => Promise<Res>,
+    change: () => unknown,
+    at: "lock" | "precondition" = "lock",
+  ): Promise<Res> => {
+    const first = hold();
+    await first.held;
     const queuedBefore = entered.filter((id) => id === tokenId).length;
+    const preconditionsBefore = inPrecondition;
+    const inStore = () =>
+      entered.filter((id) => id === tokenId).length > queuedBefore;
     let settled = false;
     const pending = request().then((res) => {
       settled = true;
       return res;
     });
-    await waitUntil(
-      () => entered.filter((id) => id === tokenId).length > queuedBefore,
-      "the request reaches the token store",
-    );
-    await change();
-    // The enabling condition: the request still waits for the lock.
-    expect(settled).toBe(false);
-    release();
-    expect(await holding).toMatchObject({ ok: false, code: "held" });
+    let last = first;
+    try {
+      await waitUntil(
+        () => inStore() || inPrecondition > preconditionsBefore,
+        "the request reaches the token store",
+      );
+      if (at === "precondition") {
+        // The enabling condition: the write itself is not in the queue yet.
+        expect(inStore()).toBe(false);
+      } else if (!inStore()) {
+        last = hold();
+        first.release();
+        await last.held;
+        await waitUntil(inStore, "the write reaches the token store");
+      }
+      await change();
+      // The enabling condition: the request still waits for the lock.
+      expect(settled).toBe(false);
+    } finally {
+      // Also after a failure: a held lock or an open request would fail the
+      // next test.
+      first.release();
+      last.release();
+      await pending;
+    }
+    for (const holding of new Set([first.done, last.done]))
+      expect(await holding).toMatchObject({ ok: false, code: "held" });
     return pending;
   };
 
@@ -410,11 +452,6 @@ describe("token send: checked inside the token store lock", () => {
     const agent = await o.spawn("AtOffice", o.roomA, o.ownerId);
     await o.setAccess(agent.id, "office");
     const token = await o.mint(o.owner.rawSessionId, { areas: FIXED_AREAS });
-    // The agent wrote to the token, so a send passes as a reply after the
-    // agent no longer fits.
-    expect(
-      (await o.writeTo(agent.id, o.ownerId, token.id, "result")).status,
-    ).toBe(200);
     // The enabling condition: while the agent fits, the text is plain.
     expect((await o.send(token.bearer, agent.id, "while fitting")).status).toBe(
       200,
@@ -426,6 +463,11 @@ describe("token send: checked inside the token store lock", () => {
     expect(
       o.sentTexts(agent.id).find((t) => t.includes("while fitting")),
     ).not.toContain(API_TOKEN_REPLIES_ONLY);
+    // The token wrote to the agent, so the agent may answer it, and the
+    // token's next send passes as a reply after the agent no longer fits.
+    expect(
+      (await o.writeTo(agent.id, o.ownerId, token.id, "result")).status,
+    ).toBe(200);
 
     const res = await o.duringWait(
       token.id,
@@ -567,8 +609,18 @@ describe("token inbox: an agent writes only from its member's reach, checked ins
   // A transfer that runs on after its manager field changed; awaited once
   // the lock is free.
   const restoresAfter: Promise<Res>[] = [];
-  // Each change makes the agent one its member's token may not hear from.
-  const cases: Array<[string, (o: Office, agentId: string) => unknown]> = [
+  // Each change makes the agent one its member's token may not hear from. The
+  // token is limited to the agent's room, or has no room limit.
+  const cases: Array<
+    [string, (o: Office, agentId: string) => unknown, "no room limit"?]
+  > = [
+    // Task 4e85b97d: an agent below Standard answers such a token, and does
+    // not write to it first.
+    [
+      "the agent goes down to Office",
+      (o, agentId) => o.setAccess(agentId, "office"),
+      "no room limit",
+    ],
     [
       "the agent passes to another manager",
       async (o, agentId) => {
@@ -599,31 +651,128 @@ describe("token inbox: an agent writes only from its member's reach, checked ins
         ),
     ],
   ];
-  for (const [label, change] of cases) {
-    it(`refuses a write, logs nothing and grants no reply right when ${label} during the wait`, async () => {
-      const o = await office();
-      const agent = await o.spawn("AlphaBot", o.roomA, o.miaId);
-      // A token with limits: a write would grant it a reply right.
-      const token = await o.mint(o.mia.rawSessionId, { rooms: [o.roomA] });
-      const refused = await o.duringWait(
-        token.id,
-        () => o.writeTo(agent.id, o.miaId, token.id, label),
-        () => change(o, agent.id),
-      );
-      for (const pending of restoresAfter.splice(0))
-        expect((await pending).status).toBe(200);
-      expect([refused.status, codeOf(refused)]).toEqual([
-        404,
-        "api_token_unavailable",
-      ]);
-      expect(apiTokens.apiTokenHeardFrom(token.id, agent.id)).toBe(false);
+  for (const at of ["precondition", "lock"] as const)
+    for (const [label, change, noRoomLimit] of cases) {
+      it(`refuses a write, logs nothing and grants no reply right when ${label} during the wait for the ${at}`, async () => {
+        const o = await office();
+        const agent = await o.spawn("AlphaBot", o.roomA, o.miaId);
+        // A token with limits: a write would grant it a reply right.
+        const token = await o.mint(
+          o.mia.rawSessionId,
+          noRoomLimit ? { areas: FIXED_AREAS } : { rooms: [o.roomA] },
+        );
+        const refused = await o.duringWait(
+          token.id,
+          () => o.writeTo(agent.id, o.miaId, token.id, label),
+          () => change(o, agent.id),
+          at,
+        );
+        for (const pending of restoresAfter.splice(0))
+          expect((await pending).status).toBe(200);
+        expect([refused.status, codeOf(refused)]).toEqual([
+          404,
+          "api_token_unavailable",
+        ]);
+        expect(apiTokens.apiTokenHeardFrom(token.id, agent.id)).toBe(false);
+        expect(
+          (await o.tokenLog(token.bearer)).filter(
+            (e) => e.direction === "from_agent",
+          ),
+        ).toHaveLength(0);
+      });
+    }
+});
+
+describe("token inbox: an agent below Standard (task 4e85b97d)", () => {
+  // The rule per stop is formal/api-tokens/conformance-relay.test.ts; the
+  // relay setup is routes-api-token-relay.test.ts.
+  it("carries the mark of the stop that the agent has at the write", async () => {
+    const o = await office();
+    const agent = await o.spawn("Mover", o.roomA, o.miaId);
+    const token = await o.mint(o.mia.rawSessionId, { rooms: [o.roomA] });
+    for (const [text, access] of [
+      ["went down", "office"],
+      ["went up", "standard"],
+    ] as const)
       expect(
-        (await o.tokenLog(token.bearer)).filter(
-          (e) => e.direction === "from_agent",
-        ),
-      ).toHaveLength(0);
+        (
+          await o.duringWait(
+            token.id,
+            () => o.writeTo(agent.id, o.miaId, token.id, text),
+            () => o.setAccess(agent.id, access),
+          )
+        ).status,
+      ).toBe(200);
+    expect(
+      (await o.tokenLog(token.bearer)).map((e) => [
+        e.text,
+        "limited" in e ? e.limited : undefined,
+      ]),
+    ).toEqual([
+      ["went down", true],
+      ["went up", undefined],
+    ]);
+  });
+
+  // The agent holds the message before the store has recorded the send: its
+  // reply waits for the record, and is no refusal.
+  it("answers a message whose send still holds the lock", async () => {
+    const o = await office();
+    const agent = await o.spawn("Relay", o.roomA, o.miaId);
+    await o.setAccess(agent.id, "office");
+    const token = await o.mint(o.mia.rawSessionId);
+    // The enabling condition: without a message of the token, it is refused.
+    expect(
+      (await o.writeTo(agent.id, o.miaId, token.id, "too early")).status,
+    ).toBe(404);
+    let accept!: () => void;
+    let delivered!: () => void;
+    const has = new Promise<void>((resolve) => (delivered = resolve));
+    const sending = apiTokens.sendApiTokenMessage(
+      token.id,
+      {
+        targetAgentId: agent.id,
+        targetAgentName: "Relay",
+        targetRoomName: "Alpha",
+        text: "question",
+      },
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve({ ok: true });
+          delivered();
+        }),
+    );
+    await has;
+    let settled = 0;
+    const count = (res: Res) => {
+      settled += 1;
+      return res;
+    };
+    // The agent's tool lists the tokens before it writes: both wait.
+    const bearer = mintAgentToken(agent.id, o.miaId);
+    const path = "/api/api-token-inboxes";
+    const listed = call(o.srv, "GET", path, { bearer }).then(count);
+    const reply = call(
+      o.srv,
+      "POST",
+      `${path}/${token.id}/messages`,
+      { bearer },
+      { text: "answer" },
+    ).then(count);
+    // A request that does not wait for the store is answered in this time.
+    for (let i = 0; i < 20 && settled < 2; i++) await Bun.sleep(10);
+    accept();
+    expect((await sending).ok).toBe(true);
+    expect(await listed).toEqual({
+      status: 200,
+      body: { tokens: [{ id: token.id, name: "Script" }] },
     });
-  }
+    expect((await reply).status).toBe(200);
+    expect((await o.tokenLog(token.bearer)).map((e) => e.text)).toEqual([
+      "question",
+      "answer",
+    ]);
+  });
 });
 
 describe("token ask answer: checked inside the token store lock", () => {

@@ -2,7 +2,8 @@
 // an agent (inbox) or by a token (send) while a disk fault holds, on the real
 // files. The table must EQUAL the store's outcomes in both directions.
 //
-// <<op, fault, answer, arrivals, heardNow, heardAfterRestart>>: arrivals
+// <<op, fault, answer, arrivals, heardNow, heardAfterRestart, wroteNow,
+// wroteAfterRestart>>: arrivals
 // counts what the receiver has after the one call (the log entry a client
 // reads, or the send the agent took). The restart reads the api-tokens.json
 // that the fault left.
@@ -15,6 +16,7 @@ import {
   _testResetApiTokens,
   API_TOKEN_LOG_DIR,
   apiTokenHeardFrom,
+  apiTokenWroteTo,
   drainApiTokenInbox,
   enqueueApiTokenInboxMessage,
   mintApiToken,
@@ -40,8 +42,8 @@ function modelRows(): string[] {
   if (table?.kind !== "set") throw new Error(`${NAME}: expected a set`);
   return table.items
     .map((row) => {
-      if (row.kind !== "seq" || row.items.length !== 6)
-        throw new Error(`${NAME}: expected rows of 6`);
+      if (row.kind !== "seq" || row.items.length !== 8)
+        throw new Error(`${NAME}: expected rows of 8`);
       return row.items
         .map((cell, i) => (i === 3 ? num(cell, NAME) : str(cell, NAME)))
         .join(" ");
@@ -90,8 +92,10 @@ async function outcome(
   );
   if (error === null && !value?.ok) throw new Error("the store refused");
   const heardNow = apiTokenHeardFrom(id, "a1");
+  const wroteNow = apiTokenWroteTo(id, "a1");
   _testResetApiTokens();
   const heardAfterRestart = apiTokenHeardFrom(id, "a1");
+  const wroteAfterRestart = apiTokenWroteTo(id, "a1");
   const entries = (await drainApiTokenInbox(id))!.entries;
   return [
     op,
@@ -100,6 +104,8 @@ async function outcome(
     op === "inbox" ? entries.length : accepted,
     yesNo(heardNow),
     yesNo(heardAfterRestart),
+    yesNo(wroteNow),
+    yesNo(wroteAfterRestart),
   ].join(" ");
 }
 

@@ -3976,10 +3976,12 @@ export const zh: Catalog = {
   "webhooks.counter.bodyTooLarge": "请求体过大",
   "webhooks.counter.badSignature": "签名错误",
   "apiTokenAsk.refused.title": "{agent} 拒绝了 API 令牌「{token}」的一条消息",
-  "apiTokenAsk.refused.body":
-    "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：新建一个「完全访问」令牌，并仅限 {agent} 所在的房间，它可以在该房间中执行你能执行的操作；或者请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
-  "apiTokenAsk.refused.bodyPack":
-    "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
+  "apiTokenAsk.refused.writeFirst":
+    "消息已丢失：{agent} 能做的事超出了此令牌的权限。请让 {agent} 先向此令牌（ID {id}）发消息，之后该令牌就能回复它。",
+  "apiTokenAsk.refused.newToken":
+    "消息已丢失：{agent} 能做的事超出了此令牌的权限。请新建一个仅限 {agent} 所在房间的令牌，权限包选「自定义」，只将「智能体和消息」设为「读写」，然后让 {agent} 先向该令牌发消息。为此，{agent} 需要「办公室」或更高的访问级别。",
+  "apiTokenAsk.refused.otherManager":
+    "消息已丢失：{agent} 能做的事超出了此令牌的权限。{agent} 不由你负责，因此它不能向你的令牌发消息。请向它的负责人要一个令牌，或改用由你负责的智能体。",
   "mcpSignInAsk.title": "`{name}` 需要重新登录",
   "mcpSignInAsk.titleSeveral": "{count} 个 MCP 服务器需要重新登录",
   "mcpSignInAsk.body.one": "在此之前，你的智能体无法使用相关工具。",

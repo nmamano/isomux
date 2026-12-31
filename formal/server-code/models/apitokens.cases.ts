@@ -4,7 +4,17 @@ export default {
   uses: ["logs"],
   byHand: ["server/office-users-routes.ts", "server/isomux-office.ts"],
   clean: {
-    reach: { POSTS: 1, OPS: "a1 a2" },
+    reach: { ACCESS1: "office", POSTS: 1, OPS: "a1 a2" },
+    // An agent at Office and a token with no room limit: it writes only after the token wrote to it.
+    relay: {
+      FAMILIES: "level",
+      KIND1: "full",
+      ACCESS1: "office",
+      REQUESTS: 1,
+      POSTS: 2,
+      OPS: "a1",
+      POSTERS: "a1",
+    },
     pack: {
       FAMILIES: "pack level",
       KIND1: "full",
@@ -13,6 +23,7 @@ export default {
     },
     life: {
       FAMILIES: "tokens roles",
+      ACCESS1: "office",
       POSTS: 1,
       OPS: "a1 owner drain",
       POSTERS: "a1",
@@ -55,7 +66,13 @@ export default {
       POSTERS: "a1 a2",
       MAX_STEPS: 1,
     },
-    inbox: { FAMILIES: "tokens", OPS: "drain", POSTS: 2, MAX_STEPS: 1 },
+    inbox: {
+      FAMILIES: "tokens",
+      ACCESS1: "office",
+      OPS: "drain",
+      POSTS: 2,
+      MAX_STEPS: 1,
+    },
     delete: {
       FAMILIES: "delete mint",
       KIND2: "talkToAgents",
@@ -78,6 +95,7 @@ export default {
     writeFail: {
       FAMILIES: "",
       KIND1: "repliesOnly",
+      ACCESS1: "standard",
       POSTS: 2,
       OPS: "a1 drain",
       POSTERS: "a1",
@@ -141,10 +159,22 @@ export default {
       in: "reach",
       breaks: "inboxToAddressee",
       edits: {
+        model: [
+          [
+            "getAgent: (id: string) => agents[id as Agent] ?? null,",
+            'getAgent: (id: string) => agents[id as Agent] ? { ...agents[id as Agent], roomId: "r1" } : null,',
+          ],
+        ],
+      },
+    },
+    postBeforeSend: {
+      in: "relay",
+      breaks: "inboxByStop",
+      edits: {
         "server/api-tokens.ts": [
           [
-            "  if (rooms !== null && !rooms.includes(agent.roomId)) return null;\n",
-            "",
+            "wroteToAgent: apiTokenWroteTo(tokenId, agent.id),",
+            "wroteToAgent: true,",
           ],
         ],
       },
@@ -231,6 +261,8 @@ export default {
     sendRefusedInLock: { in: "sendWaitReach", when: "seen.refusedInLock" },
     drainDead: { in: "drainWait", when: "seen.drainRefused" },
     replyOfRepliesOnly: { in: "replies", when: "seen.data && sent === 1" },
+    limitedAnswer: { in: "relay", when: "seen.limitedAnswer" },
+    limitedFirst: { in: "reach", when: "seen.limitedFirst" },
     restored: { in: "delete", when: 'deleting === "restored"' },
     mintAfterRemoval: {
       in: "mintLate",

@@ -676,13 +676,17 @@ import {
   setApiTokenStreamSinks,
   drainApiTokenInbox,
   sendApiTokenMessage,
+  afterQueuedTokenWork,
   apiTokenHeardFrom,
+  apiTokenRefusalCase,
+  writableApiTokens,
   claimApiTokenRefusalNotice,
   enqueueApiTokenInboxMessage,
   apiTokenInboxSenderOf,
   listApiTokens,
   mintApiToken,
   revokeApiToken,
+  type ApiTokenInboxAgent,
   type ApiTokenInboxSender,
 } from "./api-tokens.ts";
 import {
@@ -823,6 +827,11 @@ import {
   settleWebhookRefusals,
   moveAgentWebhooks,
 } from "./office-webhooks.ts";
+import {
+  API_TOKEN_UNAVAILABLE,
+  apiTokenUnavailableText,
+} from "./api-token-refusals.ts";
+import { mayListTokenInboxes } from "./policy/inbox.ts";
 import { noticeApiTokenRefusal } from "./api-token-refusal-notice.ts";
 import { createRemovedMembers } from "./office-removed-members.ts";
 import type { ReadFolderDisk } from "./disk-space-warning.ts";
@@ -1453,20 +1462,34 @@ function apiTokenInboxSender(
   tokenId: string,
   agentId: string,
 ): ApiTokenInboxSender | null {
-  const agent = agentManager.getAgent(agentId);
-  const display = agentManager.getAgentDisplay(agentId);
   return apiTokenInboxSenderOf(
     tokenId,
-    agent && display
-      ? {
-          userId: agent.userId ?? null,
-          roomId: agent.roomId,
-          name: display.name,
-          roomName: display.roomName,
-        }
-      : null,
+    apiTokenInboxAgent(agentId),
     memberHasRoomAccess,
   );
+}
+
+// What an agent that may not write to a token reads.
+function apiTokenUnavailable(agentId: string): string {
+  const agent = agentManager.getAgent(agentId);
+  return apiTokenUnavailableText(agent ? agentAccessOf(agent) : "standard");
+}
+
+// The agent as a token's inbox reads it, from the live office.
+function apiTokenInboxAgent(agentId: string): ApiTokenInboxAgent | null {
+  const agent = agentManager.getAgent(agentId);
+  const display = agentManager.getAgentDisplay(agentId);
+  return agent && display
+    ? {
+        id: agentId,
+        userId: agent.userId ?? null,
+        roomId: agent.roomId,
+        access: agentAccessOf(agent),
+        privileged: agent.privileged === true,
+        name: display.name,
+        roomName: display.roomName,
+      }
+    : null;
 }
 
 // A token send that its checks inside the token store lock refused: nothing
@@ -2971,6 +2994,12 @@ function buildLiveGuardDeps(): GuardDeps {
       return cronjobFactsById(id).liveRoomId;
     },
     apiTokenHeardFrom,
+    apiTokenRefusalCase: (tokenId, agentId) =>
+      apiTokenRefusalCase(
+        tokenId,
+        apiTokenInboxAgent(agentId),
+        memberHasRoomAccess,
+      ),
   };
   return buildProductionGuardDeps(readers);
 }
@@ -6106,12 +6135,15 @@ function buildExecutorDeps(
       agentManager.getAgent(ctx.params.id)?.pendingPrompt === "permission";
     return answersPermission ? null : enterpriseLockedResult();
   });
-  preconditions.set("apiTokenInboxTargetAvailable", (ctx) =>
-    ctx.identity.agentId &&
-    apiTokenInboxSender(ctx.params.tokenId, ctx.identity.agentId)
+  // After the sends that wait in the store: an agent below Standard may
+  // answer a message at once, and the office records the send last.
+  preconditions.set("apiTokenInboxTargetAvailable", async (ctx) => {
+    await afterQueuedTokenWork();
+    const agentId = ctx.identity.agentId ?? "";
+    return apiTokenInboxSender(ctx.params.tokenId, agentId)
       ? null
-      : fail(404, "api_token_unavailable", "API token unavailable."),
-  );
+      : fail(404, API_TOKEN_UNAVAILABLE, apiTokenUnavailable(agentId));
+  });
   const openFileRoute = API_ROUTES.find((r) => r.opId === "agents.openFile");
   if (!openFileRoute)
     throw new Error("agents.openFile is missing from API_ROUTES");
@@ -6396,6 +6428,16 @@ function buildExecutorDeps(
       },
       limitableRoomIds: tokenLimitableRoomIds,
       userIdForUsername: (username) => getUser(username)?.id ?? null,
+      listInboxes: async (agentId) => {
+        // As the precondition of the send: the list has a token that just
+        // wrote to the agent.
+        await afterQueuedTokenWork();
+        const agent = apiTokenInboxAgent(agentId);
+        return agent && mayListTokenInboxes(agent.access)
+          ? writableApiTokens(agent, memberHasRoomAccess)
+          : null;
+      },
+      inboxUnavailable: apiTokenUnavailable,
       sendToInbox: async (input) => {
         const result = await enqueueApiTokenInboxMessage({
           ...input,
@@ -6563,6 +6605,12 @@ function buildExecutorDeps(
     onRefused: (call) =>
       noticeApiTokenRefusal(call, {
         claim: claimApiTokenRefusalNotice,
+        refusalCase: (tokenId, agentId) =>
+          apiTokenRefusalCase(
+            tokenId,
+            apiTokenInboxAgent(agentId),
+            memberHasRoomAccess,
+          ),
         agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? null,
         pageMember: (userId, key, title, body) =>
           officePagers.apiTokens.raise(userId, key, title, body),

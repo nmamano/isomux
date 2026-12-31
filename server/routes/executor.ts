@@ -33,6 +33,7 @@ import type { RouteAuth, RouteDef, RoutePrecondition } from "./table.ts";
 import type { SafeIdField } from "./route-def.ts";
 import type { RouteMatch } from "./match.ts";
 import type { Identity } from "../identity/index.ts";
+import { repliesOnlyTokenText } from "../api-token-refusals.ts";
 import { agentWriteRefusal } from "../identity/agent-fit.ts";
 import { memberReachRefusal } from "../identity/member-reach.ts";
 import {
@@ -539,7 +540,13 @@ export function authorizeRoute(
     return fail(
       403,
       "forbidden",
-      "This API token can only reply to an agent that wrote to it first. Ask an agent that you manage to write to the token. It needs Standard access or higher, in a room that the token reaches.",
+      repliesOnlyTokenText(
+        guardDeps.apiTokenRefusalCase?.(
+          identity.apiTokenId ?? "",
+          params.id ?? "",
+        ) ?? "otherManager",
+        identity.apiTokenId ?? "",
+      ),
       { area: "agents", level: "write", repliesOnly: true },
     );
   // A replies-only token writes in no full-access area and manages no agent:

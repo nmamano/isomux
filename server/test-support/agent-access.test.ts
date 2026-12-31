@@ -827,6 +827,8 @@ async function call(
 const FIXED_TOOLS = [
   "list_agents",
   "send_message",
+  // An API token of its manager (task 4e85b97d): no shell for the route.
+  "message_api_token",
   // Its own voice call (task c34d333c): these agents have no shell for the route.
   "end_call",
   "get_task",
@@ -861,14 +863,22 @@ describe("/mcp for an agent below Standard", () => {
     const o = await office();
     const agent = await spawn(o, "Triage");
 
+    // The API tokens it may write to are listed at the same stops: Standard
+    // and Privileged get a token's id from its label or from the member.
+    const tokenList = () =>
+      asToken(o, tokenOf(agent.id), "GET", "/api/api-token-inboxes");
+
     // Standard, Privileged and Chat tokens are refused.
     expect(await mcpStatus(o, tokenOf(agent.id))).toBe(403);
+    expect((await tokenList()).status).toBe(403);
     expect(
       (await setAccess(o, agent.id, { access: "privileged" })).status,
     ).toBe(200);
     expect(await mcpStatus(o, tokenOf(agent.id))).toBe(403);
+    expect((await tokenList()).status).toBe(403);
     expect((await setAccess(o, agent.id, { access: "chat" })).status).toBe(200);
     expect(await mcpStatus(o, tokenOf(agent.id))).toBe(403);
+    expect((await tokenList()).status).toBe(403);
 
     for (const access of ["office", "folder", "web"] as const) {
       const res = await setAccess(o, agent.id, { access });
@@ -878,6 +888,7 @@ describe("/mcp for an agent below Standard", () => {
         access,
         tools: FIXED_TOOLS,
       });
+      expect(await tokenList()).toEqual({ status: 200, body: { tokens: [] } });
     }
   });
 

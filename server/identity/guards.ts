@@ -8,6 +8,7 @@
 // server/isomux-office.ts, the managers, or users.ts - mutable office state
 // reaches the rules ONLY through the injected `GuardDeps` seam.
 
+import type { ApiTokenRefusalCase } from "../api-tokens.ts";
 import {
   actsForAgent,
   identityHasCapability,
@@ -56,6 +57,9 @@ export interface GuardDeps {
   // Whether this agent wrote to this API token, so a replies-only token may
   // answer it (api-tokens.ts apiTokenHeardFrom). False for an unknown token.
   apiTokenHeardFrom(tokenId: string, agentId: string): boolean;
+  // The next step of a refused write of this token to this agent
+  // (api-tokens.ts apiTokenRefusalCase).
+  apiTokenRefusalCase?(tokenId: string, agentId: string): ApiTokenRefusalCase;
   // The messaging rule of permission packs (server/identity/agent-fit.ts).
   // A live agent's stop, pack and room, or null for an unknown one.
   agentFitTarget?(agentId: string): FitTarget | null;

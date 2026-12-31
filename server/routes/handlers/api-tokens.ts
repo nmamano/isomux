@@ -1,4 +1,8 @@
 import {
+  API_TOKEN_LIST_REFUSED,
+  API_TOKEN_UNAVAILABLE,
+} from "../../api-token-refusals.ts";
+import {
   created,
   fail,
   memberIdOf,
@@ -11,6 +15,7 @@ import type {
   ApiTokenCreateRes,
   ApiTokenInboxDrainReq,
   ApiTokenInboxDrainRes,
+  ApiTokenInboxListRes,
   ApiTokenInboxSendReq,
   ApiTokenInboxSendRes,
   ApiTokenListRes,
@@ -54,6 +59,11 @@ export interface ApiTokenDeps {
       }
     | { ok: false; reason: "unavailable" }
   >;
+  // The tokens this agent may write to now, or null when its access lists
+  // none (token.list of server/policy/inbox.ts).
+  listInboxes(agentId: string): Promise<{ id: string; name: string }[] | null>;
+  // The text of a refused write of this agent to a token.
+  inboxUnavailable(agentId: string): string;
   drainInbox(
     tokenId: string,
     after?: number,
@@ -205,13 +215,23 @@ export function apiTokenHandlers(
         senderAgentId,
       });
       if (!result.ok) {
-        return fail(404, "api_token_unavailable", "API token unavailable.");
+        return fail(
+          404,
+          API_TOKEN_UNAVAILABLE,
+          deps.inboxUnavailable(senderAgentId),
+        );
       }
       deps.echoToAgent(senderAgentId, result.tokenName, body.text);
       return ok({
         messageId: result.messageId,
         lastDrainedAt: result.lastDrainedAt,
       } satisfies ApiTokenInboxSendRes);
+    },
+    "apiTokenInbox.list": async (ctx) => {
+      const tokens = await deps.listInboxes(ctx.identity.agentId ?? "");
+      return tokens
+        ? ok({ tokens } satisfies ApiTokenInboxListRes)
+        : fail(403, "forbidden", API_TOKEN_LIST_REFUSED);
     },
     "apiTokenInbox.drain": async (ctx) => {
       const tokenId = ctx.identity.apiTokenId ?? "";

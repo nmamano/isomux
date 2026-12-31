@@ -449,8 +449,11 @@ describe("ApiTokens.tla INBOX_DECISION", () => {
               apiTokenInboxSenderOf(
                 tokenId,
                 {
+                  id: agentId(AGENT),
                   userId: userId(m.id),
                   roomId: roomId(room),
+                  access: "standard",
+                  privileged: false,
                   name: "Agent",
                   roomName: "Room",
                 },

@@ -830,6 +830,7 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["agent:send-to-api-token"],
     emits: ["log_entry"],
   },
+  "apiTokenInbox.list": { caps: ["agent:send-to-api-token"], emits: [] },
   "apiTokenInbox.drain": { caps: ["api:drain-inbox"], emits: [] },
   // Users
   "users.create": {

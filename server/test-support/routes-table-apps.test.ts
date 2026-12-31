@@ -217,6 +217,7 @@ const APP_REFUSED_OPIDS = [
   "agents.cancelScheduledMessage",
   "agentConnections.list",
   "apiTokenInbox.send",
+  "apiTokenInbox.list",
   "pager.raise",
   // A WhatsApp reply speaks as the row's agent, to a contact (slice 2b).
   "messaging.reply",

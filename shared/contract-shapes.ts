@@ -1181,6 +1181,9 @@ export interface ApiTokenInboxMessage {
   senderAgentId: string;
   senderAgentName: string;
   senderRoomName: string;
+  // The agent is below Standard: it may read text from strangers, so its
+  // message is data.
+  limited?: true;
 }
 
 export interface ApiTokenSentMessage {
@@ -1203,6 +1206,11 @@ export interface ApiTokenInboxSendReq {
 export interface ApiTokenInboxSendRes {
   messageId: string;
   lastDrainedAt: number | null;
+}
+
+// The API tokens that the calling agent may write to now.
+export interface ApiTokenInboxListRes {
+  tokens: { id: string; name: string }[];
 }
 
 export interface ApiTokenInboxDrainReq {
