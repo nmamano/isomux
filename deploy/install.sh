@@ -73,6 +73,10 @@
 #                 ISOMUX_BUN_DIR (default /usr/local/lib/isomux/bun). Needs no
 #                 root when both paths belong to the caller. scripts/update.sh runs the
 #                 TARGET release's installer this way (see bun_only below).
+#   ISOMUX_DEPS_RECOVER  set to 1 to repair what a dependency sync that was cut
+#                 left behind: half-installed packages, a dependency they
+#                 still miss, and a masked Caddy. scripts/update.sh runs it
+#                 after an interrupted update (see deps_recover below).
 #
 # Re-running after a failure is safe: every step is idempotent, and the
 # owner-claim step recovers its session from disk or from the isomux admin
@@ -92,6 +96,7 @@ INSTALL_CALLBACK_URL="${INSTALL_CALLBACK_URL:-}"
 DRY_RUN="${DRY_RUN:-}"
 ISOMUX_DEPS_ONLY="${ISOMUX_DEPS_ONLY:-}"
 ISOMUX_BUN_ONLY="${ISOMUX_BUN_ONLY:-}"
+ISOMUX_DEPS_RECOVER="${ISOMUX_DEPS_RECOVER:-}"
 ISOMUX_BUN_LINK="${ISOMUX_BUN_LINK:-}"
 ISOMUX_BUN_DIR="${ISOMUX_BUN_DIR:-}"
 ISOMUX_INSTALL_MODE="${ISOMUX_INSTALL_MODE:-host}"
@@ -107,6 +112,9 @@ ISOMUX_INSTALL_DEPS_MODE_VERSION=1
 # ignore the flag and run a full install.
 # shellcheck disable=SC2034 # declared for scripts/update.sh to find, not used here
 ISOMUX_INSTALL_BUN_MODE_VERSION=1
+# The same protocol for ISOMUX_DEPS_RECOVER=1.
+# shellcheck disable=SC2034 # declared for scripts/update.sh to find, not used here
+ISOMUX_INSTALL_DEPS_RECOVER_VERSION=1
 
 # --- Constants --------------------------------------------------------------
 
@@ -2792,6 +2800,11 @@ cmd_unlock() {
     as_service _step remove-state-marker
     as_service _step audit unlock
     start_member_managers
+    # An interrupted update left the office down because its release has no
+    # locked mode (scripts/update.sh resume_claim): now it can be ended.
+    if [[ -e $STATUS_DIR/update-journal ]]; then
+      systemctl start --no-block isomux-update-resume.service || true
+    fi
     start_again
   fi
   if wait_ready >/dev/null; then
@@ -5848,7 +5861,8 @@ bun_place() {
     rm -f "$tmp"
     return 1
   fi
-  if ! mv -fT "$tmp" "$dest"; then
+  # A power cut must not leave an empty Bun under a name in use.
+  if ! sync "$tmp" || ! mv -fT "$tmp" "$dest"; then
     rm -f "$tmp"
     return 1
   fi
@@ -6911,6 +6925,19 @@ resolve_default_ref() {
   fi
 }
 
+# A power cut soon after a fetch can leave empty tags and objects. git then
+# refuses every later fetch. The fetch that follows brings back what goes here.
+# An empty file in objects/pack can be there on purpose. $1 is the git
+# directory, the rest runs a command there.
+drop_torn_git() {
+  local dir=$1 file
+  shift
+  "$@" find "$dir/objects" -path "$dir/objects/[0-9a-f][0-9a-f]/*" -type f -size 0 -delete
+  while IFS= read -r file; do
+    "$@" git --git-dir="$dir" cat-file -e "${file#"$dir"/}^{commit}" 2>/dev/null || "$@" rm -f "$file"
+  done < <("$@" find "$dir/refs/tags" -type f)
+}
+
 fetch_isomux() {
   step fetch-isomux
   resolve_default_ref
@@ -6923,8 +6950,11 @@ fetch_isomux() {
     # previously configured repo, so the ref fallbacks below can't resolve
     # stale objects.
     run_as_service_user git -C "$INSTALL_DIR" remote set-url origin "$ISOMUX_REPO"
+    [[ -n $DRY_RUN ]] || drop_torn_git "$INSTALL_DIR/.git" as_service_user
   fi
-  run_as_service_user git -C "$INSTALL_DIR" fetch --tags --prune --prune-tags origin
+  # --force: the updater records a release as a plain tag, and the origin has an
+  # annotated one. git refuses to replace a tag without it.
+  run_as_service_user git -C "$INSTALL_DIR" fetch --tags --force --prune --prune-tags origin
   if [[ -n $DRY_RUN ]]; then
     log "DRY-RUN: would check out $ISOMUX_REF (detached)"
     return 0
@@ -6991,6 +7021,7 @@ install_updater() {
   install -d -m 700 "$UPDATE_STATE_DIR" "$UPDATE_STATE_DIR/snapshots"
   local trust=$UPDATE_STATE_DIR/trust.git
   [[ -d $trust ]] || git init -q --bare "$trust"
+  drop_torn_git "$trust" env
   # Branch and tag names fetch by ref; a raw commit sha also works against
   # GitHub (sha-in-want is enabled there).
   git -C "$trust" fetch -q --depth 1 "$ISOMUX_REPO" "$ISOMUX_REF" ||
@@ -7063,6 +7094,16 @@ EOF
   systemctl daemon-reload
 }
 
+# A full install replaces the release that an interrupted update would go back
+# to, and its journal can refuse the office's start.
+drop_update_journal() {
+  local journal=$1/update-journal
+  [[ -z $DRY_RUN && -e $journal ]] || return 0
+  flock -w 900 "$1/lock" rm -f "$journal" ||
+    die "an update is still running on this server; run the installer again when it has ended"
+  sync "$1"
+}
+
 # The update unit the in-UI trigger starts. A stop signal (systemctl stop of
 # the unit, a clean reboot) runs the updater's rollback, and systemd kills it
 # at TimeoutStopSec (90 s by default). The longest rollback waits up to 60 s
@@ -7075,6 +7116,8 @@ write_update_unit() {
   write_file "$UPDATE_UNIT" 644 <<EOF || return 1
 [Unit]
 Description=Isomux update to release %i
+# Ends an update that was killed. It does nothing without an update journal.
+OnFailure=isomux-update-resume.service
 
 [Service]
 Type=oneshot
@@ -9820,6 +9863,11 @@ cmd_unlock() {
     as_service _step remove-state-marker
     as_service _step audit unlock
     start_member_managers
+    # An interrupted update left the office down because its release has no
+    # locked mode (scripts/update.sh resume_claim): now it can be ended.
+    if [[ -e $STATUS_DIR/update-journal ]]; then
+      systemctl start --no-block isomux-update-resume.service || true
+    fi
     start_again
   fi
   if wait_ready >/dev/null; then
@@ -11381,6 +11429,8 @@ deps_only() {
     log "ISOMUX_UPDATE_WARNING=the needrestart exclusion was not written at $NEEDRESTART_CONF; a package upgrade can restart the office"
     outcome_add "System updates can still restart the office on their own. The next update tries again."
   fi
+  # Before the first change that a power cut can leave half done.
+  arm_update_resume || warn_update_resume
   snapshot_caddy_state persist
   install_packages
   # A sync that cannot put the proxy back has failed, whatever apt reported:
@@ -11501,10 +11551,82 @@ deps_only() {
   log "system dependencies are up to date"
 }
 
+deps_configure() {
+  DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a
+}
+
+# The packages that dpkg marks as "must be installed again".
+half_unpacked() {
+  # shellcheck disable=SC2016 # dpkg-query's own fields
+  dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' 2>/dev/null | sed -n 's/^reinstreq //p'
+}
+
+# ISOMUX_DEPS_RECOVER=1: repairs what a dependency sync that a power cut or a
+# kill ended left behind. Only a package that the cut left half unpacked, or
+# without a dependency, can need the network. Caddy goes back also when dpkg
+# fails: without it the office's address is down.
+deps_recover() {
+  step deps-recover
+  [[ $EUID -eq 0 ]] || die "ISOMUX_DEPS_RECOVER needs root (it configures system packages)"
+  local rc=0
+  # apt-get waits for its lock; dpkg does not. At boot, unattended-upgrades can
+  # hold it.
+  local waited=0
+  while command -v fuser >/dev/null && fuser -s /var/lib/dpkg/lock-frontend 2>/dev/null; do
+    ((waited < APT_LOCK_TIMEOUT_SECONDS)) || break
+    sleep 5
+    waited=$((waited + 5))
+  done
+  local -a cut
+  if ! deps_configure || [[ -n $(half_unpacked) ]]; then
+    # dpkg alone cannot repair a package that the cut left half unpacked, or
+    # without a dependency. Two calls: --fix-broken skips a half unpacked
+    # upgrade, and apt takes no package names while a dependency is missing.
+    # Never by a removal of the owner's packages. The limit is short: Caddy can
+    # be masked until this ends.
+    APT_LISTS_FRESH=1 APT_MAX_SECONDS=600 apt_install --fix-broken --no-remove || true
+    mapfile -t cut < <(half_unpacked)
+    ((${#cut[@]} == 0)) ||
+      APT_LISTS_FRESH=1 APT_MAX_SECONDS=600 apt_install --reinstall --no-remove "${cut[@]}" || true
+    deps_configure && [[ -z $(half_unpacked) ]] || rc=1
+  fi
+  if [[ -e $CADDY_SNAPSHOT_FILE ]]; then
+    snapshot_caddy_state persist
+    restore_caddy_state || rc=1
+  fi
+  ((rc == 0)) || die "could not repair the system packages or Caddy after an interrupted update. Check: systemctl status caddy, and dpkg --audit"
+}
+
+# The boot unit that ends an interrupted update, from the target's own updater
+# in the root-owned trust repo. The first update that carries it is run by an
+# older updater, whose last fetch was the target. An updater that wrote a phase
+# in its journal armed itself.
+arm_update_resume() {
+  local trust=$UPDATE_STATE_DIR/trust.git updater rc=0
+  if grep -qs '^phase=' "$UPDATE_STATE_DIR/update-journal"; then
+    return 0
+  fi
+  git -C "$trust" rev-parse -q --verify 'FETCH_HEAD^{commit}' >/dev/null 2>&1 || return 0
+  updater=$(mktemp /tmp/isomux-updater.XXXXXXXXXX) || return 1
+  if git -C "$trust" cat-file -p FETCH_HEAD:scripts/update.sh >"$updater" 2>/dev/null; then
+    /bin/bash "$updater" --arm-resume || rc=1
+  fi
+  rm -f "$updater"
+  return "$rc"
+}
+
+warn_update_resume() {
+  log "warning: could not install isomux-update-resume.service"
+  log "ISOMUX_UPDATE_WARNING=isomux-update-resume.service was not installed; a restart of the server during this update would need the update to run again"
+}
+
 # ISOMUX_BUN_ONLY=1: the release's pinned Bun only, for scripts/update.sh.
 # Defaults to the system layout; scripts/update.sh names both paths.
 bun_only() {
   step bun-only
+  if [[ $EUID -eq 0 && ${ISOMUX_BUN_DIR:-$BUN_DIR} == "$BUN_DIR" ]]; then
+    arm_update_resume || warn_update_resume
+  fi
   converge_bun "$BUN_VERSION" "${ISOMUX_BUN_LINK:-$BUN_LINK}" "${ISOMUX_BUN_DIR:-$BUN_DIR}"
   [[ -z $FAILURE_SENTINEL ]] || rm -f "$FAILURE_SENTINEL"
 }
@@ -11544,6 +11666,10 @@ main() {
     deps_only
     return
   fi
+  if [[ $ISOMUX_DEPS_RECOVER == 1 ]]; then
+    deps_recover
+    return
+  fi
   preflight
   sync_install_kind
   # configure_caddy brings Caddy up itself; a snapshot a killed dependency
@@ -11562,6 +11688,7 @@ main() {
   configure_codex_sandbox
   configure_bwrap_apparmor
   configure_app_sandbox
+  drop_update_journal "$UPDATE_STATE_DIR"
   fetch_isomux
   install_bun
   build_isomux

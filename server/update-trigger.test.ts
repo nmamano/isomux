@@ -134,6 +134,7 @@ describe("triggerUpdate (conf via ISOMUX_UPDATE_CONF, runner injected)", () => {
         "--user",
         "--collect",
         "--unit=isomux-update",
+        "--property=OnFailure=isomux-update-resume.service",
         "/x/isomux-update",
         TAG,
       ],

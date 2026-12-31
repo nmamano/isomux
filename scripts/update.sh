@@ -119,11 +119,22 @@ PREV_RELEASE=""
 TARGET_BUN=""
 OLD_BUN_VERSION=""
 BUN_SWITCH_FAILED=""
+JOURNAL_FAILED=""
 # Set when a journal from an earlier run names the old release (git_validate).
 JOURNALED=""
-# The commit an update in flight installed, built and is about to start; ""
-# before that.
-BUILT_COMMIT=""
+# The journal's phase and start time (write_update_journal).
+JOURNAL_PHASE=""
+JOURNAL_STARTED=""
+JOURNAL_PREV=""
+JOURNAL_TARGET=""
+JOURNAL_TARGET_COMMIT=""
+# Set in --resume, and in every recovery (begin_recovery).
+RESUMING=""
+RECOVERING=""
+RESUME_SERVICE=isomux-update-resume.service
+# Set when the resume can run (arm_resume), and when this run holds the lock.
+RESUME_ARMED=""
+UPDATE_LOCKED=""
 # Set in the already-on-target arm, which has nothing to roll back.
 REPAIR_ARM=""
 # Set when a stop signal started the recovery, so the final message names the
@@ -289,7 +300,27 @@ die() {
   trap - ERR
   log "ERROR: $*"
   write_status failed "$*"
+  hand_to_resume
   exit 1
+}
+
+# A failed run that leaves its journal starts the resume itself: only the update
+# unit has an OnFailure=, not a run in a shell or by isomux-rescue rollback. The
+# lock goes first, because the resume gives up without it.
+hand_to_resume() {
+  [[ -n $UPDATE_LOCKED && $DEPLOYMENT_KIND == git && -e $JOURNAL ]] || return 0
+  ! shutting_down || return 0
+  exec 9>&-
+  svc start --no-block "$RESUME_SERVICE" 2>/dev/null || true
+}
+
+# The end of a message about a recovery that failed. $1: what a person can do.
+goes_on() {
+  if [[ -n $RESUME_ARMED && -e $JOURNAL ]]; then
+    printf 'The server tries again by itself. If that keeps failing, %s' "$1"
+  else
+    printf 'To finish or roll back the update, %s, then run it again' "$1"
+  fi
 }
 
 # --- Config -----------------------------------------------------------------
@@ -308,7 +339,7 @@ load_config() {
     key=${line%%=*}
     value=${line#*=}
     case $key in
-      DEPLOYMENT_KIND | REPO_DIR | REPO_URL | SERVICE_NAME | SERVICE_KIND | SERVICE_USER | STATE_ROOT | SNAPSHOT_DIR | STATUS_DIR | BUN | BASE_URL | UPDATER_PATH | READY_TIMEOUT_S)
+      DEPLOYMENT_KIND | REPO_DIR | REPO_URL | SERVICE_NAME | SERVICE_KIND | SERVICE_USER | STATE_ROOT | SNAPSHOT_DIR | STATUS_DIR | BUN | BASE_URL | UPDATER_PATH | READY_TIMEOUT_S | RESUME_READY_TIMEOUT_S)
         printf -v "$key" '%s' "$value"
         ;;
       *) die "unknown key in $CONF: $key" ;;
@@ -347,6 +378,9 @@ load_config() {
   TRUST_REPO=$STATUS_DIR/trust.git
   INSTALLED_RELEASE=$STATUS_DIR/installed-release
   JOURNAL=$STATUS_DIR/update-journal
+  RESUME_COPY=$STATUS_DIR/resume-updater
+  # A machine that boots starts everything at once.
+  RESUME_READY_TIMEOUT_S=${RESUME_READY_TIMEOUT_S:-$((READY_TIMEOUT_S > 300 ? READY_TIMEOUT_S : 300))}
   # Beside the state root, the service user's own: the small state copy, the
   # mark of its restore, and the prefix of what a restore replaced.
   if [[ $DEPLOYMENT_KIND == git && -n ${STATE_ROOT:-} ]]; then
@@ -360,18 +394,51 @@ load_config() {
 # owned by it), directly otherwise. Same HOME pinning as the installer.
 as_repo_user() {
   if [[ $SERVICE_KIND == system ]]; then
-    runuser -u "$SERVICE_USER" -- env "HOME=$SERVICE_USER_HOME" "$@"
+    shielded runuser -u "$SERVICE_USER" -- env "HOME=$SERVICE_USER_HOME" "$@"
+  else
+    shielded "$@"
+  fi
+}
+
+# git in the checkout. fsync: a power cut must not leave empty objects or refs.
+repo_git() { as_repo_user git -c core.fsync=all -C "$REPO_DIR" "$@"; }
+
+svc() {
+  if [[ $SERVICE_KIND == system ]]; then
+    shielded systemctl "$@"
+  else
+    shielded systemctl --user "$@"
+  fi
+}
+
+# In a recovery, a command that ignores stop signals: a second signal goes to
+# the whole control group and must not end the step it is in.
+shielded() {
+  if [[ -n $RECOVERING ]]; then
+    (
+      trap '' TERM INT HUP
+      exec "$@"
+    )
   else
     "$@"
   fi
 }
 
-svc() {
-  if [[ $SERVICE_KIND == system ]]; then
-    systemctl "$@"
-  else
-    systemctl --user "$@"
-  fi
+# The machine (or the user's manager) is going down: nothing can be started,
+# and the power can go at any time.
+shutting_down() {
+  [[ $(systemctl is-system-running 2>/dev/null) == stopping ]] ||
+    { [[ $SERVICE_KIND == user ]] && [[ $(systemctl --user is-system-running 2>/dev/null) == stopping ]]; }
+}
+
+# Writes what the update changed to the disk. A journal phase that calls a
+# release whole comes after it.
+sync_disk() {
+  local path paths=()
+  for path in "$REPO_DIR" "$(dirname "$BUN")" "$(bun_dir)" "$STATUS_DIR"; do
+    [[ ! -e $path ]] || paths+=("$path")
+  done
+  sync -f "${paths[@]}"
 }
 
 # systemctl stop already blocks, but "inactive before touching state" is the
@@ -631,17 +698,26 @@ write_release_record() {
 
 write_installed_release() { write_release_record "$1" "$INSTALLED_RELEASE"; }
 
-# The journal: the commit and the Bun the box ran before this update, written
-# before the first change; then, just before the start of the target, its commit
-# too. fsync before the rename, so a power loss leaves the
-# old journal or the whole new one, never an empty file.
+# The journal: where this update came from, what it updates to, and what is on
+# the disk now (phase), for a run or a boot after this one was cut:
+#   deps      the old release; only Bun, packages and Caddy can have changed
+#   mixed     can be parts of two releases, on the way to the target
+#   whole     the target, not yet seen answering
+#   landed    the target, which answered; only the records are missing
+#   back      can be parts of two releases, on the way back
+#   restored  the old release, not yet seen answering
+# The gate on the office's unit refuses a start in mixed and back. fsync before
+# the rename, so a power loss leaves the old journal or the whole new one.
+# target_commit is a local of the callers (main, resume_update).
 write_update_journal() {
   local tmp
   tmp=$(mktemp "$STATUS_DIR/.update-journal.XXXXXXXXXX" 2>/dev/null) || return 1
-  if { printf 'commit=%s\nbun=%s\n' "$OLD_COMMIT" "$OLD_BUN_VERSION" >"$tmp" &&
-    { [[ -z $BUILT_COMMIT ]] || printf 'built=%s\n' "$BUILT_COMMIT" >>"$tmp"; } &&
+  if { printf 'commit=%s\nbun=%s\ntarget=%s\ntarget_commit=%s\nprev=%s\nstarted=%s\nphase=%s\n' \
+    "$OLD_COMMIT" "$OLD_BUN_VERSION" "$TARGET_TAG" "$target_commit" \
+    "$PREV_RELEASE" "$JOURNAL_STARTED" "$1" >"$tmp" &&
     sync "$tmp" && mv -fT "$tmp" "$JOURNAL"; } 2>/dev/null; then
     sync "$STATUS_DIR" 2>/dev/null || true
+    JOURNAL_PHASE=$1
     return 0
   fi
   rm -f "$tmp"
@@ -649,34 +725,164 @@ write_update_journal() {
 }
 
 # A journal from an earlier run sets JOURNALED, OLD_COMMIT, OLD_BUN_VERSION and
-# BUILT_COMMIT. Only a whole journal counts: exactly a commit of this checkout,
-# an empty or well-formed Bun version (it becomes a path in restore_bun) and, or
-# not, a built commit. Any other is ignored, so the run acts as if there were
-# none.
+# JOURNAL_*, and in a resume also TARGET_TAG and target_commit. Only a whole
+# journal counts: the seven lines of write_update_journal, or the two lines of
+# an updater from before the phases (commit and bun), which can stand for any
+# disk and reads as "back". Any other is ignored, so the run acts as if there
+# were none; one that cannot be read or checked now ends the run and stays. The
+# Bun version becomes a path in restore_bun.
 read_update_journal() {
   [[ -e $JOURNAL ]] || return 0
   local -a lines=()
-  mapfile -t lines <"$JOURNAL" 2>/dev/null || lines=()
-  local commit=${lines[0]:-} bun=${lines[1]:-} built=${lines[2]:-}
-  commit=${commit#commit=}
-  bun=${bun#bun=}
-  if [[ ${#lines[@]} -ge 2 && ${#lines[@]} -le 3 && ${lines[0]} == commit=* && ${lines[1]} == bun=* ]] &&
-    [[ ${#lines[@]} -eq 2 || $built =~ ^built=[0-9a-f]{40}$ ]] &&
-    [[ $commit =~ ^[0-9a-f]{40}$ ]] && [[ -z $bun || $bun =~ $BUN_VERSION_RE ]] &&
-    as_repo_user git -C "$REPO_DIR" cat-file -e "$commit^{commit}" 2>/dev/null; then
+  local -A field=()
+  local line keys="" whole="" found
+  mapfile -t lines 2>/dev/null <"$JOURNAL" || journal_unchecked
+  for line in "${lines[@]}"; do
+    keys+="${line%%=*} "
+    field[${line%%=*}.]=${line#*=}
+  done
+  local commit=${field[commit.]:-} bun=${field[bun.]:-}
+  if [[ $commit =~ ^[0-9a-f]{40}$ && (-z $bun || $bun =~ $BUN_VERSION_RE) ]]; then
+    case $keys in
+      "commit bun ") whole=1 ;;
+      "commit bun target target_commit prev started phase ")
+        # An empty target: the resume of a two-line journal could not tell it.
+        [[ (-z ${field[target.]} || ${field[target.]} =~ $CALVER_RE) &&
+          ${field[target_commit.]} =~ ^([0-9a-f]{40})?$ &&
+          (-z ${field[prev.]} || ${field[prev.]} =~ $CALVER_RE) &&
+          ${field[started.]} =~ ^[0-9]{1,12}$ &&
+          ${field[phase.]} =~ ^(deps|mixed|whole|landed|back|restored)$ ]] && whole=1
+        ;;
+    esac
+  fi
+  if [[ -n $whole ]]; then
+    # Its answer names the object: an exit code can be that of runuser, or of a
+    # git that could not run.
+    found=$(repair_head "$commit" && repo_git cat-file --batch-check <<<"$commit" 2>/dev/null) || found=""
+    case $found in
+      "$commit commit "*) ;;
+      "$commit "*) whole="" ;;
+      *) journal_unchecked ;;
+    esac
+  fi
+  if [[ -n $whole ]]; then
     JOURNALED=1
     OLD_COMMIT=$commit
     OLD_BUN_VERSION=$bun
-    BUILT_COMMIT=${built#built=}
+    JOURNAL_PHASE=${field[phase.]:-back}
+    JOURNAL_STARTED=${field[started.]:-}
+    JOURNAL_PREV=${field[prev.]:-}
+    JOURNAL_TARGET=${field[target.]:-}
+    JOURNAL_TARGET_COMMIT=${field[target_commit.]:-}
+    # An older updater wrote its journal once, when it started.
+    [[ -n $JOURNAL_STARTED ]] || JOURNAL_STARTED=$(stat -c %Y "$JOURNAL" 2>/dev/null) || JOURNAL_STARTED=0
+    [[ -n $RESUMING ]] || return 0
+    TARGET_TAG=$JOURNAL_TARGET
+    target_commit=$JOURNAL_TARGET_COMMIT
+    if [[ ${#lines[@]} -eq 2 ]]; then
+      # The older updater fetched its target last.
+      target_commit=$(git -C "$TRUST_REPO" rev-parse -q --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || target_commit=""
+      [[ -z $target_commit ]] ||
+        TARGET_TAG=$(git -C "$TRUST_REPO" tag --points-at "$target_commit" 2>/dev/null | grep -E "$CALVER_RE" | sort -V | tail -1) || TARGET_TAG=""
+      PREV_RELEASE=$(read_installed_release)
+    else
+      PREV_RELEASE=$JOURNAL_PREV
+    fi
   else
     log "warning: ignoring $JOURNAL: it does not name a commit of this checkout and a Bun version"
   fi
 }
 
+journal_unchecked() {
+  local message="an earlier update did not finish, and git could not check its record in $REPO_DIR"
+  [[ -z $RESUMING ]] || resume_failed "$message. $(goes_on "look at the log of $RESUME_SERVICE")"
+  die "$message. Try again in a few minutes"
+}
+
+# A power cut can leave an empty HEAD, with which git finds no repository. HEAD
+# is the checkout's record of where it is; the take-back sets it again.
+repair_head() {
+  local head_file=$REPO_DIR/.git/HEAD content
+  content=$(tr -d '\0' <"$head_file" 2>/dev/null) || content=""
+  # shellcheck disable=SC2016 # the shell of the service user expands them
+  [[ $content =~ ^(ref:\ refs/.+|[0-9a-f]{40,64})$ ]] ||
+    as_repo_user sh -c 'printf "%s\n" "$1" >"$2.new" && mv -f "$2.new" "$2"' _ "$1" "$head_file"
+}
+
+# Epoch seconds of this boot.
+boot_time() { sed -n 's/^btime //p' /proc/stat; }
+
+# git's lock files that a cut left. In the updater's own repository every one
+# is stale: this run holds the update lock. In the checkout they are stale when
+# the journal is there, and else when they are older than this boot.
+clear_git_locks() {
+  local lock boot
+  if [[ -d $TRUST_REPO ]]; then
+    find "$TRUST_REPO" -maxdepth 1 -name '*.lock' -type f -delete 2>/dev/null || true
+    find "$TRUST_REPO/refs" -name '*.lock' -type f -delete 2>/dev/null || true
+  fi
+  boot=$(boot_time) || boot=0
+  for lock in index.lock HEAD.lock packed-refs.lock shallow.lock "refs/tags/$TARGET_TAG.lock"; do
+    lock=$REPO_DIR/.git/$lock
+    [[ -f $lock ]] || continue
+    [[ -n $JOURNALED || $(stat -c %Y "$lock" 2>/dev/null || echo 9999999999) -lt ${boot:-0} ]] || continue
+    as_repo_user rm -f "$lock"
+    log "removed $lock, which an interrupted update left"
+  done
+}
+
+# After a hard cut a file can be empty or torn while git's index, or bun install,
+# takes it for whole: drop the index, node_modules and what the update put in
+# Bun's cache. By the time of the change of a package's folder: its files carry
+# the times of the archive.
+distrust_packages() {
+  # shellcheck disable=SC2016 # the shell of the service user expands them
+  as_repo_user bash -c '
+    cd "$1" && rm -f .git/index && rm -rf node_modules || exit 1
+    cache=${BUN_INSTALL_CACHE_DIR:-${BUN_INSTALL:-$HOME/.bun}/install/cache}
+    [[ -d $cache ]] || exit 0
+    find "$cache" -mindepth 1 -maxdepth 1 ! -name "@*" -newerct "@$2" -exec rm -rf {} +
+    find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/@*" -newerct "@$2" -exec rm -rf {} +
+  ' _ "$REPO_DIR" "$JOURNAL_STARTED"
+}
+
 clear_update_journal() {
-  rm -f "$JOURNAL" 2>/dev/null && return 0
+  if rm -f "$JOURNAL" 2>/dev/null; then
+    sync "$STATUS_DIR" 2>/dev/null || true
+    return 0
+  fi
   add_deps_warning "could not remove $JOURNAL; remove it before the next update"
   log "warning: could not remove $JOURNAL; remove it before the next update"
+}
+
+# The end of an update that landed or was taken back. A sync that was cut can
+# leave dpkg half configured and Caddy masked: the target's own installer
+# repairs both, and a failure is a warning.
+settle_update() {
+  if [[ -n $JOURNALED || -e $STATUS_DIR/caddy-snapshot ]]; then
+    repair_system_deps || {
+      add_deps_warning "the system packages or Caddy may still be as the interrupted update left them. Check: systemctl status caddy"
+      log "warning: could not repair the interrupted dependency sync"
+    }
+  fi
+  clear_update_journal
+  [[ -e $JOURNAL ]] || drop_small_state
+}
+
+repair_system_deps() {
+  [[ $SERVICE_KIND == system ]] && command -v apt-get >/dev/null || return 0
+  local installer rc=0
+  [[ -n $target_commit ]] || return 1
+  installer=$(mktemp /tmp/isomux-deps.XXXXXXXXXX) || return 1
+  if ! git -C "$TRUST_REPO" cat-file -p "$target_commit:deploy/install.sh" >"$installer" 2>/dev/null; then
+    rc=1
+  elif grep -qx 'ISOMUX_INSTALL_DEPS_RECOVER_VERSION=1' "$installer"; then
+    # Fixed environment, as for the dependency sync.
+    env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+      HOME=/root ISOMUX_DEPS_RECOVER=1 /bin/bash "$installer" || rc=$?
+  fi
+  rm -f "$installer"
+  return "$rc"
 }
 
 record_installed_release() {
@@ -712,11 +918,14 @@ refresh_installed_updater() {
   local newupd
   if newupd=$(mktemp /tmp/isomux-update-new.XXXXXXXXXX 2>/dev/null) &&
     git -C "$TRUST_REPO" cat-file -p "$target_commit:scripts/update.sh" >"$newupd" 2>/dev/null &&
-    install -m 755 "$newupd" "$UPDATER_PATH" 2>/dev/null; then
+    install -m 755 "$newupd" "$UPDATER_PATH.new" 2>/dev/null &&
+    sync "$UPDATER_PATH.new" 2>/dev/null &&
+    mv -fT "$UPDATER_PATH.new" "$UPDATER_PATH" 2>/dev/null; then
     rm -f "$newupd" 2>/dev/null || true
     return 0
   fi
   [[ -z ${newupd:-} ]] || rm -f "$newupd" 2>/dev/null || true
+  rm -f "$UPDATER_PATH.new" 2>/dev/null || true
   add_deps_warning "could not install $TARGET_TAG's updater at $UPDATER_PATH; run the update to $TARGET_TAG again to install it"
   log "warning: could not install $TARGET_TAG's updater at $UPDATER_PATH"
 }
@@ -737,6 +946,7 @@ repair_finalize() {
   record_installed_release
   refresh_installed_updater
   record_deps_synced "$target_commit"
+  settle_update
 }
 
 # A locked office (a marker, or a /readyz that says so) takes only a release
@@ -852,32 +1062,40 @@ small_state_restoring() {
   [[ -n $SMALL_STATE_COPY ]] && as_repo_user test -e "$SMALL_STATE_MARK"
 }
 
-# Puts the copy back, with the office stopped. The copy stays.
+# Puts the copy back, with the office stopped. The copy stays. A release that
+# makes the copy itself reads its own state: a copy beside it is a leftover.
 restore_small_state() {
-  small_state_there || small_state_restoring || return 0
+  small_state_restoring || { small_state_there && ! makes_state_copy "$OLD_COMMIT"; } || return 0
   log "putting back the settings and tasks from before the update"
   # shellcheck disable=SC2016 # it runs in the service user's shell
   as_repo_user bash -c '
     set -euo pipefail
     shopt -s nullglob dotglob
     umask 077
-    root=$1 copy=$2 mark=$3 kept=$4 tmp=$5 n=2
+    root=$1 copy=$2 mark=$3 kept=$4 tmp=$5 again=$6 n=2
     if [[ ! -d $copy ]]; then
       rm -f -- "$mark"
       exit 0
     fi
-    # Two restores can come in one second.
-    while [[ -e $kept ]]; do kept=$4-$n n=$((n + 1)); done
-    rm -rf -- "$tmp"
-    mkdir -- "$tmp"
-    for f in "$root"/*; do
-      [[ -f $f && ! -L $f ]] || continue
-      cp -p -- "$f" "$tmp/"
-      sync -- "$tmp/${f##*/}"
-    done
-    sync -- "$tmp"
-    mv -T -- "$tmp" "$kept"
-    : >"$mark"
+    # A resume tries again for as long as it takes, and no office ran since the
+    # first try: the folder of that try holds what the restore replaces. With no
+    # journal an office can have run.
+    first=""
+    [[ -z $again ]] || first=$(cat -- "$mark" 2>/dev/null) || first=""
+    if [[ -z $first || ! -d $first ]]; then
+      # Two restores can come in one second.
+      while [[ -e $kept ]]; do kept=$4-$n n=$((n + 1)); done
+      rm -rf -- "$tmp"
+      mkdir -- "$tmp"
+      for f in "$root"/*; do
+        [[ -f $f && ! -L $f ]] || continue
+        cp -p -- "$f" "$tmp/"
+        sync -- "$tmp/${f##*/}"
+      done
+      sync -- "$tmp"
+      mv -T -- "$tmp" "$kept"
+      printf "%s\n" "$kept" >"$mark"
+    fi
     sync -- "$mark" "$(dirname -- "$mark")"
     for f in "$copy"/*; do
       [[ -f $f && ! -L $f ]] || continue
@@ -894,7 +1112,7 @@ restore_small_state() {
     rm -f -- "$mark"
     sync -- "$(dirname -- "$mark")"
   ' restore "$STATE_ROOT" "$SMALL_STATE_COPY" "$SMALL_STATE_MARK" \
-    "$SMALL_STATE_REPLACED-$(date +%Y%m%d-%H%M%S)" "$SMALL_STATE_REPLACED.tmp" || return 1
+    "$SMALL_STATE_REPLACED-$(date +%Y%m%d-%H%M%S)" "$SMALL_STATE_REPLACED.tmp" "$JOURNALED" || return 1
   SMALL_STATE_RESTORED=1
 }
 
@@ -939,9 +1157,7 @@ prune_replaced_state() {
 # can also answer on new code with the old packages, and the old release can
 # answer on the newer one's state (office.sqlite is there) with an empty task
 # board: neither is an office to go back to. $1: the changes in the checkout.
-makes_state_copy() {
-  as_repo_user git -C "$REPO_DIR" cat-file -e "$1:server/state-before-update.ts" 2>/dev/null
-}
+makes_state_copy() { repo_git cat-file -e "$1:server/state-before-update.ts" 2>/dev/null; }
 pinned_bun() {
   as_repo_user git -C "$REPO_DIR" cat-file -p "$1:package.json" 2>/dev/null |
     sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' | head -1
@@ -950,18 +1166,57 @@ settle_small_state() {
   ! small_state_restoring || return 0
   if [[ -n $JOURNALED ]] && small_state_there && ! makes_state_copy "$OLD_COMMIT"; then
     local head
-    head=$(as_repo_user git -C "$REPO_DIR" rev-parse HEAD)
+    head=$(repo_git rev-parse HEAD)
     [[ $head != "$OLD_COMMIT" ]] || ! as_repo_user test -e "$STATE_ROOT/office.sqlite" || return 0
-    [[ -z $1 && ($head == "$OLD_COMMIT" || $head == "$BUILT_COMMIT") && $(pinned_bun HEAD) == "$(bun_running)" ]] &&
+    [[ -z $1 && $(pinned_bun HEAD) == "$(bun_running)" ]] && release_in_use "$head" &&
       office_answers "$READY_TIMEOUT_S" || return 0
+    [[ $head == "$OLD_COMMIT" ]] || JOURNAL_PREV=$JOURNAL_TARGET
     OLD_COMMIT=$head
     OLD_BUN_VERSION=$(bun_running)
-    write_update_journal ||
+    TARGET_TAG=$JOURNAL_TARGET target_commit=$JOURNAL_TARGET_COMMIT PREV_RELEASE=$JOURNAL_PREV write_update_journal restored ||
       die "could not record the release this update replaces in $JOURNAL; nothing was changed"
   fi
   # Not a warning here: this update could put the leftover back when it fails.
   remove_small_state ||
     die "could not remove $SMALL_STATE_COPY*, a leftover of an earlier update; remove it, then update again"
+}
+
+# git_state puts the copy back before the target starts.
+state_restore_waits() {
+  small_state_restoring || { small_state_there && ! makes_state_copy "$target_commit"; }
+}
+
+# The running office is the release at HEAD ($1), and the journal calls that
+# release whole or old. One that started before the journal's last write can run
+# what was on the disk before. "landed" and "restored" for an office that runs
+# are written after its start.
+release_in_use() {
+  if [[ $1 == "$JOURNAL_TARGET_COMMIT" ]]; then
+    [[ $JOURNAL_PHASE != landed ]] || return 0
+    [[ $JOURNAL_PHASE == whole ]] || return 1
+  else
+    [[ $1 == "$OLD_COMMIT" ]] || return 1
+    [[ $JOURNAL_PHASE != restored ]] || return 0
+  fi
+  office_started_since "$(stat -c %Y "$JOURNAL")"
+}
+
+# In a resume that leaves the checkout alone: no office starts on half a
+# restore.
+finish_small_state() {
+  small_state_restoring || return 0
+  resume_stop_office
+  restore_small_state || state_not_back
+}
+
+state_not_back() {
+  resume_failed "an update to ${TARGET_TAG:-a newer release} did not finish, and the settings and tasks from before it could not be put back. $(goes_on "look at the log of $RESUME_SERVICE")"
+}
+
+# For the message of a rollback that put the copy back.
+state_note() {
+  [[ -z $SMALL_STATE_RESTORED ]] ||
+    printf '; settings and tasks are as they were before the update (the files of %s are in %s-*)' "$TARGET_TAG" "$SMALL_STATE_REPLACED"
 }
 
 # --- Recovery ladders -------------------------------------------------------
@@ -975,31 +1230,56 @@ settle_small_state() {
 # checkout writes new files without recording them in the index, and an old
 # .gitignore does not know every output of a newer build: left there, the next
 # update refuses the checkout as dirty.
+# A resume shows its steps; the rollback of a run enters no phase of its own.
 restore_old_code() {
   restore_bun || true
-  as_repo_user git -C "$REPO_DIR" checkout -q --detach --force "$OLD_COMMIT" &&
-    as_repo_user git -C "$REPO_DIR" clean -fdq &&
+  if [[ -n $RESUMING ]]; then
+    phase checkout
+    distrust_packages || return 1
+  fi
+  repo_git checkout -q --detach --force "$OLD_COMMIT" &&
+    repo_git clean -fdq &&
+    { [[ -z $RESUMING ]] || phase install; } &&
     as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' install --frozen-lockfile" &&
+    { [[ -z $RESUMING ]] || phase build; } &&
     as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' run build:ui"
 }
 
+# The old release is whole again: on the disk first, then in the journal, which
+# lets the office start.
+mark_restored() { sync_disk && write_update_journal restored; }
+
 # True when the box is the world this update started from: this run wrote the
-# journal (no earlier run left one), the office runs, and it did not start again
-# on newer code in the middle of this run (a copy is there). Then a deps or
-# build failure undoes only what this run changed; otherwise it rolls back in
-# full.
+# journal (no earlier run left one) and the office runs. Then a deps or build
+# failure undoes only what this run changed; otherwise it rolls back in full.
+# An office that crashed and started again since then can run on the target's Bun.
 old_world_known() {
-  [[ -z $JOURNALED ]] && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null && ! small_state_there
+  [[ -z $JOURNALED ]] && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null && ! office_started_since "$JOURNAL_STARTED"
+}
+
+# True when the running office started at $1 or later (epoch seconds).
+office_started_since() {
+  local at
+  at=$(svc show "$SERVICE_NAME" -p ActiveEnterTimestamp --value --timestamp=unix 2>/dev/null) || at=""
+  at=${at#@}
+  [[ $at =~ ^[0-9]+$ && -n $1 ]] && ((at >= $1))
 }
 
 # The first command of every recovery (on_error, fail_build, fail_ready,
-# fail_deps, repair_error): no ERR trap inside it, and the updater shell
-# ignores further stop signals, so a recovery always ends with its final
-# status. A child that a second signal kills fails its step, and the run then
-# ends in recovery-failed.
+# fail_deps, repair_error): no ERR trap inside it, and it goes on through
+# further stop signals, so a recovery always ends with its final status. Only a
+# shutdown of the machine ends it: the next boot resumes.
 begin_recovery() {
   trap - ERR
-  trap '' TERM INT HUP
+  RECOVERING=1
+  trap 'shutting_down && stop_for_shutdown' TERM INT HUP
+  ! shutting_down || stop_for_shutdown
+}
+
+stop_for_shutdown() {
+  [[ -n $RESUME_ARMED && -e $JOURNAL ]] ||
+    die "the server stopped during the update to $TARGET_TAG"
+  die "the server stopped during the update to $TARGET_TAG. When it starts again, the update finishes or goes back to $OLD_DESC by itself"
 }
 
 # What failed, or that a stop signal came, for the final message.
@@ -1022,13 +1302,35 @@ fail_build() {
   local failed
   failed=$(failed_step)
   log "update to $TARGET_TAG $failed; restoring $OLD_DESC (service was never touched)"
-  if restore_old_code; then
-    clear_update_journal
-    die "update to $TARGET_TAG $failed; old version restored, service untouched"
-  else
+  write_update_journal back || fail_journal "$failed"
+  if ! restore_old_code || ! mark_restored; then
     enter_phase recovery-failed
-    die "update to $TARGET_TAG $failed and restoring $OLD_DESC failed; run the update again to finish or roll back the update"
+    die "update to $TARGET_TAG $failed and going back to $OLD_DESC failed. $(goes_on "check the free disk space")"
   fi
+  # An office that crashed meanwhile stays down: systemd does not try again
+  # after a start the gate refused.
+  if ! svc is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+    start_restored "$failed"
+  fi
+  settle_update
+  die "update to $TARGET_TAG $failed; old version restored, service untouched"
+}
+
+# The journal does not take the next step (a full disk): change nothing more,
+# because a cut would then start a disk the journal calls whole.
+fail_journal() {
+  enter_phase recovery-failed
+  die "update to $TARGET_TAG $1, and $JOURNAL could not be written, so nothing was rolled back yet. $(goes_on "free some disk space")"
+}
+
+# Start the restored old release and end the run.
+start_restored() {
+  if svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
+    settle_update
+    die "update to $TARGET_TAG $1; rolled the code back to $OLD_DESC and it is running$(state_note)"
+  fi
+  enter_phase recovery-failed
+  die "update to $TARGET_TAG $1. $OLD_DESC is back but does not answer. $(goes_on "look at the service log")"
 }
 
 fail_ready() {
@@ -1036,25 +1338,21 @@ fail_ready() {
   local failed
   failed=$(failed_step)
   log "update to $TARGET_TAG $failed; rolling back the code"
+  write_update_journal back || fail_journal "$failed"
   svc stop "$SERVICE_NAME" || true
   if ! wait_inactive; then
     enter_phase recovery-failed
-    die "update to $TARGET_TAG $failed, and the service would not stop for the rollback; stop the service, then run the update again to finish or roll back the update"
+    die "update to $TARGET_TAG $failed, and the service would not stop for the rollback. $(goes_on "stop the service")"
   fi
   if ! restore_small_state; then
     enter_phase recovery-failed
-    die "update to $TARGET_TAG $failed, and the settings and tasks from before the update could not be put back; look at the updater's log, then run the update again to finish or roll back the update"
+    die "update to $TARGET_TAG $failed, and the settings and tasks from before the update could not be put back. $(goes_on "look at the updater's log")"
   fi
-  local kept=""
-  [[ -z $SMALL_STATE_RESTORED ]] || kept="; settings and tasks are as they were before the update (the files of $TARGET_TAG are in $SMALL_STATE_REPLACED-*)"
-  if restore_old_code && svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
-    clear_update_journal
-    drop_small_state
-    die "update to $TARGET_TAG $failed; rolled the code back to $OLD_DESC and it is running$kept"
-  else
+  if ! restore_old_code || ! mark_restored; then
     enter_phase recovery-failed
-    die "update to $TARGET_TAG $failed and the rollback did not come up; look at the service log, then run the update again to finish or roll back the update"
+    die "update to $TARGET_TAG $failed and going back to $OLD_DESC failed. $(goes_on "check the free disk space")"
   fi
+  start_restored "$failed"
 }
 
 # The deps failure: put Bun back and die. Nothing else changed: the repair arm
@@ -1065,8 +1363,9 @@ fail_ready() {
 fail_deps() {
   begin_recovery
   [[ -n $REPAIR_ARM ]] || old_world_known || fail_ready
-  if restore_bun; then
-    clear_update_journal
+  # A stopped office keeps the journal, for the resume.
+  if restore_bun && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+    settle_update
   fi
   # The repair arm comes here also after an earlier run was killed between
   # its stop and its start, so the service may be down.
@@ -1074,6 +1373,8 @@ fail_deps() {
   seen=$(office_seen)
   [[ -z $SIGNALED ]] ||
     die "update to $TARGET_TAG was stopped during the dependency sync; $BUN is bun $(bun_running); the checkout, its dependencies, the built UI and the office state are unchanged, and $seen, but system package changes may be partial"
+  [[ -z $JOURNAL_FAILED ]] ||
+    die "could not write $JOURNAL (is the disk full?); the checkout is unchanged and $seen"
   [[ -z $BUN_SWITCH_FAILED ]] ||
     die "could not switch to bun@$TARGET_BUN, which $TARGET_TAG pins; $BUN is bun $(bun_running), the checkout is unchanged and $seen"
   die "could not install $TARGET_TAG's system dependencies; the checkout, its dependencies, the built UI and the office state are unchanged and $seen, but system package changes may be partial"
@@ -1119,17 +1420,8 @@ on_error() {
 git_validate() {
   [[ -d $REPO_DIR/.git ]] || die "not a git checkout: $REPO_DIR"
   read_update_journal
-  if [[ -n $JOURNALED ]]; then
-    # A kill inside git checkout leaves its lock files, and every later
-    # checkout fails on them. This run holds the update lock, so they are the
-    # earlier run's.
-    local lock
-    for lock in index.lock HEAD.lock; do
-      [[ -e $REPO_DIR/.git/$lock ]] || continue
-      as_repo_user rm -f "$REPO_DIR/.git/$lock"
-      log "removed $REPO_DIR/.git/$lock, which the interrupted update left"
-    done
-  fi
+  # Every later checkout and fetch fails on them.
+  clear_git_locks
   local changes line shown="" count=0
   # Unquoted non-ASCII names, so the message shows them as they are.
   changes=$(as_repo_user git -c core.quotePath=false -C "$REPO_DIR" status --porcelain) || changes=""
@@ -1163,8 +1455,11 @@ git_prepare() {
   # Bring the objects into the service checkout from the same upstream
   # (bypassing its tamperable remote config) and hold it to the
   # trust-resolved commit.
-  as_repo_user git -C "$REPO_DIR" fetch -q "$REPO_URL" "refs/tags/$TARGET_TAG"
+  repo_git fetch -q "$REPO_URL" "refs/tags/$TARGET_TAG"
   local fetched
+  # The journal knows the release an earlier run replaced; the record may
+  # name its target already.
+  [[ -z $JOURNALED || -z $JOURNAL_PREV ]] || PREV_RELEASE=$JOURNAL_PREV
   fetched=$(as_repo_user git -C "$REPO_DIR" rev-parse -q --verify 'FETCH_HEAD^{commit}') || fetched=""
   [[ $fetched == "$target_commit" ]] ||
     die "the service checkout fetched a different commit for $TARGET_TAG ($fetched) than the trusted upstream resolution ($target_commit)"
@@ -1178,7 +1473,7 @@ git_prepare() {
   # tag a box is already on then repairs a checkout updated before this fix.
   local had_tag
   had_tag=$(as_repo_user git -C "$REPO_DIR" rev-parse -q --verify "refs/tags/$TARGET_TAG^{commit}") || had_tag=""
-  as_repo_user git -C "$REPO_DIR" update-ref "refs/tags/$TARGET_TAG" "$target_commit"
+  repo_git update-ref "refs/tags/$TARGET_TAG" "$target_commit"
 
   # With a journal, the box may be anywhere between the old release and the
   # target, so the full path below runs even when the target is the old commit.
@@ -1270,6 +1565,8 @@ git_prepare() {
         die "the $TARGET_TAG repair $ended AND its provisional tag could not be restored; run '$fix', then run the update again"
       fi
       PHASE=$failed_phase
+      # The resume starts an office that does not answer.
+      [[ $failed_phase == deps || $failed_phase == restart ]] || ! office_answers 0 || settle_update
       case $failed_phase in
         deps) on_error ;;
         restart)
@@ -1286,21 +1583,30 @@ git_prepare() {
           log "the restart did not take; trying once to bring $SERVICE_NAME back up"
           svc stop "$SERVICE_NAME" || true
           if svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
+            settle_update
             die "$repaired, but $first; $undone; a second start brought $SERVICE_NAME back up, so the office is serving$unrecorded - re-run the update to finish the repair"
           else
-            die "$repaired, but $down; $undone, but the office is still down; look at the service log, then run the update again"
+            die "$repaired, but $down; $undone, but the office is still down. $(goes_on "look at the service log")"
           fi
           ;;
         readiness)
           [[ -z $SIGNALED ]] ||
-            die "$repaired and restarted $SERVICE_NAME, but the updater was stopped before $SERVICE_NAME answered; $undone; if the office does not answer, look at the service log, then run the update again"
-          die "$repaired and restarted $SERVICE_NAME, but it did not answer within ${READY_TIMEOUT_S}s; $undone; look at the service log, then run the update again"
+            die "$repaired and restarted $SERVICE_NAME, but the updater was stopped before $SERVICE_NAME answered; $undone. $(goes_on "look at the service log")"
+          die "$repaired and restarted $SERVICE_NAME, but it did not answer within ${READY_TIMEOUT_S}s; $undone. $(goes_on "look at the service log")"
           ;;
         finalize) die "repaired $TARGET_TAG, but could not record the successful result; $retry" ;;
         *) die "the $TARGET_TAG repair $ended; $retry" ;;
       esac
     }
     trap repair_error ERR
+    # A cut in this arm can leave the office stopped, another Bun, or a half
+    # dependency sync. "deps": the checkout itself does not change.
+    if [[ -n $need_restart ]]; then
+      begin_journal deps || {
+        restore_repair_tag || true
+        die "could not write $JOURNAL (is the disk full?); nothing was changed"
+      }
+    fi
     if [[ -n $need_bun ]]; then
       phase deps
       sync_bun
@@ -1365,26 +1671,35 @@ git_prepare() {
 
   # Bun first, so a dependency failure after it can point $BUN back. It
   # publishes as the deps phase: a running office knows no other name for it.
-  # The built line of an earlier run goes: from here on no release is whole.
   phase deps
-  if [[ -z $JOURNALED || -n $BUILT_COMMIT ]]; then
-    BUILT_COMMIT=""
-    write_update_journal ||
-      die "could not record the release this update replaces in $JOURNAL; nothing was changed"
+  # What an earlier run left on the disk is the old release only in "deps".
+  if [[ -z $JOURNALED || $JOURNAL_PHASE == deps ]]; then
+    JOURNAL_PHASE=deps
+  else
+    JOURNAL_PHASE=back
   fi
+  begin_journal "$JOURNAL_PHASE" ||
+    die "could not record the release this update replaces in $JOURNAL; nothing was changed"
   # A sync that is cut leaves its work half done, so the record of an earlier
   # one for this release goes first.
   if deps_synced_for "$target_commit"; then rm -f "$STATUS_DIR/deps-synced"; fi
   sync_bun
   sync_system_deps "$target_commit"
+  write_update_journal mixed || {
+    JOURNAL_FAILED=1
+    fail_deps
+  }
 
   phase checkout
   if [[ -n $JOURNALED ]]; then
     # Finish the interrupted update's checkout, whatever half it left.
-    as_repo_user git -C "$REPO_DIR" checkout -q --detach --force "$target_commit"
-    as_repo_user git -C "$REPO_DIR" clean -fdq
+    if ((JOURNAL_STARTED < $(boot_time))); then
+      distrust_packages
+    fi
+    repo_git checkout -q --detach --force "$target_commit"
+    repo_git clean -fdq
   else
-    as_repo_user git -C "$REPO_DIR" checkout --detach "$target_commit"
+    repo_git checkout --detach "$target_commit"
   fi
 
   phase install
@@ -1392,29 +1707,52 @@ git_prepare() {
 
   phase build
   as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' run build:ui"
+  sync_disk
+  state_restore_waits || write_update_journal whole
+}
 
- }
+# The checkout can be at the target of an earlier run. The resume leaves a
+# checkout alone that is at neither commit of the journal, so HEAD goes back to
+# the old one before the journal names a new target.
+own_head() {
+  TARGET_TAG=$JOURNAL_TARGET target_commit=$JOURNAL_TARGET_COMMIT write_update_journal back &&
+    repo_git update-ref --no-deref HEAD "$OLD_COMMIT"
+}
+
+# Before the first change of a run: the boot unit, the gate and the copy of
+# this updater, then the journal.
+begin_journal() {
+  # A retry keeps the start of the first run: what a cut tore is newer.
+  [[ -n $JOURNAL_STARTED ]] || printf -v JOURNAL_STARTED '%(%s)T' -1
+  if arm_resume; then
+    RESUME_ARMED=1
+  else
+    add_deps_warning "could not install $RESUME_SERVICE, so a restart of the server during an update can leave the office down until the update runs again"
+    log "warning: could not install $RESUME_SERVICE; if the server restarts during this update, run the update again"
+  fi
+  [[ $1 != back ]] || own_head || return 1
+  write_update_journal "$1"
+}
 
 # Git installs keep the state root in place. Only a restore that a cut stopped
-# has work here: the target must not start on half of it. The journal's built
-# line comes while the office is stopped, so an office that answers later runs
-# that release. Without the line, a retry goes back to the old one.
+# has work here: the target is not whole before it, so nothing starts on half
+# of it.
 #
 # A person can also go back by hand after a cut: a target from before the copy
 # gets its own state, or it would show an empty task board.
 git_state() {
-  BUILT_COMMIT=$target_commit
-  write_update_journal || true
-  if small_state_restoring; then
-    restore_small_state
-  elif small_state_there && ! makes_state_copy "$target_commit"; then
-    restore_small_state
+  state_restore_waits || return 0
+  if ! small_state_restoring; then
     add_deps_warning "settings and tasks are as they were before the newer release ran; its files are in $SMALL_STATE_REPLACED-*"
   fi
+  restore_small_state
+  write_update_journal whole
 }
 
 git_ready() {
   ready_poll "$READY_TIMEOUT_S" || fail_ready
+  # Without the mark a resume only looks at the office once more.
+  write_update_journal landed || log "warning: could not write $JOURNAL"
 }
 
 # Every finalize step is guarded (a warning in the final status): finalize
@@ -1429,10 +1767,13 @@ git_finalize() {
   prune_bun || log "warning: could not remove old Bun versions from $(bun_dir)"
   refresh_installed_updater
   record_deps_synced "$target_commit"
-  clear_update_journal
-  drop_small_state
+  # On the disk before the journal goes: after that, no resume corrects a
+  # record that still says "running", and the server shows it as failed.
+  write_status ok "updated $OLD_DESC -> $TARGET_TAG" || true
+  sync "$STATUS_DIR/status.json" "$PROGRESS_FILE" 2>/dev/null || true
+  settle_update
   prune_replaced_state
- }
+}
 
 # Container operations use only installer-owned paths and trusted release files.
 CONTAINER_DIR=/opt/isomux-container
@@ -1569,10 +1910,319 @@ container_remove_previous() {
   done
 }
 
+# --- Interrupted updates ----------------------------------------------------
+#
+# A power cut, a restart of the server or a kill ends an update at any step.
+# Nobody has to run it again: isomux-update-resume.service runs
+# `<copy of this updater> --resume` at boot, before the office, and after an
+# update unit that failed. It finishes an update whose new release is whole on
+# the disk, and takes back every other. It never runs the update again: if the
+# update itself stops the machine, that would loop.
+
+# A path or a value in quotes, as a unit file reads it. $2: also an Exec line,
+# where systemd expands $.
+unit_quote() {
+  local v=${1//\\/\\\\}
+  v=${v//\"/\\\"}
+  v=${v//%/%%}
+  [[ -z ${2:-} ]] || v=${v//\$/\$\$}
+  printf '"%s"' "$v"
+}
+
+# Writes stdin to the file $1 by a rename. Returns 0 when it changed it, 1 when
+# it was the same, 2 on a failure.
+write_unit() {
+  local tmp
+  install -d -m 755 "${1%/*}" && tmp=$(mktemp "${1%/*}/.isomux-unit.XXXXXXXXXX") || return 2
+  if cat >"$tmp" && chmod 644 "$tmp"; then
+    if cmp -s "$tmp" "$1"; then
+      rm -f "$tmp"
+      return 1
+    fi
+    if sync "$tmp" && mv -fT "$tmp" "$1"; then
+      return 0
+    fi
+  fi
+  rm -f "$tmp"
+  return 2
+}
+
+# Installs what a boot needs to end this update: a copy of this updater (the
+# code that began the update ends it), the resume unit, and the gate on the
+# office's unit. The gate refuses a start while the disk can hold parts of two
+# releases; Before= alone does not, because a resume that dies frees the
+# office's start. A journal of an older updater has no phase and passes: that
+# updater starts the office with its journal in place.
+arm_resume() {
+  local units wanted_by prefix="" tmp rc changed="" office=${SERVICE_NAME%.service}.service
+  if [[ $SERVICE_KIND == system ]]; then
+    units=/etc/systemd/system wanted_by=multi-user.target
+    # STATUS_DIR is root's; the office's unit runs as the service user.
+    prefix=+
+  else
+    units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user wanted_by=default.target
+  fi
+  install -d -m 700 "$STATUS_DIR" || return 1
+  # An older updater that hands its update over did not sync what it fetched,
+  # and the resume needs it: the target's tag and its installer.
+  sync_disk || return 1
+  tmp=$(mktemp "$STATUS_DIR/.resume-updater.XXXXXXXXXX") || return 1
+  if ! { cat "$(readlink -f "$0")" >"$tmp" && chmod 700 "$tmp" && sync "$tmp" && mv -fT "$tmp" "$RESUME_COPY"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
+
+  rc=0
+  write_unit "$units/$RESUME_SERVICE" <<EOF || rc=$?
+# Written by isomux-update. It ends an update that a restart of the server cut.
+[Unit]
+Description=Finish or take back an interrupted Isomux update
+ConditionPathExists=${JOURNAL//%/%%}
+Before=$office
+RequiresMountsFor=$(unit_quote "$REPO_DIR") $(unit_quote "$STATUS_DIR")
+StartLimitIntervalSec=0
+
+[Service]
+# READY=1 lets the office start.
+Type=notify
+NotifyAccess=all
+Environment=$(unit_quote "ISOMUX_UPDATE_CONF=$CONF")
+ExecStart=/bin/bash $(unit_quote "$RESUME_COPY" exec) --resume
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=30
+RestartSteps=6
+RestartMaxDelaySec=600
+
+[Install]
+WantedBy=$wanted_by
+EOF
+  ((rc != 2)) || return 1
+  ((rc != 0)) || changed=1
+
+  rc=0
+  write_unit "$units/$office.d/isomux-update-gate.conf" <<EOF || rc=$?
+# Written by isomux-update. No start while an interrupted update left parts of
+# two releases on the disk; $RESUME_SERVICE repairs that first.
+[Service]
+ExecCondition=$prefix/bin/sh -c '! grep -qsxE "phase=(mixed|back)" "\$\$1"' sh $(unit_quote "$JOURNAL" exec)
+EOF
+  ((rc != 2)) || return 1
+  ((rc != 0)) || changed=1
+
+  sync "$units" "$units/$office.d" "$STATUS_DIR" 2>/dev/null || true
+  [[ -z $changed ]] || svc daemon-reload || return 1
+  svc is-enabled --quiet "$RESUME_SERVICE" 2>/dev/null && [[ -z $changed ]] ||
+    svc enable --quiet "$RESUME_SERVICE" || return 1
+  # The link that enable made.
+  sync "$units/$wanted_by.wants" 2>/dev/null || true
+}
+
+# Tells systemd that the office may start (Before= in the unit).
+resume_ready() {
+  [[ -z ${NOTIFY_SOCKET:-} ]] || systemd-notify --ready || true
+}
+
+# A resume that could not end the update: systemd runs it again after a while.
+resume_failed() {
+  trap - ERR
+  enter_phase recovery-failed
+  log "ERROR: $*"
+  write_status failed "$*"
+  exit 1
+}
+
+# The office is locked and commit $1 has no locked mode, so it would start
+# unlocked (lock_gate).
+starts_unlocked() {
+  [[ -e $(dirname "$CONF")/lockdown || (-n ${STATE_ROOT:-} && -e $STATE_ROOT/LOCKDOWN) ]] &&
+    ! repo_git cat-file -e "$1:server/lockdown.ts" 2>/dev/null
+}
+
+# Never a disabled one: lockdown --stop disables it.
+resume_start_office() {
+  svc is-enabled --quiet "$SERVICE_NAME" 2>/dev/null || return 0
+  svc is-active --quiet "$SERVICE_NAME" 2>/dev/null || svc start "$SERVICE_NAME" || true
+}
+
+resume_stop_office() {
+  svc stop "$SERVICE_NAME" || true
+  wait_inactive || resume_failed "the interrupted update to ${TARGET_TAG:-a newer release} could not be ended, because the office did not stop. $(goes_on "stop the service")"
+}
+
+# Exit 0: the update is ended, or trying again does not help. Exit 1: systemd
+# tries again.
+resume_update() {
+  RESUMING=1 RESUME_ARMED=1
+  # Without a journal it does nothing and never takes the lock: an updater can
+  # be about to start.
+  [[ -e $JOURNAL ]] || return 0
+  exec 9>"$STATUS_DIR/lock"
+  flock -n 9 || {
+    log "an update is running; trying again later"
+    exit 1
+  }
+  [[ -e $JOURNAL ]] || return 0
+  # The journal is right at each step, so a stop only ends the run.
+  trap 'log "stopped; the next start goes on"; exit 1' TERM INT HUP
+  trap 'resume_failed "the interrupted update to ${TARGET_TAG:-a newer release} could not be ended ($PHASE). $(goes_on "check the free disk space")"' ERR
+
+  local target_commit="" at
+  read_update_journal
+  if [[ -z $JOURNALED ]]; then
+    # It can never be ended, and the gate could keep the office down for good.
+    finish_small_state
+    rm -f "$JOURNAL"
+    resume_ready
+    resume_start_office
+    write_status failed "an update did not finish, and its record names no commit of this checkout, so the checkout was left as it is"
+    return 0
+  fi
+  clear_git_locks
+  at=$(repo_git rev-parse -q --verify HEAD 2>/dev/null) || at=""
+  OLD_DESC=$(repo_git describe --tags --always --match 'v*' "$OLD_COMMIT" 2>/dev/null) || OLD_DESC=${OLD_COMMIT:0:12}
+  init_progress || true
+  phase validate
+  if [[ -n $at && $at != "$OLD_COMMIT" && -n $target_commit && $at != "$target_commit" ]]; then
+    # A person took the checkout over: nothing in it is the update's to change.
+    finish_small_state
+    clear_update_journal
+    resume_ready
+    resume_start_office
+    write_status failed "an update to ${TARGET_TAG:-a newer release} did not finish. The checkout is at another commit now, so it was left as it is"
+    return 0
+  fi
+
+  resume_claim
+  resume_ready
+  if [[ -n $BUN_STALE ]]; then
+    resume_stop_office
+    write_update_journal restored
+  fi
+  if [[ $JOURNAL_PHASE == whole ]]; then
+    resume_whole
+  fi
+  if [[ $JOURNAL_PHASE == landed ]]; then
+    resume_start_office
+    phase finalize
+    trap - ERR
+    git_finalize
+    write_status ok "updated $OLD_DESC -> $TARGET_TAG after a restart${DEPS_WARNING:+; warning: $DEPS_WARNING}"
+    return 0
+  fi
+  resume_take_back
+}
+
+# Before the office may start: the journal says what the disk holds, and Bun is
+# the one that release needs.
+resume_claim() {
+  WAS_ACTIVE="" BUN_STALE=""
+  ! svc is-active --quiet "$SERVICE_NAME" 2>/dev/null || WAS_ACTIVE=1
+  if [[ $JOURNAL_PHASE == deps ]]; then
+    restore_bun || true
+    if [[ -n $WAS_ACTIVE ]] && office_started_since "$JOURNAL_STARTED"; then
+      BUN_STALE=1
+    else
+      write_update_journal restored
+    fi
+  fi
+  if [[ $JOURNAL_PHASE == whole || $JOURNAL_PHASE == landed ]] && starts_unlocked "$target_commit"; then
+    write_update_journal back
+  fi
+  if [[ $JOURNAL_PHASE != whole && $JOURNAL_PHASE != landed ]] && starts_unlocked "$OLD_COMMIT"; then
+    write_update_journal back
+    resume_ready
+    enter_phase recovery-failed
+    write_status failed "an update to ${TARGET_TAG:-a newer release} did not finish. The office is locked and stays down, because $OLD_DESC has no locked mode and would start unlocked. Run sudo isomux-rescue unlock to start it"
+    exit 0
+  fi
+  # Also the two-line journal of an older updater, which reads as back: from
+  # here on the gate knows it. "mixed" stays while the office runs: it is the
+  # old release then, and needs no restart.
+  if [[ $JOURNAL_PHASE == back || ($JOURNAL_PHASE == mixed && -z $WAS_ACTIVE) ]]; then
+    # On a full disk it goes on when the gate refuses the phase that is there:
+    # the take-back frees space first.
+    write_update_journal back || extend_old_journal || grep -qsxE 'phase=(mixed|back)' "$JOURNAL"
+    JOURNAL_PHASE=back
+  fi
+}
+
+# On a full disk: the other five lines, behind the two of an older updater's
+# journal. They fit in the block that the file has.
+extend_old_journal() {
+  [[ $(wc -l <"$JOURNAL") -eq 2 ]] &&
+    printf 'target=%s\ntarget_commit=%s\nprev=%s\nstarted=%s\nphase=back\n' \
+      "$TARGET_TAG" "$target_commit" "$PREV_RELEASE" "$JOURNAL_STARTED" >>"$JOURNAL" &&
+    sync "$JOURNAL"
+}
+
+# The target is whole on the disk and nobody has seen it answer. It lands, or
+# JOURNAL_PHASE is "back" after this.
+resume_whole() {
+  if ! svc is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
+    write_status failed "$TARGET_TAG is installed. It was not started, because the office's service is disabled"
+    exit 0
+  fi
+  # A running office can be the old release.
+  [[ -z $WAS_ACTIVE ]] || resume_stop_office
+  phase start
+  resume_start_office
+  phase readiness
+  if ready_poll "$RESUME_READY_TIMEOUT_S"; then
+    write_update_journal landed
+    return 0
+  fi
+  log "$TARGET_TAG does not answer; going back to $OLD_DESC"
+  write_update_journal back
+  resume_stop_office
+}
+
+resume_take_back() {
+  if [[ $JOURNAL_PHASE != restored ]]; then
+    restore_old_code ||
+      resume_failed "an update to ${TARGET_TAG:-a newer release} did not finish, and going back to $OLD_DESC failed; $(office_seen). $(goes_on "check the free disk space")"
+    # In "mixed" a running office is the old release: the update never got to
+    # its stop, and the gate refuses every start since. One that started in the
+    # deps phase can run on the target's Bun.
+    if svc is-active --quiet "$SERVICE_NAME" 2>/dev/null &&
+      { [[ $JOURNAL_PHASE == back ]] || office_started_since "$JOURNAL_STARTED"; }; then
+      resume_stop_office
+    fi
+    restore_small_state || state_not_back
+    mark_restored
+  elif [[ -n $WAS_ACTIVE ]] && ! office_answers "$READY_TIMEOUT_S"; then
+    # Only a new start can help it.
+    resume_stop_office
+  fi
+  if ! svc is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
+    write_status failed "an update to ${TARGET_TAG:-a newer release} did not finish; $OLD_DESC is back, and it was not started, because the office's service is disabled"
+    exit 0
+  fi
+  phase start
+  resume_start_office
+  phase readiness
+  ready_poll "$RESUME_READY_TIMEOUT_S" ||
+    resume_failed "an update to ${TARGET_TAG:-a newer release} did not finish; $OLD_DESC is back but does not answer. $(goes_on "look at the service log")"
+  settle_update
+  write_status failed "the update to ${TARGET_TAG:-a newer release} did not finish. The office runs $OLD_DESC again. You can update again$(state_note)${DEPS_WARNING:+; warning: $DEPS_WARNING}"
+}
+
 # --- Main -------------------------------------------------------------------
 
 main() {
   local arg
+  case ${1:-} in
+    --arm-resume)
+      load_config
+      arm_resume
+      return
+      ;;
+    --resume)
+      load_config
+      resume_update
+      return
+      ;;
+  esac
   for arg in "$@"; do
     case $arg in
       --allow-downgrade) ALLOW_DOWNGRADE=1 ;;
@@ -1605,6 +2255,7 @@ main() {
   install -d -m 700 "$STATUS_DIR"
   exec 9>"$STATUS_DIR/lock"
   flock -n 9 || die "another update is already running (lock: $STATUS_DIR/lock)"
+  UPDATE_LOCKED=1
   init_progress || true
   trap 'on_signal' TERM INT HUP
 
@@ -1617,7 +2268,7 @@ main() {
   # Resolve the tag in root-owned space, against the configured upstream
   # only. The non-forced refspec makes a moved tag an error, not an update.
   [[ -d $TRUST_REPO ]] || git init -q --bare "$TRUST_REPO"
-  git -C "$TRUST_REPO" fetch -q --depth 1 "$REPO_URL" "refs/tags/$TARGET_TAG:refs/tags/$TARGET_TAG" ||
+  git -C "$TRUST_REPO" -c core.fsync=all fetch -q --depth 1 "$REPO_URL" "refs/tags/$TARGET_TAG:refs/tags/$TARGET_TAG" ||
     die "release tag $TARGET_TAG not found at $REPO_URL (or the tag moved upstream - release tags are immutable)"
   local target_commit
   target_commit=$(git -C "$TRUST_REPO" rev-parse -q --verify "refs/tags/$TARGET_TAG^{commit}") ||

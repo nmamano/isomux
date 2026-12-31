@@ -105,6 +105,24 @@ function halfCheckout(): void {
   );
 }
 
+// The whole journal of an update to v2026.7.20 on a box with no record of its
+// release, with the time it holds taken as it is.
+function journalLines(phase: string): string[] {
+  const started = /^started=(\d+)$/m.exec(readJournal() ?? "")?.[1] ?? "";
+  // Within this test's run: epoch seconds, not milliseconds.
+  expect(Math.abs(Date.now() / 1000 - Number(started))).toBeLessThan(120);
+  return [
+    `commit=${fx.oldCommit}`,
+    `bun=${OLD_BUN}`,
+    "target=v2026.7.20",
+    `target_commit=${fx.newCommit}`,
+    "prev=",
+    `started=${started}`,
+    `phase=${phase}`,
+    "",
+  ];
+}
+
 describe("update.sh retry after a crash", () => {
   it("records the commit and Bun it came from before its first change, the Bun switch", async () => {
     // The target's installer switches $BUN, then waits: the kill comes
@@ -125,7 +143,7 @@ describe("update.sh retry after a crash", () => {
     );
     expect(bunVersion()).toBe(PIN);
     expect(head()).toBe(fx.oldCommit);
-    expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+    expect(journalLines("deps")).toEqual(readJournal()!.split("\n"));
   });
 
   it("keeps the record while it runs", async () => {
@@ -133,7 +151,7 @@ describe("update.sh retry after a crash", () => {
     await killDuringBuild("v2026.7.20");
     expect(head()).toBe(fx.newCommit);
     expect(bunVersion()).toBe(PIN);
-    expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+    expect(journalLines("mixed")).toEqual(readJournal()!.split("\n"));
   });
 
   it("a retry of a bad release killed after its checkout builds it and rolls back to the recorded commit and Bun", async () => {
@@ -293,6 +311,10 @@ describe("update.sh retry after a crash", () => {
     "a Bun that is not a version (it becomes a root path)": (old) =>
       `commit=${old}\nbun=../../../tmp/x\n`,
     "no Bun line": (old) => `commit=${old}\n`,
+    "a phase the updater does not know": (old) =>
+      `commit=${old}\nbun=${OLD_BUN}\ntarget=v2026.7.20\ntarget_commit=${old}\nprev=\nstarted=1\nphase=other\n`,
+    "a target that is not a release tag": (old) =>
+      `commit=${old}\nbun=${OLD_BUN}\ntarget=main\ntarget_commit=${old}\nprev=\nstarted=1\nphase=mixed\n`,
   };
   for (const [name, content] of Object.entries(MALFORMED)) {
     it(`a record with ${name} is ignored and the half checkout is refused untouched`, async () => {
@@ -487,7 +509,7 @@ describe("update.sh status and records after a crash", () => {
   it("a failed refresh of the installed updater warns, and the next run installs it without a restart", async () => {
     const updater = join(fx.base, "installed-updater");
     failStub("install", `[[ \${*: -1} == "$FAIL_INSTALL_TO" ]]`);
-    fx.env.FAIL_INSTALL_TO = updater;
+    fx.env.FAIL_INSTALL_TO = `${updater}.new`;
     const first = await runUpdate(["v2026.7.20"]);
     expect(stubCalls().some((l) => l.endsWith("(failed by the test)"))).toBe(
       true,
@@ -511,7 +533,7 @@ describe("update.sh status and records after a crash", () => {
   it("a catch-up run whose refresh fails again does not claim the install", async () => {
     const updater = join(fx.base, "installed-updater");
     failStub("install", `[[ \${*: -1} == "$FAIL_INSTALL_TO" ]]`);
-    fx.env.FAIL_INSTALL_TO = updater;
+    fx.env.FAIL_INSTALL_TO = `${updater}.new`;
     expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
     rmSync(fx.stubLog);
     const again = await runUpdate(["v2026.7.20"]);
@@ -535,9 +557,7 @@ describe("update.sh status and records after a crash", () => {
     expect(r.signal).toBe("SIGKILL");
     // The condition: the kill came in the updater refresh, in finalize.
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]!.endsWith(` ${join(fx.base, "installed-updater")}`)).toBe(
-      true,
-    );
+    expect(r.sent[0]).toEndWith(` ${join(fx.base, "installed-updater")}.new`);
     expect(progress().phase).toBe("finalize");
     expect(progress().result).toBe("running");
     expect(depsSynced()).toBeNull();

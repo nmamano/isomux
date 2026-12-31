@@ -57,6 +57,7 @@ set -Eeuo pipefail
 log() { echo "LOG: $*"; }
 die() { echo "DIE: $*"; exit 1; }
 step() { :; }
+eval "$(sed -n '/^drop_torn_git()/,/^}$/p' "$INSTALL_SH")"
 eval "$(sed -n '/^install_updater()/,/^}$/p' "$INSTALL_SH")"
 eval "$(sed -n '/^write_update_unit()/,/^}$/p' "$INSTALL_SH")"
 eval "$(sed -n '/^install_rescue_command()/,/^ISOMUX_RESCUE_ROOT_SH$/p' "$INSTALL_SH"; echo "}")"
@@ -142,6 +143,11 @@ describe("install.sh install_updater installed-release record", () => {
     expect(seconds).toBeGreaterThanOrEqual(300);
     expect(/^ExecStart=(.*)$/m.exec(unit)?.[1]).toBe(
       `${join(base, "sbin", "isomux-update")} %i`,
+    );
+    // A killed updater's update is finished or taken back with no restart of
+    // the machine.
+    expect(/^OnFailure=(.*)$/m.exec(unit)?.[1]).toBe(
+      "isomux-update-resume.service",
     );
   });
 

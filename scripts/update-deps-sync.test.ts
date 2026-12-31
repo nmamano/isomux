@@ -16,7 +16,6 @@ import {
   chmodSync,
   existsSync,
   readFileSync,
-  readdirSync,
   symlinkSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -35,7 +34,6 @@ function buildToolsDir(dir: string) {
   // under test calls.
   for (const tool of [
     "sed",
-    "mktemp",
     "chmod",
     "git",
     "grep",
@@ -49,6 +47,19 @@ function buildToolsDir(dir: string) {
       .trim();
     symlinkSync(path, join(dir, tool));
   }
+  const real = execSync("command -v mktemp", { shell: "/bin/bash" })
+    .toString()
+    .trim();
+  // Records each temp file: /tmp also holds those of tests that run beside.
+  writeFileSync(
+    join(dir, "mktemp"),
+    `#!/bin/bash\nf=$(${real} "$@") || exit\necho "$f" >> "${tempsLogPath()}"\necho "$f"\n`,
+  );
+  chmodSync(join(dir, "mktemp"), 0o755);
+}
+
+function tempsLogPath(): string {
+  return join(base, "temps.log");
 }
 
 // A repo standing in for $STATUS_DIR/trust.git: one commit whose
@@ -148,19 +159,17 @@ afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-// The updater's temp files: fixed /tmp names, not $TMPDIR.
-const tempFiles = () =>
-  readdirSync("/tmp").filter((f) => f.startsWith("isomux-deps"));
-
 describe("update.sh system-dependency sync", () => {
   it("runs the TARGET release's installer in deps-only mode, and leaves no temp file", () => {
     const repo = buildTrustRepo("trust-ok", fakeInstaller());
-    const before = new Set(tempFiles());
+    rmSync(tempsLogPath(), { force: true });
     const r = syncDeps({ trustRepo: repo });
     expect(r.ran).toContain("ISOMUX_DEPS_ONLY=1");
     expect(r.out).toContain("installing v2026.7.30's system dependencies");
     expect(r.out).toContain("rc=0");
-    expect(tempFiles().filter((f) => !before.has(f))).toEqual([]);
+    const temps = readFileSync(tempsLogPath(), "utf8").trim().split("\n");
+    expect(temps.length).toBeGreaterThan(1);
+    expect(temps.filter((f) => existsSync(f))).toEqual([]);
   });
 
   it("hands the installer a minimal environment, not the caller's", () => {
@@ -245,5 +254,74 @@ touch ${runLogPath()}
     expect(r.ran).toBeNull();
     expect(r.out).toContain("carries no deploy/install.sh");
     expect(r.out).toContain("rc=0");
+  });
+});
+
+// After an interrupted update: dpkg can be half configured and Caddy masked,
+// with the office's address down. Only the target's installer repairs that.
+describe("update.sh repair of an interrupted dependency sync", () => {
+  const MODE = "ISOMUX_INSTALL_DEPS_RECOVER_VERSION=1";
+  const installer = (marker: string) => `#!/usr/bin/env bash
+${marker}
+echo "ISOMUX_DEPS_RECOVER=\${ISOMUX_DEPS_RECOVER:-unset} DRY_RUN=\${DRY_RUN:-unset}" > "${runLogPath()}"
+`;
+
+  function repair(trustRepo: string, target: string) {
+    rmSync(runLogPath(), { force: true });
+    writeFileSync(join(base, "bin", "apt-get"), "#!/usr/bin/env bash\n", {
+      mode: 0o755,
+    });
+    const res = spawnSync(
+      "bash",
+      [
+        "-c",
+        `eval "$(sed -n '/^repair_system_deps()/,/^}/p' "$UPDATE_SH")"
+log() { echo "LOG: $*"; }
+rc=0; repair_system_deps || rc=$?; echo "rc=$rc"`,
+      ],
+      {
+        env: {
+          ...process.env,
+          PATH: join(base, "bin"),
+          UPDATE_SH,
+          SERVICE_KIND: "system",
+          TRUST_REPO: trustRepo,
+          target_commit: target,
+          DRY_RUN: "1",
+        },
+        encoding: "utf8",
+      },
+    );
+    return {
+      rc: res.stdout.match(/^rc=(\d+)$/m)?.[1],
+      ran: existsSync(runLogPath())
+        ? readFileSync(runLogPath(), "utf8").trim()
+        : null,
+    };
+  }
+  const headOf = (repo: string) =>
+    execSync("git rev-parse HEAD", { cwd: repo }).toString().trim();
+
+  it("runs the target's installer in recover mode only", () => {
+    const repo = buildTrustRepo("recover-ok", installer(MODE));
+    expect(repair(repo, headOf(repo))).toEqual({
+      rc: "0",
+      ran: "ISOMUX_DEPS_RECOVER=1 DRY_RUN=unset",
+    });
+  });
+
+  it("never runs an installer that has no recover mode: it would install", () => {
+    const repo = buildTrustRepo("recover-none", installer(`# ${MODE}`));
+    expect(repair(repo, headOf(repo)).ran).toBeNull();
+  });
+
+  // settle_update turns a failure into a warning for the member.
+  it("fails when it cannot read the target's installer", () => {
+    const repo = buildTrustRepo("recover-lost", installer(MODE));
+    for (const target of ["", "0".repeat(40)])
+      expect(repair(repo, target)).toEqual({
+        rc: expect.stringMatching(/^[1-9]/),
+        ran: null,
+      });
   });
 });

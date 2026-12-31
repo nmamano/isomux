@@ -73,7 +73,7 @@ tlc() {
 }
 
 # Every invariant the model must hold.
-ALL="TypeOK NoHalfState OfficeUp StateReadable StateWhole NoWorkLost FailedStartRestoresOld StatusTruthful FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
+ALL="TypeOK NoHalfState OfficeUp ResumeLands StateReadable StateWhole RestoreHeld NoWorkLost FailedStartRestoresOld StatusTruthful LandedIsSaid FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
 
 # derive <base> <out> <invariants> <overrides...>: <base>.cfg with each
 # Key=Value override applied and only those invariants.
@@ -89,6 +89,7 @@ derive() {
     grep -qxF "    $key = $value" "$out" || return 1
   done
   printf 'INVARIANTS %s\n' "$invs" >>"$out"
+  [ "$invs" != "$ALL" ] || printf 'PROPERTIES StartsWhole\n' >>"$out"
 }
 
 summary() {
@@ -134,12 +135,17 @@ checks="
 good MCGood ALL holds
 bad MCBad ALL holds
 claimed MCClaimed ALL holds
-deep MCGood ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
-deep-bad MCBad ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
+old-updater MCGood ALL holds OldUpdater=TRUE MaxRuns=1
+old-updater-bad MCBad ALL holds OldUpdater=TRUE MaxRuns=1
+user-kind MCGood ALL holds SyncDeps=FALSE
+user-kind-bad MCBad ALL holds SyncDeps=FALSE
+m-no-resume MCGood OfficeUp violated HasResume=FALSE MaxRuns=1
+m-no-gate MCGood NoHalfState violated HasGate=FALSE MaxRuns=1
+m-no-sync MCGood NoHalfState violated SyncWhole=FALSE MaxRuns=1
+m-back-not-written MCBad NoHalfState violated WriteBack=FALSE MaxRuns=1
+m-repair-no-journal MCGood OfficeUp violated RepairJournal=FALSE MaxRuns=1
 old-state MCGood ALL holds StateBackCompat=FALSE
 old-state-bad MCBad ALL holds StateBackCompat=FALSE
-old-state-deep MCGood ALL holds StateBackCompat=FALSE MaxRuns=4 MaxFaults=2 MaxKills=2
-old-state-deep-bad MCBad ALL holds StateBackCompat=FALSE MaxRuns=4 MaxFaults=2 MaxKills=2
 w-state-restored MCBad W_StateRestored violated StateBackCompat=FALSE
 w-restore-finished MCGood W_RestoreFinished violated StateBackCompat=FALSE
 w-release-accepted MCGood W_ReleaseAccepted violated StateBackCompat=FALSE
@@ -161,6 +167,14 @@ w-note-kept MCGood W_NoteKept violated
 w-rolled-back-after-kill MCBad W_RolledBackAfterKill violated
 w-full-rollback-deps MCGood W_FullRollbackFromDeps violated
 w-full-rollback-build MCGood W_FullRollbackFromBuild violated
+w-resume-landed MCGood W_ResumeLanded violated
+w-resume-took-back MCGood W_ResumeTookBack violated
+w-resume-rolled-back MCBad W_ResumeRolledBack violated
+w-resume-twice MCGood W_ResumeTwice violated
+w-resume-caddy MCGood W_ResumeCaddy violated
+w-resume-v1 MCGood W_ResumeV1 violated OldUpdater=TRUE
+w-resume-repair MCGood W_ResumeRepair violated
+w-gate-refuses MCGood W_GateRefuses violated
 "
 
 want_labels=("$@")

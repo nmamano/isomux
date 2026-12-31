@@ -104,6 +104,8 @@ interface Run {
 const STAGES = [
   // Runs for real (a temp conf.d) and shows as its STEP line.
   "configure_needrestart",
+  // Its own test is in install-deps-stop.test.ts.
+  "arm_update_resume",
   "install_packages",
   "converge_bun",
   "configure_oom_protection",
@@ -286,6 +288,7 @@ hand_over_old_updater() { :; }
 install_packages() { echo "install_packages"; ${apt}; ${opts.packagesFail ? "report_failure; exit 1" : "true"}; }
 configure_oom_protection() { echo "configure_oom_protection $*"; echo "configure_oom_protection $*" >> "$STUB_LOG"; :; }
 outcome_add() { echo "OUTCOME: $*"; }
+arm_update_resume() { echo "arm_update_resume"; }
 install_member_user_command() { echo "install_member_user_command"; }
 install_browser() { echo "install_browser"; }
 configure_codex_sandbox() { echo "configure_codex_sandbox"; }
@@ -369,6 +372,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
     expect(r.stages).toEqual([
       "STEP:preflight-deps",
       "STEP:configure-needrestart",
+      "arm_update_resume",
       "install_packages",
       "converge_bun",
       "configure_oom_protection",
@@ -399,6 +403,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
     expect(r.stages).toEqual([
       "STEP:preflight-deps",
       "STEP:configure-needrestart",
+      "arm_update_resume",
       "install_packages",
       "converge_bun",
       "configure_oom_protection",
@@ -929,6 +934,7 @@ describe("install.sh protocol markers", () => {
     expect(patterns.sort()).toEqual([
       "ISOMUX_INSTALL_BUN_MODE_VERSION=1",
       "ISOMUX_INSTALL_DEPS_MODE_VERSION=1",
+      "ISOMUX_INSTALL_DEPS_RECOVER_VERSION=1",
     ]);
     for (const pattern of patterns) {
       expect({

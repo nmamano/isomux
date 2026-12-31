@@ -463,28 +463,78 @@ or a commit and was never updated has no record and no release tag in
    last as defense in depth. Every step is guarded: a failure is a warning in
    the final status, never an exit with no status.
 
-**Interrupted updates.** Before its first change (the Bun switch), the
-updater writes `$STATUS_DIR/update-journal`: the commit and the Bun the box
-ran. Just before it starts the target it adds the target's commit (`built=`),
-and the next run takes that line out before its first change. It removes the journal when the update lands or rolls back. A kill, a
-power loss, a stop signal or a failed recovery leaves it, and the next run
-takes the old release from it instead of from the checkout. That run owns the
-changes in the checkout (a killed `git checkout` leaves a half tree and its
-lock files), takes the full path with its rollback even when the target is
-the journal's commit, and checks out with `--force` and `git clean`. A
-failure in the dependency sync or the build undoes only what the run changed
-when the run wrote the journal and the office runs. Otherwise (a journal from
-an earlier run, or the office down) it rolls back in full, as in step 7, and
-the office is started again. A recovery that fails keeps the journal, so
-running the update again finishes or rolls back the update.
+**Interrupted updates.** A power cut, a restart of the server or a kill at
+any step ends in a working office, and nobody runs the update again (task
+16627d00). Before its first change (the Bun switch) the updater installs
+`isomux-update-resume.service` and writes `$STATUS_DIR/update-journal`: the
+commit and Bun the box ran, the target, the installed release, the start time
+and a phase. The phase says what the disk holds, and each one is written only
+after the disk was synced for it:
 
-**Stop signals.** A stop of the update unit, a Ctrl-C or a clean reboot
-runs the recovery that a failure in the same phase runs. The updater then
-ignores further stop signals and always writes its final status. A child
-that a second signal kills fails its step, and the run ends as a failed
-recovery. A stop during finalize lets the update finish. The update unit's
-`TimeoutStopSec` (600 s) holds the longest rollback; the installer writes
-it, and the dependency sync writes it to a box that has the unit.
+| Phase      | The disk                                                       | The resume                                             |
+| ---------- | -------------------------------------------------------------- | ------------------------------------------------------ |
+| `deps`     | The old release. Bun, packages and Caddy can have changed.     | Points Bun back.                                       |
+| `mixed`    | Can hold parts of two releases, on the way to the target.      | Restores the old release.                              |
+| `whole`    | The target, not yet seen answering.                            | Starts it; lands it, or restores the old release.      |
+| `landed`   | The target, which answered.                                    | Writes the records.                                    |
+| `back`     | Can hold parts of two releases, on the way back.               | Restores the old release.                              |
+| `restored` | The old release, not yet seen answering.                       | Starts it.                                             |
+
+The unit runs `$STATUS_DIR/resume-updater --resume`, a copy of the updater
+that began the update, at boot and after an update that failed or was killed (the
+updater starts the unit itself, and the update unit has `OnFailure=`). It never runs the update again: an update that stops the
+machine would then loop at every boot. It is `Type=notify` and ordered before
+the office, and sends `READY=1` once the journal and Bun are right. A second
+part holds the office off a mixed disk, because systemd starts the office also
+when the resume dies: an `ExecCondition` drop-in on the office's unit refuses a
+start in `mixed` and `back`. systemd does not repeat a refused start, so each
+recovery starts the office itself. A resume that fails (no disk space, no
+memory) exits with an error, and systemd runs it again after 30 s, up to every
+10 minutes; the status file names the state.
+
+After a hard cut a file can be empty although git's index, or `bun install`,
+takes it for whole. The resume therefore drops the index, `node_modules` and
+the packages that the update put in Bun's cache. The old release then comes
+back from the cache, with no network. A checkout that a person moved to another
+commit is left as it is, and its journal goes; a journal that git cannot check
+stays. Once the office answers, the target's installer runs
+with `ISOMUX_DEPS_RECOVER=1` (`dpkg --configure -a`, a new install of a package
+that the cut left half unpacked or without a dependency, and Caddy as the cut sync found it).
+
+An older updater does not sync what it fetches, so the target's updater syncs
+the disk when it arms the resume. A hard cut before that can leave the
+release's tag empty. The office runs the old release, but the older updater then
+refuses every release. A full install repairs it (`drop_torn_git`).
+
+A full install removes the journal before it changes the checkout. `isomux-update <tag>` with a journal in
+place takes the old release from it, owns the changes in the checkout, and
+rolls back in full on a failure.
+
+Limits:
+
+- An older updater (before this) writes a journal of two lines, with no phase.
+  The target's installer arms the resume in its Bun or dependency step, so that
+  first update is covered from there on; the resume reads such a journal as
+  `back`.
+- On a user-kind box an older updater runs no such step. On a system box with no
+  apt it runs one only when the target pins another Bun. Without the step, the
+  second update is the first one covered.
+- An update that a person ran in a shell and that a SIGKILL ends with no restart
+  of the server is resumed at the next boot.
+- Container updates are not covered yet.
+- A full install after a cut in the restore of the small state copy (below)
+  removes the journal. The office can then start on half a restore, and the next
+  update puts the old copy back over what people did since. Their files are in
+  the replaced folder.
+
+**Stop signals.** A stop of the update unit or a Ctrl-C runs the recovery that
+a failure in the same phase runs. The updater then goes on through further stop
+signals and always writes its final status. A stop during finalize lets the
+update finish. The update unit's `TimeoutStopSec` (600 s) holds the longest
+rollback; the installer writes it, and the dependency sync writes it to a box
+that has the unit. When the machine shuts down (`systemctl is-system-running`
+says `stopping`), the updater undoes nothing and exits: systemd starts no
+service then, and the next boot resumes.
 
 The code-only rollback rests on three things: releases keep state readable
 by older releases, back to v2026.10.11, a migration copies the files it touches
@@ -501,13 +551,18 @@ office with an `update.conf` that names its state root makes the copy; a
 container makes none. The rollback puts the copy back between the stop and the
 old code (`restore_small_state`), and keeps what it replaces in
 `<state root>-replaced-by-rollback-<time>`. A mark beside the state root covers
-the restore, so a run after a cut finishes it before it starts any release.
+the restore, so a run or a resume after a cut finishes it before it starts any
+release. The journal says `back` or `mixed` while the mark is there, so the gate
+refuses a start on half of it.
 Folders stay as they are: old releases read newer logs and app records, and a
 sign-in that was renewed must not go back. The updater drops the copy when the
 update lands or rolls back, always after the journal, and leaves the three
 newest replaced folders when an update lands. A retry after a cut can find an
-office that answers on a release the journal names. People may have worked on
-it, so that release becomes the one to go back to, and the copy goes. The old
+office that answers, on a release that the journal calls whole, and that started
+after the journal's last write. People may have worked on
+it, so that release becomes the one to go back to, and the copy goes. A resume
+that goes back always puts the copy back: what people did since is in the
+replaced folder. The old
 release counts only when `office.sqlite` is not there: some old releases answer
 on the newer state, with an empty task board. A person who goes back to an old
 release by hand after a cut gets the copy too, before that release starts.

@@ -59,3 +59,10 @@ bun run scripts/publish-ui-dist.ts "$stage" ui/dist
 
 # Also supplies the authenticated extension download on install and update.
 bun run scripts/build-browser-extension.ts
+
+# On an installed office an update may be followed by a power cut: the new
+# release is on the disk before the updater goes on, also under an updater from
+# before scripts/update.sh synced it itself.
+if [[ -e /etc/isomux/update.conf ]]; then
+  sync -f .
+fi

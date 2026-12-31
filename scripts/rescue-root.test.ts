@@ -131,6 +131,7 @@ function rig(
       "STATE_ROOT=" + stateRoot,
       "BUN=" + process.execPath,
       "BASE_URL=http://127.0.0.1:1",
+      "STATUS_DIR=" + join(dir, "update-state"),
       "",
     ].join("\n"),
   );
@@ -499,6 +500,26 @@ test("unlock as root removes both markers, audits and starts the office", async 
     unit: "active enabled",
     audits: ["office.lockdown", "office.unlock"],
   });
+});
+
+// An interrupted update to or from a release with no locked mode leaves a
+// locked office down until the unlock (scripts/update.sh --resume).
+test("unlock ends an interrupted update, and starts no resume without one", async () => {
+  const resumes = (r: Rig) =>
+    r.calls().filter((c) => c.includes("isomux-update-resume")).length;
+  const r = rig();
+  expect((await r.run(["lockdown", "--reason", "x"])).code).toBe(0);
+  expect((await r.run(["unlock"])).code).toBe(0);
+  expect(resumes(r)).toBe(0);
+
+  const state = /^STATUS_DIR=(.*)$/m.exec(readFileSync(r.conf, "utf8"))![1]!;
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "update-journal"), "phase=back\n");
+  expect((await r.run(["lockdown", "--reason", "x"])).code).toBe(0);
+  expect((await r.run(["unlock"])).code).toBe(0);
+  expect(r.calls().filter((c) => c.includes("isomux-update-resume"))).toEqual([
+    "start --no-block isomux-update-resume.service",
+  ]);
 });
 
 // An isolated member's apps run under their own user manager, which their

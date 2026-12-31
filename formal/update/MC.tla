@@ -44,6 +44,22 @@ W_RecordsCaughtUp == ~(Ended /\ status = "repaired" /\ noop = "lag" /\ UpOn("New
 W_RefreshFailed == ~(Ended /\ status = "updated" /\ updater # "New" /\ UpOn("New"))
 \* A failed dependency sync says the office is down when it is.
 W_DepsDown == ~(Ended /\ status = "depsDown")
+\* The resume finishes an update cut after its build, and one cut in finalize.
+W_ResumeLanded == ~(Settled /\ lastEnd = "resume" /\ status = "updated" /\ UpOn("New") /\ kills > 0)
+\* It takes back a half checkout after a power loss.
+W_ResumeTookBack == ~(Settled /\ lastEnd = "resume" /\ status = "takenBack" /\ UpOn("Old") /\ kills > 0)
+\* It takes back a new release that does not answer.
+W_ResumeRolledBack == ~(Settled /\ lastEnd = "resume" /\ status = "takenBack" /\ newFailed)
+\* A second try lands after the first resume was cut.
+W_ResumeTwice == ~(Settled /\ lastEnd = "resume" /\ kills > 1 /\ UpOn("Old"))
+\* It puts back a Caddy that a cut sync left masked.
+W_ResumeCaddy == ~(pc = "rs_poll" /\ cMasked)
+\* It resumes the journal of an old updater.
+W_ResumeV1 == ~(pc = "rs_claim" /\ JPhase = "v1")
+\* It repairs a cut repair of the release the box runs.
+W_ResumeRepair == ~(Settled /\ lastEnd = "resume" /\ status = "takenBack" /\ UpOn("New"))
+\* The gate refuses a start.
+W_GateRefuses == ~(pc = "idle" /\ Closed /\ ~svcOn /\ ~startJob)
 \* A rollback puts the copy back, and the old release runs on it.
 W_StateRestored == ~(pc = "rb_drop" /\ UpOn("Old"))
 \* A run finishes a restore that a cut stopped, and lands.

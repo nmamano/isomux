@@ -299,7 +299,7 @@ describe("Update.tla conformance block", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     const calls = [
       ...text.matchAll(
-        /^\s*((?:record|prune|refresh|write|clear|drop)_[a-z_]+)\b/gm,
+        /^\s*((?:record|prune|refresh|write|clear|settle|drop)_[a-z_]+)\b/gm,
       ),
     ].map((m) => m[1]!);
     expect(sorted(new Set(calls))).toEqual(sorted(order));
@@ -396,17 +396,28 @@ describe("Update.tla conformance block", () => {
     expect(sorted(phases)).toEqual([strOf("ON_SIGNAL_RETURN_PHASE")]);
   });
 
-  // Every recovery ignores the stop signals before it does anything else, so
-  // a second signal does not cut it short. on_signal ignores them before it
-  // runs a recovery or returns.
-  it("SIGNALS_IGNORED_IN_RECOVERY: begin_recovery ignores them, and every recovery and on_signal ignore them first", () => {
+  // Every recovery goes on through the stop signals before it does anything
+  // else, so a second signal does not cut it short: its handler only returns,
+  // except in a shutdown of the machine, and its commands ignore them
+  // (scripts/update-sh-stop.test.ts and update-sh-resume.test.ts run both).
+  // on_signal ignores them before it runs a recovery or returns.
+  it("SIGNALS_IGNORED_IN_RECOVERY: begin_recovery ignores them outside a shutdown, and every recovery and on_signal ignore them first", () => {
     const ignored = (text: string): string[] => {
       const m = /^\s*(?:\S.*?\s)?trap '' ([A-Z ]+?)\s*(?:;|\}|$)/m.exec(text);
       return m ? sorted(m[1]!.trim().split(/\s+/)) : [];
     };
     const signals = setOf("SIGNALS_IGNORED_IN_RECOVERY");
     expect(signals).toEqual(setOf("UPDATER_SIGNALS"));
-    expect(ignored(body(UPDATE, "begin_recovery"))).toEqual(signals);
+    const handlers = [
+      ...body(UPDATE, "begin_recovery").matchAll(
+        /^\s*trap '([^']*)' ([A-Z ]+)$/gm,
+      ),
+    ];
+    expect(handlers.map((m) => m[1])).toEqual([
+      "shutting_down && stop_for_shutdown",
+    ]);
+    expect(sorted(handlers[0]![2]!.trim().split(/\s+/))).toEqual(signals);
+    expect(ignored(body(UPDATE, "shielded"))).toEqual(signals);
     for (const f of setOf("RECOVERY_FUNCTIONS")) {
       const first = body(UPDATE, f)
         .split("\n")

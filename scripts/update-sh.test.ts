@@ -26,6 +26,8 @@ import {
   progressAtCalls,
   progressPath,
   readJournal,
+  resumeStarts,
+  serviceOps,
   runUpdate,
   setReadyBody,
   sh,
@@ -504,7 +506,7 @@ exec /usr/bin/mktemp "$@"
 
     expect(r.code).not.toBe(0);
     expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
-    expect(stubCalls().filter((line) => / start /.test(line))).toHaveLength(2);
+    expect(serviceOps().filter((op) => op === "start")).toHaveLength(2);
     expect(r.out).toContain("the office is still down");
     expect(status().result).toBe("failed");
   });
@@ -518,7 +520,7 @@ exec /usr/bin/mktemp "$@"
 
     expect(r.code).not.toBe(0);
     expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
-    expect(stubCalls().filter((line) => / start /.test(line))).toHaveLength(2);
+    expect(serviceOps().filter((op) => op === "start")).toHaveLength(2);
     expect(r.out).toContain("the office is still down");
     expect(r.out).not.toContain("a second start brought isomux back up");
     expect(status().result).toBe("failed");
@@ -582,15 +584,18 @@ exec "$REAL_GIT" "$@"
     await sh(fx.base, named[0]);
     expect(await tagCommit()).toBe(oldTag);
 
-    // Then the update again: the repair arm runs and lands.
+    // Then the update again: it starts the office and lands. The failed run
+    // left the office down, so its journal is there, and the retry is a whole
+    // update of the same release.
     delete fx.env.BREAK_TAG_RESTORE;
     fx.env.FAIL_STARTS = "0";
     const retry = await runUpdate(["v2026.7.20"]);
     expect(retry.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(loggedPhases(retry.out)).toContain("restart");
+    expect(loggedPhases(retry.out)).toContain("start");
     expect(head()).toBe(fx.newCommit);
     expect(await tagCommit()).toBe(fx.newCommit);
+    expect(readJournal()).toBeNull();
     expect(readFileSync(join(fx.base, "service-state"), "utf8").trim()).toBe(
       "active",
     );
@@ -880,16 +885,14 @@ describe("update.sh failure ladders", () => {
     await buildFixture({ readyAfterStarts: 99 });
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("rollback did not come up");
     expect(status().phase).toBe("recovery-failed");
+    expect(resumeStarts()).toEqual(["free"]);
     expect(progress().result).toBe("failed");
     // The failed rollback is a phase of its own, after the one that failed.
     const names = progress().phases?.map(([p]) => p) ?? [];
     expect(names.slice(-2)).toEqual(["readiness", "recovery-failed"]);
     // The box is not the old world: the record stays for the retry.
-    expect(readJournal()).toBe(
-      `commit=${fx.oldCommit}\nbun=1.3.11\nbuilt=${fx.newCommit}\n`,
-    );
+    expect(readJournal()).toStartWith(`commit=${fx.oldCommit}\nbun=1.3.11\n`);
   });
 });
 

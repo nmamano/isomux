@@ -110,6 +110,9 @@ export function buildTriggerPlan(
         "--user",
         "--collect",
         "--unit=isomux-update",
+        // As in the system unit: a killed updater's update is finished or
+        // taken back at once.
+        "--property=OnFailure=isomux-update-resume.service",
         updater,
         tag,
       ],

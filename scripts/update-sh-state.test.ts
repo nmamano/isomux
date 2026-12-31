@@ -109,6 +109,7 @@ PATH=\${PATH#"$base/bin:"}
 rm -f "$READY_FLAG"
 code=$(cat "$base/repo/app.txt")
 echo "$code" >> "$base/boots"
+date +%s > "$OFFICE_SINCE"
 if [[ $code == new ]]; then
   : > "$base/new-started"
   if [[ ! -e office.sqlite && ! -e $copy ]]; then
@@ -151,12 +152,22 @@ async function oldOffice(newFiles?: Record<string, string>): Promise<void> {
   newCode("never");
 }
 
-// The built line stands from the target's start to the next run.
-function writeJournal(built = ""): void {
+function writeJournal(phase: string): void {
   mkdirSync(fx.statusDir, { recursive: true });
+  const fields = {
+    commit: fx.oldCommit,
+    bun: OLD_BUN,
+    target: TAG,
+    target_commit: fx.newCommit,
+    prev: "",
+    started: Math.floor(Date.now() / 1000),
+    phase,
+  };
   writeFileSync(
     journalPath(),
-    `commit=${fx.oldCommit}\nbun=${OLD_BUN}\n${built && `built=${built}\n`}`,
+    Object.entries(fields)
+      .map(([k, v]) => `${k}=${v}\n`)
+      .join(""),
   );
 }
 
@@ -165,7 +176,7 @@ function writeJournal(built = ""): void {
 async function cutInReadiness(): Promise<void> {
   await sh(fx.repo, "git fetch -q --tags origin");
   await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
-  writeJournal(fx.newCommit);
+  writeJournal("whole");
   await boot();
   expect(boots()).toEqual(["new"]);
   expect(filesOf(copyDir())).toEqual(original);
@@ -412,7 +423,7 @@ describe("update.sh from a release that cannot read the new state", () => {
       undefined,
     ],
     // Cut between the checkout and the end of the build.
-    ["packages of the other release", () => writeJournal(), undefined],
+    ["packages of the other release", () => writeJournal("mixed"), undefined],
     // Bun is back, the checkout is not.
     ["a Bun it does not pin", () => {}, pinnedRelease()],
   ] as const)
@@ -473,8 +484,8 @@ describe("update.sh from a release that cannot read the new state", () => {
     writeFileSync(join(fx.statusDir, "deps-synced"), `${fx.newCommit}\n`);
     await runUpdate([TAG]);
     const inSync = join(fx.base, "in-sync");
-    expect(readFileSync(join(inSync, "update-journal"), "utf8")).toBe(
-      `commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`,
+    expect(readFileSync(join(inSync, "update-journal"), "utf8")).toEndWith(
+      "\nphase=back\n",
     );
     expect(existsSync(join(inSync, "deps-synced"))).toBe(false);
   });
@@ -615,7 +626,7 @@ exec "$0.real" "$@"
       writeFileSync(inRoot("office.sqlite"), "half\n");
       writeFileSync(inRoot("office.sqlite-wal"), "half\n");
       if (journal) {
-        writeJournal();
+        writeJournal("back");
       }
       // An office that answers on the half state changes nothing here.
       writeFileSync(fx.readyFlag, "");

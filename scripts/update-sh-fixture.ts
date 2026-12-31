@@ -230,7 +230,7 @@ export async function buildFixture(opts: {
     `#!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_LOG"
 if [[ -f $PROGRESS_FILE ]]; then echo "systemctl $* $(cat "$PROGRESS_FILE")" >> "$PROGRESS_LOG"; fi
-if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "systemctl $*"; fi
+if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "systemctl $*" || exit 1; fi
 [[ $1 == --user ]] && shift
 case $1 in
   cat)
@@ -245,9 +245,19 @@ case $1 in
     if [[ -n \${FAIL_STOPS:-} ]] && ((stops <= FAIL_STOPS)); then
       exit 1
     fi
+    [[ -z \${WORLD_LOG:-} ]] || rm -f "$READY_FLAG"
     ;;
   start)
-    starts=$(grep -c "systemctl.* start " "$STUB_LOG")
+    # The start of the resume is no start of the office. It gives up when the
+    # updater still holds the lock.
+    if [[ $* == *isomux-update-resume* ]]; then
+      if flock -n "$LOCK_FILE" true; then echo free; else echo held; fi >> "$RESUME_LOG"
+      exit 0
+    fi
+    if [[ -n \${WORLD_LOG:-} && $2 == isomux* && $2 != isomux-* ]]; then
+      exec office-start
+    fi
+    starts=$(grep "systemctl.* start " "$STUB_LOG" | grep -vc isomux-update-resume)
     if [[ -n \${FAIL_STARTS:-} ]] && ((starts <= FAIL_STARTS)); then
       echo inactive > "$STUB_STATE"
       exit 1
@@ -265,6 +275,22 @@ case $1 in
     fi
     # A test's own office, which decides by itself whether it answers.
     if [[ -x $ON_START ]]; then "$ON_START"; fi
+    ;;
+  enable)
+    for unit in "\${@:2}"; do
+      [[ $unit == -* ]] || : > "$ENABLED_DIR/\${unit%.service}"
+    done
+    ;;
+  is-system-running)
+    # A shutdown that begins with a signal of signal-point.
+    if [[ -e "$SIGNAL_DIR/shutdown" ]]; then SYSTEM_STATE=stopping; fi
+    echo "\${SYSTEM_STATE:-running}"
+    [[ \${SYSTEM_STATE:-running} == running ]] || exit 1
+    ;;
+  show)
+    if [[ $* == *ActiveEnterTimestamp* && -e \${OFFICE_SINCE:-/nonexistent} ]]; then
+      echo "@$(cat "$OFFICE_SINCE")"
+    fi
     ;;
   is-enabled)
     if [[ -n \${STUB_DISABLED:-} ]]; then echo disabled; exit 1; fi
@@ -291,12 +317,30 @@ exit 0
 V=1.3.11
 [[ -n \${STUB_LOG:-} ]] && echo "bun $* (cwd=$PWD) v=$V" >> "$STUB_LOG"
 if [[ -f \${PROGRESS_FILE:-} ]]; then echo "bun $* $(cat "$PROGRESS_FILE")" >> "$PROGRESS_LOG"; fi
-if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "bun $*"; fi
+if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "bun $*" || exit 1; fi
 case $1 in
   --version) echo "$V" ;;
-  install) [[ -e BREAK_INSTALL ]] && { echo "install broken" >&2; exit 1; } ;;
+  install)
+    [[ -e BREAK_INSTALL ]] && { echo "install broken" >&2; exit 1; }
+    if [[ -n \${WORLD_LOG:-} ]]; then
+      if [[ -n \${BREAK_OLD_INSTALL:-} && $(cat app.txt) == old ]]; then
+        echo "no space left on device" >&2; exit 1
+      fi
+      if [[ -n \${OFFICE_DIES_IN_OLD_INSTALL:-} && $(cat app.txt) == old ]]; then
+        echo inactive > "$STUB_STATE"; rm -f "$READY_FLAG"
+      fi
+      # A second stop signal reaches the whole control group.
+      if [[ -n \${TERM_IN_OLD_INSTALL:-} && $(cat app.txt) == old ]]; then
+        kill -TERM $$
+      fi
+      mkdir -p node_modules && cat app.txt > node_modules/release
+    fi
+    ;;
   run)
     [[ $2 == build:ui && -e BREAK_BUILD ]] && { echo "build broken" >&2; exit 1; }
+    if [[ $2 == build:ui && -n \${WORLD_LOG:-} ]]; then
+      mkdir -p ui/dist && cat app.txt > ui/dist/release
+    fi
     if [[ $2 == build:ui && -n \${BUILD_SLEEP:-} ]]; then sleep "$BUILD_SLEEP"; fi
     if [[ $2 == build:ui && -n \${BUILD_GATE:-} ]]; then
       until [[ -e $BUILD_GATE ]]; do sleep 0.05; done
@@ -311,13 +355,14 @@ exit 0
   // known step: bash runs the trap when that call, its foreground child,
   // ends. SIGNAL_AT holds one "SIG|nth|glob" line per signal: the nth call
   // that matches the glob sends SIG to the pid in updater.pid. sent.log
-  // records each signal sent.
+  // records each signal sent. With CUT set, a call that sends KILL fails
+  // without its effect, as for a power cut at that call.
   const signalDir = join(base, "signal");
   mkdirSync(signalDir);
   writeFileSync(
     join(bin, "signal-point"),
     `#!/usr/bin/env bash
-call=$1 i=0
+call=$1 i=0 cut=0
 while IFS='|' read -r sig nth glob; do
   i=$((i + 1))
   [[ -n $glob && $call == $glob ]] || continue
@@ -325,10 +370,12 @@ while IFS='|' read -r sig nth glob; do
   echo "$n" > "$SIGNAL_DIR/count-$i"
   ((n == nth)) || continue
   for _ in $(seq 200); do [[ -s $SIGNAL_DIR/updater.pid ]] && break; sleep 0.025; done
+  [[ -z \${SHUTDOWN_WITH_SIGNAL:-} ]] || : > "$SIGNAL_DIR/shutdown"
   kill -"$sig" "$(cat "$SIGNAL_DIR/updater.pid")"
   echo "$sig at $call" >> "$SIGNAL_DIR/sent.log"
+  [[ -z \${CUT:-} || $sig != KILL ]] || cut=1
 done <<<"$SIGNAL_AT"
-exit 0
+exit "$cut"
 `,
   );
   chmodSync(join(bin, "signal-point"), 0o755);
@@ -366,6 +413,11 @@ READY_TIMEOUT_S=${opts.lateReadyPolls ? 3 : 0}
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     ISOMUX_UPDATE_CONF: conf,
+    // The user kind writes its units and clears Bun's cache under these: never
+    // the account's own.
+    HOME: join(base, "home"),
+    XDG_CONFIG_HOME: join(base, "config"),
+    ENABLED_DIR: join(base, "enabled"),
     STUB_LOG: stubLog,
     PROGRESS_LOG: progressLog,
     PROGRESS_FILE: join(statusDir, "progress.json"),
@@ -373,12 +425,18 @@ READY_TIMEOUT_S=${opts.lateReadyPolls ? 3 : 0}
     READY_FLAG: readyFlag,
     TEST_STATE_ROOT: stateRoot,
     SIGNAL_DIR: signalDir,
+    RESUME_LOG: join(base, "resume-starts.log"),
+    LOCK_FILE: join(statusDir, "lock"),
     ON_START: join(base, "on-start"),
+    OFFICE_SINCE: join(base, "office-since"),
     READY_AFTER_STARTS: String(opts.readyAfterStarts ?? 1),
     FAIL_STARTS: String(opts.failStarts ?? 0),
     CADDY_ACTIVE: opts.caddyActive === false ? "0" : "1",
     CADDY_UNIT_PRESENT: opts.caddyUnitPresent === false ? "0" : "1",
   };
+  for (const name of Object.keys(env))
+    if (name.startsWith("BUN_INSTALL")) delete env[name];
+  for (const dir of ["home", "config", "enabled"]) mkdirSync(join(base, dir));
   if (opts.mutateStateOnStart) env.MUTATE_STATE_ON_START = "1";
   if (opts.stopStaysActive) env.STOP_STAYS_ACTIVE = "1";
 
@@ -613,7 +671,7 @@ export function buildSteps(): string[] {
 
 // A retry after a crash, a kill or a stop mid-update (task a3a335f7). Before
 // its first change the update records the commit and Bun it came from in
-// $STATUS_DIR/update-journal (`commit=<40 hex>` and `bun=<version or empty>`).
+// $STATUS_DIR/update-journal, with what it updates to and how far it came.
 // A run that finds the record takes the full path with its rollback, and owns
 // a dirty checkout as its own half checkout. Findings F1 and F8 of the TLA+
 // model in formal/update.
@@ -629,10 +687,18 @@ export async function porcelain(): Promise<string> {
   return await sh(fx.repo, "git status --porcelain");
 }
 
+// The stops and starts of the office.
 export function serviceOps(): string[] {
   return stubCalls()
-    .filter((l) => / (stop|start) /.test(l))
+    .filter((l) => / (stop|start) /.test(l) && !/isomux-update-resume/.test(l))
     .map((l) => (l.includes(" stop ") ? "stop" : "start"));
+}
+
+// Each time a run started the resume of its own update, and whether the update
+// lock was free then ("free" or "held").
+export function resumeStarts(): string[] {
+  const log = fx.env.RESUME_LOG!;
+  return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 }
 
 // ---- Stop signals (systemctl stop, Ctrl-C, a clean reboot) ----
@@ -682,7 +748,7 @@ export function signalStub(name: string): void {
   writeFileSync(
     join(fx.base, "bin", name),
     `#!/usr/bin/env bash
-if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "${name} $*"; fi
+if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "${name} $*" || exit 1; fi
 exec ${real} "$@"
 `,
     { mode: 0o755 },

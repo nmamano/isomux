@@ -387,6 +387,11 @@ cmd_unlock() {
     as_service _step remove-state-marker
     as_service _step audit unlock
     start_member_managers
+    # An interrupted update left the office down because its release has no
+    # locked mode (scripts/update.sh resume_claim): now it can be ended.
+    if [[ -e $STATUS_DIR/update-journal ]]; then
+      systemctl start --no-block isomux-update-resume.service || true
+    fi
     start_again
   fi
   if wait_ready >/dev/null; then
