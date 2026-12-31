@@ -254,6 +254,18 @@ export function openCodeModelGoneFailure(model: string): string {
   return `OpenCode no longer lists model \`${model}\`.`;
 }
 
+// A paid model of an OpenCode key provider is missing from the catalog
+// because the server's key cannot pay for it (missing, or a workspace with
+// no balance), not because OpenCode dropped the model (issue #130): with
+// such a key OpenCode hides every paid model and keeps the free ones.
+export function openCodePaidCatalogHiddenFailure(model: string): string {
+  return (
+    `OpenCode cannot use paid model \`${model}\`: the OpenCode server's key is ` +
+    "missing or cannot pay for it. Check the OpenCode key in Integrations > " +
+    "Model providers, or pick another model."
+  );
+}
+
 export const OPENCODE_EFFORT_CATALOG_UNAVAILABLE =
   "OpenCode did not return its model list, so this turn runs at the model's default effort.";
 
@@ -3258,14 +3270,20 @@ export class OpenCodeTransport {
         return;
       }
       // Another model fixes this turn: the line offers the picker.
-      if (failure === "model_gone" || failure === "model_refused") {
+      if (
+        failure === "model_gone" ||
+        failure === "model_refused" ||
+        failure === "paid_model_hidden"
+      ) {
         settle({
           kind: "turn_completed",
           status: "failed",
           error:
             failure === "model_gone"
               ? openCodeModelGoneFailure(this.model)
-              : openCodeModelUnavailableFailure(this.model),
+              : failure === "paid_model_hidden"
+                ? openCodePaidCatalogHiddenFailure(this.model)
+                : openCodeModelUnavailableFailure(this.model),
           pickModel: true,
           ...(failure === "model_gone" ? { goneModel: this.model } : {}),
           modelUnavailable: true,
@@ -4330,18 +4348,22 @@ export class OpenCodeTransport {
         ).map(asRecord);
         if (providers.length > 0) {
           const provider = splitModel(this.model)[0];
-          // A connected provider without the model: OpenCode no longer has it.
           // 2.2.5 says "enabled" for a provider set up in config and "auto"
           // for one found from an env key or a sign-in; a provider with no
           // key has no row (probed 2026-11-24). "disabled" and unknown
           // values stay not connected on purpose.
-          return providers.some(
+          const connected = providers.some(
             (row) =>
               row.id === provider &&
               CONNECTED_ACTIVATIONS.has(String(row.activation)),
-          )
-            ? "model_gone"
-            : "provider_not_connected";
+          );
+          if (!connected) return "provider_not_connected";
+          // A connected provider whose catalog lists only free models has
+          // its paid models hidden by an unpayable or missing key, so the
+          // requested paid model is not gone from OpenCode (issue #130).
+          if (await this.paidCatalogHidden(provider))
+            return "paid_model_hidden";
+          return "model_gone";
         }
         if (waited >= this.eventStreamDeadlineMs) return null;
         await this.pause(OPENCODE_LIST_POLL_MS, signal);
@@ -4349,6 +4371,21 @@ export class OpenCodeTransport {
     } catch {
       return null;
     }
+  }
+
+  // Whether a connected OpenCode key provider's catalog lists only free
+  // models: OpenCode hides all paid models when its OPENCODE_API_KEY cannot
+  // pay, and keeps the free ones. A catalog with paid models listed (or one
+  // that does not load, or has none for the provider) keeps the old reading,
+  // as does a requested free model that is still listed.
+  private async paidCatalogHidden(provider: string): Promise<boolean> {
+    if (!OPENCODE_KEY_PROVIDERS.has(provider)) return false;
+    const models = await this.withinCatalogWait(this.catalog()).catch(() => []);
+    const own = models.filter((model) => splitModel(model.id)[0] === provider);
+    if (own.length === 0) return false;
+    if (models.find((model) => model.id === this.model)?.isFree === true)
+      return false;
+    return own.every((model) => model.isFree === true);
   }
 
   // The sign-in line and its OPENCODE_API_KEY guidance only when that key
@@ -4801,6 +4838,7 @@ export type OpenCodeProviderFailure =
   | "authentication"
   | "model_refused"
   | "model_gone"
+  | "paid_model_hidden"
   | "provider_not_connected"
   | null;
 

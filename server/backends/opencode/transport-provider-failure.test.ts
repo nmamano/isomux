@@ -7,6 +7,7 @@ import {
   OPENCODE_AUTH_FAILURE,
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
+  openCodePaidCatalogHiddenFailure,
 } from "./transport.ts";
 import { fixtureTurn, modelRow, type FakeTurn } from "./fake-opencode-v2.ts";
 import { providerRefusal } from "../provider-text.ts";
@@ -212,6 +213,83 @@ describe("OpenCode 2 failures (T10)", () => {
       goneModel: "provider/model",
     });
     expect(reads).toBe(2);
+  });
+
+  // Issue #130: a paid model of an OpenCode key provider is hidden from the
+  // catalog when the server's OPENCODE_API_KEY cannot pay, while the provider
+  // stays connected. It is not a delisted model: another (free) model serves.
+  describe("a paid model hidden by an unpayable key (issue #130)", () => {
+    const free = modelRow("opencode", "deepseek-v4.1-flash-free", {
+      cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+    });
+    const paid = modelRow("opencode", "glm-5.3-flash");
+    const noRoute = (model: string) =>
+      failingTurn({
+        type: "provider.no-route",
+        message: `Model unavailable: ${model}`,
+      });
+
+    it("says the key cannot pay instead of delisting the model", async () => {
+      const h = setup({
+        fake: {
+          providers: () => [{ id: "opencode", activation: "auto" }],
+          models: () => [free],
+          turns: [noRoute("opencode/deepseek-v4.1-flash")],
+        },
+        lease: { launchVariables: ["OPENCODE_API_KEY"] },
+        transport: { model: "opencode/deepseek-v4.1-flash" },
+      });
+      const { end } = await h.turn();
+      expect(end).toMatchObject({
+        status: "failed",
+        pickModel: true,
+        modelUnavailable: true,
+      });
+      expect(end?.goneModel).toBeUndefined();
+      expect(english(end!.error!)).toContain(
+        english(
+          openCodePaidCatalogHiddenFailure("opencode/deepseek-v4.1-flash"),
+        ),
+      );
+      expect(english(end!.error!)).not.toContain("no longer lists");
+    });
+
+    it("still marks the model gone when the provider lists a paid model", async () => {
+      const h = setup({
+        fake: {
+          providers: () => [{ id: "opencode", activation: "auto" }],
+          models: () => [free, paid],
+          turns: [noRoute("opencode/deepseek-v4.1-flash")],
+        },
+        transport: { model: "opencode/deepseek-v4.1-flash" },
+      });
+      const { end } = await h.turn();
+      expect(end).toMatchObject({
+        status: "failed",
+        pickModel: true,
+        modelUnavailable: true,
+        goneModel: "opencode/deepseek-v4.1-flash",
+      });
+      expect(english(end!.error!)).toContain(
+        english(openCodeModelGoneFailure("opencode/deepseek-v4.1-flash")),
+      );
+    });
+
+    it("still marks a listed free model that does not route as gone", async () => {
+      const h = setup({
+        fake: {
+          providers: () => [{ id: "opencode", activation: "auto" }],
+          models: () => [free],
+          turns: [noRoute("opencode/deepseek-v4.1-flash-free")],
+        },
+        transport: { model: "opencode/deepseek-v4.1-flash-free" },
+      });
+      const { end } = await h.turn();
+      expect(end).toMatchObject({
+        status: "failed",
+        goneModel: "opencode/deepseek-v4.1-flash-free",
+      });
+    });
   });
 
   // Task 10a09ec8: the sign-in line and its OPENCODE_API_KEY guidance only
