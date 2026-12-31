@@ -33,7 +33,7 @@ export const WORDS_SETTLE_MS = 600;
 export const MEMBER_DONE_MS = 2_200;
 // While the member waits for the agent, the tone comes back this often, from the
 // start of one to the start of the next. After a reading it waits this long.
-export const TONE_EVERY_MS = 3_000;
+export const TONE_EVERY_MS = 5_000;
 export const TONE_AFTER_VOICE_MS = 2_000;
 // The microphone can hear the tone from the loudspeaker until this long after
 // its end.
