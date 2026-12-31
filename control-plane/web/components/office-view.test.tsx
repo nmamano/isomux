@@ -223,10 +223,13 @@ test("the progress signature ignores only the moving server clock", () => {
       ...baseView,
       attention: [
         {
+          kind: "setup_slow",
           reasonClass: "inactivity_deadline",
           severity: "warning",
           raisedAt: 1,
           acknowledged: false,
+          emailAfter: 2,
+          restartedAt: null,
           summary: "A step is taking longer than expected.",
         },
       ],

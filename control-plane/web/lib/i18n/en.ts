@@ -263,16 +263,30 @@ export const en = {
   "serverKey.missed":
     "The time to set up access to this office is over, and it has no administrator key. Nobody has opened the office yet, so no work is lost. Email <mail>{address}</mail> and we will help you set up a new one.",
 
-  "office.attention.heading": "We need to check your setup",
+  "office.notAnswering": "not answering",
   "office.attention.seen": " (we have seen it)",
-  "office.attention.note":
-    "You do not need to do anything. We have been notified. If this message is still here after 12 hours, email <mail>{address}</mail>.",
-  "attention.labelInactivityDeadline":
-    "A step is taking longer than expected. We will continue setting up your office.",
-  "attention.labelAbsoluteDeadline":
-    "A step has passed its time limit. We will check your setup.",
-  "attention.labelOperationCondition":
-    "A step needs our attention. We will check your setup.",
+  "office.attention.down.heading": "Your office is not answering",
+  "office.attention.setup.heading": "We need to check your setup",
+  "office.attention.problem.heading": "We need to check your office",
+  "office.attention.downSince": "Since",
+  "office.attention.toldAt": "We were told",
+  "office.attention.restartedAt": "Last restart",
+  "office.attention.emailAfter": "Email us after",
+  "office.attention.restartFailed":
+    "The restart did not bring it back. One more will probably not help.",
+  "office.attention.downEmail":
+    "Email <mail>{address}</mail> now and we will help you.",
+  "office.attention.downNoAccess":
+    "We can't look inside your server. Email <mail>{address}</mail> now and we will help you.",
+  "office.attention.wait":
+    "You do not need to do anything now. If this message is still here after that time, email <mail>{address}</mail>.",
+  "office.attention.overdue":
+    "It is not fixed yet. Email <mail>{address}</mail> now and we will help you.",
+  "attention.labelSetupSlow": "A setup step is taking longer than expected.",
+  "attention.labelSetupOverdue": "A setup step passed its time limit.",
+  "attention.labelSetupProblem": "A setup step did not go as expected.",
+  "attention.labelOfficeProblem":
+    "A step for your office did not finish as expected.",
 
   "office.access.notStarted":
     "Hosted Isomux Provisioning does not have a key to your server yet.",
@@ -339,7 +353,7 @@ export const en = {
 
   "office.livenessHeading": "Is it answering?",
   "office.liveness.unreachable":
-    "Your office has not answered its last {strikes} checks: {words}. This has been raised with us.",
+    "Your office has not answered its last {strikes} checks: {words}.",
   "office.liveness.strike": "The last check did not get through: {words}.",
   "office.liveness.ok": "Checked just now: {words}.",
   "liveness.labelDns": "waiting for the name to resolve",

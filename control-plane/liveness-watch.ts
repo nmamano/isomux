@@ -20,6 +20,7 @@ import { raiseAttentionIn, clearAttentionIn } from "./attention.ts";
 import {
   LIVENESS_CLAIM_MS,
   LIVENESS_INTERVAL_MS,
+  LIVENESS_REASON,
   LIVENESS_STRIKES,
   PROBER_OUTAGE_HOLD_MS,
   probeControl,
@@ -32,9 +33,7 @@ import {
 } from "./liveness.ts";
 import type { InstanceRow, Store } from "./store.ts";
 
-/** The reason text carried by a liveness attention row. Matched on to find our
- * own row again, so it is a constant rather than an interpolated sentence. */
-export const LIVENESS_REASON = "the office failed its liveness checks";
+export { LIVENESS_REASON };
 
 /**
  * A liveness reason belongs to no operation, and the schema already has a place

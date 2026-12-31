@@ -632,6 +632,33 @@ main strong {
 .callout-danger .callout-head svg {
   fill: var(--danger);
 }
+/* The times of the attention banner: a label and its time per line, and on a
+   phone the label above its time. */
+.callout-times {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+.rows + .callout-times {
+  margin-top: 8px;
+}
+.callout-times > div {
+  display: grid;
+  grid-template-columns: 12rem auto;
+  column-gap: 12px;
+}
+.callout-times dt {
+  color: var(--text-dim);
+}
+.callout-times dd {
+  margin: 0;
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .callout-times > div {
+    grid-template-columns: auto;
+  }
+}
 /* A callout that IS one sentence, rather than one that contains sentences. The
    red stays in the rule and the wash; the sentence itself is full-strength text
    so that a refusal is the most readable thing on the page rather than the

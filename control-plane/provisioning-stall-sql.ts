@@ -2,6 +2,10 @@
 // (provisioning-stall.ts) and the work schedule (store.ts) apply one rule.
 // It imports nothing, so store.ts can use it without reaching attention.ts.
 
+/** The reason text of a stall's attention row, whose source id is empty. */
+export const PROVISIONING_STALL_REASON =
+  "Provisioning did not start within 30 minutes, and no operation was enqueued.";
+
 /**
  * The subscription statuses that pay for an office: the set the start sweep
  * opens a create for (provisioning-start.ts).

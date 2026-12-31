@@ -1,15 +1,20 @@
 // How a critical issue's times read: in the issue's time zone and in UTC, so
 // a reader in either sees the time without converting it.
 
+/** A date and time with the zone's short name, in any language. */
+export const ZONED_TIME_FORMAT = {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+} as const;
+
 function format(at: number, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", {
     timeZone,
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
+    ...ZONED_TIME_FORMAT,
   }).format(new Date(at));
 }
 

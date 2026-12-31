@@ -273,7 +273,7 @@ describe("the office page", () => {
     }
   });
 
-  test("a liveness rung and an attention class reach their translated words", () => {
+  test("a liveness rung reaches its translated words", () => {
     const view: ProgressView = {
       ...baseView,
       ready: true,
@@ -284,25 +284,65 @@ describe("the office page", () => {
         checkedAt: 0,
         unreachable: false,
       },
-      attention: [
-        {
-          reasonClass: "absolute_deadline",
-          severity: "warning",
-          raisedAt: 0,
-          acknowledged: true,
-          summary:
-            "A step has passed its time limit. We will check your setup.",
-        },
-      ],
     };
     const html = office("ca", view);
-    expectTranslated(html, office("en", view), [
-      ...OFFICE_DATA,
-      "llc@isomux.com",
-    ]);
+    expectTranslated(html, office("en", view), OFFICE_DATA);
     // The English the projection sent is gone, not merely accompanied.
     expect(html).not.toContain("waiting for the certificate");
-    expect(html).not.toContain("A step has passed its time limit");
+  });
+
+  // Every case of the attention message, with every sentence it can carry.
+  test.each([
+    "office_down",
+    "office_problem",
+    "setup_slow",
+    "setup_overdue",
+    "setup_problem",
+  ] as const)("the attention message of %s is translated", (kind) => {
+    const summary = "English from the projection";
+    for (const asOf of [1, 1_000_000]) {
+      const view: ProgressView = {
+        ...baseView,
+        asOf,
+        ready: kind.startsWith("office"),
+        attention: [
+          {
+            kind,
+            reasonClass: "operation_condition",
+            severity: "critical",
+            raisedAt: 0,
+            acknowledged: true,
+            emailAfter: kind === "office_down" ? 0 : 1_000,
+            restartedAt: kind === "office_down" ? 1 : null,
+            summary,
+          },
+        ],
+      };
+      const en = office("en", view);
+      // The times of the first drawing are data: UTC, in every language.
+      const times = texts(en).filter((text) => text.endsWith(" UTC"));
+      expect(times.length).toBeGreaterThan(0);
+      // Compared as sets, not by position: a language may put the time or the
+      // address elsewhere in its sentence.
+      const data = new Set([...OFFICE_DATA, "llc@isomux.com", ...times]);
+      const words = texts(en).filter(
+        (text) => !data.has(text) && !PUNCTUATION.test(text),
+      );
+      for (const language of ["es", "ca", "zh"] as const) {
+        const local = texts(office(language, view));
+        expect([
+          language,
+          words.filter((text) => local.includes(text)),
+        ]).toEqual([language, []]);
+        for (const text of ["llc@isomux.com", ...times])
+          expect([language, text, local.includes(text)]).toEqual([
+            language,
+            text,
+            true,
+          ]);
+      }
+      expect(en).not.toContain(summary);
+    }
   });
 
   test("an unknown liveness rung falls back to the English the projection sent", () => {

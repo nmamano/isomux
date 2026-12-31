@@ -14,7 +14,8 @@
 //   file. So a step carries its kind, label, state and times, and nothing from
 //   its evidence. Attention reasons get the same treatment for the same reason -
 //   they are operator-facing strings and some interpolate remote text - so the
-//   customer view carries the reason CLASS and severity, never the string.
+//   customer view carries the case, the class and the severity, never the
+//   string.
 //
 //   IT IS READ-ONLY. Nothing here writes, enqueues or acts. The web app holds
 //   no other verb.
@@ -26,6 +27,7 @@ import {
   isCustomerCancellation,
   isEndedByStripe,
   latestDunningSuspension,
+  PAYMENT_AFTER_DELETION,
   paymentDeletionDue,
   RETENTION_MS,
   scheduledEndBy,
@@ -34,15 +36,13 @@ import {
 } from "./lifecycle.ts";
 import {
   checkReinstatementEligibility,
+  REFUND_REQUIRED,
   reinstatementFactsFor,
   type ReinstatementRefusal,
 } from "./reinstatement.ts";
-import {
-  CUSTOMER_KEY_ATTENTION_SOURCE,
-  serverKeyFor,
-  type ServerKeyView,
-} from "./customer-key-state.ts";
-import { LIVENESS_STRIKES } from "./liveness.ts";
+import { serverKeyFor, type ServerKeyView } from "./customer-key-state.ts";
+import { LIVENESS_REASON, LIVENESS_STRIKES } from "./liveness.ts";
+import { PROVISIONING_STALL_REASON } from "./provisioning-stall-sql.ts";
 import {
   type Goal,
   type OperationKind,
@@ -81,12 +81,34 @@ export interface ProgressStep {
   elapsedMs: number | null;
 }
 
+/**
+ * What an attention item is about, for the customer:
+ *   office_down    - a live office does not answer our outside checks.
+ *   office_problem - work on an office that is set up went wrong, or a payment
+ *                    did not bring an office back.
+ *   setup_slow, setup_overdue, setup_problem - the setup still runs.
+ */
+export type AttentionKind =
+  | "office_down"
+  | "office_problem"
+  | "setup_slow"
+  | "setup_overdue"
+  | "setup_problem";
+
 export interface AttentionView {
+  kind: AttentionKind;
+  /** Not read by this version's page. A tab opened before `kind` existed polls
+   * this server, and its page fails on an item without it. */
   reasonClass: ReasonClass;
   severity: Severity;
   raisedAt: number;
   acknowledged: boolean;
-  /** Our sentence for the class, not the operator-facing reason string. */
+  /** When the customer should email us. At or before the view's asOf: now. */
+  emailAfter: number;
+  /** office_down only: when a restart ended that did not bring the office
+   * back. */
+  restartedAt: number | null;
+  /** Our English for the item, never the operator-facing reason string. */
   summary: string;
 }
 
@@ -312,26 +334,166 @@ const RUNG_WORDS: Record<string, string> = {
   locked: "the office is locked by its owner",
 };
 
-const ATTENTION_WORDS: Record<ReasonClass, string> = {
-  inactivity_deadline:
-    "A step is taking longer than expected. We will continue setting up your office.",
-  absolute_deadline:
-    "A step has passed its time limit. We will check your setup.",
-  operation_condition: "A step needs our attention. We will check your setup.",
+/** Whether a problem of each operation is shown to the customer. False: only
+ * we can act on it, and it changes nothing they can see. */
+export const OPERATION_SHOWN: Record<OperationKind, boolean> = {
+  create_instance: true,
+  wait_for_address: true,
+  wait_for_ssh: true,
+  first_contact: true,
+  install_customer_key: true,
+  arm_revocation: true,
+  wait_for_package_manager: true,
+  set_dns: true,
+  run_installer: true,
+  restart_for_updates: true,
+  verify_https: true,
+  mint_invite: true,
+  revoke_access: true,
+  power_off: false,
+  reboot: true,
+  power_on: true,
+  expire_checkout: false,
+  cancel_asset: false,
+  remove_dns: false,
+  repoint_dns: false,
+  payment_notice: false,
+  payment_reminder: false,
 };
 
-function attentionViews(reasons: AttentionReasonRow[]): AttentionView[] {
-  // The missing-key warning is for us; the customer has serverKey.
-  const ours = reasons.filter(
-    (r) => r.source_op_id !== CUSTOMER_KEY_ATTENTION_SOURCE,
+/** How long a customer waits before they email us about anything but an office
+ * that is down. */
+const EMAIL_AFTER_MS = 12 * 60 * 60_000;
+
+/** A restart ends when the provider accepts it, and the server then needs a
+ * few minutes. Only a check at least this long after the end shows that the
+ * restart did not help. */
+const RESTART_SETTLE_MS = 5 * 60_000;
+
+/** Conditions with no operation behind them that the customer still reads
+ * about: they paid, and the payment brought no office back. */
+function isPaidWithoutOffice(source: string): boolean {
+  return (
+    source === PAYMENT_AFTER_DELETION ||
+    source.startsWith(`${REFUND_REQUIRED}:`)
   );
-  return ours.map((r) => ({
-    reasonClass: r.reason_class,
-    severity: r.severity,
-    raisedAt: r.raised_at,
-    // Acknowledging is NOT clearing (slice 2): a seen condition still renders.
-    acknowledged: r.acknowledged_at !== null,
-    summary: ATTENTION_WORDS[r.reason_class],
+}
+
+const SETUP_KINDS: Record<ReasonClass, AttentionKind> = {
+  inactivity_deadline: "setup_slow",
+  absolute_deadline: "setup_overdue",
+  operation_condition: "setup_problem",
+};
+
+const ATTENTION_WORDS: Record<AttentionKind, string> = {
+  office_down: "The office is not answering our checks.",
+  office_problem: "A step for the office did not finish as expected.",
+  setup_slow: "A setup step is taking longer than expected.",
+  setup_overdue: "A setup step passed its time limit.",
+  setup_problem: "A setup step did not go as expected.",
+};
+
+interface AttentionFacts {
+  instance: InstanceRow;
+  operations: OperationRow[];
+  /** The newest operation of each kind. */
+  byKind: Map<string, OperationRow>;
+  ladder: OperationKind[];
+  ready: boolean;
+  access: AccessView;
+  liveness: LivenessRow | null;
+  now: number;
+}
+
+/** The case a reason is for the customer, or null when it is only for us. A
+ * source we do not know is for us. */
+function attentionKindOf(
+  reason: AttentionReasonRow,
+  facts: AttentionFacts,
+): AttentionKind | null {
+  const source = reason.source_op_id;
+  if (source === "") {
+    // Only live offices are checked, so nothing closes this reason while the
+    // office is powered off.
+    if (reason.reason === LIVENESS_REASON)
+      return facts.instance.service_state === "live" ? "office_down" : null;
+    return reason.reason === PROVISIONING_STALL_REASON ? "setup_problem" : null;
+  }
+  if (isPaidWithoutOffice(source)) return "office_problem";
+  const op = facts.operations.find((row) => row.id === source);
+  if (!op) return null;
+  const kind = op.kind as OperationKind;
+  if (!OPERATION_SHOWN[kind]) return null;
+  // Only an operation's own success closes its reasons, so the reason of one
+  // that a later one replaced stays open.
+  if (facts.byKind.get(kind)?.id !== op.id) return null;
+  return !facts.ready && facts.ladder.includes(kind)
+    ? SETUP_KINDS[reason.reason_class]
+    : "office_problem";
+}
+
+/** When the restart ended that did not bring a down office back, or null. */
+function failedRestartAt(raisedAt: number, facts: AttentionFacts) {
+  const restart = facts.byKind.get("reboot");
+  if (restart?.status !== "succeeded") return null;
+  const endedAt = restart.updated_at;
+  const { liveness } = facts;
+  return endedAt >= raisedAt &&
+    liveness &&
+    liveness.strikes > 0 &&
+    (liveness.checked_at ?? 0) >= endedAt + RESTART_SETTLE_MS
+    ? endedAt
+    : null;
+}
+
+function attentionSummary(
+  item: Pick<AttentionView, "kind" | "emailAfter" | "restartedAt">,
+  facts: AttentionFacts,
+): string {
+  const words = [ATTENTION_WORDS[item.kind]];
+  if (item.restartedAt !== null)
+    words.push(
+      "The last restart did not bring it back, and one more will probably not help.",
+    );
+  if (item.kind === "office_down" && facts.access.state === "gone")
+    words.push("We cannot look inside the server.");
+  words.push(
+    item.emailAfter <= facts.now
+      ? "Email us now."
+      : "We were told, and there is nothing to do now. If this is still here after emailAfter, email us.",
+  );
+  return words.join(" ");
+}
+
+/** One item per kind, the oldest first. A down office is the only item: the
+ * others say to wait. */
+function attentionViews(
+  reasons: AttentionReasonRow[],
+  facts: AttentionFacts,
+): AttentionView[] {
+  const items = new Map<AttentionKind, Omit<AttentionView, "summary">>();
+  for (const reason of reasons) {
+    const kind = attentionKindOf(reason, facts);
+    if (!kind) continue;
+    const seen = items.get(kind);
+    const raisedAt = Math.min(reason.raised_at, seen?.raisedAt ?? Infinity);
+    items.set(kind, {
+      kind,
+      reasonClass: seen?.reasonClass ?? reason.reason_class,
+      severity: seen?.severity === "critical" ? "critical" : reason.severity,
+      raisedAt,
+      // Acknowledging is NOT clearing (slice 2): a seen condition still renders.
+      acknowledged:
+        reason.acknowledged_at !== null && (seen?.acknowledged ?? true),
+      emailAfter: kind === "office_down" ? raisedAt : raisedAt + EMAIL_AFTER_MS,
+      restartedAt:
+        kind === "office_down" ? failedRestartAt(raisedAt, facts) : null,
+    });
+  }
+  const down = items.get("office_down");
+  return (down ? [down] : [...items.values()]).map((item) => ({
+    ...item,
+    summary: attentionSummary(item, facts),
   }));
 }
 
@@ -730,10 +892,8 @@ export async function projectionFor(
   const verifyHttps = byKind.get("verify_https");
   const access = accessForRows(instance, operations, asset, asOf);
   const subscriptionRow = parsed<SubscriptionRow>(rows.subscription);
-  const attention = attentionViews(
-    JSON.parse(rows.attention) as AttentionReasonRow[],
-  );
-  const liveness = livenessFor(parsed<LivenessRow>(rows.liveness));
+  const livenessRow = parsed<LivenessRow>(rows.liveness);
+  const liveness = livenessFor(livenessRow);
   const lifecycle = await lifecycleViewOf(
     store,
     instance.id,
@@ -745,6 +905,23 @@ export async function projectionFor(
   );
 
   const ended = instance.service_state === "deprovisioned";
+  // The one terminal claim, and it rests on a SUCCEEDED probe rather than on
+  // how far down the ladder we are. A probe that succeeded before the box was
+  // deleted does not make a deleted office ready.
+  const ready = !ended && verifyHttps?.status === "succeeded";
+  const attention = attentionViews(
+    JSON.parse(rows.attention) as AttentionReasonRow[],
+    {
+      instance,
+      operations,
+      byKind,
+      ladder,
+      ready,
+      access,
+      liveness: livenessRow,
+      now: asOf,
+    },
+  );
 
   return {
     asOf,
@@ -772,10 +949,7 @@ export async function projectionFor(
     otherOperations: others.map((kind) =>
       stepFor(kind as OperationKind, byKind),
     ),
-    // The one terminal claim, and it rests on a SUCCEEDED probe rather than on
-    // how far down the ladder we are. A probe that succeeded before the box was
-    // deleted does not make a deleted office ready.
-    ready: !ended && verifyHttps?.status === "succeeded",
+    ready,
     ended,
     attention: ended ? [] : attention,
     access,

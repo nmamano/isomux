@@ -22,6 +22,11 @@ export type Rung =
  */
 export const LIVENESS_STRIKES = 3;
 
+/** The reason text of a liveness attention row, whose source id is empty.
+ * Matched on to find the row again, so it is a constant. It is here and not in
+ * liveness-watch.ts, which the web app may not reach. */
+export const LIVENESS_REASON = "the office failed its liveness checks";
+
 /** How often a live office is probed. /readyz is rate-limited at 30/min per
  * caller, so this is two orders of magnitude inside budget, and it is fast
  * enough that a reboot's dip and recovery are both visible on the dashboard. */

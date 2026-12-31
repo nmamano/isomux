@@ -10,9 +10,9 @@ import {
   releaseTestStores,
 } from "./testing/pg.ts";
 import { acknowledgeAttention } from "./attention-ack.ts";
-import { raiseAttention } from "./attention.ts";
+import { clearAttention, raiseAttention } from "./attention.ts";
 import { DEADLINES, DECLARED_UNIMPLEMENTED_KINDS } from "./operations.ts";
-import { ladderFor, projectionFor } from "./progress.ts";
+import { ladderFor, projectionFor, type AttentionView } from "./progress.ts";
 import {
   accountForDevSignIn,
   recordOrdinaryCheckoutSession,
@@ -21,9 +21,19 @@ import {
 } from "./signup.ts";
 import {
   CUSTOMER_CANCELLATION_REASON,
+  LIFECYCLE_ASSET_GONE,
+  LIFECYCLE_PROVIDER_CANCEL,
   LIFECYCLE_REASON,
   lifecycleOperationId,
+  PAYMENT_AFTER_DELETION,
+  PROMISE_BROKEN,
 } from "./lifecycle.ts";
+import { CERTIFICATE_CONTACT_REASON } from "./certificate-credentials.ts";
+import { CUSTOMER_KEY_ATTENTION_SOURCE } from "./customer-key-state.ts";
+import { LIVENESS_INTERVAL_MS, LIVENESS_STRIKES } from "./liveness.ts";
+import { watchLiveness } from "./liveness-watch.ts";
+import { PROVISIONING_STALL_REASON } from "./provisioning-stall.ts";
+import { REFUND_REQUIRED } from "./reinstatement.ts";
 
 async function tempStore(now?: () => number): Promise<Store> {
   return await openTestStore(now);
@@ -62,7 +72,7 @@ async function addOp(
   kind: string,
   status: OperationStatus,
   evidence: unknown = {},
-): Promise<void> {
+): Promise<string> {
   const id = `op-${kind}-${await store.nextSeq("audit")}`;
   await store.enqueue({
     id,
@@ -78,6 +88,7 @@ async function addOp(
       id,
     ]);
   }
+  return id;
 }
 
 /** The adoption the exercise helper performs: an existing box linked to a
@@ -342,17 +353,18 @@ describe("a deleted office", () => {
     const { reservation, account } = await signedUp(store);
     const id = reservation.instance_id;
     await addOp(store, id, "verify_https", "succeeded");
+    const failed = await addOp(store, id, "mint_invite", "failed");
     await store.sqlRun(
       "update instances set customer_ssh_key_fingerprint = $1, ssh_login_user = $2 where id = $3",
       ["SHA256:test", "owner", id],
     );
     await raiseAttention(store, {
       instanceId: id,
-      sourceOpId: "lifecycle-promise-broken",
+      sourceOpId: failed,
       reasonClass: "operation_condition",
-      reason: "the provider asset is gone before the promised date",
+      reason: "the mint was refused",
       severity: "critical",
-      actor: "lifecycle",
+      actor: "tick",
     });
     const read = async () =>
       (await projectionFor(store, { accountId: account.id, instanceId: id }))!;
@@ -527,10 +539,10 @@ describe("attention", () => {
     const store = await tempStore();
     const { reservation, account } = await signedUp(store);
     const id = reservation.instance_id;
-    await addOp(store, id, "run_installer", "running");
+    const op = await addOp(store, id, "run_installer", "running");
     await raiseAttention(store, {
       instanceId: id,
-      sourceOpId: "op-run_installer-1",
+      sourceOpId: op,
       reasonClass: "inactivity_deadline",
       reason:
         "systemd reports OnCalendar=2026-09-08 12:00:00 UTC for /root/secret-timer",
@@ -552,10 +564,10 @@ describe("attention", () => {
     const store = await tempStore();
     const { reservation, account } = await signedUp(store);
     const id = reservation.instance_id;
-    await addOp(store, id, "run_installer", "running");
+    const op = await addOp(store, id, "run_installer", "running");
     await raiseAttention(store, {
       instanceId: id,
-      sourceOpId: "op-run_installer-1",
+      sourceOpId: op,
       reasonClass: "absolute_deadline",
       reason: "the installer passed its ceiling",
       severity: "critical",
@@ -568,6 +580,362 @@ describe("attention", () => {
     }))!;
     expect(view.attention).toHaveLength(1);
     expect(view.attention[0].acknowledged).toBe(true);
+  });
+});
+
+// WHAT THE CUSTOMER IS TOLD (task e293d062). An attention reason is written for
+// an operator. The projection decides which case it is for the customer, when
+// they email us, or that it is only for us.
+describe("the attention item the customer reads", () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const START = Date.UTC(2030, 0, 15, 12);
+  const IPV4 = "169.58.97.2";
+
+  /** An office on a clock the test moves. `ready`: set up, and live. */
+  async function office(ready: boolean) {
+    const clock = { now: START };
+    const store = await tempStore(() => clock.now);
+    const { reservation, account } = await signedUp(store);
+    const id = reservation.instance_id;
+    await adopt(store, id);
+    if (ready) {
+      await addOp(store, id, "verify_https", "succeeded");
+      await store.sqlRun(
+        "update instances set service_state = 'live' where id = $1",
+        [id],
+      );
+    }
+    const view = async () =>
+      (await projectionFor(store, { accountId: account.id, instanceId: id }))!;
+    /** One real pass of the outside check. */
+    const check = async (answers: boolean) => {
+      const probed = await watchLiveness(store, {
+        holder: "prober",
+        network: { lastOutageAt: null },
+        control: async () => ({ ok: true, detail: "" }),
+        lookup: async () => IPV4,
+        connect: async () => {
+          if (!answers) throw new Error("operator-only: connection refused");
+        },
+        fetchImpl: async () => new Response("ok"),
+      });
+      expect(probed).toBe(1);
+    };
+    /** Stops answering until the outside check raises. Returns that time. */
+    const goDown = async () => {
+      for (let strike = 0; strike < LIVENESS_STRIKES; strike++) {
+        if (strike > 0) clock.now += LIVENESS_INTERVAL_MS;
+        await check(false);
+      }
+      return clock.now;
+    };
+    const raise = async (
+      sourceOpId: string,
+      over: Partial<Parameters<typeof raiseAttention>[1]> = {},
+    ) => {
+      const raised = await raiseAttention(store, {
+        instanceId: id,
+        sourceOpId,
+        reasonClass: "operation_condition",
+        reason: `operator-only: ${sourceOpId}`,
+        severity: "warning",
+        ...over,
+      });
+      expect(raised).toBe(true);
+    };
+    const restart = async (
+      status: OperationStatus,
+      createdAt: number,
+      updatedAt: number,
+    ) => {
+      const op = await addOp(store, id, "reboot", status);
+      await store.sqlRun(
+        "update operations set created_at = $1, updated_at = $2 where id = $3",
+        [createdAt, updatedAt, op],
+      );
+      return op;
+    };
+    return { store, id, clock, view, check, goDown, raise, restart };
+  }
+
+  test("a live office that does not answer: down since the raise, email now, and nothing beside it", async () => {
+    const o = await office(true);
+    const mint = await addOp(o.store, o.id, "mint_invite", "failed");
+    await o.raise(mint);
+    expect((await o.view()).attention.map((a) => a.kind)).toEqual([
+      "office_problem",
+    ]);
+
+    const raisedAt = await o.goDown();
+    const down = await o.view();
+    expect(down.attention).toEqual([
+      {
+        kind: "office_down",
+        // An open tab of the version before `kind` reads this one.
+        reasonClass: "operation_condition",
+        severity: "critical",
+        raisedAt,
+        acknowledged: false,
+        emailAfter: raisedAt,
+        restartedAt: null,
+        summary: expect.any(String),
+      },
+    ]);
+    expect(JSON.stringify(down)).not.toContain("operator-only");
+
+    // The office comes back: the page falls back to what is still open.
+    o.clock.now += LIVENESS_INTERVAL_MS;
+    await o.check(true);
+    expect((await o.view()).attention.map((a) => a.kind)).toEqual([
+      "office_problem",
+    ]);
+  });
+
+  // The operation ends when the provider accepts the restart, so an end alone
+  // does not show that the restart failed: the box needs time to come back.
+  // Times are minutes after the raise; `checked` is the last outside check.
+  test.each<
+    [string, [OperationStatus, number, number][], number, number | null]
+  >([
+    ["none", [], 60, null],
+    ["over, and the check fails later", [["succeeded", 9, 10]], 15, 10],
+    ["over just before the check", [["succeeded", 9, 10]], 14, null],
+    ["over before the raise", [["succeeded", -4, -3]], 60, null],
+    ["still running", [["running", 9, 10]], 60, null],
+    ["refused by the provider", [["failed", 9, 10]], 60, null],
+    [
+      "over, and pressed again",
+      [
+        ["succeeded", 9, 10],
+        ["running", 20, 20],
+      ],
+      60,
+      null,
+    ],
+    [
+      "over twice",
+      [
+        ["succeeded", 9, 10],
+        ["succeeded", 20, 21],
+      ],
+      60,
+      21,
+    ],
+  ])("a restart that is %s", async (_name, restarts, checked, expected) => {
+    const o = await office(true);
+    const raisedAt = await o.goDown();
+    const at = (minutes: number) => raisedAt + minutes * MINUTE;
+    for (const [status, created, updated] of restarts)
+      await o.restart(status, at(created), at(updated));
+    o.clock.now = at(checked);
+    await o.check(false);
+    // The page is read long after the check: the check is what counts.
+    o.clock.now = at(checked + 30);
+    const { attention } = await o.view();
+    expect(attention.map((a) => [a.kind, a.restartedAt])).toEqual([
+      ["office_down", expected === null ? null : at(expected)],
+    ]);
+  });
+
+  // Apps read only the summary, so it carries the facts the page adds.
+  test("the summary of a down office tells of a restart that did not help, and of access we no longer have", async () => {
+    const summary = async (
+      restarted: boolean,
+      access: "held" | "needs_attention" | "gone",
+    ) => {
+      const o = await office(true);
+      if (access === "gone")
+        await addOp(o.store, o.id, "revoke_access", "succeeded");
+      if (access === "needs_attention")
+        await o.store.sqlRun(
+          "update instances set access_window_expires_at = $1 where id = $2",
+          [START, o.id],
+        );
+      const raisedAt = await o.goDown();
+      if (restarted) {
+        await o.restart("succeeded", raisedAt, raisedAt);
+        o.clock.now = raisedAt + HOUR;
+        await o.check(false);
+      }
+      const view = await o.view();
+      expect([view.access.state, view.attention.length]).toEqual([access, 1]);
+      return view.attention[0].summary;
+    };
+    const held = await summary(false, "held");
+    expect(await summary(false, "needs_attention")).toBe(held);
+    const all = [
+      held,
+      await summary(true, "held"),
+      await summary(false, "gone"),
+      await summary(true, "gone"),
+    ];
+    expect(new Set(all).size).toBe(4);
+  });
+
+  // The prober reads live offices only, so nothing clears the row here.
+  test("an office powered off for payment is not called down", async () => {
+    const o = await office(true);
+    await o.goDown();
+    expect((await o.view()).attention).toHaveLength(1);
+    await o.store.sqlRun(
+      "update instances set service_state = 'suspended' where id = $1",
+      [o.id],
+    );
+    expect(await o.store.openReasons(o.id)).toHaveLength(1);
+    expect((await o.view()).attention).toEqual([]);
+  });
+
+  test.each<
+    [
+      "setup" | "ready",
+      string | null,
+      AttentionView["reasonClass"],
+      AttentionView["kind"],
+    ]
+  >([
+    ["setup", "run_installer", "inactivity_deadline", "setup_slow"],
+    ["setup", "run_installer", "absolute_deadline", "setup_overdue"],
+    ["setup", "run_installer", "operation_condition", "setup_problem"],
+    // A paid office whose setup never started has no operation.
+    ["setup", null, "operation_condition", "setup_problem"],
+    ["ready", "mint_invite", "inactivity_deadline", "office_problem"],
+    ["ready", "mint_invite", "absolute_deadline", "office_problem"],
+    ["ready", "reboot", "operation_condition", "office_problem"],
+    ["ready", "power_on", "operation_condition", "office_problem"],
+  ])("%s office, %s, %s: %s", async (phase, kind, reasonClass, expected) => {
+    const o = await office(phase === "ready");
+    const source = kind ? await addOp(o.store, o.id, kind, "running") : "";
+    await o.raise(source, {
+      reasonClass,
+      ...(kind ? {} : { reason: PROVISIONING_STALL_REASON }),
+    });
+    o.clock.now += 3 * HOUR;
+    const view = await o.view();
+    expect(view.ready).toBe(phase === "ready");
+    expect(view.attention).toEqual([
+      {
+        kind: expected,
+        reasonClass,
+        severity: "warning",
+        raisedAt: START,
+        acknowledged: false,
+        emailAfter: START + 12 * HOUR,
+        restartedAt: null,
+        summary: expect.any(String),
+      },
+    ]);
+    // The office was set up long ago: the customer reads nothing of a setup.
+    if (phase === "ready")
+      expect(view.attention[0].summary).not.toMatch(/set.?up/i);
+  });
+
+  test("what only we can act on is left out, and a payment that brought no office back is not", async () => {
+    for (const ready of [false, true]) {
+      const o = await office(ready);
+      const shown = async (
+        source: string,
+        over: Parameters<typeof o.raise>[1] = {},
+      ) => {
+        await o.raise(source, over);
+        const open = await o.store.openReasons(o.id);
+        const kinds = (await o.view()).attention.map((a) => a.kind);
+        for (const row of open) await clearAttention(o.store, o.id, row.id);
+        return [open.length, kinds];
+      };
+      for (const source of [
+        CUSTOMER_KEY_ATTENTION_SOURCE,
+        "plan-price:sub_test",
+        "plan:asset-test",
+        "ipv4:asset-test",
+        "sub_test",
+        PROMISE_BROKEN,
+        LIFECYCLE_ASSET_GONE,
+        LIFECYCLE_PROVIDER_CANCEL,
+        "a-source-of-a-later-version",
+      ])
+        expect([ready, source, ...(await shown(source))]).toEqual([
+          ready,
+          source,
+          1,
+          [],
+        ]);
+      expect([
+        ready,
+        ...(await shown("", { reason: CERTIFICATE_CONTACT_REASON })),
+      ]).toEqual([ready, 1, []]);
+      for (const kind of [
+        "power_off",
+        "expire_checkout",
+        "cancel_asset",
+        "remove_dns",
+        "repoint_dns",
+        "payment_notice",
+        "payment_reminder",
+      ]) {
+        const op = await addOp(o.store, o.id, kind, "failed");
+        expect([ready, kind, ...(await shown(op))]).toEqual([
+          ready,
+          kind,
+          1,
+          [],
+        ]);
+      }
+      for (const source of [
+        PAYMENT_AFTER_DELETION,
+        `${REFUND_REQUIRED}:attempt-test`,
+      ])
+        expect([ready, source, ...(await shown(source))]).toEqual([
+          ready,
+          source,
+          1,
+          ["office_problem"],
+        ]);
+    }
+  });
+
+  // Only an operation's own success clears its reason, so the reason of one
+  // that a later one replaced stays open.
+  test("a failed operation that a later one replaced is not shown", async () => {
+    const o = await office(true);
+    const first = await o.restart("failed", START, START);
+    await o.raise(first, { severity: "critical" });
+    expect((await o.view()).attention).toHaveLength(1);
+    o.clock.now += HOUR;
+    await o.restart("succeeded", o.clock.now, o.clock.now);
+    expect(await o.store.openReasons(o.id)).toHaveLength(1);
+    expect((await o.view()).attention).toEqual([]);
+  });
+
+  test("two reasons of one kind are one item: the first time, the worst severity, seen when both are", async () => {
+    const o = await office(false);
+    const op = await addOp(o.store, o.id, "run_installer", "running");
+    await o.raise(op);
+    await acknowledgeAttention(o.store, o.id, "operator");
+    const item = async () => {
+      const { attention } = await o.view();
+      expect(attention).toHaveLength(1);
+      const { kind, raisedAt, severity, acknowledged, emailAfter } =
+        attention[0];
+      return { kind, raisedAt, severity, acknowledged, emailAfter };
+    };
+    const one = {
+      kind: "setup_problem",
+      raisedAt: START,
+      severity: "warning",
+      acknowledged: true,
+      emailAfter: START + 12 * HOUR,
+    } as const;
+    expect(await item()).toEqual(one);
+    o.clock.now += HOUR;
+    await o.raise(op, { reason: "operator-only: again", severity: "critical" });
+    expect(await item()).toEqual({
+      ...one,
+      severity: "critical",
+      acknowledged: false,
+    });
+    await acknowledgeAttention(o.store, o.id, "operator");
+    expect(await item()).toEqual({ ...one, severity: "critical" });
   });
 });
 

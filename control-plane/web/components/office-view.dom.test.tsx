@@ -690,11 +690,14 @@ describe("the setup-time note", () => {
       {
         attention: [
           {
+            kind: "setup_slow",
             reasonClass: "inactivity_deadline",
             severity: "warning",
             summary: "A step is slow.",
             acknowledged: false,
             raisedAt: 0,
+            emailAfter: 1,
+            restartedAt: null,
           },
         ],
       },
@@ -1104,4 +1107,165 @@ describe("an end that the customer did not schedule", () => {
       ]).toEqual([policy, 1, 1, 0]);
     },
   );
+});
+
+// THE ATTENTION MESSAGE (task e293d062). The projection decides the case; the
+// page says it, with the times, and says whether to email us now or later.
+describe("the attention message", () => {
+  const HOUR = 3_600_000;
+  const RAISED = Date.UTC(2030, 0, 15, 12);
+  type Item = ProgressView["attention"][number];
+  const item = (kind: Item["kind"], over: Partial<Item> = {}): Item => ({
+    kind,
+    reasonClass: "operation_condition",
+    severity: "critical",
+    raisedAt: RAISED,
+    acknowledged: false,
+    emailAfter: kind === "office_down" ? RAISED : RAISED + 12 * HOUR,
+    restartedAt: null,
+    summary: "English from the projection",
+    ...over,
+  });
+  const office = (
+    attention: Item[],
+    over: Partial<ProgressView> = {},
+  ): ProgressView => {
+    const ready = attention.every((a) => a.kind.startsWith("office"));
+    return {
+      ...liveView,
+      asOf: RAISED + HOUR,
+      ready,
+      serviceState: ready ? "live" : "provisioning",
+      attention,
+      ...over,
+    };
+  };
+  const show = async (view: ProgressView) => {
+    await act(async () => root?.unmount());
+    box?.remove();
+    box = document.createElement("div");
+    document.body.append(box);
+    root = createRoot(box);
+    await act(async () => {
+      root!.render(
+        createElement(OfficeView, {
+          language: "en",
+          initial: view,
+          instanceId: view.instanceId,
+        }),
+      );
+    });
+    const callout = box.querySelector<HTMLElement>('[data-testid="attention"]');
+    const status = box.querySelector('[data-testid="office-status"]')!;
+    return {
+      group: callout?.getAttribute("data-attention") ?? null,
+      email: callout?.getAttribute("data-email") ?? null,
+      text: callout?.textContent ?? null,
+      lines: callout?.querySelectorAll("li").length ?? 0,
+      times: [...(callout?.querySelectorAll("time") ?? [])].map((time) =>
+        Date.parse(time.getAttribute("datetime") ?? ""),
+      ),
+      mail:
+        callout?.querySelector(`a[href="mailto:${SUPPORT_EMAIL}"]`)
+          ?.textContent ?? null,
+      state: status.getAttribute("data-state"),
+      status: status.textContent,
+    };
+  };
+
+  const DEADLINE = RAISED + 12 * HOUR;
+  test.each<[Item["kind"], number, string, string, number[], string]>([
+    ["office_down", 1, "down", "now", [RAISED], "failed"],
+    ["office_problem", 1, "problem", "after", [RAISED, DEADLINE], "done"],
+    ["setup_slow", 1, "setup", "after", [RAISED, DEADLINE], "active"],
+    ["setup_overdue", 1, "setup", "after", [RAISED, DEADLINE], "active"],
+    ["setup_problem", 1, "setup", "after", [RAISED, DEADLINE], "active"],
+    // The deadline is over: no date in the past to wait for.
+    ["office_problem", 12, "problem", "now", [RAISED], "done"],
+    ["setup_slow", 100, "setup", "now", [RAISED], "active"],
+  ])(
+    "%s, read %i hours after: %s, email %s",
+    async (kind, hours, group, email, times, state) => {
+      const page = await show(
+        office([item(kind)], { asOf: RAISED + hours * HOUR }),
+      );
+      expect(page).toMatchObject({
+        group,
+        email,
+        times,
+        state,
+        mail: SUPPORT_EMAIL,
+      });
+    },
+  );
+
+  test("the wait and the call to email now do not read the same", async () => {
+    for (const kind of ["office_problem", "setup_problem"] as const) {
+      const wait = await show(office([item(kind)]));
+      const now = await show(office([item(kind)], { asOf: DEADLINE }));
+      expect([kind, wait.text === now.text]).toEqual([kind, false]);
+    }
+  });
+
+  test("a down office: the head stops saying ready, and a restart that did not help is told with its time", async () => {
+    const well = await show(office([]));
+    expect(well).toMatchObject({ group: null, state: "done" });
+    const down = await show(office([item("office_down")]));
+    expect(down.status).not.toBe(well.status);
+    const restartedAt = RAISED + HOUR / 2;
+    const again = await show(office([item("office_down", { restartedAt })]));
+    expect(again).toMatchObject({
+      group: "down",
+      email: "now",
+      times: [RAISED, restartedAt],
+    });
+  });
+
+  test("we say that we have no access only when our key is gone", async () => {
+    const text = async (state: ProgressView["access"]["state"]) =>
+      (
+        await show(
+          office([item("office_down")], {
+            access: { state, expiresAt: null, ceilingProven: true },
+          }),
+        )
+      ).text;
+    const held = await text("held");
+    expect(await text("needs_attention")).toBe(held);
+    expect(await text("gone")).not.toBe(held);
+  });
+
+  test("several items of a setup: a line each, and the times of the first", async () => {
+    const later = item("setup_overdue", {
+      raisedAt: RAISED + HOUR,
+      emailAfter: DEADLINE + HOUR,
+    });
+    const page = await show(
+      office([later, item("setup_slow")], { asOf: RAISED + 2 * HOUR }),
+    );
+    expect(page).toMatchObject({
+      group: "setup",
+      email: "after",
+      lines: 2,
+      times: [RAISED, DEADLINE],
+    });
+  });
+
+  test("an item we have seen says so, and a down office still says to email now", async () => {
+    for (const kind of ["office_down", "setup_slow"] as const) {
+      const fresh = await show(office([item(kind)]));
+      const seen = await show(office([item(kind, { acknowledged: true })]));
+      expect([kind, seen.text === fresh.text]).toEqual([kind, false]);
+      expect([kind, seen.email]).toEqual([kind, fresh.email]);
+    }
+  });
+
+  test("an office that was set up reads nothing of a setup", async () => {
+    for (const kind of ["office_down", "office_problem"] as const)
+      for (const asOf of [RAISED + HOUR, DEADLINE]) {
+        const { text } = await show(office([item(kind)], { asOf }));
+        expect(text!.length).toBeGreaterThan(0);
+        expect(text).not.toMatch(/set.?up/i);
+      }
+  });
 });

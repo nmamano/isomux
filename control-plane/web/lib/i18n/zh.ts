@@ -208,14 +208,29 @@ export const zh: Catalog = {
     "已有另一个页面为此办公室保存了密钥。只有那个页面的密钥文件有效。如果你从本页面下载过密钥文件，请将其删除。",
   "serverKey.missed":
     "设置此办公室访问权限的时间已过，且办公室没有管理员密钥。还没有人打开过此办公室，因此不会丢失任何工作。请发送邮件至 <mail>{address}</mail>，我们会帮助你设置新的办公室。",
-  "office.attention.heading": "我们需要检查设置",
+  "office.notAnswering": "没有响应",
   "office.attention.seen": "（我们已看到）",
-  "office.attention.note":
-    "无需采取任何操作。我们已收到通知。如果 12 小时后仍显示此消息，请发送邮件至 <mail>{address}</mail>。",
-  "attention.labelInactivityDeadline":
-    "某个步骤耗时超过预期。我们将继续设置办公室。",
-  "attention.labelAbsoluteDeadline": "某个步骤已超过时限。我们将检查设置。",
-  "attention.labelOperationCondition": "某个步骤需要我们处理。我们将检查设置。",
+  "office.attention.down.heading": "你的办公室没有响应",
+  "office.attention.setup.heading": "我们需要检查设置",
+  "office.attention.problem.heading": "我们需要检查你的办公室",
+  "office.attention.downSince": "开始时间",
+  "office.attention.toldAt": "我们收到通知的时间",
+  "office.attention.restartedAt": "上次重启",
+  "office.attention.emailAfter": "在此时间之后联系我们",
+  "office.attention.restartFailed":
+    "重启没有使其恢复。再次重启很可能也没有帮助。",
+  "office.attention.downEmail":
+    "请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
+  "office.attention.downNoAccess":
+    "我们无法查看你的服务器内部。请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
+  "office.attention.wait":
+    "现在无需采取任何操作。如果在该时间之后仍显示此消息，请发送邮件至 <mail>{address}</mail>。",
+  "office.attention.overdue":
+    "问题尚未解决。请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
+  "attention.labelSetupSlow": "某个设置步骤耗时超过预期。",
+  "attention.labelSetupOverdue": "某个设置步骤已超过时限。",
+  "attention.labelSetupProblem": "某个设置步骤未按预期进行。",
+  "attention.labelOfficeProblem": "办公室的某个步骤未按预期完成。",
   "office.access.notStarted": "Hosted Isomux Provisioning 尚未持有服务器密钥。",
   "office.access.gone": "Hosted Isomux Provisioning 已不再持有服务器密钥。",
   "office.access.needsAttention":
@@ -263,7 +278,7 @@ export const zh: Catalog = {
   "office.revocation.removing": "我们正在从服务器中移除密钥。",
   "office.livenessHeading": "是否有响应？",
   "office.liveness.unreachable":
-    "办公室在最近 {strikes} 次检查中均未响应：{words}。我们已收到报告。",
+    "办公室在最近 {strikes} 次检查中均未响应：{words}。",
   "office.liveness.strike": "上次检查未能连通：{words}。",
   "office.liveness.ok": "刚刚检查：{words}。",
   "liveness.labelDns": "正在等待域名解析",

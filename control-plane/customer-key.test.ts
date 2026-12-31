@@ -980,9 +980,11 @@ describe("nobody saves a key", () => {
     await b.serve();
     b.clock.at = b.ceiling - CUSTOMER_KEY_WARNING_LEAD_MS;
     await b.sweep();
+    // A source the page shows: it leaves out what it does not know.
+    const failed = await b.op("mint_invite", "failed");
     await raiseAttention(b.store, {
       instanceId: b.instanceId,
-      sourceOpId: "",
+      sourceOpId: failed.id,
       reasonClass: "operation_condition",
       reason: "something else",
       severity: "critical",

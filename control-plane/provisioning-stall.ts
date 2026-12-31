@@ -5,11 +5,14 @@
 
 import { clearAttentionIn, raiseAttentionIn } from "./attention.ts";
 import type { Store } from "./store.ts";
-import { stalledSql } from "./provisioning-stall-sql.ts";
+import {
+  PROVISIONING_STALL_REASON,
+  stalledSql,
+} from "./provisioning-stall-sql.ts";
+
+export { PROVISIONING_STALL_REASON };
 
 export const PROVISIONING_STALL_MS = 30 * 60_000;
-export const PROVISIONING_STALL_REASON =
-  "Provisioning did not start within 30 minutes, and no operation was enqueued.";
 const ACTOR = "provisioning-stall";
 
 interface Candidate {

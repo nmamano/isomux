@@ -260,16 +260,33 @@ export const es: Catalog = {
   "serverKey.missed":
     "El plazo para configurar el acceso a esta oficina ha terminado y no tiene clave de administrador. Nadie ha abierto la oficina todavía, así que no se pierde ningún trabajo. Escribe a <mail>{address}</mail> y te ayudaremos a configurar una nueva.",
 
-  "office.attention.heading": "Tenemos que revisar tu configuración",
+  "office.notAnswering": "no responde",
   "office.attention.seen": " (ya lo hemos visto)",
-  "office.attention.note":
-    "No tienes que hacer nada. Ya se nos ha avisado. Si este mensaje sigue aquí dentro de 12 horas, escribe a <mail>{address}</mail>.",
-  "attention.labelInactivityDeadline":
-    "Un paso está tardando más de lo esperado. Seguiremos configurando tu oficina.",
-  "attention.labelAbsoluteDeadline":
-    "Un paso ha superado su límite de tiempo. Revisaremos tu configuración.",
-  "attention.labelOperationCondition":
-    "Un paso necesita nuestra atención. Revisaremos tu configuración.",
+  "office.attention.down.heading": "Tu oficina no responde",
+  "office.attention.setup.heading": "Tenemos que revisar tu configuración",
+  "office.attention.problem.heading": "Tenemos que revisar tu oficina",
+  "office.attention.downSince": "Desde",
+  "office.attention.toldAt": "Se nos avisó",
+  "office.attention.restartedAt": "Último reinicio",
+  "office.attention.emailAfter": "Escríbenos después de",
+  "office.attention.restartFailed":
+    "El reinicio no la ha recuperado. Otro más probablemente no ayudará.",
+  "office.attention.downEmail":
+    "Escribe ahora a <mail>{address}</mail> y te ayudaremos.",
+  "office.attention.downNoAccess":
+    "No podemos ver el interior de tu servidor. Escribe ahora a <mail>{address}</mail> y te ayudaremos.",
+  "office.attention.wait":
+    "Ahora no tienes que hacer nada. Si este mensaje sigue aquí después de esa hora, escribe a <mail>{address}</mail>.",
+  "office.attention.overdue":
+    "Aún no está resuelto. Escribe ahora a <mail>{address}</mail> y te ayudaremos.",
+  "attention.labelSetupSlow":
+    "Un paso de la configuración está tardando más de lo esperado.",
+  "attention.labelSetupOverdue":
+    "Un paso de la configuración ha superado su límite de tiempo.",
+  "attention.labelSetupProblem":
+    "Un paso de la configuración no ha ido como esperábamos.",
+  "attention.labelOfficeProblem":
+    "Un paso para tu oficina no ha terminado como esperábamos.",
 
   "office.access.notStarted":
     "Hosted Isomux Provisioning todavía no tiene una clave de tu servidor.",
@@ -338,7 +355,7 @@ export const es: Catalog = {
 
   "office.livenessHeading": "¿Responde?",
   "office.liveness.unreachable":
-    "Tu oficina no ha respondido a sus últimas {strikes} comprobaciones: {words}. Ya se nos ha avisado.",
+    "Tu oficina no ha respondido a sus últimas {strikes} comprobaciones: {words}.",
   "office.liveness.strike": "La última comprobación no llegó: {words}.",
   "office.liveness.ok": "Comprobado ahora mismo: {words}.",
   "liveness.labelDns": "esperando a que el nombre se resuelva",

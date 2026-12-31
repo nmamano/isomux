@@ -822,6 +822,61 @@ describe("Cloud MCP bearer boundary and tools", () => {
     expect(status).not.toContain('"access"');
   });
 
+  // An app says the same as the page: the same words, and the times as data.
+  test("get_office_status gives each attention item its words, its times and our address", async () => {
+    const raisedAt = 1_800_000_000_000;
+    officeRoute = {
+      ...officeProjection,
+      attention: [
+        {
+          kind: "office_down",
+          reasonClass: "operation_condition",
+          severity: "critical",
+          raisedAt,
+          acknowledged: false,
+          emailAfter: raisedAt,
+          restartedAt: raisedAt + 60_000,
+          summary: "Words of the projection.",
+        },
+        {
+          kind: "setup_slow",
+          reasonClass: "inactivity_deadline",
+          severity: "warning",
+          raisedAt,
+          acknowledged: false,
+          emailAfter: raisedAt + 120_000,
+          restartedAt: null,
+          summary: "Other words.",
+        },
+      ],
+    };
+    const client = await connectMcp();
+    const result = await client.callTool({
+      name: "get_office_status",
+      arguments: { office: "north" },
+    });
+    const { attention } = toolJson(result) as { attention: unknown[] };
+    const since = "2027-01-15T08:00:00.000Z";
+    expect(attention).toEqual([
+      {
+        summary: "Words of the projection.",
+        severity: "critical",
+        since,
+        emailAfter: since,
+        restartedAt: "2027-01-15T08:01:00.000Z",
+        email: "llc@isomux.com",
+      },
+      {
+        summary: "Other words.",
+        severity: "warning",
+        since,
+        emailAfter: "2027-01-15T08:02:00.000Z",
+        restartedAt: null,
+        email: "llc@isomux.com",
+      },
+    ]);
+  });
+
   test("get_license projects the account view without its secret or private fields", async () => {
     const client = await connectMcp();
     const result = await client.callTool({

@@ -259,16 +259,33 @@ export const ca: Catalog = {
   "serverKey.missed":
     "El termini per configurar l'accés a aquesta oficina s'ha acabat i no té clau d'administrador. Encara ningú ha obert l'oficina, així que no es perd cap feina. Escriu a <mail>{address}</mail> i t'ajudarem a configurar-ne una de nova.",
 
-  "office.attention.heading": "Hem de revisar la teva configuració",
+  "office.notAnswering": "no respon",
   "office.attention.seen": " (ja ho hem vist)",
-  "office.attention.note":
-    "No has de fer res. Ja se'ns ha avisat. Si aquest missatge encara hi és d'aquí a 12 hores, escriu a <mail>{address}</mail>.",
-  "attention.labelInactivityDeadline":
-    "Un pas triga més del que esperàvem. Continuarem configurant la teva oficina.",
-  "attention.labelAbsoluteDeadline":
-    "Un pas ha superat el seu límit de temps. Revisarem la teva configuració.",
-  "attention.labelOperationCondition":
-    "Un pas necessita la nostra atenció. Revisarem la teva configuració.",
+  "office.attention.down.heading": "La teva oficina no respon",
+  "office.attention.setup.heading": "Hem de revisar la teva configuració",
+  "office.attention.problem.heading": "Hem de revisar la teva oficina",
+  "office.attention.downSince": "Des de",
+  "office.attention.toldAt": "Se'ns va avisar",
+  "office.attention.restartedAt": "Últim reinici",
+  "office.attention.emailAfter": "Escriu-nos després de",
+  "office.attention.restartFailed":
+    "El reinici no l'ha recuperada. Un altre probablement no ajudarà.",
+  "office.attention.downEmail":
+    "Escriu ara a <mail>{address}</mail> i t'ajudarem.",
+  "office.attention.downNoAccess":
+    "No podem veure l'interior del teu servidor. Escriu ara a <mail>{address}</mail> i t'ajudarem.",
+  "office.attention.wait":
+    "Ara no has de fer res. Si aquest missatge encara hi és després d'aquesta hora, escriu a <mail>{address}</mail>.",
+  "office.attention.overdue":
+    "Encara no està resolt. Escriu ara a <mail>{address}</mail> i t'ajudarem.",
+  "attention.labelSetupSlow":
+    "Un pas de la configuració triga més del que esperàvem.",
+  "attention.labelSetupOverdue":
+    "Un pas de la configuració ha superat el seu límit de temps.",
+  "attention.labelSetupProblem":
+    "Un pas de la configuració no ha anat com esperàvem.",
+  "attention.labelOfficeProblem":
+    "Un pas per a la teva oficina no ha acabat com esperàvem.",
 
   "office.access.notStarted":
     "Hosted Isomux Provisioning encara no té una clau del teu servidor.",
@@ -338,7 +355,7 @@ export const ca: Catalog = {
 
   "office.livenessHeading": "Respon?",
   "office.liveness.unreachable":
-    "La teva oficina no ha respost a les últimes {strikes} comprovacions: {words}. Ja se'ns ha avisat.",
+    "La teva oficina no ha respost a les últimes {strikes} comprovacions: {words}.",
   "office.liveness.strike": "L'última comprovació no ha arribat: {words}.",
   "office.liveness.ok": "Comprovat ara mateix: {words}.",
   "liveness.labelDns": "esperant que el nom es resolgui",

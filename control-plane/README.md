@@ -1811,6 +1811,15 @@ a provisioner started without one refuses to serve the seam at all, and says so.
   only a later `ok` clears it - an office failing dns, then tls, then tcp would
   otherwise look like it keeps recovering. The due test and the claim are one
   UPDATE, so two overlapping provisioners cannot count one outage twice.
+- **The customer reads a case, not our reason.** `progress.ts` turns each open
+  attention reason into a kind: a live office that does not answer (email us
+  now), a setup that still runs, or another problem of an office that is set up
+  (email us 12 hours after the raise). A reason with a source it does not know,
+  or of an operation that only we can act on (`OPERATION_SHOWN`), is left out.
+  A down office says that a restart did not help only when an outside check
+  failed 5 minutes or more after it: a restart ends when the provider accepts
+  it. The office page shows the times in the reader's zone; the Isomux Cloud MCP
+  gives the same words and times.
 - **We never restart a ready office by ourselves.** From then on it is the
   customer's button and nothing else, because the failure may be ours. Before
   that, setup restarts a new server once when Ubuntu asks for it
@@ -2818,7 +2827,7 @@ reading the request there would make every route dynamic. Each page declares its
 own language through `<DocumentLanguage>`, which moves the attribute to match the
 text and puts it back to English on ops.
 
-The step ladder, the liveness rungs and the attention classes are translated from
+The step ladder, the liveness rungs and the attention kinds are translated from
 the ids the projection already carries, with the sentence `progress.ts` worded as
 the fallback for an id we have no key for. The key is DERIVED from the id rather
 than looked up in a table, because `web-boundary.test.ts` forbids any file under

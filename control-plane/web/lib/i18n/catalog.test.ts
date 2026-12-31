@@ -218,7 +218,7 @@ test("a key an id can reach takes no placeholder", () => {
  * Two kinds of key are not spelled at a call site and are exempted by rule
  * rather than by name:
  *   - the id-derived namespaces, because `keyForId` builds the key from an
- *     operation kind, a liveness rung or an attention class, and no file under
+ *     operation kind, a liveness rung or an attention kind, and no file under
  *     web/ may spell an operation kind at all (web-boundary.test.ts); and
  *     `refusalText` builds a refusal key from the code the server sent;
  *   - the leaves of a plural pair, because `tn()` is called with the base.

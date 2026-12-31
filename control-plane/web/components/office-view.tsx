@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProgressView } from "../lib/services.server";
 import { customerPriceLine } from "./plan-copy";
 import { PolicyNotice } from "./policy-notice";
@@ -14,6 +14,7 @@ import {
   type RefusalTable,
 } from "../lib/i18n/refusal-text";
 import { SUPPORT_EMAIL } from "../lib/support-email";
+import { LocalTime } from "./local-time";
 import { ServerKeyCard } from "./server-key-card";
 import { AppConfirm, confirmTarget, useAppConfirm } from "./app-confirm";
 
@@ -53,7 +54,7 @@ const GRACE_DAYS = 7;
  * The control plane's ids, mapped to catalog keys.
  *
  * The PROJECTION already carries an id beside every sentence it words for us -
- * a step's `kind`, a liveness `rung`, an attention `reasonClass` - so this page
+ * a step's `kind`, a liveness `rung`, an attention item's `kind` - so this page
  * translates from the id and never has to parse the English. `control-plane/
  * progress.ts` keeps its own English for the CLI and the ops floor, which are
  * English by ruling; an id we have no key for falls back to the sentence the
@@ -431,6 +432,114 @@ function confirmCallout(
   ) : null;
 }
 
+/** What the attention message is about, by its most pressing item. */
+function attentionGroup(
+  items: ProgressView["attention"],
+): "down" | "setup" | "problem" {
+  if (items.some((item) => item.kind === "office_down")) return "down";
+  return items.some((item) => item.kind !== "office_problem")
+    ? "setup"
+    : "problem";
+}
+
+const ATTENTION_HEADINGS = {
+  down: "office.attention.down.heading",
+  setup: "office.attention.setup.heading",
+  problem: "office.attention.problem.heading",
+} as const;
+
+/** What went wrong, since when, and when to email us. The projection decides
+ * the case; the times are in the reader's zone. */
+function AttentionCallout({
+  i18n,
+  language,
+  view,
+}: {
+  i18n: WebTranslator;
+  language: SupportedLanguageCode;
+  view: ProgressView;
+}) {
+  const items = view.attention;
+  const group = attentionGroup(items);
+  const since = Math.min(...items.map((item) => item.raisedAt));
+  const emailAfter = Math.min(...items.map((item) => item.emailAfter));
+  // The server's clock, not the browser's.
+  const emailNow = emailAfter <= view.asOf;
+  const restartedAt =
+    items.find((item) => item.restartedAt !== null)?.restartedAt ?? null;
+  const times: [PlainMessageKey, number][] = [
+    [
+      group === "down"
+        ? "office.attention.downSince"
+        : "office.attention.toldAt",
+      since,
+    ],
+  ];
+  if (restartedAt !== null)
+    times.push(["office.attention.restartedAt", restartedAt]);
+  if (!emailNow) times.push(["office.attention.emailAfter", emailAfter]);
+  const advice = !emailNow
+    ? "office.attention.wait"
+    : group !== "down"
+      ? "office.attention.overdue"
+      : view.access.state === "gone"
+        ? "office.attention.downNoAccess"
+        : "office.attention.downEmail";
+  const email = {
+    address: SUPPORT_EMAIL,
+    mail: (chunk: ReactNode) => <a href={`mailto:${SUPPORT_EMAIL}`}>{chunk}</a>,
+  };
+  const seen = (item: (typeof items)[number]) =>
+    item.acknowledged ? i18n.t("office.attention.seen") : "";
+  return (
+    <section
+      className="callout callout-danger"
+      data-testid="attention"
+      data-attention={group}
+      data-email={emailNow ? "now" : "after"}
+    >
+      {/* The icon is decorative: the heading beside it already names the
+          condition, and the left rule marks the banner out. Between the
+          three, nothing here depends on seeing the colour. */}
+      <div className="callout-head">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 1.5a1 1 0 0 1 .87.5l6 10.5A1 1 0 0 1 14 14H2a1 1 0 0 1-.87-1.5l6-10.5A1 1 0 0 1 8 1.5Zm0 3.75a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0v-3A.75.75 0 0 0 8 5.25ZM8 12a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" />
+        </svg>
+        <strong>
+          {i18n.t(ATTENTION_HEADINGS[group])}
+          {group === "down" && seen(items[0])}
+        </strong>
+      </div>
+      {group !== "down" && (
+        <ul className="rows">
+          {items.map((item) => (
+            <li key={item.kind} data-severity={item.severity}>
+              {fromId(i18n, "attention", item.kind, item.summary)}
+              {seen(item)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* Each time has a line of its own: in a sentence, the reader's time
+          could wrap where the first drawing did not, and move the page. */}
+      <dl className="callout-times">
+        {times.map(([label, at]) => (
+          <div key={label}>
+            <dt>{i18n.t(label)}</dt>
+            <dd>
+              <LocalTime at={at} language={language} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {restartedAt !== null && (
+        <p>{i18n.t("office.attention.restartFailed")}</p>
+      )}
+      <p>{i18n.rich(advice, email)}</p>
+    </section>
+  );
+}
+
 /** What the setup-time note says: null while no setup runs, and with an
  * attention item, whose text says that a step takes longer. The page makes the
  * key, and a reload makes another one, so closing it is safe only after the
@@ -504,6 +613,7 @@ export function OfficeView({
   // Stripe ended alike. The page then offers nothing that needs the box: the
   // projection still says ready, and the last liveness row still says serving.
   const poweredOff = view.serviceState === "suspended";
+  const down = attentionGroup(view.attention) === "down";
   const paymentStep: ProgressView["steps"][number] = {
     kind: "waiting-for-payment" as ProgressView["steps"][number]["kind"],
     // The only step this page invents. Its label is the English fallback for a
@@ -1055,9 +1165,11 @@ export function OfficeView({
               ? "ended"
               : poweredOff
                 ? "powered-off"
-                : view.ready
-                  ? "done"
-                  : "active"
+                : down
+                  ? "failed"
+                  : view.ready
+                    ? "done"
+                    : "active"
           }
           data-testid="office-status"
         >
@@ -1065,9 +1177,11 @@ export function OfficeView({
             ? i18n.t("home.ended")
             : poweredOff
               ? i18n.t("home.poweredOff")
-              : view.ready
-                ? i18n.t("home.ready")
-                : i18n.t("home.notReady")}
+              : down
+                ? i18n.t("office.notAnswering")
+                : view.ready
+                  ? i18n.t("home.ready")
+                  : i18n.t("home.notReady")}
         </span>
         {view.ready && !poweredOff && invitePathOffered && (
           <a
@@ -1124,31 +1238,7 @@ export function OfficeView({
         </section>
       )}
       {view.attention.length > 0 && (
-        <section className="callout callout-danger" data-testid="attention">
-          {/* The icon is decorative: the heading beside it already names the
-              condition, and the left rule marks the banner out. Between the
-              three, nothing here depends on seeing the colour. */}
-          <div className="callout-head">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 1.5a1 1 0 0 1 .87.5l6 10.5A1 1 0 0 1 14 14H2a1 1 0 0 1-.87-1.5l6-10.5A1 1 0 0 1 8 1.5Zm0 3.75a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0v-3A.75.75 0 0 0 8 5.25ZM8 12a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" />
-            </svg>
-            <strong>{i18n.t("office.attention.heading")}</strong>
-          </div>
-          <ul className="rows">
-            {view.attention.map((item, index) => (
-              <li key={index} data-severity={item.severity}>
-                {fromId(i18n, "attention", item.reasonClass, item.summary)}
-                {item.acknowledged ? i18n.t("office.attention.seen") : ""}
-              </li>
-            ))}
-          </ul>
-          <p>
-            {i18n.rich("office.attention.note", {
-              address: SUPPORT_EMAIL,
-              mail: (chunk) => <a href={`mailto:${SUPPORT_EMAIL}`}>{chunk}</a>,
-            })}
-          </p>
-        </section>
+        <AttentionCallout i18n={i18n} language={language} view={view} />
       )}
 
       {setupTime && (

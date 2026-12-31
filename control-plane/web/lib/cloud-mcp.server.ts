@@ -29,6 +29,7 @@ import { MIN_SEATS } from "../../enterprise-billing";
 import { DEFAULT_LANGUAGE, type SupportedLanguageCode } from "./i18n/languages";
 import { refusalText } from "./i18n/refusal-text";
 import { translatorFor } from "./i18n/translate";
+import { SUPPORT_EMAIL } from "./support-email";
 import {
   accountHasEnterprise,
   accountSettings,
@@ -679,6 +680,9 @@ function officeStatus(office: ProgressView) {
       summary: item.summary,
       severity: item.severity,
       since: when(item.raisedAt),
+      emailAfter: when(item.emailAfter),
+      restartedAt: when(item.restartedAt),
+      email: SUPPORT_EMAIL,
     })),
   };
 }
