@@ -81,6 +81,7 @@ const office: OfficeCard = {
   ready: true,
   ended: false,
   poweredOff: false,
+  notAnswering: false,
   plan: {
     label: "Entry",
     specification: "4 vCPU, 8 GB RAM, 100 GB SSD",

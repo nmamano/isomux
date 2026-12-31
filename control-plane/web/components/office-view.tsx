@@ -14,6 +14,7 @@ import {
   type RefusalTable,
 } from "../lib/i18n/refusal-text";
 import { SUPPORT_EMAIL } from "../lib/support-email";
+import { officeChip, officeNotAnswering } from "../lib/office-state";
 import { LocalTime } from "./local-time";
 import { ServerKeyCard } from "./server-key-card";
 import { AppConfirm, confirmTarget, useAppConfirm } from "./app-confirm";
@@ -436,7 +437,7 @@ function confirmCallout(
 function attentionGroup(
   items: ProgressView["attention"],
 ): "down" | "setup" | "problem" {
-  if (items.some((item) => item.kind === "office_down")) return "down";
+  if (officeNotAnswering(items)) return "down";
   return items.some((item) => item.kind !== "office_problem")
     ? "setup"
     : "problem";
@@ -613,7 +614,12 @@ export function OfficeView({
   // Stripe ended alike. The page then offers nothing that needs the box: the
   // projection still says ready, and the last liveness row still says serving.
   const poweredOff = view.serviceState === "suspended";
-  const down = attentionGroup(view.attention) === "down";
+  const chip = officeChip({
+    ended: view.ended,
+    poweredOff,
+    notAnswering: officeNotAnswering(view.attention),
+    ready: view.ready,
+  });
   const paymentStep: ProgressView["steps"][number] = {
     kind: "waiting-for-payment" as ProgressView["steps"][number]["kind"],
     // The only step this page invents. Its label is the English fallback for a
@@ -1159,29 +1165,8 @@ export function OfficeView({
     <main lang={language} ref={mainRef}>
       <div className="page-head" data-testid="office-header">
         <h1 data-testid="office-hostname">{view.hostname}</h1>
-        <span
-          data-state={
-            view.ended
-              ? "ended"
-              : poweredOff
-                ? "powered-off"
-                : down
-                  ? "failed"
-                  : view.ready
-                    ? "done"
-                    : "active"
-          }
-          data-testid="office-status"
-        >
-          {view.ended
-            ? i18n.t("home.ended")
-            : poweredOff
-              ? i18n.t("home.poweredOff")
-              : down
-                ? i18n.t("office.notAnswering")
-                : view.ready
-                  ? i18n.t("home.ready")
-                  : i18n.t("home.notReady")}
+        <span data-state={chip.state} data-testid="office-status">
+          {i18n.t(chip.word)}
         </span>
         {view.ready && !poweredOff && invitePathOffered && (
           <a

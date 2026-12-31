@@ -45,6 +45,7 @@ const office = {
   ready: true,
   ended: false,
   serviceState: "live",
+  attention: [],
   tier,
 } as unknown as ProgressView;
 
@@ -177,6 +178,7 @@ describe("GET /api/session", () => {
           ready: true,
           ended: false,
           poweredOff: false,
+          notAnswering: false,
           plan: tier,
         },
       ],
@@ -217,6 +219,38 @@ describe("GET /api/session", () => {
       ["i-1", false],
       ["i-2", true],
       ["i-3", false],
+    ]);
+  });
+
+  // A down office stays ready in the projection (task ffed43ae). The browser
+  // gets the flag alone, never the attention items.
+  test("?offices=1 marks an office that does not answer, and sends no attention item", async () => {
+    const attention = (kind: ProgressView["attention"][number]["kind"]) =>
+      [
+        { kind, summary: "Words of the projection." },
+      ] as ProgressView["attention"];
+    offices = [
+      { ...office, attention: attention("office_down") },
+      {
+        ...office,
+        instanceId: "i-2",
+        attention: attention("office_problem"),
+      },
+    ];
+    const view = await ask("?offices=1");
+    expect(view.signedIn).toBe(true);
+    if (!view.signedIn) return;
+    const card = {
+      officeName: "acme",
+      hostname: "acme.isomux.app",
+      ready: true,
+      ended: false,
+      poweredOff: false,
+      plan: tier,
+    };
+    expect(view.offices).toEqual([
+      { ...card, instanceId: "i-1", notAnswering: true },
+      { ...card, instanceId: "i-2", notAnswering: false },
     ]);
   });
 

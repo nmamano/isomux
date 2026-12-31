@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect } from "react";
 import { useSessionProbe } from "../lib/use-session";
+import { officeChip } from "../lib/office-state";
 import type { OfficeCard } from "../lib/session-view";
 import { DocumentLanguage } from "../lib/i18n/document-language";
 import { useLanguage } from "../lib/i18n/use-language";
@@ -124,6 +125,7 @@ function OfficeCardLink({
   i18n: WebTranslator;
   office: OfficeCard;
 }) {
+  const chip = officeChip(office);
   const price = office.ended
     ? null
     : customerPriceLine(
@@ -139,28 +141,7 @@ function OfficeCardLink({
     >
       <span className="office-card-head">
         <span className="address">{office.hostname}</span>
-        {/* The same chip the provisioning ladder uses, so "ready" reads the
-            same here as it does inside the office. An ended office gets the
-            plain chip. */}
-        <span
-          data-state={
-            office.ended
-              ? "ended"
-              : office.poweredOff
-                ? "powered-off"
-                : office.ready
-                  ? "done"
-                  : "active"
-          }
-        >
-          {office.ended
-            ? i18n.t("home.ended")
-            : office.poweredOff
-              ? i18n.t("home.poweredOff")
-              : office.ready
-                ? i18n.t("home.ready")
-                : i18n.t("home.notReady")}
-        </span>
+        <span data-state={chip.state}>{i18n.t(chip.word)}</span>
       </span>
       {/* The plan name and its figures are the product's own words (ruling 11). */}
       <span className="office-card-plan note">

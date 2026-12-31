@@ -5,6 +5,7 @@ import {
   accountSettings,
   officesForAccount,
 } from "../../../lib/services.server";
+import { officeNotAnswering } from "../../../lib/office-state";
 import type { SessionView } from "../../../lib/session-view";
 
 export const dynamic = "force-dynamic";
@@ -81,6 +82,7 @@ export async function GET(request: Request): Promise<Response> {
       hostname: office.hostname,
       ready: office.ready,
       poweredOff: office.serviceState === "suspended",
+      notAnswering: officeNotAnswering(office.attention),
       ended: office.ended,
       plan: office.tier,
     })),

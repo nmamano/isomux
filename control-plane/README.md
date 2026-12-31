@@ -1819,7 +1819,8 @@ a provisioner started without one refuses to serve the seam at all, and says so.
   A down office says that a restart did not help only when an outside check
   failed 5 minutes or more after it: a restart ends when the provider accepts
   it. The office page shows the times in the reader's zone; the Isomux Cloud MCP
-  gives the same words and times.
+  gives the same words and times. The office page, its card on the home page and
+  the MCP take "not answering" from one place, `web/lib/office-state.ts`.
 - **We never restart a ready office by ourselves.** From then on it is the
   customer's button and nothing else, because the failure may be ours. Before
   that, setup restarts a new server once when Ubuntu asks for it

@@ -11,6 +11,8 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { ProgressView } from "../lib/services.server";
+import type { OfficeCard } from "../lib/session-view";
+import type { PlainMessageKey } from "../lib/i18n/translate";
 import {
   SUPPORTED_LANGUAGES,
   type SupportedLanguageCode,
@@ -25,6 +27,7 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { OfficeView } = await import("./office-view");
+const { Dashboard } = await import("../app/home-view");
 const { webTranslatorFor } = await import("../lib/i18n/rich");
 const { SUPPORT_EMAIL } = await import("../lib/support-email");
 
@@ -1220,6 +1223,96 @@ describe("the attention message", () => {
       times: [RAISED, restartedAt],
     });
   });
+
+  // The office page and the office's card on the home page say the same word
+  // in the same look (task ffed43ae): deleted, then powered off, then not
+  // answering, then the setup.
+  const facts = { ready: true, poweredOff: false, ended: false };
+  test.each<
+    [
+      string,
+      Item["kind"][],
+      Partial<ProgressView>,
+      Omit<OfficeCard, "instanceId" | "officeName" | "hostname" | "plan">,
+      string,
+      PlainMessageKey,
+    ]
+  >([
+    ["set up", [], {}, { ...facts, notAnswering: false }, "done", "home.ready"],
+    [
+      "in setup",
+      [],
+      { ready: false, serviceState: "provisioning" },
+      { ...facts, ready: false, notAnswering: false },
+      "active",
+      "home.notReady",
+    ],
+    [
+      "down",
+      ["office_down"],
+      {},
+      { ...facts, notAnswering: true },
+      "failed",
+      "office.notAnswering",
+    ],
+    [
+      "down, and not ready",
+      ["office_down"],
+      { ready: false },
+      { ...facts, ready: false, notAnswering: true },
+      "failed",
+      "office.notAnswering",
+    ],
+    [
+      "down and powered off",
+      ["office_down"],
+      { serviceState: "suspended" },
+      { ...facts, poweredOff: true, notAnswering: true },
+      "powered-off",
+      "home.poweredOff",
+    ],
+    [
+      "down, powered off and deleted",
+      ["office_down"],
+      { serviceState: "suspended", ended: true },
+      { ready: true, poweredOff: true, ended: true, notAnswering: true },
+      "ended",
+      "home.ended",
+    ],
+  ])(
+    "%s: the page and the home page's card show the same chip",
+    async (_name, kinds, over, card, state, word) => {
+      const i18n = webTranslatorFor("en");
+      const view = office(
+        kinds.map((kind) => item(kind)),
+        over,
+      );
+      const page = await show(view);
+      const home = document.createElement("div");
+      home.innerHTML = renderToStaticMarkup(
+        createElement(Dashboard, {
+          i18n,
+          offices: [
+            {
+              instanceId: view.instanceId,
+              officeName: view.officeName,
+              hostname: view.hostname,
+              plan: view.tier,
+              ...card,
+            },
+          ],
+        }),
+      );
+      const chips = [...home.querySelectorAll("[data-state]")].map((chip) => [
+        chip.getAttribute("data-state"),
+        chip.textContent,
+      ]);
+      expect({ page: [page.state, page.status], home: chips }).toEqual({
+        page: [state, i18n.t(word)],
+        home: [[state, i18n.t(word)]],
+      });
+    },
+  );
 
   test("we say that we have no access only when our key is gone", async () => {
     const text = async (state: ProgressView["access"]["state"]) =>

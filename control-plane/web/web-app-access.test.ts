@@ -822,6 +822,34 @@ describe("Cloud MCP bearer boundary and tools", () => {
     expect(status).not.toContain('"access"');
   });
 
+  // ready means that the setup is done, so it stays true for a down office;
+  // the state is beside it (task ffed43ae).
+  test("list_offices and get_office_status say whether an office answers", async () => {
+    const client = await connectMcp();
+    for (const [kind, notAnswering] of [
+      ["office_down", true],
+      ["office_problem", false],
+    ] as const) {
+      const office = {
+        ...officeProjection,
+        attention: [{ kind, summary: "Words of the projection." }],
+      } as unknown as ProgressView;
+      offices = [office];
+      officeRoute = office;
+      const state = { name: "north", ready: true, notAnswering };
+      const list = await client.callTool({
+        name: "list_offices",
+        arguments: {},
+      });
+      expect(toolJson(list)).toMatchObject([state]);
+      const status = await client.callTool({
+        name: "get_office_status",
+        arguments: { office: "north" },
+      });
+      expect(toolJson(status)).toMatchObject(state);
+    }
+  });
+
   // An app says the same as the page: the same words, and the times as data.
   test("get_office_status gives each attention item its words, its times and our address", async () => {
     const raisedAt = 1_800_000_000_000;

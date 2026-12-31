@@ -25,6 +25,8 @@ export interface OfficeCard {
   ready: boolean;
   /** The box is powered off (a payment suspension or an end by Stripe). */
   poweredOff: boolean;
+  /** The office does not answer our outside checks. */
+  notAnswering: boolean;
   ended: boolean;
   plan: PlanDisplay;
 }
