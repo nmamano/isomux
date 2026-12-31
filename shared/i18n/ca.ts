@@ -6546,6 +6546,8 @@ Coses que pots fer per ell:
   "mobile.file.saving": "S'està desant a Baixades…",
   "mobile.file.saved": "S'ha desat a Baixades.",
   "mobile.file.failed": "No s'ha pogut desar aquest fitxer.",
+  "mobile.company.address":
+    "Només pots iniciar la sessió amb un compte d'empresa a {address}.",
   "mobile.addOffice": "Afegeix una oficina",
   "mobile.remove": "Treu",
   "mobile.removeAsk": "Vols treure aquesta oficina?",

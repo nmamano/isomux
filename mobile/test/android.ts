@@ -59,6 +59,7 @@ const PUSH_OFFICE = "http://localhost:4177";
 const OLDER_OFFICE = "http://localhost:4178";
 const SHARE_OFFICE = "http://localhost:4179";
 const FILES_OFFICE = "http://localhost:4180";
+const COMPANY_OFFICE = "http://localhost:4182";
 // Nothing listens there.
 const NOBODY = "http://localhost:4172";
 
@@ -1272,6 +1273,97 @@ async function opensTheDemo() {
   await until("the app behind", async () => (await inFront()) === null);
 }
 
+// The sign-in sheet is a stand-in here: the door says where it ends.
+async function signsInWithTheCompany() {
+  await clearApp();
+  await takesLinks();
+  const app = await startApp();
+  const page = await openOffice(app, COMPANY_OFFICE, {
+    consent: true,
+    name: "Company office",
+    origin: COMPANY_OFFICE,
+  });
+  await hears(page, "signed out");
+  const sheets = async () => Number(await ask("/sheets"));
+  const button = (name: string) =>
+    page
+      .getByRole("button", { name, exact: true })
+      .click({ noWaitAfter: true });
+  const before = await sheets();
+  const opened = (count: number) =>
+    until(`${count} sheets`, async () => (await sheets()) === before + count);
+
+  const callbacks = async () => Number(await ask("/callbacks"));
+  const none = await callbacks();
+
+  // The person closes it. The page opens no second one by itself.
+  await ask("/sheet-ends/closed");
+  await button("Sign in twice");
+  await opened(1);
+  await wait(8_000);
+  assert.equal(await sheets(), before + 1);
+
+  // The answer to another sign-in. A real tap: the app waits for one after a closed
+  // sheet, and Playwright's click goes past the app to the page.
+  await ask("/sheet-ends/with-another-state");
+  await tapNative("Sign in");
+  await opened(2);
+  await wait(3_000);
+
+  // The office signs in at another address of its own.
+  await ask("/sheet-ends/at-another-office");
+  await button("Sign in");
+  const words = (await ask("/text/mobile.company.address")).replace(
+    "{address}",
+    OFFICE,
+  );
+  await until("the other address", async () =>
+    (await nativeScreen()).includes(words),
+  );
+  await shot("13-other-address");
+  await tapNative(await ask("/text/mobile.report.close"));
+
+  // Another app brings an answer, first when nobody waits for one, then under an open
+  // sheet. The office hears of none of all these, so the sign-in goes on.
+  const bring = async (state: string) => {
+    const answer = new URLSearchParams({
+      office: COMPANY_OFFICE,
+      answer: `code=code&state=${state}`,
+    });
+    await openLink(`https://isomux.com/app/signed-in#${answer}`);
+    await wait(3_000);
+    await until("the office", async () => {
+      return (await inFront()) === ".OfficeActivity";
+    });
+  };
+  await bring("app.another");
+  await ask("/sheet-ends/later");
+  await button("Sign in");
+  await opened(4);
+  await bring("app.another");
+  await hears(page, "signed out");
+  assert.equal(await callbacks(), none);
+  // The web view has kept the cookie of the sign-in, and sends it with the answer.
+  await ask("/sheet-ends/well");
+  await hears(page, `signed in, answer ${none + 1}`);
+
+  // A browser without a sign-in tab: LinkActivity brings the right answer, and the tab
+  // ends after it. That end does not count as "closed by the person".
+  await ask("/sheet-ends/later");
+  await button("Sign in");
+  await opened(5);
+  await bring(await ask("/sheet-state"));
+  await hears(page, `signed in, answer ${none + 2}`);
+  await ask("/sheet-ends/closed");
+  await wait(2_000);
+
+  // The provider is asked again: that sheet opens with no touch.
+  await ask("/sheet-ends/twice");
+  await button("Sign in");
+  await opened(7);
+  await hears(page, `signed in, answer ${none + 4}`);
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
@@ -1286,6 +1378,7 @@ for (const scenario of [
   savesAndAttachesFiles,
   opensTheCamera,
   opensALink,
+  signsInWithTheCompany,
   opensTheDemo,
 ]) {
   try {

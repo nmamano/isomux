@@ -6368,6 +6368,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.file.saving": "Saving to Downloads…",
   "mobile.file.saved": "Saved to Downloads.",
   "mobile.file.failed": "This file could not be saved.",
+  "mobile.company.address":
+    "You can sign in with a company account only at {address}.",
   "mobile.addOffice": "Add an office",
   "mobile.remove": "Remove",
   "mobile.removeAsk": "Remove this office?",

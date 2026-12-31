@@ -36,6 +36,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation project(':capacitor-android')
+    // The test build has a stand-in (SignInTab).
+    releaseImplementation "androidx.browser:browser:$androidxBrowserVersion"
     // Not in the test build, which has a stand-in: no test run is a phone at Google.
     releaseImplementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
     testImplementation "junit:junit:$junitVersion"

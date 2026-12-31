@@ -87,7 +87,7 @@ jobs:
           # stand over our app.
           "$adb" shell settings put global hide_error_dialogs 1
           # The office and its door, at the same address on the phone.
-          for port in 4170 4171 4174 4175 4176 4177 4178 4179 4180; do
+          for port in 4170 4171 4174 4175 4176 4177 4178 4179 4180 4182; do
             "$adb" reverse "tcp:$port" "tcp:$port"
           done
           "$adb" install mobile/android/app/build/outputs/apk/debug/app-debug.apk
@@ -123,11 +123,13 @@ jobs:
           node-version: 24
       - run: sh mobile/test/build-app.sh ios
         timeout-minutes: 5
-      - name: Keep shares with the app's own code
+      - name: Run the tests that need no phone
         timeout-minutes: 5
         run: |
           swiftc -o share-test mobile/ios/App/Share/*.swift mobile/test/ios-share.swift
           ./share-test
+          swiftc -o company-test mobile/ios/App/App/CompanyAnswer.swift mobile/test/ios-company.swift
+          ./company-test
       - name: Build the office's pages
         timeout-minutes: 5
         run: bun run build:ui

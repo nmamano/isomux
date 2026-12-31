@@ -77,6 +77,8 @@ function bothPhones(code: SupportedLanguageCode) {
     share_failed: t("mobile.share.failed"),
     share_many: t("mobile.share.many", { count: MOST_FILES }),
     share_too_old: t("mobile.share.tooOld"),
+    // The phone puts the address in.
+    company_address: t("mobile.company.address", { address: "{address}" }),
     file_failed: t("mobile.file.failed"),
     close: t("mobile.report.close"),
   };

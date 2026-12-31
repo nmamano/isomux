@@ -32,7 +32,9 @@ struct Origin: Equatable {
 /// An office, full screen, in a web view without Capacitor's bridge: the pages
 /// come from the member's server, and nothing of the app is open to them. The
 /// main frame stays on the office's origin.
-class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
+  UIGestureRecognizerDelegate
+{
   /// The office's first page arrived.
   var onFirstPage: () -> Void = {}
   /// The office does not load, and the view has nothing to show.
@@ -74,6 +76,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private var isLocked = false
   private var isLight = false
   private let downloads = Downloads()
+  private let company: CompanySignIn
 
   /// offices: the word on the button.
   /// written: the origin as a page writes it.
@@ -83,6 +86,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     self.origin = origin
     self.voice = voice
     callWords = call
+    company = CompanySignIn(office: origin)
     channel = AppChannel(office: origin, written: written)
     let settings = WKWebViewConfiguration()
     settings.allowsInlineMediaPlayback = true
@@ -99,6 +103,10 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = true
+    let touch = UITapGestureRecognizer(target: self, action: #selector(touched))
+    touch.cancelsTouchesInView = false
+    touch.delegate = self
+    webView.addGestureRecognizer(touch)
     webView.isOpaque = false
     webView.backgroundColor = Self.background
     var look = UIButton.Configuration.plain()
@@ -119,6 +127,8 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private func listen() {
     let office = origin
     downloads.show = { [weak self] in self?.show(over: $0) }
+    company.onAnswer = { [weak self] in self?.signIn(with: $0) }
+    company.onOtherAddress = { [weak self] in self?.tellAddress($0) }
     channel.onCall = { [weak self] in self?.call(isOn: $0) }
     channel.onHello = { [weak self] in
       self?.keepSignInPages()
@@ -242,6 +252,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     shared = nil
     channel.onCall = { _ in }
     channel.end()
+    company.close()
     webView.stopLoading()
     // The first closure holds this controller: without it the controller ends,
     // with its page.
@@ -295,6 +306,9 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// Another site opens in the phone's browser. A mail address or a number
   /// opens its app, but only from a tap on a link. No other app opens.
   private func leave(to url: URL, tapped: Bool) {
+    if let state = CompanyAnswer.state(of: url) {
+      return company.open(url, state: state, over: view.window)
+    }
     let isContact = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased())
     if Origin(url) != nil || (isContact && tapped) { UIApplication.shared.open(url) }
   }
@@ -309,6 +323,35 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     var before = Set(history.backList.map(\.url))
     if let office = history.currentItem?.url { before.remove(office) }
     signInPages = before
+  }
+
+  // MARK: The way back from a company's sign-in
+
+  @objc private func touched() { company.touched() }
+
+  /// The page gets each tap too.
+  func gestureRecognizer(
+    _ mine: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+  ) -> Bool { true }
+
+  /// The office's own callback, in the web view: the pending sign-in is there.
+  private func signIn(with query: String) {
+    guard stage != .ended, let base = URL(string: origin.text),
+      var address = URLComponents(url: base, resolvingAgainstBaseURL: false)
+    else { return }
+    address.path = "/auth/company/callback"
+    address.percentEncodedQuery = query
+    if let url = address.url { webView.load(URLRequest(url: url)) }
+  }
+
+  private func tellAddress(_ office: String) {
+    guard stage != .ended else { return }
+    let words = UIAlertController(
+      title: nil,
+      message: Share.word("company_address").replacingOccurrences(of: "{address}", with: office),
+      preferredStyle: .alert)
+    words.addAction(UIAlertAction(title: Share.word("close"), style: .cancel))
+    top.present(words, animated: true)
   }
 
   // MARK: Pages that load, and pages that do not

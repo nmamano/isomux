@@ -126,6 +126,8 @@ public class OfficeActivity extends AppCompatActivity {
     private final Handler shareClock = new Handler(Looper.getMainLooper());
     private final ExecutorService shareReader = Executors.newSingleThreadExecutor();
     private AlertDialog tooOld;
+    private AlertDialog otherAddress;
+    private CompanySignIn company;
     private File shares;
     /** The page of a locked office has no script, so it says no hello. Until the next hello. */
     private boolean locked;
@@ -140,6 +142,7 @@ public class OfficeActivity extends AppCompatActivity {
             finish();
             return;
         }
+        company = new CompanySignIn(this, origin, new CompanyOffice());
         shares = Share.root(this);
         channel = new AppChannel(
             origin,
@@ -277,6 +280,31 @@ public class OfficeActivity extends AppCompatActivity {
         return uri.buildUpon().encodedPath(path == null || path.isEmpty() ? "/" : path).fragment(null).toString();
     }
 
+    /** A touch or a key. */
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        if (company != null) company.used();
+    }
+
+    /** The way back from a company's sign-in: the pending sign-in is in the web view. */
+    private final class CompanyOffice implements CompanySignIn.Office {
+
+        @Override
+        public void onAnswer(String query) {
+            if (webView != null) load(origin.text() + "/auth/company/callback?" + query);
+        }
+
+        @Override
+        public void onOtherAddress(String address) {
+            if (isFinishing()) return;
+            otherAddress = new AlertDialog.Builder(OfficeActivity.this)
+                .setMessage(getString(R.string.company_address).replace("{address}", address))
+                .setPositiveButton(R.string.close, null)
+                .show();
+        }
+    }
+
     private void load(String address) {
         next = address;
         webView.loadUrl(address);
@@ -316,6 +344,8 @@ public class OfficeActivity extends AppCompatActivity {
         shareClock.removeCallbacksAndMessages(null);
         shareReader.shutdown();
         if (tooOld != null) tooOld.dismiss();
+        if (otherAddress != null) otherAddress.dismiss();
+        if (company != null) company.end();
         Push.stopListening(onNewAddress);
         refuse();
         afterCall = null;
@@ -358,6 +388,11 @@ public class OfficeActivity extends AppCompatActivity {
      * opens its app, but only from a tap. No other app opens.
      */
     private void leave(Uri address, boolean tapped) {
+        String state = CompanyAnswer.stateOf(address.toString());
+        if (state != null) {
+            company.open(address, state);
+            return;
+        }
         boolean contact = address.getScheme() != null && CONTACTS.contains(address.getScheme().toLowerCase(Locale.ROOT));
         if (Origin.of(address) != null || (contact && tapped)) Outside.open(this, address);
     }

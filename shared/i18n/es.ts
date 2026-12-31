@@ -6541,6 +6541,8 @@ Cosas que puedes hacer por él:
   "mobile.file.saving": "Guardando en Descargas…",
   "mobile.file.saved": "Guardado en Descargas.",
   "mobile.file.failed": "No se ha podido guardar este archivo.",
+  "mobile.company.address":
+    "Solo puedes iniciar sesión con una cuenta de empresa en {address}.",
   "mobile.addOffice": "Añadir una oficina",
   "mobile.remove": "Quitar",
   "mobile.removeAsk": "¿Quitar esta oficina?",

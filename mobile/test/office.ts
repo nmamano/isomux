@@ -48,6 +48,19 @@
 //
 // The last one has a sign-in page before its own page, whose buttons take a step in
 // the browser's history and go one back.
+//
+// The one after it signs people in with a company account, as our office does
+// (server/company-sign-in/http.ts), with a provider that is not there. The sign-in
+// sheet of the test build asks the door:
+//
+//   GET /sheet?<address>   the address where the sheet ends; 204 when the person
+//                          closed it
+//   GET /sheet-ends/<how>  "well", "closed", "at-another-office", "with-another-state",
+//                          "later" (when a test says "well"), or "twice": the provider
+//                          is asked a second time, as Google is for its consent
+//   GET /sheets            how many sheets opened
+//   GET /sheet-state       the "state" of the last one
+//   GET /callbacks         how often the app brought an answer to this office
 
 import {
   existsSync,
@@ -366,6 +379,10 @@ const OTHER_APP = `
 let lastWords = 0;
 let relayAnswers = true;
 let shareOffice = "open";
+let sheetEnds = "well";
+let sheets = 0;
+let sheetState = "";
+let callbacks = 0;
 const registered: Record<string, string>[] = [];
 interface Device {
   endpoint: string;
@@ -396,6 +413,19 @@ Bun.serve({
     if (pathname === "/relay/silent" || pathname === "/relay/answers") {
       relayAnswers = pathname === "/relay/answers";
       return new Response();
+    }
+    if (pathname === "/sheets") return new Response(String(sheets));
+    if (pathname === "/sheet-state") return new Response(sheetState);
+    if (pathname === "/callbacks") return new Response(String(callbacks));
+    if (pathname.startsWith("/sheet-ends/")) {
+      sheetEnds = pathname.slice("/sheet-ends/".length);
+      return new Response(sheetEnds);
+    }
+    if (pathname === "/sheet") {
+      const provider = new URL(decodeURIComponent(search.slice(1)));
+      sheetState = provider.searchParams.get("state")!;
+      sheets++;
+      return sheet(provider);
     }
     if (pathname.startsWith("/share/")) {
       shareOffice = pathname.slice("/share/".length);
@@ -896,6 +926,83 @@ Bun.serve({
     return new Response(pathname === "/" ? STEPS_PAGE : SIGN_IN_PAGE, {
       headers: { "Content-Type": "text/html" },
     });
+  },
+});
+// The provider signs the person in at once, and the sheet goes to the callback.
+async function sheet(provider: URL): Promise<Response> {
+  await until("end of the sheet", () => sheetEnds !== "later");
+  if (sheetEnds === "closed") return new Response(null, { status: 204 });
+  const query = provider.searchParams;
+  const state =
+    sheetEnds === "with-another-state" ? "app.another" : query.get("state")!;
+  const callback = `${query.get("redirect_uri")}?${new URLSearchParams({ code: "code", state })}`;
+  const res = await fetch(callback, { redirect: "manual" });
+  return new Response(res.headers.get("location"));
+}
+const COMPANY = `http://localhost:${PORT + 12}`;
+let signIns = 0;
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 12,
+  fetch(req) {
+    const { pathname, search, searchParams } = new URL(req.url);
+    const inApp = req.headers.get("user-agent")?.includes("IsomuxApp/");
+    const page = (text: string, script = "") =>
+      new Response(
+        `<!doctype html><meta name="viewport" content="width=device-width"><p>${text}</p>
+        <button onclick="location = '/auth/company'">Sign in</button>
+        <button onclick="setTimeout(() => (location = '/auth/company'), 5000); location = '/auth/company'">Sign in twice</button>
+        <script>${script}</script>`,
+        { headers: { "Content-Type": "text/html" } },
+      );
+    if (pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Company office" });
+    const toProvider = () => {
+      const state = `${inApp ? "app." : ""}${++signIns}`;
+      const query = new URLSearchParams({
+        redirect_uri: `${COMPANY}/auth/company/callback`,
+        state,
+      });
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: `https://provider.test/authorize?${query}`,
+          // The attributes of the office's own (server/company-sign-in/pending-cookie.ts).
+          "Set-Cookie": `pending=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`,
+        },
+      });
+    };
+    if (pathname === "/auth/company") return toProvider();
+    if (pathname === "/auth/company/callback") {
+      const state = searchParams.get("state")!;
+      if (!inApp && state.startsWith("app.")) {
+        const answer = new URLSearchParams({
+          // The same origin in another form is the same office.
+          office:
+            sheetEnds === "at-another-office"
+              ? OFFICE
+              : `${COMPANY.toUpperCase()}/`,
+          answer: search.slice(1),
+        });
+        return new Response(null, {
+          status: 303,
+          headers: { Location: `https://isomux.com/app/signed-in#${answer}` },
+        });
+      }
+      callbacks++;
+      const pending = req.headers
+        .get("cookie")
+        ?.split("; ")
+        .includes(`pending=${state}`);
+      if (pending && sheetEnds === "twice") {
+        sheetEnds = "well";
+        return toProvider();
+      }
+      return page(
+        `${pending ? "signed in" : "try again"}, answer ${callbacks}`,
+      );
+    }
+    return page("signed out");
   },
 });
 console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

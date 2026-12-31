@@ -39,7 +39,8 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
-        <!-- "Open in the Isomux app": https://isomux.com/open#<link>. -->
+        <!-- "Open in the Isomux app": https://isomux.com/open#<link>. And the way back from a
+             company's sign-in, in a browser without a sign-in tab. -->
         <activity
             android:name=".LinkActivity"
             android:excludeFromRecents="true"
@@ -55,6 +56,7 @@
                 <data android:scheme="https" />
                 <data android:host="isomux.com" />
                 <data android:path="/open" />
+                <data android:path="/app/signed-in" />
             </intent-filter>
 
         </activity>
