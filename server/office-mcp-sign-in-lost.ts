@@ -69,14 +69,13 @@ export function createOfficeMcpSignInLost(
       }),
     pager,
     text(userId, servers) {
-      const { tn, language } = translatorForUserId(userId);
-      const names = new Intl.ListFormat(language).format(
-        servers.map((server) => server.name),
-      );
+      const { t, tn } = translatorForUserId(userId);
       // An office server serves the agents of every member.
       const office = servers.some((server) => server.scope === "office");
       return [
-        tn("mcpSignInAsk.title", servers.length, { names }),
+        servers.length === 1
+          ? t("mcpSignInAsk.title", { name: servers[0].name })
+          : t("mcpSignInAsk.titleSeveral", { count: servers.length }),
         tn(
           office ? "mcpSignInAsk.officeBody" : "mcpSignInAsk.body",
           servers.length,

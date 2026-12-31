@@ -4444,8 +4444,9 @@ Cosas que puedes hacer por él:
     "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Para solucionarlo, crea un token nuevo con Acceso completo, limitado a la sala de {agent}. Podrá hacer lo que tú puedes hacer en esa sala. O pide al responsable de {agent} o a un propietario de la oficina que ponga su acceso en Chat, donde no tiene herramientas.",
   "apiTokenAsk.refused.bodyPack":
     "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Para solucionarlo, pide al responsable de {agent} o a un propietario de la oficina que ponga su acceso en Chat, donde no tiene herramientas.",
-  "mcpSignInAsk.title.one": "{names} requiere un nuevo inicio de sesión",
-  "mcpSignInAsk.title.other": "{names} requieren un nuevo inicio de sesión",
+  "mcpSignInAsk.title": "`{name}` requiere un nuevo inicio de sesión",
+  "mcpSignInAsk.titleSeveral":
+    "{count} servidores MCP requieren un nuevo inicio de sesión",
   "mcpSignInAsk.body.one":
     "Hasta entonces, tus agentes no tienen sus herramientas.",
   "mcpSignInAsk.body.other":

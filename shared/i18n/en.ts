@@ -4298,8 +4298,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The message is lost: {agent} can do more than this token allows. To fix this, make a new Full access token limited to {agent}'s room. It can do what you can do in that room. Or have {agent}'s manager or an office owner set its access to Chat, where it has no tools.",
   "apiTokenAsk.refused.bodyPack":
     "The message is lost: {agent} can do more than this token allows. To fix this, have {agent}'s manager or an office owner set its access to Chat, where it has no tools.",
-  "mcpSignInAsk.title.one": "{names} needs a new sign-in",
-  "mcpSignInAsk.title.other": "{names} need a new sign-in",
+  "mcpSignInAsk.title": "`{name}` needs a new sign-in",
+  "mcpSignInAsk.titleSeveral": "{count} MCP servers need a new sign-in",
   "mcpSignInAsk.body.one": "Your agents have no tools from it until then.",
   "mcpSignInAsk.body.other": "Your agents have no tools from them until then.",
   "mcpSignInAsk.officeBody.one": "Agents have no tools from it until then.",

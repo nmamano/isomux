@@ -3980,8 +3980,8 @@ export const zh: Catalog = {
     "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：新建一个「完全访问」令牌，并仅限 {agent} 所在的房间，它可以在该房间中执行你能执行的操作；或者请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
   "apiTokenAsk.refused.bodyPack":
     "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
-  "mcpSignInAsk.title.one": "{names} 需要重新登录",
-  "mcpSignInAsk.title.other": "{names} 需要重新登录",
+  "mcpSignInAsk.title": "`{name}` 需要重新登录",
+  "mcpSignInAsk.titleSeveral": "{count} 个 MCP 服务器需要重新登录",
   "mcpSignInAsk.body.one": "在此之前，你的智能体无法使用相关工具。",
   "mcpSignInAsk.body.other": "在此之前，你的智能体无法使用相关工具。",
   "mcpSignInAsk.officeBody.one": "在此之前，智能体无法使用相关工具。",

@@ -114,7 +114,8 @@ it("a refused refresh brings the card with its servers, a sign-in from it closes
     // For a client from before the buttons.
     link: "/integrations/mcp",
   });
-  expect(card.prompt).toContain("mail");
+  // Its name is code, as in the list of several.
+  expect(card.prompt).toContain("`mail`");
   expect(ringsNobody(managers.askStore!.get(card.id)!)).toBe(true);
   expect(await o.cards(o.owner)).toEqual([]);
 

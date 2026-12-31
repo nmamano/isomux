@@ -4444,8 +4444,9 @@ Coses que pots fer per ell:
     "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Per solucionar-ho, crea un token nou amb Accés complet, limitat a la sala de {agent}. Podrà fer el que tu pots fer en aquella sala. O demana al responsable de {agent} o a un propietari de l'oficina que posi el seu accés a Xat, on no té eines.",
   "apiTokenAsk.refused.bodyPack":
     "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Per solucionar-ho, demana al responsable de {agent} o a un propietari de l'oficina que posi el seu accés a Xat, on no té eines.",
-  "mcpSignInAsk.title.one": "Cal tornar a iniciar la sessió a {names}",
-  "mcpSignInAsk.title.other": "Cal tornar a iniciar la sessió a {names}",
+  "mcpSignInAsk.title": "Cal tornar a iniciar la sessió a `{name}`",
+  "mcpSignInAsk.titleSeveral":
+    "Cal tornar a iniciar la sessió a {count} servidors MCP",
   "mcpSignInAsk.body.one":
     "Fins aleshores, els teus agents no en tenen les eines.",
   "mcpSignInAsk.body.other":
