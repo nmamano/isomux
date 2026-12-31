@@ -29,8 +29,16 @@ const { COMPANY_LINES_MAX, _testSetCompanySignInReady } =
   await import("../../shared/company-sign-in.ts");
 const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
-const { apiCalls, click, resetDrillIn, setRoute, settle, type, writes } =
-  await import("../test-support/drill-in-fixture.tsx");
+const {
+  apiCalls,
+  click,
+  heldLook,
+  resetDrillIn,
+  setRoute,
+  settle,
+  type,
+  writes,
+} = await import("../test-support/drill-in-fixture.tsx");
 type View = ReturnType<typeof render>;
 
 beforeEach(() => {
@@ -386,6 +394,10 @@ it("holds a line for each person until the list is here, with as many buttons as
     ["button", "true", true],
     ["plain", "true", true],
   ]);
+  // The text that gives the height is made up (a date of 1970, a reason).
+  expect(before.map(heldLook)).toEqual(
+    before.map(() => ({ bar: true, words: "" })),
+  );
   expect(lines(view)).toEqual([]);
   const counts = before.map(buttons);
   arrive({ people: [alike("a", "Anna Kim"), person("b")], more: false });

@@ -21,7 +21,7 @@ const { COMPANY_LINES_MAX, _testSetCompanySignInReady } =
   await import("../../shared/company-sign-in.ts");
 const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
-const { click, resetDrillIn, setRoute, settle, writes } =
+const { click, heldLook, resetDrillIn, setRoute, settle, writes } =
   await import("../test-support/drill-in-fixture.tsx");
 type View = ReturnType<typeof render>;
 
@@ -208,6 +208,10 @@ it("holds a line for each member until the list is here, with the button's place
     ["button", "true", [true]],
     ["plain", "true", []],
   ]);
+  // The text that gives the height is made up (a date of 1970, a reason).
+  expect(heldLines().map(heldLook)).toEqual(
+    held.map(() => ({ bar: true, words: "" })),
+  );
   expect(real()).toEqual([]);
   // On a phone the button is higher, in both.
   const { padding } = heldLines()[0].querySelector("button")!.style;

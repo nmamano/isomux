@@ -35,6 +35,7 @@ import {
   dialogInput,
   filledSecondaryBtn,
 } from "./dialog-styles.ts";
+import { HeldBar, HeldButton } from "./HeldBar.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 
 const LIST = "/api/company-sign-in/waiting";
@@ -297,23 +298,21 @@ export function CompanyWaitingList({
                 data-company-held-line={forMember ? "button" : "plain"}
                 style={lineStyle}
               >
-                <div style={{ visibility: "hidden" }}>
-                  <Who person={forMember ? ALIKE : NEW} />
-                  <div style={buttonsStyle}>
-                    {(
-                      [
-                        ...(forMember ? (["connect"] as const) : []),
-                        "create",
-                        "dismiss",
-                      ] as const
-                    ).map((what) => (
-                      <button key={what} type="button" disabled style={button}>
-                        {t(`settings.companySignIn.waiting.${what}`, {
-                          member: BLANK,
-                        })}
-                      </button>
-                    ))}
-                  </div>
+                <Who person={forMember ? ALIKE : NEW} held />
+                <div style={buttonsStyle}>
+                  {(
+                    [
+                      ...(forMember ? (["connect"] as const) : []),
+                      "create",
+                      "dismiss",
+                    ] as const
+                  ).map((what) => (
+                    <HeldButton key={what} style={button}>
+                      {t(`settings.companySignIn.waiting.${what}`, {
+                        member: BLANK,
+                      })}
+                    </HeldButton>
+                  ))}
                 </div>
               </li>
             ))}
@@ -359,7 +358,13 @@ const NEW: CompanyWaitingPersonWire = {
   connect: false,
 };
 
-function Who({ person }: { person: CompanyWaitingPersonWire }) {
+function Who({
+  person,
+  held = false,
+}: {
+  person: CompanyWaitingPersonWire;
+  held?: boolean;
+}) {
   const { t, rich, language } = useI18n();
   const { name, email, groups, why, member } = person;
   const who = member !== null && { member: <Data>{member}</Data> };
@@ -384,41 +389,49 @@ function Who({ person }: { person: CompanyWaitingPersonWire }) {
   const cut = shown.length < all.length;
   return (
     <>
-      <div style={{ fontSize: 12, fontWeight: 600, overflowWrap: "anywhere" }}>
-        {title === null ? (
-          t("settings.companySignIn.waiting.noName")
-        ) : (
-          <Data>{title}</Data>
-        )}
-        {name !== null && email !== null && (
-          <span style={{ ...hint, fontWeight: 400 }} {...noTranslate()}>
-            {" "}
-            {email}
-          </span>
-        )}
-      </div>
-      <p style={{ ...hint, margin: "4px 0 0" }}>
-        <span data-company-waiting-why={why}>{WHY[why]()}</span>{" "}
-        {t("settings.companySignIn.waiting.tried", {
-          time: formatDateTime(language, person.at, "monthDayTime"),
-        })}
-      </p>
-      {groups.length > 0 && (
-        <p
-          style={{ ...hint, margin: "4px 0 0" }}
-          title={cut ? all.join(", ") : undefined}
+      <HeldBar held={held} width="45%">
+        <div
+          style={{ fontSize: 12, fontWeight: 600, overflowWrap: "anywhere" }}
         >
-          {groups === "too-many"
-            ? t("settings.companySignIn.waiting.tooManyGroups")
-            : rich("settings.companySignIn.waiting.groups", {
-                groups: (
-                  <>
-                    {dataList(shown)}
-                    {cut && ", …"}
-                  </>
-                ),
-              })}
+          {title === null ? (
+            t("settings.companySignIn.waiting.noName")
+          ) : (
+            <Data>{title}</Data>
+          )}
+          {name !== null && email !== null && (
+            <span style={{ ...hint, fontWeight: 400 }} {...noTranslate()}>
+              {" "}
+              {email}
+            </span>
+          )}
+        </div>
+      </HeldBar>
+      <HeldBar held={held} width="80%">
+        <p style={{ ...hint, margin: "4px 0 0" }}>
+          <span data-company-waiting-why={why}>{WHY[why]()}</span>{" "}
+          {t("settings.companySignIn.waiting.tried", {
+            time: formatDateTime(language, person.at, "monthDayTime"),
+          })}
         </p>
+      </HeldBar>
+      {groups.length > 0 && (
+        <HeldBar held={held} width="30%">
+          <p
+            style={{ ...hint, margin: "4px 0 0" }}
+            title={cut ? all.join(", ") : undefined}
+          >
+            {groups === "too-many"
+              ? t("settings.companySignIn.waiting.tooManyGroups")
+              : rich("settings.companySignIn.waiting.groups", {
+                  groups: (
+                    <>
+                      {dataList(shown)}
+                      {cut && ", …"}
+                    </>
+                  ),
+                })}
+          </p>
+        </HeldBar>
       )}
     </>
   );

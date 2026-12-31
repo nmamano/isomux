@@ -26,6 +26,7 @@ import { useAppState } from "../store.tsx";
 import { codeStyle, hint, subLabel } from "./access-shared.tsx";
 import { Data } from "./Data.tsx";
 import { armedConfirmLook, filledSecondaryBtn } from "./dialog-styles.ts";
+import { HeldBar, HeldButton } from "./HeldBar.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 
 const NO_LINES: readonly boolean[] = [];
@@ -135,16 +136,14 @@ export function CompanyPausedList({
             key={i}
             aria-hidden
             data-company-held-line={button ? "button" : "plain"}
-            style={{ ...lineStyle, display: "block" }}
+            style={lineStyle}
           >
-            <div style={{ ...inLine, visibility: "hidden" }}>
-              <Line member={button ? REFUSED : ON_HOLD} />
-              {button && (
-                <button type="button" disabled style={removeStyle}>
-                  {t("asks.action.button.memberRemove")}
-                </button>
-              )}
-            </div>
+            <Line member={button ? REFUSED : ON_HOLD} held />
+            {button && (
+              <HeldButton style={removeStyle}>
+                {t("asks.action.button.memberRemove")}
+              </HeldButton>
+            )}
           </li>
         ))}
       {members?.map((member) => {
@@ -213,14 +212,11 @@ export function CompanyPausedList({
   );
 }
 
-const inLine = {
+const lineStyle = {
   display: "flex",
   flexWrap: "wrap",
   alignItems: "flex-start",
   gap: 8,
-} as const;
-const lineStyle = {
-  ...inLine,
   borderTop: "1px solid var(--border)",
   padding: "8px 0",
 } as const;
@@ -242,7 +238,13 @@ const ON_HOLD: CompanyPausedMemberWire = {
   cause: "not_checked",
 };
 
-function Line({ member }: { member: CompanyPausedMemberWire }) {
+function Line({
+  member,
+  held = false,
+}: {
+  member: CompanyPausedMemberWire;
+  held?: boolean;
+}) {
   const { t, tn, language } = useI18n();
   const { schedules, webhooks, scheduledMessages } = member.waits;
   const off = [
@@ -264,16 +266,22 @@ function Line({ member }: { member: CompanyPausedMemberWire }) {
   ].filter((part) => typeof part === "string");
   return (
     <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-      <div style={{ fontSize: 12, fontWeight: 600, overflowWrap: "anywhere" }}>
-        <Data>{member.username}</Data>
-        {member.owner && (
-          <span style={{ ...hint, fontWeight: 400 }}>
-            {" "}
-            · {t("settings.memberAccess.owner")}
-          </span>
-        )}
-      </div>
-      <p style={{ ...hint, margin: "2px 0 0" }}>{facts.join(" ")}</p>
+      <HeldBar held={held} width="35%">
+        <div
+          style={{ fontSize: 12, fontWeight: 600, overflowWrap: "anywhere" }}
+        >
+          <Data>{member.username}</Data>
+          {member.owner && (
+            <span style={{ ...hint, fontWeight: 400 }}>
+              {" "}
+              · {t("settings.memberAccess.owner")}
+            </span>
+          )}
+        </div>
+      </HeldBar>
+      <HeldBar held={held} width="85%">
+        <p style={{ ...hint, margin: "2px 0 0" }}>{facts.join(" ")}</p>
+      </HeldBar>
       {member.detail && (
         <p style={{ ...codeStyle, margin: "4px 0 0" }} {...noTranslate()}>
           {member.detail}

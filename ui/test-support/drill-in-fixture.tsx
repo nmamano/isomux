@@ -311,3 +311,21 @@ export async function save(view: View) {
   await click(saveButton(view));
   await settle();
 }
+
+// What a held line (ui/components/HeldBar.tsx) shows: whether it has a bar, and
+// the words that a person can read in it.
+const shownWords = (el: HTMLElement): string =>
+  el.style.visibility === "hidden"
+    ? ""
+    : [...el.childNodes]
+        .map((node) =>
+          node.nodeType === 1
+            ? shownWords(node as HTMLElement)
+            : (node.textContent ?? ""),
+        )
+        .join("")
+        .trim();
+export const heldLook = (line: HTMLElement) => ({
+  bar: line.querySelector("[data-held-bar]") !== null,
+  words: shownWords(line),
+});
