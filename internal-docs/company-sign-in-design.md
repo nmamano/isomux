@@ -28,7 +28,7 @@ A company gives its people an office, and each person signs in with the company 
 
 ## Settings
 
-`Settings` -> `Office` -> `Sign-in` -> `Company sign-in`. The right is `invite:manage`, as for the mail account: a signed-in owner in a browser, never an agent, an app or an API token. An agent that could change the provider could sign in as anyone. The audit log records each settings change (without the secret), and for each person: account connected or disconnected, member made, pause with its cause, end of the pause, and a role changed by a group.
+`Settings` -> `Office` -> `Sign-in` -> `Company sign-in`. The right is `invite:manage`, as for the mail account: a signed-in owner in a browser, never an agent, an app or an API token. An agent that could change the provider could sign in as anyone. The audit log records each settings change (without the secret), and for each person: account connected or disconnected, member made, pause with its cause, end of the pause, and a role changed by a group. Until values are saved, the card shows one line and a **Set up** button, which opens the form.
 
 IT copies one value out of Isomux and three in:
 
@@ -212,7 +212,7 @@ A pause is one flag on the member, read where each action is authorized. Nothing
 | API tokens, paired browsers and computers | Refused and disconnected, not deleted. A device is not told to forget its pairing, and connects again after the pause. |
 | Chat bridges | Stopped. The link, the bot and the routes stay, and the bridge connects again after the pause. |
 | Push, pages to Discord, mail to the member | Nothing is sent. A page of the pause that is still owed goes to Discord after it. |
-| Their schedules and webhooks, also those their agents made | Wait. A due run is skipped. The first one of a pause is logged, the later ones are not: a pause can last for months. Run now, or a webhook of another member, still starts the schedule. A webhook call gets the answer of a turned-off webhook. |
+| Their schedules and webhooks, also those their agents made | Off. A due run is skipped. The first one of a pause is logged, the later ones are not: a pause can last for months. Run now, or a webhook of another member, still starts the schedule. A webhook call gets the answer of a turned-off webhook. |
 | Scheduled messages of their agents | Wait. One that gets more than 24 hours late in the pause is dropped, and its agent is told. |
 | Their agents | Stay, and other members can use them. A running turn ends normally. |
 | Their apps | Keep running for the others |
@@ -222,9 +222,9 @@ What people wrote to a bridge in the pause: Telegram gives the bot what it kept 
 
 A paused member who writes in a bridge of another member counts as an outsider: a bridge knows a phone number or a Discord name, never a member. The bridge's owner chose the agent and its limits, and the owner's standing decides. A stranger in that chat can do the same (known limit).
 
-Schedules, scheduled messages and webhooks wait because each is a way in: a person who knows a webhook secret, or owns a page that a scheduled run reads, can still steer an agent with a shell. Deleting a member turns them off for the same reason.
+Schedules and webhooks are off, and scheduled messages wait, because each is a way in: a person who knows a webhook secret, or owns a page that a scheduled run reads, can still steer an agent with a shell. Deleting a member turns them off for the same reason.
 
-The owners' card lists each paused member: who, since when, the provider's error and what waits. It goes to owners who are not paused, rings nobody and has one Dismiss; the list also stands on the settings page. **Remove member** is on the lines of refused members only: a hold is an outage, and a button there would invite an owner to delete people who still work there. Removing is the normal delete: it passes the agents on, deletes the secrets and frees the seat. The office never does it by itself, because it cannot be undone completely. A refusal opens the card once, however often the refused person comes back to the wall. A hold opens it only when a check of that member could not tell, so nothing opens at a start after two days off, or when the switch goes on.
+The owners' card lists each paused member: who, since when, the provider's error, and what is off or waits. It goes to owners who are not paused, rings nobody and has one Dismiss; the list also stands on the settings page. **Remove member** is on the lines of refused members only: a hold is an outage, and a button there would invite an owner to delete people who still work there. Removing is the normal delete: it passes the agents on, deletes the secrets and frees the seat. The office never does it by itself, because it cannot be undone completely. A refusal opens the card once, however often the refused person comes back to the wall. A hold opens it only when a check of that member could not tell, so nothing opens at a start after two days off, or when the switch goes on.
 
 A second card says that the office cannot check its members. It rings, because after 24 hours the office is closed for everybody who is connected.
 

@@ -94,7 +94,8 @@ it("lists each member with the provider's text, and offers Remove member only fo
       owner: true,
       refused: false,
       cause: "not_checked",
-      waits: { schedules: 7, webhooks: 0, scheduledMessages: 0 },
+      since: null,
+      waits: { schedules: 7, webhooks: 8, scheduledMessages: 9 },
     }),
     member("Dana", { refused: false, cause: "sign_in_again", since: null }),
   ]);
@@ -102,7 +103,15 @@ it("lists each member with the provider's text, and offers Remove member only fo
   expect(line(view, "Anna")?.textContent).toContain(
     "The user is not assigned.",
   );
-  expect(line(view, "Olga")?.textContent).toContain("7");
+  // Runs and calls in a pause are lost, and messages go out after it.
+  const waits = line(view, "Olga")!.querySelector("p")!.textContent.split(".");
+  const facts = waits.filter((fact) => /\b[789]\b/.test(fact));
+  expect(facts.map((fact) => fact.match(/\b[789]\b/g))).toEqual([
+    ["7", "8"],
+    ["9"],
+  ]);
+  const [off, later] = facts.map((fact) => fact.split(/\d/)[0].trim());
+  expect(off).not.toBe(later);
   // No time is known for Dana.
   expect(line(view, "Dana")?.textContent).not.toMatch(/1970|Invalid|NaN|null/);
   // What waits is said only when something does.

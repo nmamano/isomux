@@ -1258,6 +1258,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companySignIn.title": "Company sign-in",
   "settings.companySignIn.hint":
     "Members sign in with their account at your company's provider. The office finds a member by their confirmed sign-in email, or they connect the account in Settings → You → Sign-in. Owners must connect theirs. <link>How to set it up</link>",
+  "settings.companySignIn.setUpHint":
+    "Members sign in with Okta, Microsoft Entra or another provider.",
+  "settings.companySignIn.setUp": "Set up",
   "settings.companySignIn.redirectAddress": "Redirect address",
   "settings.companySignIn.redirectHint": "Register it at your provider.",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1476,6 +1479,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The office could not check them for 24 hours.",
   "settings.companySignIn.paused.signInAgain": "They must sign in again.",
   "settings.companySignIn.paused.since": "Paused since {time}.",
+  "settings.companySignIn.paused.off": "Off: {things}.",
   "settings.companySignIn.paused.waits": "Waiting: {things}.",
   "settings.companySignIn.paused.schedules.one": "{count} schedule",
   "settings.companySignIn.paused.schedules.other": "{count} schedules",

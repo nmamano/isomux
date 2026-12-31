@@ -13,7 +13,7 @@ Isomux has no SAML or SCIM.
 
 You need to be an office owner, and the office needs [external access](access-and-invites.md#external-access-on-a-self-hosted-office) with an https Public URL.
 
-1. Open `Settings` → `Office` → `Sign-in` → `Company sign-in` and copy the `Redirect address`.
+1. Open `Settings` → `Office` → `Sign-in` → `Company sign-in`, click `Set up` and copy the `Redirect address`.
 2. At your provider, register a web app with that address ([below](#at-your-provider)). Enter its address, client ID and client secret in Isomux.
 3. Click `Save and test sign-in`. You sign in at the provider and come back. The result shows the name, email and groups that the provider sent. Click a group to let it in.
 4. Under `Who can sign in`, pick everyone or some groups, and save. Set there what new members get: their access level and their rooms.

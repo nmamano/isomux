@@ -101,7 +101,7 @@ export interface OwnerCards {
 // good, and agents read asks. The settings page has the provider's words.
 const PAUSED_TEXT = [
   "Company sign-in paused some members",
-  "They cannot come in, and their schedules and webhooks wait. The list is also in Settings > Office > Sign-in.",
+  "They cannot come in, and their schedules and webhooks are off until they can. The list is also in Settings > Office > Sign-in.",
 ] as const;
 const KEPT_OWNER_TEXT = [
   "The last owner is not in the owners group",

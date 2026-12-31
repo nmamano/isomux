@@ -2,6 +2,7 @@
 // provider's values and the switch.
 //
 // What this freezes:
+//   - an office that did not set it up shows the form only after a click;
 //   - values go to the provider only by a test, and the switch takes only
 //     tested values;
 //   - a stored secret is offered only for its own issuer and client;
@@ -25,8 +26,20 @@ setUpDomTestFile();
 
 const { ApiError, setApiShim } = await import("../api.ts");
 const { en } = await import("../../shared/i18n/en.ts");
-const { click, discardPrompt, resetDrillIn, setRoute, sidebarRow, type } =
-  await import("../test-support/drill-in-fixture.tsx");
+const {
+  apiCalls,
+  click,
+  discardPrompt,
+  resetDrillIn,
+  setRoute,
+  settle,
+  sidebarRow,
+  type,
+} = await import("../test-support/drill-in-fixture.tsx");
+const { render } = await import("@testing-library/react");
+const { createElement } = await import("react");
+const { CompanySignInCard } = await import("./CompanySignInCard.tsx");
+const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const fixture = await import("../test-support/company-card-fixture.tsx");
 const {
   AT_PROVIDER,
@@ -38,6 +51,7 @@ const {
   enable,
   field,
   find,
+  openForm,
   pick,
   sent,
   there,
@@ -48,6 +62,63 @@ const {
 beforeEach(resetCard);
 afterEach(endCard);
 afterAll(() => setApiShim(null));
+
+describe("while it is not set up", () => {
+  const formNow = (view: Awaited<ReturnType<typeof card>>) => [
+    there(view, "set-up"),
+    field(view, "kind") !== null,
+    enable(view) !== null,
+  ];
+  const [CLOSED, OPEN] = [
+    [true, false, false],
+    [false, true, true],
+  ];
+
+  it("shows the form only after a click, which saves nothing and leads to the first field", async () => {
+    const view = await card();
+    expect(formNow(view)).toEqual(CLOSED);
+    expect([there(view, "access"), there(view, "test")]).toEqual([
+      false,
+      false,
+    ]);
+    const asked = apiCalls().length;
+    await openForm(view);
+    expect(formNow(view)).toEqual(OPEN);
+    expect(document.activeElement === field(view, "kind")).toBe(true);
+    expect(
+      apiCalls()
+        .slice(asked)
+        .filter((c) => c.method !== "GET"),
+    ).toEqual([]);
+    view.unmount();
+  });
+
+  it("is over once values are saved or the switch is on: the form is there at once", async () => {
+    for (const [what, state] of [
+      ["values that wait for a test", { draft: OKTA }],
+      ["values, and the switch off", { provider: OKTA, blockers: [] }],
+      ["the switch on, and the values lost", { enabled: true }],
+    ] as [string, Partial<CompanySignInWire>][]) {
+      const view = await card(state);
+      expect([what, ...formNow(view)]).toEqual([what, ...OPEN]);
+      view.unmount();
+      resetDrillIn();
+    }
+  });
+
+  // Nothing is kept on this device, and no answer is here yet.
+  it("does not close the form on an owner who comes back from the test", async () => {
+    setRoute((_method, path) =>
+      path === "/api/company-sign-in" ? new Promise(() => {}) : undefined,
+    );
+    const view = render(
+      onLanguage("en", createElement(CompanySignInCard, { fromTest: true })),
+    );
+    await settle();
+    expect(formNow(view)).toEqual(OPEN);
+    view.unmount();
+  });
+});
 
 describe("the provider's values", () => {
   it("go out as an issuer address, are saved, and are tested at the provider", async () => {
@@ -73,6 +144,7 @@ describe("the provider's values", () => {
     ];
     for (const [kind, typed, want] of rows) {
       const view = await card();
+      await openForm(view);
       await pick(view, kind);
       await type(field(view, "clientId"), "office-client");
       await type(field(view, "clientSecret"), "s3cret");
@@ -171,6 +243,7 @@ describe("the provider's values", () => {
 
   it("stay on the page with the reason when the test cannot start", async () => {
     const view = await card();
+    await openForm(view);
     const route = (method: string, path: string) => {
       if (path === "/api/company-sign-in/test")
         throw new ApiError(502, "bad_issuer", "fixture: bad issuer");

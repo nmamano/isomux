@@ -736,6 +736,8 @@ export function setUsageLayout(layout: UsageLayout): void {
 // Settings → Office → Sign-in → Company sign-in: which parts the card showed,
 // and how many lines its lists had. Counts only, no names.
 export type CompanySignInLayout = {
+  // The form shows, and not the closed card with Set up.
+  setUp: boolean;
   enabled: boolean;
   kind: CompanyProviderKind;
   // How long the redirect address is. 0: there is none without a Public URL, and
@@ -775,6 +777,14 @@ export const companyOwnerComesIn = ({
   marked.some(({ owner }) => owner) ||
   (!onlyCompany && withoutAccount.some(({ owner }) => owner));
 
+// Nobody saved values of a provider yet: the card is closed then.
+export const companySignInSetUp = ({
+  enabled,
+  provider,
+  draft,
+}: Pick<CompanySignInWire, "enabled" | "provider" | "draft">): boolean =>
+  enabled || provider !== null || draft !== null;
+
 export function companySignInLayoutOf(
   state: CompanySignInWire,
   { people, paused }: Pick<CompanySignInLayout, "people" | "paused">,
@@ -784,6 +794,7 @@ export function companySignInLayoutOf(
   const { allowedGroups, ownersGroup } = access;
   const count = (n: number) => Math.min(n, ROW_COUNT_MAX);
   return {
+    setUp: companySignInSetUp(state),
     enabled,
     kind: shown ? companyProviderKind(shown.issuer) : "okta",
     address: count(state.redirectUri?.length ?? 0),
@@ -809,6 +820,7 @@ export function companySignInLayoutOf(
 // `enabled`: what the session says, for a first visit.
 export function getCompanySignInLayout(enabled: boolean): CompanySignInLayout {
   return getHeldLayout(KEY_COMPANY_SIGN_IN_LAYOUT, readCompanySignInLayout, {
+    setUp: enabled,
     enabled,
     kind: "okta",
     // As the external access card guesses.
@@ -832,10 +844,11 @@ export function getCompanySignInLayout(enabled: boolean): CompanySignInLayout {
 function readCompanySignInLayout(
   raw: Record<string, unknown>,
 ): CompanySignInLayout | null {
-  const { enabled, kind, address, more, waiting, who, groups } = raw;
+  const { setUp, enabled, kind, address, more, waiting, who, groups } = raw;
   const { owners, onlyCompany, advice, without, marked, people, paused } = raw;
   const known = COMPANY_PROVIDER_KINDS.find((one) => one === kind);
-  return typeof enabled === "boolean" &&
+  return typeof setUp === "boolean" &&
+    typeof enabled === "boolean" &&
     known &&
     isRowCount(address) &&
     typeof more === "boolean" &&
@@ -850,6 +863,7 @@ function readCompanySignInLayout(
     isRowCount(people) &&
     isRowCount(paused)
     ? {
+        setUp,
         enabled,
         kind: known,
         address,

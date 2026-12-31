@@ -1284,6 +1284,9 @@ Cosas que puedes hacer por él:
   "settings.companySignIn.title": "Inicio de sesión de empresa",
   "settings.companySignIn.hint":
     "Los miembros inician sesión con su cuenta en el proveedor de tu empresa. La oficina encuentra a un miembro por su correo de inicio de sesión confirmado, o él mismo conecta la cuenta en Ajustes → Tú → Inicio de sesión. Los propietarios deben conectar la suya. <link>Cómo configurarlo</link>",
+  "settings.companySignIn.setUpHint":
+    "Los miembros inician sesión con Okta, Microsoft Entra u otro proveedor.",
+  "settings.companySignIn.setUp": "Configurar",
   "settings.companySignIn.redirectAddress": "Dirección de redirección",
   "settings.companySignIn.redirectHint": "Regístrala en tu proveedor.",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1509,6 +1512,7 @@ Cosas que puedes hacer por él:
     "La oficina no pudo comprobarlo durante 24 horas.",
   "settings.companySignIn.paused.signInAgain": "Debe volver a iniciar sesión.",
   "settings.companySignIn.paused.since": "En pausa desde {time}.",
+  "settings.companySignIn.paused.off": "Desactivado: {things}.",
   "settings.companySignIn.paused.waits": "En espera: {things}.",
   "settings.companySignIn.paused.schedules.one": "{count} programación",
   "settings.companySignIn.paused.schedules.other": "{count} programaciones",

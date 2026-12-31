@@ -36,6 +36,7 @@ const {
   card,
   field,
   find,
+  openForm,
   pick,
   sent,
   there,
@@ -81,6 +82,7 @@ describe("the field", () => {
       [{ provider: withDay(ONE), draft: withDay(null) }, ["", false]],
     ] as [Partial<CompanySignInWire>, unknown[]][]) {
       const view = await card(state);
+      if (!state.provider) await openForm(view);
       const got: unknown[] = [day(view)?.type, day(view)?.value, more(view)];
       expect([state, ...got]).toEqual([state, "date", ...want]);
       view.unmount();

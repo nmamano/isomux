@@ -285,7 +285,7 @@ export interface CompanyPausedMemberWire {
   since: number | null;
   cause: CompanyPauseCause;
   detail: string | null;
-  // What is on and waits for the end of the pause.
+  // What is on, and is off (schedules, webhooks) or waits until the pause ends.
   waits: { schedules: number; webhooks: number; scheduledMessages: number };
 }
 

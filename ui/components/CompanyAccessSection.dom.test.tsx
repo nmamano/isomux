@@ -362,26 +362,27 @@ describe("the card around it", () => {
   }
 
   // Its place does not grow when the settings arrive (AGENTS.md, UI rules).
-  it("has it from the start, and it can be used once there is a provider", async () => {
+  it("has it from the start of the next visit, and it can be used once there is a provider", async () => {
     const usable = (view: View) =>
       there(view, "access") &&
       q(view, "auto")?.closest("fieldset:disabled") === null;
     const got: boolean[][] = [];
     for (const state of [
-      null,
       { provider: null, blockers: ["provider_needed"] },
       { provider: null, draft: PROVIDER },
       {},
+      null,
     ] as (Partial<CompanySignInWire> | null)[]) {
       const view = await card(state ?? {}, undefined, state === null);
+      if (state?.blockers) await click(q(view, "set-up"));
       got.push([there(view, "access"), usable(view)]);
       view.unmount();
     }
     expect(got).toEqual([
       [true, false],
+      [true, true],
+      [true, true],
       [true, false],
-      [true, true],
-      [true, true],
     ]);
   });
 
@@ -394,6 +395,8 @@ describe("the card around it", () => {
       !!q(view, "auto-off")?.textContent,
       !!q(view, "enterprise-hint")?.textContent,
     ];
+    // The visit before this one, so the place is known.
+    (await card({})).unmount();
     const loading = await card({}, undefined, true);
     const height = lines(loading);
     expect(says(loading)).toEqual([false, false]);

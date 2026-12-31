@@ -2,7 +2,9 @@
 // provider's values, a test with the owner's own account, and the switch.
 // One button saves the values as a draft and tests them; the test leaves the
 // office for the provider and comes back here (settingsDoorForSearch in
-// ui/routes.ts). OfficeSignInPane draws it only when the feature is not hidden.
+// ui/routes.ts). Until values are saved the card is closed: one line and the
+// button [data-company-set-up], which opens the form for this visit.
+// OfficeSignInPane draws it only when the feature is not hidden.
 // Server side: the companySignIn.* routes.
 
 import { useEffect, useRef, useState } from "react";
@@ -31,6 +33,7 @@ import {
 } from "../company-provider.ts";
 import {
   companySignInLayoutOf,
+  companySignInSetUp,
   getCompanySignInLayout,
   setCompanySignInLayout,
 } from "../device-settings.ts";
@@ -167,6 +170,9 @@ export function CompanySignInCard({
     if (state)
       setCompanySignInLayout(companySignInLayoutOf(state, { people, paused }));
   }, [state, people, paused]);
+  const [opened, setOpened] = useState(false);
+  const closed =
+    !opened && !(state ? companySignInSetUp(state) : held.setUp || fromTest);
   const [failed, setFailed] = useState<string | null>(null);
   const [damage, setDamage] = useState<CompanyDamageWire | null>(null);
   const [form, setForm] = useState<Form>({ ...EMPTY, kind: held.kind });
@@ -414,18 +420,20 @@ export function CompanySignInCard({
         {t("settings.companySignIn.title")}
       </h5>
       <p style={hint}>
-        {rich("settings.companySignIn.hint", {
-          link: (chunk) => (
-            <a
-              href={GUIDE}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "var(--accent-text)" }}
-            >
-              {chunk}
-            </a>
-          ),
-        })}
+        {closed
+          ? t("settings.companySignIn.setUpHint")
+          : rich("settings.companySignIn.hint", {
+              link: (chunk) => (
+                <a
+                  href={GUIDE}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: "var(--accent-text)" }}
+                >
+                  {chunk}
+                </a>
+              ),
+            })}
       </p>
       {failed ? (
         <p style={{ ...hint, color: "var(--red-text)" }}>{failed}</p>
@@ -439,6 +447,20 @@ export function CompanySignInCard({
           }}
           onChanged={load}
         />
+      ) : closed ? (
+        <button
+          type="button"
+          data-company-set-up=""
+          disabled={!state}
+          onClick={() => setOpened(true)}
+          style={{
+            ...cardActionBtn,
+            marginTop: 10,
+            opacity: state ? 1 : 0.5,
+          }}
+        >
+          {t("settings.companySignIn.setUp")}
+        </button>
       ) : (
         <fieldset
           disabled={!state}
@@ -456,6 +478,8 @@ export function CompanySignInCard({
               value={form.kind}
               disabled={busy}
               data-company-field="kind"
+              // Set up, which had the focus, is gone.
+              autoFocus={opened}
               onChange={(e) =>
                 setForm({
                   ...form,
@@ -715,7 +739,7 @@ export function CompanySignInCard({
           {(state ? state.enabled : held.enabled) && (
             <CompanyOnlySection state={state} held={held} onSaved={takeOver} />
           )}
-          {/* They load after the settings, so they move no control. */}
+          {/* It loads after the settings, so it moves no control. */}
           <CompanyWaitingList
             isMobile={false}
             titled
@@ -724,15 +748,19 @@ export function CompanySignInCard({
             held={held.people}
             onCount={setPeople}
           />
-          <CompanyPausedList
-            isMobile={false}
-            titled
-            wait={!state}
-            after={state}
-            held={held.paused}
-            onCount={setPaused}
-          />
         </fieldset>
+      )}
+      {/* Also in the closed card: refused members stay paused when the values are
+          lost. One place for both, so a click on Set up does not load it again. */}
+      {!failed && !damage && (
+        <CompanyPausedList
+          isMobile={false}
+          titled
+          wait={!state}
+          after={state}
+          held={held.paused}
+          onCount={setPaused}
+        />
       )}
     </div>
   );

@@ -177,9 +177,11 @@ const chosen = {
 };
 const FULL =
   "Entra, new values wait, an owners group that may not enter, all lists";
+const NOT_SET_UP = "nothing set up, and a member who is still paused";
 const OFFICES: Record<string, () => Office> = {
-  "nothing set up": () => officeOf(),
-  "no Public URL": () => officeOf({ redirectUri: null }),
+  [NOT_SET_UP]: () => officeOf({}, [], ["Finn"]),
+  "no Public URL": () =>
+    officeOf({ draft: OKTA, redirectUri: null, blockers: ["test_needed"] }),
   "Google, everyone, only company accounts": () =>
     officeOf({
       ...on,
@@ -257,7 +259,10 @@ describe("the next visit", () => {
       expectDrawn(view, last);
       await act(async () => settings.resolve());
       await settle();
-      expect(reads().sort()).toEqual([SETTINGS, PAUSED, WAITING]);
+      // Nobody waits for an owner while it is not set up.
+      expect(reads().sort()).toEqual(
+        name === NOT_SET_UP ? [SETTINGS, PAUSED] : [SETTINGS, PAUSED, WAITING],
+      );
       expectDrawn(view, last);
       await act(async () => lists.resolve());
       await settle();
@@ -300,6 +305,24 @@ describe("the next visit", () => {
     await leave(view);
     view = await heldVisit(full());
     expect(only().checked).toBe(false);
+    await leave(view);
+  });
+
+  it("shows Set up from the start where it is not set up, to be clicked after the answer", async () => {
+    let view = await visit(OFFICES[NOT_SET_UP]());
+    await leave(view);
+    const settings = deferred<void>();
+    view = await visit(OFFICES[NOT_SET_UP](), { [SETTINGS]: settings.promise });
+    const now = () => {
+      const setUp = find(view, "set-up");
+      const waits =
+        setUp?.matches(":disabled") || !!setUp?.closest("fieldset:disabled");
+      return [!setUp ? null : waits ? "waits" : "ready", there(view, "enable")];
+    };
+    expect(now()).toEqual(["waits", false]);
+    await act(async () => settings.resolve());
+    await settle();
+    expect(now()).toEqual(["ready", false]);
     await leave(view);
   });
 
@@ -399,7 +422,11 @@ describe("a first visit on this device", () => {
     "takes on or off from the session: %j",
     async (companySignIn) => {
       const view = await heldVisit(officeOf(), { companySignIn });
-      expect(there(view, "only")).toBe(companySignIn);
+      expect(["only", "enable", "set-up"].map((n) => there(view, n))).toEqual([
+        companySignIn,
+        companySignIn,
+        !companySignIn,
+      ]);
       await leave(view);
     },
   );

@@ -1281,6 +1281,9 @@ Coses que pots fer per ell:
   "settings.companySignIn.title": "Inici de sessió d'empresa",
   "settings.companySignIn.hint":
     "Els membres inicien la sessió amb el seu compte al proveïdor de la teva empresa. L'oficina troba un membre pel seu correu d'inici de sessió confirmat, o ell mateix connecta el compte a Configuració → Tu → Inici de sessió. Els propietaris han de connectar el seu. <link>Com configurar-ho</link>",
+  "settings.companySignIn.setUpHint":
+    "Els membres inicien la sessió amb Okta, Microsoft Entra o un altre proveïdor.",
+  "settings.companySignIn.setUp": "Configura",
   "settings.companySignIn.redirectAddress": "Adreça de redirecció",
   "settings.companySignIn.redirectHint": "Registra-la al teu proveïdor.",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1505,6 +1508,7 @@ Coses que pots fer per ell:
   "settings.companySignIn.paused.signInAgain":
     "Ha de tornar a iniciar la sessió.",
   "settings.companySignIn.paused.since": "En pausa des de {time}.",
+  "settings.companySignIn.paused.off": "Desactivat: {things}.",
   "settings.companySignIn.paused.waits": "En espera: {things}.",
   "settings.companySignIn.paused.schedules.one": "{count} programació",
   "settings.companySignIn.paused.schedules.other": "{count} programacions",

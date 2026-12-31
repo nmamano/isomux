@@ -35,6 +35,7 @@ const {
   card,
   enable,
   find,
+  openForm,
   sent,
   there,
   endCard,
@@ -96,10 +97,9 @@ describe("what goes wrong while it is on", () => {
     const view = render(onLanguage("en", createElement(CompanySignInCard)));
     await settle();
     expect(there(view, 'lost="records"')).toBe(true);
-    expect([there(view, 'lost="settings"'), there(view, "enable")]).toEqual([
-      false,
-      false,
-    ]);
+    expect(
+      ['lost="settings"', "enable", "set-up"].map((name) => there(view, name)),
+    ).toEqual([false, false, false]);
     await click(button(view, "start-empty"));
     await click(button(view, "start-empty"));
     expect(there(view, "damaged")).toBe(false);
@@ -113,6 +113,18 @@ describe("what goes wrong while it is on", () => {
       expect(there(view, 'paused-member="Anna"')).toBe(true);
       view.unmount();
     }
+  });
+
+  // The refused stay paused when the settings were lost and started empty.
+  it("lists the paused members before it is set up again, and keeps the list when the form opens", async () => {
+    const view = await card({}, false, null, ["Anna"]);
+    const anna = 'paused-member="Anna"';
+    expect([there(view, "set-up"), there(view, anna)]).toEqual([true, true]);
+    // A second read that has no answer yet moves nothing.
+    setRoute(() => new Promise(() => {}));
+    await openForm(view);
+    expect([there(view, "enable"), there(view, anna)]).toEqual([true, true]);
+    view.unmount();
   });
 
   it("lists who waits for an owner, and loads that again when the settings change", async () => {

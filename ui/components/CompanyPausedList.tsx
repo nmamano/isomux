@@ -211,8 +211,8 @@ const lineStyle = {
   padding: "8px 0",
 } as const;
 
-// Most of them are refused. What waits for the end of the pause, and the words of
-// the provider, add lines.
+// Most of them are refused. What is off or waits until the end of the pause, and
+// the words of the provider, add lines.
 const USUAL: CompanyPausedMemberWire = {
   username: "\u00a0",
   owner: false,
@@ -226,11 +226,9 @@ const USUAL: CompanyPausedMemberWire = {
 function Line({ member }: { member: CompanyPausedMemberWire }) {
   const { t, tn, language } = useI18n();
   const { schedules, webhooks, scheduledMessages } = member.waits;
-  const waits = [
+  const off = [
     schedules && tn("settings.companySignIn.paused.schedules", schedules),
     webhooks && tn("settings.companySignIn.paused.webhooks", webhooks),
-    scheduledMessages &&
-      tn("settings.companySignIn.paused.messages", scheduledMessages),
   ].filter((part) => typeof part === "string");
   const facts = [
     t(CAUSE_KEYS[member.cause]),
@@ -238,8 +236,12 @@ function Line({ member }: { member: CompanyPausedMemberWire }) {
       t("settings.companySignIn.paused.since", {
         time: formatDateTime(language, member.since, "monthDayTime"),
       }),
-    waits.length > 0 &&
-      t("settings.companySignIn.paused.waits", { things: waits.join(", ") }),
+    off.length > 0 &&
+      t("settings.companySignIn.paused.off", { things: off.join(", ") }),
+    scheduledMessages > 0 &&
+      t("settings.companySignIn.paused.waits", {
+        things: tn("settings.companySignIn.paused.messages", scheduledMessages),
+      }),
   ].filter((part) => typeof part === "string");
   return (
     <div style={{ flex: "1 1 220px", minWidth: 0 }}>

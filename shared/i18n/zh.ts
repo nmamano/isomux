@@ -1145,6 +1145,9 @@ export const zh: Catalog = {
   "settings.companySignIn.title": "公司登录",
   "settings.companySignIn.hint":
     "成员使用公司服务商的账号登录。办公室通过已确认的登录邮箱找到成员，或由成员在“设置 → 你 → 登录”中关联账号。所有者必须自行关联账号。<link>设置方法</link>",
+  "settings.companySignIn.setUpHint":
+    "成员使用 Okta、Microsoft Entra 或其他服务商登录。",
+  "settings.companySignIn.setUp": "设置",
   "settings.companySignIn.redirectAddress": "重定向地址",
   "settings.companySignIn.redirectHint": "请在你的服务商处登记此地址。",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1344,6 +1347,7 @@ export const zh: Catalog = {
   "settings.companySignIn.paused.notChecked": "办公室已有 24 小时无法核实。",
   "settings.companySignIn.paused.signInAgain": "必须重新登录。",
   "settings.companySignIn.paused.since": "自{time}起暂停。",
+  "settings.companySignIn.paused.off": "已关闭：{things}。",
   "settings.companySignIn.paused.waits": "等待中：{things}。",
   "settings.companySignIn.paused.schedules.one": "{count} 个定时任务",
   "settings.companySignIn.paused.schedules.other": "{count} 个定时任务",

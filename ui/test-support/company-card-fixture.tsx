@@ -15,6 +15,7 @@ import { _testSetCompanySignInReady } from "../../shared/company-sign-in.ts";
 import { ApiError } from "../api.ts";
 import { CompanySignInCard } from "../components/CompanySignInCard.tsx";
 import {
+  click,
   mount,
   resetDrillIn,
   setRoute,
@@ -200,6 +201,8 @@ export async function card(
   await settle();
   return view;
 }
+// The form of an office where company sign-in is not set up.
+export const openForm = (view: View) => click(button(view, "set-up"));
 export const pick = (view: View, kind: string) =>
   type(field(view, "kind"), kind);
 export const enable = (view: View) =>
