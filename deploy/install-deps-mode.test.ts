@@ -151,6 +151,7 @@ const FORBIDDEN = [
   "configure_caddy",
   "apply_proxy_settings",
   "report",
+  "report_office_https",
 ];
 
 // aptDoes: what install_packages does to caddy before returning.

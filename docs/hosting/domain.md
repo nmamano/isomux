@@ -77,6 +77,12 @@ these entries with it. For a new Caddy installation, open
 }
 
 office.example.com {
+    # Keep retrying at Let's Encrypt's production server.
+    tls {
+        issuer acme {
+            test_dir https://acme-v02.api.letsencrypt.org/directory
+        }
+    }
     respond /__isomux/tls-ask 404
     reverse_proxy 127.0.0.1:4000
 }

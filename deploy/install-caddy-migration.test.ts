@@ -40,8 +40,9 @@ function run(options: {
   kind?: "hosted" | "self-hosted";
   // pre-log: render_caddyfile_without_access_log (generation 1, both kinds).
   // forward-auth: render_caddyfile_hosted_forward_auth (generation 2, hosted
-  // only). post-log: the current render_caddyfile.
-  rendering?: "pre-log" | "forward-auth" | "post-log";
+  // only). default-issuer: render_caddyfile_self_hosted_default_issuer
+  // (generation 2, self-hosted only). post-log: the current render_caddyfile.
+  rendering?: "pre-log" | "forward-auth" | "default-issuer" | "post-log";
   mutate?: (text: string) => string;
   transactionFails?: boolean;
   caddyAfterFailure?: "active" | "inactive";
@@ -70,7 +71,9 @@ function run(options: {
       ? `render_caddyfile ${kind}`
       : options.rendering === "forward-auth"
         ? "render_caddyfile_hosted_forward_auth"
-        : `render_caddyfile_without_access_log ${kind}`;
+        : options.rendering === "default-issuer"
+          ? "render_caddyfile_self_hosted_default_issuer"
+          : `render_caddyfile_without_access_log ${kind}`;
   const setup = `${RENDER_OLD}
 ${RENDER_NEW}
 CADDY_MARKER='# Managed by the isomux installer'
@@ -168,6 +171,31 @@ describe("deps-only managed Caddyfile migration", () => {
     expect(result.calls.split("\n").filter(Boolean)).toHaveLength(1);
     expect(result.caddyfile).not.toContain("forward_auth");
     expect(result.caddyfile).toBe(currentRendering("hosted"));
+  });
+
+  it("migrates the exact shipped self-hosted default-issuer rendering to the current one", () => {
+    // Every self-hosted box runs these bytes until this update. With them,
+    // Caddy can give up on the office's first certificate (task fa8f0512).
+    const result = run({ kind: "self-hosted", rendering: "default-issuer" });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain("ISOMUX_UPDATE_WARNING=");
+    expect(result.calls.split("\n").filter(Boolean)).toHaveLength(1);
+    expect(result.caddyfile).not.toBe(result.input);
+    expect(result.caddyfile).toBe(currentRendering("self-hosted"));
+  });
+
+  it("leaves a one-byte-different self-hosted default-issuer rendering untouched and warns", () => {
+    const result = run({
+      kind: "self-hosted",
+      rendering: "default-issuer",
+      mutate: (text) => text.replace("roll_keep 14", "roll_keep 15"),
+    });
+    expect(result.input).toContain("roll_keep 15");
+    expect(result.code).toBe(0);
+    expect(result.calls).toBe("");
+    expect(result.caddyfile).toBe(result.input);
+    const warning = result.out.match(/^ISOMUX_UPDATE_WARNING=.*$/m)?.[0];
+    expect(warning).toContain(result.caddyfilePath);
   });
 
   it("leaves a one-byte-different hosted forward_auth rendering untouched and warns", () => {

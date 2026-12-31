@@ -7,9 +7,13 @@
 // terminal one through a real pty (`script`), so the test exercises the actual
 // `[[ -t 1 ]]` decision rather than pattern-matching the source. Nothing is
 // installed. Zero LLM.
+//
+// Then report_office_https, which runs after it in both install modes: it says
+// that the office is ready only when its address answers over HTTPS.
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -55,7 +59,9 @@ RESOLVED_OWNER_NAME=Owner
 SSH_HARDENING_SKIPPED=${opts.sshHardeningSkipped ? "1" : '""'}
 INSTALL_CALLBACK_URL=${opts.callbackUrl ?? '""'}
 DRY_RUN=""
+trap 'echo STOP-FAILS-INSTALL' TERM INT HUP
 report
+trap -p
 `;
 }
 
@@ -122,6 +128,14 @@ describe("install.sh report(): the owner invite", () => {
     expect(body).toEqual({ inviteUrl: INVITE, status: "ok" });
   });
 
+  it("ends the time in which a stop signal fails the install", () => {
+    // The HTTPS wait follows and can take minutes. Ctrl+C in it stops the wait
+    // of an installed office.
+    const out = runReport(false);
+    expect(out).toContain("https://office.example.com");
+    expect(out).not.toContain("STOP-FAILS-INSTALL");
+  });
+
   it("names the hardening command only when hardening was skipped", () => {
     // A box with no SSH key yet keeps password logins; whoever adds a key
     // later needs the one command to run, not a whole installer.
@@ -131,5 +145,167 @@ describe("install.sh report(): the owner invite", () => {
       `sudo ${tool}`,
     );
     expect(runReport(false)).not.toContain(tool);
+  });
+});
+
+describe("install.sh report_office_https()", () => {
+  const ENROLLMENT = "/etc/isomux/renewal/enrollment.json";
+  const definitions = SRC.slice(0, SRC.lastIndexOf('\nmain "$@"'));
+  const LOG_COMMAND = "journalctl -u caddy";
+  // What one failed request costs on the fake clock.
+  const CURL_SECONDS = 9;
+
+  // The whole installer up to main, so its real ERR trap is on, then
+  // report_office_https with a fake clock: sleep and curl move bash's own
+  // SECONDS, so no case waits.
+  function runHttps(opts: {
+    // The request that the address first answers; never when absent.
+    answersAt?: number;
+    noAddress?: boolean;
+    hosted?: boolean;
+    dryRun?: boolean;
+    // curl, getent and ip are not on the box.
+    noTools?: boolean;
+    // The address of this machine's own network interface.
+    localIp?: string;
+  }) {
+    const dir = mkdtempSync(join(base, "https-"));
+    const enrollment = join(dir, "enrollment.json");
+    if (opts.hosted) writeFileSync(enrollment, "{}\n");
+    const script = `${definitions.replaceAll(ENROLLMENT, enrollment)}
+DOMAIN=Office.Example.com
+DRY_RUN=${opts.dryRun ? "1" : ""}
+CADDYFILE=${join(dir, "Caddyfile")}
+curl() {
+  printf '%s\\n' "$*" >> ${dir}/curl
+  ${opts.noTools ? "return 127" : ""}
+  (( $(wc -l < ${dir}/curl) != ${opts.answersAt ?? 0} )) || return 0
+  SECONDS=$((SECONDS + ${CURL_SECONDS}))
+  return 35
+}
+getent() { ${opts.noTools ? "return 127" : opts.noAddress ? "return 2" : "echo 203.0.113.9 STREAM"}; }
+ip() { ${opts.noTools ? "return 127" : `echo "1.1.1.1 via 203.0.113.1 dev eth0 src ${opts.localIp ?? "203.0.113.9"} uid 0"`}; }
+sleep() { SECONDS=$((SECONDS + $1)); echo WAITED; }
+SECONDS=0
+report_office_https
+echo "elapsed=$SECONDS"
+`;
+    const path = join(dir, "driver.sh");
+    writeFileSync(path, script);
+    const res = spawnSync("bash", [path], {
+      encoding: "utf8",
+      env: { ...process.env, TMPDIR: dir },
+    });
+    const curlLog = join(dir, "curl");
+    const requests = existsSync(curlLog)
+      ? readFileSync(curlLog, "utf8").trimEnd().split("\n")
+      : [];
+    const elapsed = res.stdout.match(/^elapsed=(\d+)$/m)?.[1];
+    const said = res.stdout.replace(/^elapsed=.*\n/m, "");
+    // The function returned under errexit, and nothing reported a failure.
+    expect({ code: res.status, elapsed: elapsed !== undefined }).toEqual({
+      code: 0,
+      elapsed: true,
+    });
+    expect(res.stdout).not.toContain("INSTALL FAILED");
+    return {
+      requests,
+      waits: said.split("\n").filter((l) => l === "WAITED").length,
+      // Printed before the first wait, and after the last one.
+      before: said.split("WAITED\n")[0]!,
+      last: said.split("WAITED\n").at(-1)!,
+      elapsed: Number(elapsed),
+    };
+  }
+  const LIMIT = Number(SRC.match(/^HTTPS_WAIT_SECONDS=(\d+)$/m)?.[1]);
+
+  it("says at once that an office with HTTPS is ready", () => {
+    const r = runHttps({ answersAt: 1 });
+    expect(r).toMatchObject({ waits: 0, elapsed: 0 });
+    expect(r.requests).toHaveLength(1);
+    expect(r.last).toContain("https://office.example.com");
+    expect(r.last).not.toContain(LOG_COMMAND);
+    // On this machine, past any proxy in the environment, with the
+    // certificate checked as a browser does.
+    const args = r.requests[0]!.split(" ");
+    expect(r.requests[0]).toContain(
+      "--resolve office.example.com:443:127.0.0.1",
+    );
+    expect(r.requests[0]).toContain("--noproxy *");
+    expect(args).toContain("--max-time");
+    expect(args).toContain("https://office.example.com/");
+    expect(args.filter((a) => /^(--insecure|-[a-zA-Z]*k.*)$/.test(a))).toEqual(
+      [],
+    );
+  });
+
+  it("says that it waits, and then that the office is ready", () => {
+    const r = runHttps({ answersAt: 4 });
+    expect(r.requests).toHaveLength(4);
+    expect(r.waits).toBeGreaterThan(0);
+    // Said before the first wait, or the terminal looks frozen.
+    expect(r.before).toContain("https://office.example.com");
+    expect(r.last).toContain("https://office.example.com");
+    expect(r.last).not.toContain(LOG_COMMAND);
+  });
+
+  it("does not wait for an address that is not in DNS", () => {
+    const r = runHttps({ noAddress: true });
+    expect(r.requests).toHaveLength(1);
+    expect(r.waits).toBe(0);
+    expect(r.last).toContain(LOG_COMMAND);
+    // The address that the DNS record must hold.
+    expect(r.last).toContain("203.0.113.9");
+  });
+
+  it("does not offer a private address for the DNS record", () => {
+    // Behind NAT, as on EC2, the interface has an address that no visitor can
+    // reach. The last two are public, just past a private range.
+    const offered = [
+      "10.0.0.5",
+      "172.31.0.5",
+      "192.168.1.5",
+      "100.64.0.5",
+      "172.32.0.5",
+      "100.128.0.5",
+    ].filter((localIp) => {
+      const r = runHttps({ noAddress: true, localIp });
+      expect(r.last).toContain(LOG_COMMAND);
+      return r.last.includes(localIp);
+    });
+    expect(offered).toEqual(["172.32.0.5", "100.128.0.5"]);
+  });
+
+  it("asks first and looks at DNS after, so a present certificate counts", () => {
+    const r = runHttps({ noAddress: true, answersAt: 1 });
+    expect(r.requests).toHaveLength(1);
+    expect(r.last).toContain("https://office.example.com");
+    expect(r.last).not.toContain(LOG_COMMAND);
+  });
+
+  it("stops at the limit, counted in time and not in tries", () => {
+    // Long enough for Caddy's third try, which ends about 212 s after the
+    // first one starts.
+    expect(LIMIT).toBeGreaterThanOrEqual(220);
+    const r = runHttps({});
+    expect(r.elapsed).toBeGreaterThanOrEqual(LIMIT - 2 * CURL_SECONDS);
+    expect(r.elapsed).toBeLessThanOrEqual(LIMIT + 2 * CURL_SECONDS);
+    expect(r.last).toContain(LOG_COMMAND);
+    expect(r.last).toContain("203.0.113.9");
+  });
+
+  it("does not fail an install on a box without the tools it asks", () => {
+    const r = runHttps({ noTools: true });
+    expect(r.requests.length).toBeGreaterThan(0);
+    expect(r.last).toContain(LOG_COMMAND);
+  });
+
+  it("asks and says nothing on a hosted box and in a dry run", () => {
+    // Hosted uses certificate files, so Caddy asks for no certificate there.
+    for (const opts of [{ hosted: true }, { dryRun: true }]) {
+      const r = runHttps({ ...opts, answersAt: 1 });
+      expect(r.requests).toEqual([]);
+      expect(r.last).toBe("");
+    }
   });
 });

@@ -395,6 +395,10 @@ or a commit and was never updated has no record and no release tag in
    stays in a root-only file until the restore works, so the next sync after
    a kill restores what the killed sync found.
 
+   Deps mode replaces a Caddyfile only when it is byte-exact an older text of
+   the installer, so a changed template needs its old text as a migration
+   source. A container update does not touch the Caddyfile.
+
    When deps mode adds access logging to an exact installer-owned Caddyfile,
    it creates or repairs both configured log files for the account declared by
    the Caddy unit before root validation. The Caddyfile transaction does not

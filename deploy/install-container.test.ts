@@ -234,10 +234,11 @@ describe.concurrent("container installer", () => {
       const steps = [...body.slice(start).matchAll(/^ {2}([a-z_]+)$/gm)].map(
         (match) => match[1],
       );
-      expect(steps.at(-1)).toBe("report");
+      expect(steps.slice(-2)).toEqual(["report", "report_office_https"]);
       const names = [...steps, "deps_only", "bun_only", "container_main"];
       const stubs = names
         .map((name) => `${name}() { echo ${name}; }`)
+        .concat("report_office_https() { echo report_office_https; trap -p; }")
         .join("\n");
       const dispatch = async (setup: string, record?: string) => {
         const dir = fixture();
@@ -247,7 +248,13 @@ describe.concurrent("container installer", () => {
         const reached = result.out
           .split("\n")
           .filter((line) => names.includes(line));
-        return { code: result.code, reached, refusedBy: refusedBy(dir) };
+        return {
+          code: result.code,
+          reached,
+          refusedBy: refusedBy(dir),
+          // Whether Ctrl+C during the HTTPS wait still reports a failed install.
+          stopFailsInstall: result.out.includes("on_stop_signal"),
+        };
       };
       const [host, deps, container, invalid, ...recorded] = await Promise.all([
         dispatch(""),
@@ -259,17 +266,31 @@ describe.concurrent("container installer", () => {
       ]);
       expect(host.code).toBe(0);
       expect(host.reached[0]).toBe("preflight");
-      expect(host.reached.at(-1)).toBe("report");
-      expect(deps).toEqual({ code: 0, reached: ["deps_only"], refusedBy: "" });
+      expect(host.reached.slice(-2)).toEqual(["report", "report_office_https"]);
+      // The stubbed report() clears no trap; install-report.test.ts runs the
+      // real one.
+      expect(host.stopFailsInstall).toBe(true);
+      const refused = {
+        code: 1,
+        reached: [],
+        refusedBy: "main",
+        stopFailsInstall: false,
+      };
+      expect(deps).toEqual({
+        code: 0,
+        reached: ["deps_only"],
+        refusedBy: "",
+        stopFailsInstall: false,
+      });
       expect(container).toEqual({
         code: 0,
-        reached: ["container_main"],
+        reached: ["container_main", "report_office_https"],
         refusedBy: "",
+        stopFailsInstall: false,
       });
-      expect(invalid).toEqual({ code: 1, reached: [], refusedBy: "main" });
+      expect(invalid).toEqual(refused);
       // A recorded container installation refuses host mode before any step.
-      for (const result of recorded)
-        expect(result).toEqual({ code: 1, reached: [], refusedBy: "main" });
+      for (const result of recorded) expect(result).toEqual(refused);
     },
     INSTALL_CASE_TIMEOUT_MS,
   );
@@ -348,7 +369,6 @@ describe.concurrent("container installer", () => {
       writeOwner(dir);
       const claimed = await run(dir, "container_main");
       expect(claimed.code).toBe(0);
-      expect(claimed.out).toContain("https://office.example.com");
       expect(claimed.out).not.toContain(keyFile);
     },
     INSTALL_CASE_TIMEOUT_MS,

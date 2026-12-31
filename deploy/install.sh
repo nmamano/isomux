@@ -171,6 +171,10 @@ CADDYFILE=$CADDY_DIR/Caddyfile
 # How long a restarted Caddy gets to answer the front-door check.
 CADDY_VERIFY_ATTEMPTS=11
 CADDY_VERIFY_INTERVAL_SECONDS=1
+# How long the installer waits for the office address over HTTPS. Caddy tries
+# for a certificate at once, after 1 minute and after 2 more, and one try takes
+# about 10 seconds.
+HTTPS_WAIT_SECONDS=240
 # Where dpkg keeps package config files. A constant because apt_install scans
 # it to report the operator's files it kept, and the tests point that scan at a
 # temp tree instead.
@@ -7562,6 +7566,58 @@ $domain {
 EOF
 }
 
+# The self-hosted rendering as shipped until task fa8f0512: with access logs and
+# Caddy's default issuer. Kept byte-exact as an ownership proof for
+# migrate_managed_caddyfile.
+render_caddyfile_self_hosted_default_issuer() {
+  local output=$1 domain=$2
+  cat >"$output" <<EOF
+$CADDY_MARKER
+{
+	admin off
+	on_demand_tls {
+		ask http://127.0.0.1:4000/__isomux/tls-ask
+	}
+}
+
+$domain {
+	log {
+		output file /var/log/caddy/isomux-office-access.log {
+			mode 0600
+			roll_size 10MiB
+			roll_interval 24h
+			roll_keep 14
+			roll_keep_for 312h
+		}
+		format filter {
+			request>uri regexp "(/i/)[^/?#]+|([?&]code=)[^&#]*" "\${1}\${2}<redacted>"
+		}
+	}
+	respond /__isomux/tls-ask 404
+	reverse_proxy 127.0.0.1:4000
+}
+
+*.$domain {
+	log {
+		output file /var/log/caddy/isomux-app-access.log {
+			mode 0600
+			roll_size 10MiB
+			roll_interval 24h
+			roll_keep 14
+			roll_keep_for 312h
+		}
+		format filter {
+			request>uri regexp "(/i/)[^/?#]+|([?&]code=)[^&#]*" "\${1}\${2}<redacted>"
+		}
+	}
+	tls {
+		on_demand
+	}
+	reverse_proxy 127.0.0.1:4000
+}
+EOF
+}
+
 render_caddyfile() {
   local kind=$1 output=$2 domain=$3
   if [[ $kind == hosted ]]; then
@@ -7617,6 +7673,13 @@ $CADDY_MARKER
 }
 
 $domain {
+	# Retry at Let's Encrypt's production server. By default a retry goes to the
+	# staging server first, and Caddy can then give up for good.
+	tls {
+		issuer acme {
+			test_dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
 	log {
 		output file /var/log/caddy/isomux-office-access.log {
 			mode 0600
@@ -7690,6 +7753,13 @@ configure_caddy() {
   # office which apps exist. Only on the office's own site - an app host serves
   # its sign-in handshake under the same prefix.
   #
+  # The office's own site names Let's Encrypt's production server as its test CA
+  # too. By default Caddy (certmagic) makes each retry at the staging server
+  # first, and stops all tries when staging then works and production fails, so
+  # two failed tries leave the office without HTTPS for good. With both servers
+  # equal it keeps trying. An app host does not need this: its next visit starts
+  # a new try, and with this setting visits would be held during the retries.
+  #
   # A hosted office has a wildcard certificate and no `ask`: an app host whose
   # label is not live gets the same answers from the office as a live one.
   #
@@ -7712,7 +7782,7 @@ migrate_managed_caddyfile() (
   systemctl is-active --quiet caddy || return 0
   [[ -f $CADDYFILE ]] || return 0
 
-  local domain old_hosted old_self old_hosted_gate current_hosted current_self rendered kind=""
+  local domain old_hosted old_self old_self_issuer old_hosted_gate current_hosted current_self rendered kind=""
   domain=$(awk '
     /^[^[:space:]#].*[[:space:]]\{$/ {
       line=$0
@@ -7729,13 +7799,15 @@ migrate_managed_caddyfile() (
 
   old_hosted=$(mktemp "$CADDY_DIR/.Caddyfile.pre-log-hosted.XXXXXX")
   old_self=$(mktemp "$CADDY_DIR/.Caddyfile.pre-log-self.XXXXXX")
+  old_self_issuer=$(mktemp "$CADDY_DIR/.Caddyfile.default-issuer-self.XXXXXX")
   old_hosted_gate=$(mktemp "$CADDY_DIR/.Caddyfile.forward-auth-hosted.XXXXXX")
   current_hosted=$(mktemp "$CADDY_DIR/.Caddyfile.current-hosted.XXXXXX")
   current_self=$(mktemp "$CADDY_DIR/.Caddyfile.current-self.XXXXXX")
   rendered=$(mktemp "$CADDY_DIR/.Caddyfile.migrated.XXXXXX")
-  trap 'rm -f "$old_hosted" "$old_self" "$old_hosted_gate" "$current_hosted" "$current_self" "$rendered"' EXIT
+  trap 'rm -f "$old_hosted" "$old_self" "$old_self_issuer" "$old_hosted_gate" "$current_hosted" "$current_self" "$rendered"' EXIT
   render_caddyfile_without_access_log hosted "$old_hosted" "$domain"
   render_caddyfile_without_access_log self-hosted "$old_self" "$domain"
+  render_caddyfile_self_hosted_default_issuer "$old_self_issuer" "$domain"
   render_caddyfile_hosted_forward_auth "$old_hosted_gate" "$domain"
   render_caddyfile hosted "$current_hosted" "$domain"
   render_caddyfile self-hosted "$current_self" "$domain"
@@ -7747,7 +7819,7 @@ migrate_managed_caddyfile() (
   fi
   if cmp -s "$CADDYFILE" "$old_hosted" || cmp -s "$CADDYFILE" "$old_hosted_gate"; then
     kind=hosted
-  elif cmp -s "$CADDYFILE" "$old_self"; then
+  elif cmp -s "$CADDYFILE" "$old_self" || cmp -s "$CADDYFILE" "$old_self_issuer"; then
     kind=self-hosted
   else
     grep -qs "$CADDY_MARKER" "$CADDYFILE" || return 0
@@ -7774,6 +7846,41 @@ migrate_managed_caddyfile() (
     die "the managed Caddyfile was not updated and Caddy is down; restore $CADDYFILE before continuing"
   fi
 )
+
+# Say whether the office address opens, after a wait for its first certificate.
+# The last step of both install modes, after the stop traps are cleared: the
+# office is installed by now, so nothing here fails the install. It never
+# restarts Caddy, which keeps trying by itself: each try can use up one of the 5
+# certificates that Let's Encrypt gives a name in a week.
+report_office_https() {
+  local domain=${DOMAIN,,} deadline=$((SECONDS + HTTPS_WAIT_SECONDS)) waiting="" server_ip
+  # Hosted uses certificate files, so there is no certificate to wait for.
+  [[ -z $DRY_RUN && ! -f /etc/isomux/renewal/enrollment.json ]] || return 0
+  # Over loopback, so the answer does not depend on DNS, a router or a proxy.
+  # Any HTTP status counts.
+  until curl --silent --output /dev/null --noproxy '*' --max-time 5 \
+    --resolve "$domain:443:127.0.0.1" "https://$domain/"; do
+    if [[ -z $waiting ]] && getent ahosts "$domain" >/dev/null 2>&1; then
+      waiting=1
+      log "Isomux is installed. Waiting up to $((HTTPS_WAIT_SECONDS / 60)) minutes for https://$domain to open."
+    fi
+    if [[ -z $waiting ]] || ((SECONDS >= deadline)); then
+      server_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}' || true)
+      # Behind NAT this is not the address that DNS must hold.
+      [[ ! $server_ip =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]] || server_ip=""
+      log "https://$domain does not open yet."
+      log "Its A record must point to this server's public IP${server_ip:+ ($server_ip)}."
+      log "Caddy keeps trying to get the certificate. To see why it waits:"
+      log "  journalctl -u caddy -n 50 --no-pager"
+      log "After a DNS change, make it try at once:  systemctl restart caddy"
+      log "Do not run the installer again for this. Let's Encrypt gives an address"
+      log "only 5 certificates per week, and each new try can use one."
+      return 0
+    fi
+    sleep 3
+  done
+  log "Office ready at https://$domain."
+}
 
 report() {
   step report
@@ -7802,14 +7909,6 @@ report() {
     log "in as \"$RESOLVED_OWNER_NAME\" (changeable later)."
   fi
   log "To mint a fresh one, re-run this installer."
-  log ""
-  SERVER_IPV4=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}' || true)
-  if [[ -n $SERVER_IPV4 ]]; then
-    log "HTTPS needs the A record for $DOMAIN to point at this server's IP ($SERVER_IPV4);"
-  else
-    log "HTTPS needs the A record for $DOMAIN to point at this server's IP;"
-  fi
-  log "Caddy keeps retrying the certificate until it does."
   if [[ -n $SSH_HARDENING_SKIPPED ]]; then
     log ""
     log "One thing left: this box had no SSH key on it, so password logins are"
@@ -8178,11 +8277,8 @@ container_main() (
   chmod 644 "$rendered"
   systemctl enable caddy
   install_caddyfile_transaction "$rendered"
-  if container_has_owner; then
-    log "Office ready at https://$DOMAIN."
-  else
-    log "Office ready at https://$DOMAIN. Create the first owner with the setup key in $CONTAINER_DIR/office.env."
-  fi
+  container_has_owner ||
+    log "Create the first owner with the setup key in $CONTAINER_DIR/office.env."
   log "Owners can apply releases from the office Updates pane."
 )
 
@@ -10347,7 +10443,13 @@ bun_only() {
 
 main() {
   case $ISOMUX_INSTALL_MODE in
-    container) container_main; return ;;
+    container)
+      container_main
+      # Done: a stop signal from here on is no failure to report.
+      trap - TERM INT HUP
+      report_office_https
+      return
+      ;;
     host)
       if [[ $EUID -eq 0 ]]; then
         local previous_umask
@@ -10407,6 +10509,7 @@ main() {
   write_loopback_bind_if_proxied
   apply_proxy_settings
   report
+  report_office_https
 }
 
 main "$@"

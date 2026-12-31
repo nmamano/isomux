@@ -420,13 +420,16 @@ function renderCaddyfile(
   renderer:
     | "render_caddyfile"
     | "render_caddyfile_without_access_log"
-    | "render_caddyfile_hosted_forward_auth" = "render_caddyfile",
+    | "render_caddyfile_hosted_forward_auth"
+    | "render_caddyfile_self_hosted_default_issuer" = "render_caddyfile",
 ): string {
   const at = SRC.indexOf(`\n${renderer}() {`);
   expect({ renderer, found: at > -1 }).toEqual({ renderer, found: true });
   const first = SRC.indexOf('cat >"$output" <<EOF\n', at);
+  // Only the first two renderers have a self-hosted branch after the hosted one.
   const from =
-    kind === "hosted"
+    kind === "hosted" ||
+    renderer === "render_caddyfile_self_hosted_default_issuer"
       ? first
       : SRC.indexOf('cat >"$output" <<EOF\n', first + 1);
   const open = 'cat >"$output" <<EOF\n';
@@ -475,6 +478,53 @@ describe("install.sh: the managed Caddyfile", () => {
         ),
       ),
     ).toBe("d2c984c0d4d515889c93e0b910421e54abb7f33606c4be4c5da3477cbfccd8c4");
+    // The self-hosted rendering with access logs and Caddy's default issuer, as
+    // main 6d2a31835's render_caddyfile wrote it. Self-hosted boxes run these
+    // bytes until their first update after task fa8f0512.
+    expect(
+      sha(
+        renderCaddyfile(
+          "office.example",
+          "self-hosted",
+          "render_caddyfile_self_hosted_default_issuer",
+        ),
+      ),
+    ).toBe("a11ba6186dfdcfea22b4152b0bc5fa8dce518c5507ce7c7ef8fb49cbac63e5c6");
+  });
+
+  it("pins both renderings that boxes run now", () => {
+    // Changed on purpose? Then the text pinned here becomes one more older
+    // rendering that migrate_managed_caddyfile knows; without that, each
+    // present office gets an update warning and keeps the old file.
+    expect(
+      createHash("sha256")
+        .update(renderCaddyfile("office.example", "hosted"))
+        .digest("hex"),
+    ).toBe("fbfd7e8b0ea9f9b3c6efe4fb7f0e3978c57d7284bf3fec7e595380241520dcd6");
+    expect(
+      createHash("sha256")
+        .update(renderCaddyfile("office.example", "self-hosted"))
+        .digest("hex"),
+    ).toBe("e023b6d4713afb345d1f1ba12979f685784eb892e322101b18017a02b8fc4313");
+  });
+
+  it("keeps Caddy trying for the office's own certificate at the production CA", () => {
+    // By default certmagic makes each retry at Let's Encrypt's staging server
+    // first, and gives up for good when staging then works and production
+    // fails (task fa8f0512). A test CA equal to the production CA has no such
+    // detour, so the tries go on.
+    const testCAs = (text: string) =>
+      [...text.matchAll(/^\s*test_dir (\S+)$/gm)].map((m) => m[1]);
+    const rendered = renderCaddyfile("office.example");
+    const office = block(rendered, "office.example");
+    expect(testCAs(office)).toEqual([
+      "https://acme-v02.api.letsencrypt.org/directory",
+    ]);
+    expect(office).toMatch(/^\ttls \{\n(?:\t\t.*\n)*\t\tissuer acme \{$/m);
+    // Not for app names: a visit starts their tries again, and with this
+    // setting a visit is held during the retries instead.
+    expect(testCAs(rendered)).toHaveLength(1);
+    expect(testCAs(renderCaddyfile("office.example", "hosted"))).toEqual([]);
   });
 
   it("keeps bounded 14-day logs and redacts both URL credential forms", () => {
