@@ -8,7 +8,7 @@ import {
   permissionOptions,
   permissionPromptLines,
   resolvePermissionReply,
-} from "../agent-manager.ts";
+} from "../agent-choice-cards.ts";
 import { english } from "../i18n.ts";
 import { renderLogText, type LogPart } from "../../shared/i18n/log-message.ts";
 
