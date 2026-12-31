@@ -110,19 +110,31 @@ final class PushStore {
         }
     }
 
-    /** What the list calls the office, or null when it has no other one. office: Origin.text(). */
-    static synchronized String nameAmongOthers(Context context, String office) {
+    /** An office of the first screen's list. address: the origin as the person sees it. name: may be null. */
+    record Office(Origin origin, String address, String name) {}
+
+    static synchronized List<Office> offices(Context context) {
+        List<Office> all = new ArrayList<>();
         try {
             JSONArray offices = new JSONArray(kept(context).getString(OFFICES, "[]"));
-            for (int at = 0; offices.length() > 1 && at < offices.length(); at++) {
+            for (int at = 0; at < offices.length(); at++) {
                 JSONObject entry = offices.getJSONObject(at);
                 String address = entry.getString("origin");
                 Origin origin = Origin.of(address);
-                if (origin == null || !origin.text().equals(office)) continue;
-                return entry.isNull("name") ? address : entry.getString("name");
+                if (origin != null) all.add(new Office(origin, address, entry.isNull("name") ? null : entry.getString("name")));
             }
         } catch (JSONException broken) {
-            // The message shows without it.
+            // The offices before it stand.
+        }
+        return all;
+    }
+
+    /** What the list calls the office, or null when it has no other one. office: Origin.text(). */
+    static synchronized String nameAmongOthers(Context context, String office) {
+        List<Office> offices = offices(context);
+        if (offices.size() < 2) return null;
+        for (Office one : offices) {
+            if (one.origin().text().equals(office)) return one.name() == null ? one.address() : one.name();
         }
         return null;
     }

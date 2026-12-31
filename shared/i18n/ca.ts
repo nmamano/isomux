@@ -6460,6 +6460,13 @@ Coses que pots fer per ell:
   "mobile.push.allow": "Permet",
   "mobile.push.channel": "Missatges",
   "mobile.push.unreadable": "Missatge nou a Isomux",
+  "mobile.share.copying": "S'està preparant…",
+  "mobile.share.office": "Tria una oficina",
+  "mobile.share.failed": "No s'ha pogut compartir.",
+  "mobile.share.many": "Pots compartir fins a {count} fitxers alhora.",
+  "mobile.share.tooOld":
+    "Aquesta oficina necessita una actualització d'Isomux abans que hi puguis compartir res.",
+  "mobile.share.waits": "El que has compartit anirà a l'oficina que obris.",
   "mobile.addOffice": "Afegeix una oficina",
   "mobile.remove": "Treu",
   "mobile.removeAsk": "Vols treure aquesta oficina?",

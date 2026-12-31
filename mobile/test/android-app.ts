@@ -13,7 +13,11 @@ if (!device) throw new Error("no Android device is connected");
 export const closeApp = () => device.shell(`am force-stop ${APP_ID}`);
 
 // The state of a fresh install.
-export const clearApp = () => device.shell(`pm clear ${APP_ID}`);
+// A test that failed can leave the list of notifications open.
+export async function clearApp(): Promise<void> {
+  await closeNotifications();
+  await device.shell(`pm clear ${APP_ID}`);
+}
 
 // As the person's yes to Android's own question.
 export const allow = (permission: string) =>
@@ -279,6 +283,70 @@ export const openNotificationSettings = () =>
 export const lockScreen = () => device.shell("input keyevent KEYCODE_SLEEP");
 export const unlockScreen = () =>
   device.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+
+// ----- the share sheet -----
+
+const SHARE_FOLDER = "/sdcard/Download/shared";
+
+// As when the person picks Isomux in the share sheet for a text, or for the file
+// at an address that no phone's app gives.
+export const shareWith = (extra: "TEXT" | "STREAM", value: string) =>
+  device.shell(
+    `am start -a android.intent.action.SEND -t text/plain -n ${APP_ID}/.ShareActivity ` +
+      `${extra === "STREAM" ? "--eu" : "--es"} android.intent.extra.${extra} '${value}'`,
+  );
+
+// Files of the phone's own Files app, by name: how many bytes. Of a small one, the
+// bytes are random. Gives what sha256sum says of each small one.
+export async function makeFiles(
+  files: Record<string, number>,
+): Promise<Record<string, string>> {
+  await device.shell(`rm -rf ${SHARE_FOLDER}; mkdir -p ${SHARE_FOLDER}`);
+  const hashes: Record<string, string> = {};
+  for (const [name, size] of Object.entries(files)) {
+    const path = `${SHARE_FOLDER}/${name}`;
+    if (size > 1_000_000) {
+      await device.shell(`truncate -s ${size} ${path}`);
+      continue;
+    }
+    await device.shell(`head -c ${size} /dev/urandom > ${path}`);
+    const line = String(await device.shell(`sha256sum ${path}`));
+    hashes[name] = line.split(" ")[0]!;
+  }
+  return hashes;
+}
+
+// Marks them in the Files app, presses its "Share", and picks Isomux.
+export async function shareFiles(names: string[]): Promise<void> {
+  await device.shell(
+    "am start -W -a android.intent.action.VIEW -t vnd.android.document/directory " +
+      "-d content://com.android.externalstorage.documents/document/primary%3ADownload%2Fshared",
+  );
+  for (const [i, name] of names.entries()) {
+    let at: ReturnType<typeof place> = null;
+    for (let tries = 0; !at && tries < 30; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      at = place(await nativeScreen(), (value) => value("text") === name);
+    }
+    if (!at) throw new Error(`no ${name} in: ${await nativeScreen()}`);
+    const [x, y] = at;
+    // A long press starts the choice, and then each tap takes one more.
+    await device.shell(
+      i === 0 ? `input swipe ${x} ${y} ${x} ${y} 1500` : `input tap ${x} ${y}`,
+    );
+  }
+  await tapNative("action_menu_share");
+  for (let tries = 0; tries < 8; tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    if (
+      await tapNode(await nativeScreen(), (value) => value("text") === "Isomux")
+    )
+      return;
+    // The sheet shows the first apps only.
+    await device.shell("input swipe 540 1800 540 900 300");
+  }
+  throw new Error(`no Isomux in the share sheet: ${await nativeScreen()}`);
+}
 
 // The app's service: what Android lets it use while the app is out of sight.
 export async function service(): Promise<"none" | "microphone" | "other"> {

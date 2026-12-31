@@ -16,6 +16,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "keepOffices", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "takeTap", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "hasShare", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "openOutside", returnType: CAPPluginReturnPromise),
   ]
   private var office: OfficeViewController?
@@ -155,6 +156,8 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   @objc func keepOffices(_ call: CAPPluginCall) { call.resolve() }
 
   @objc func takeTap(_ call: CAPPluginCall) { call.resolve() }
+
+  @objc func hasShare(_ call: CAPPluginCall) { call.resolve(["waits": false]) }
 
   @objc func openOutside(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)), url.scheme == "https"

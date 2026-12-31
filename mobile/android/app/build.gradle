@@ -39,6 +39,8 @@ dependencies {
     // Not in the test build, which has a stand-in: no test run is a phone at Google.
     releaseImplementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
     testImplementation "junit:junit:$junitVersion"
+    // Android's own is only on a phone.
+    testImplementation "org.json:json:$orgJsonVersion"
 }
 
 apply from: 'capacitor.build.gradle'

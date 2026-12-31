@@ -29,6 +29,9 @@ public class OfficeViewPlugin extends Plugin {
         boolean isNewStart = ((MainActivity) getActivity()).takeNewStart();
         // An app that ended in a recording: the page of each office says it again.
         if (isNewStart) PushStore.endRecordings(getContext());
+        getActivity().runOnUiThread(() -> {
+            if (isNewStart) Share.sweep(Share.root(getContext()));
+        });
         answer.put("as", isNewStart ? "open" : "stay");
         call.resolve(answer);
     }
@@ -47,6 +50,7 @@ public class OfficeViewPlugin extends Plugin {
             call.reject("bad address");
             return;
         }
+        getActivity().runOnUiThread(() -> Share.give(Share.root(getContext()), origin));
         Intent intent = new Intent(getContext(), OfficeActivity.class);
         intent.putExtra(OfficeActivity.URL, url);
         intent.putExtra(OfficeActivity.ORIGIN, call.getString("origin"));
@@ -84,7 +88,8 @@ public class OfficeViewPlugin extends Plugin {
 
     /**
      * forget({origin, signOut}) deletes the person's yes for the microphone in
-     * that office and its notifications, and with signOut the office's cookies.
+     * that office, its notifications and what waits to be shared to it, and with
+     * signOut the office's cookies.
      */
     @PluginMethod
     public void forget(PluginCall call) {
@@ -98,6 +103,7 @@ public class OfficeViewPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             Push.turnOff(getContext(), origin);
             PushStore.setRecording(getContext(), origin, false);
+            Share.forget(Share.root(getContext()), origin);
         });
         if (!call.getBoolean("signOut", false)) {
             call.resolve();
@@ -138,13 +144,23 @@ public class OfficeViewPlugin extends Plugin {
         call.resolve();
     }
 
-    /** The page hears "tap" when the person tapped a notification, and takes it here: {origin, path}, or {}. */
+    /** Resolves with {waits}: whether something shared waits for the first office. */
+    @PluginMethod
+    public void hasShare(PluginCall call) {
+        getActivity().runOnUiThread(() ->
+            call.resolve(new JSObject().put("waits", Share.hasNoOffice(Share.root(getContext()))))
+        );
+    }
+
+    /** The page hears "tap" when the person tapped a notification or shared something, and takes it here: {origin, path}, or {}. */
     @PluginMethod
     public void takeTap(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             Tap tap = Tap.take();
             JSObject answer = new JSObject();
-            if (tap != null) answer.put("origin", tap.office().text()).put("path", tap.path());
+            if (tap != null && tap.office() != null) {
+                answer.put("origin", tap.office().text()).put("path", tap.path() == null ? "/" : tap.path());
+            }
             call.resolve(answer);
         });
     }

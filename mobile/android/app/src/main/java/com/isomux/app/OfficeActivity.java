@@ -38,11 +38,15 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.lifecycle.Lifecycle;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 /**
  * An office, full screen, in a web view without Capacitor's bridge: the pages
@@ -114,6 +118,13 @@ public class OfficeActivity extends AppCompatActivity {
     private OfficeNotifications notifications;
     private final Runnable onTap = this::takeTap;
     private final Runnable onNewAddress = () -> channel.greet();
+    /** Its own clock: show() empties the other one. */
+    private final Handler shareClock = new Handler(Looper.getMainLooper());
+    private final ExecutorService shareReader = Executors.newSingleThreadExecutor();
+    private AlertDialog tooOld;
+    private File shares;
+    /** The page of a locked office has no script, so it says no hello. Until the next hello. */
+    private boolean locked;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -125,6 +136,7 @@ public class OfficeActivity extends AppCompatActivity {
             finish();
             return;
         }
+        shares = Share.root(this);
         channel = new AppChannel(
             origin,
             new AppChannel.Shell() {
@@ -156,6 +168,28 @@ public class OfficeActivity extends AppCompatActivity {
                 @Override
                 public void onRecording(boolean on) {
                     PushStore.setRecording(OfficeActivity.this, origin, on);
+                }
+
+                @Override
+                public void onHello() {
+                    locked = false;
+                    Share.restart(shares);
+                    share();
+                }
+
+                @Override
+                public void onShareRead(String id, int file, long offset) {
+                    Share.begin(shares, origin, id);
+                    shareReader.execute(() -> {
+                        JSONObject part = Share.read(shares, origin, id, file, offset);
+                        runOnUiThread(() -> channel.share(part));
+                    });
+                }
+
+                @Override
+                public void onShareEnd(String id) {
+                    Share.end(shares, origin, id);
+                    share();
                 }
 
                 @Override
@@ -265,6 +299,9 @@ public class OfficeActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         clock.removeCallbacksAndMessages(null);
+        shareClock.removeCallbacksAndMessages(null);
+        shareReader.shutdown();
+        if (tooOld != null) tooOld.dismiss();
         Push.stopListening(onNewAddress);
         refuse();
         afterCall = null;
@@ -335,6 +372,12 @@ public class OfficeActivity extends AppCompatActivity {
         }
 
         @Override
+        public void onPageFinished(WebView view, String url) {
+            // A page that said hello has it already.
+            if (!channel.heard()) share();
+        }
+
+        @Override
         public void onPageCommitVisible(WebView view, String url) {
             opened = true;
             // The web view writes its cookies late, and Android can end the app
@@ -354,7 +397,9 @@ public class OfficeActivity extends AppCompatActivity {
             if (!request.isForMainFrame() || response.getStatusCode() < 500) return;
             // A proxy answers for an office that is down. A locked office has a page.
             for (String header : response.getResponseHeaders().keySet()) {
-                if ("X-Isomux-Locked".equalsIgnoreCase(header)) return;
+                if (!"X-Isomux-Locked".equalsIgnoreCase(header)) continue;
+                locked = true;
+                return;
             }
             fail();
         }
@@ -545,11 +590,41 @@ public class OfficeActivity extends AppCompatActivity {
         if (then != null) then.run();
     }
 
-    /** The person tapped a notification, of this office or of another one. */
+    /** Gives the page what the person shared to this office, now or when it says hello. */
+    private void share() {
+        shareClock.removeCallbacksAndMessages(null);
+        Share share = Share.waiting(shares, origin);
+        if (share == null) return;
+        if (channel.isSignedIn() && channel.takesShare()) channel.share(share.message());
+        else if (channel.isSignedIn()) refuseShare(share);
+        else if (!channel.heard() && !locked && webView != null && webView.getProgress() == 100) {
+            shareClock.postDelayed(
+                () -> {
+                    if (!channel.heard()) refuseShare(share);
+                },
+                AppChannel.HELLO_MS
+            );
+        }
+    }
+
+    /** The office is older than this. */
+    private void refuseShare(Share share) {
+        Share.end(shares, origin, share.id());
+        tooOld = new AlertDialog.Builder(this)
+            .setMessage(R.string.share_too_old)
+            .setPositiveButton(R.string.close, null)
+            .show();
+    }
+
+    /** The person tapped a notification, of this office or of another one, or shared something. */
     private void takeTap() {
         if (isFinishing()) return;
         Tap tap = Tap.take();
-        if (tap == null) return;
+        if (tap == null || tap.office() == null) return;
+        if (tap.path() == null && origin.equals(tap.office())) {
+            share();
+            return;
+        }
         Runnable go = () -> {
             if (origin.equals(tap.office())) {
                 channel.open(tap.path());

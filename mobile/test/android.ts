@@ -8,7 +8,7 @@
 import { strict as assert } from "node:assert";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import {
   allow,
   browserInFront,
@@ -21,6 +21,7 @@ import {
   goHome,
   inFront,
   lockScreen,
+  makeFiles,
   nativeScreen,
   noNotification,
   notificationDump,
@@ -31,6 +32,8 @@ import {
   runningApp,
   screenshot,
   service,
+  shareFiles,
+  shareWith,
   startApp,
   swipeNotification,
   tapBundle,
@@ -40,6 +43,7 @@ import {
   tellApp,
   unlockScreen,
 } from "./android-app.ts";
+import { MAX_UPLOAD_BYTES } from "../../shared/types/chat.ts";
 import { pushDeviceId } from "../../shared/web-push.ts";
 
 const OFFICE = "http://localhost:4170";
@@ -48,13 +52,14 @@ const MICROPHONE_OFFICE = "http://localhost:4174";
 const CALL_OFFICE = "http://localhost:4175";
 const PUSH_OFFICE = "http://localhost:4177";
 const OLDER_OFFICE = "http://localhost:4178";
+const SHARE_OFFICE = "http://localhost:4179";
 // Nothing listens there.
 const NOBODY = "http://localhost:4172";
 
 const folder = process.argv[2];
 if (!folder) throw new Error("usage: node mobile/test/android.ts <folder>");
 
-const press = (page: Page, action: string) =>
+const press = (page: Page | Locator, action: string) =>
   page.locator(`[data-action="${action}"]`).click();
 const atStep = (page: Page, step: string) =>
   page.locator(`#screen[data-step="${step}"]`).waitFor();
@@ -390,6 +395,24 @@ async function signInByLink() {
   // "Copy the link and open it in your browser" is for another app's view.
   assert.equal(await office.locator("[data-in-app-notice]").count(), 0);
   await entersOffice(office, "3-office", () => accept.click());
+}
+
+// What another app shares while the office asks for a sign-in waits for its page.
+async function sharesAcrossTheSignIn() {
+  await clearApp();
+  const app = await startApp();
+  const office = await openOffice(app, await ask("/link"), { consent: true });
+  const accept = office.locator('form[action="/auth/accept"] button');
+  await accept.waitFor();
+  await shareWith("TEXT", "Look at this");
+  await wait(3_000);
+  assert.equal(await inFront(), ".OfficeActivity");
+  await accept.click();
+  await office
+    .getByText(await ask("/text/appShare.title"))
+    .first()
+    .waitFor();
+  await shot("3-share");
 }
 
 // The app asks before an office first uses the microphone, and after a yes the
@@ -921,15 +944,150 @@ async function showsNotifications() {
   await until("no notification", noNotification);
 }
 
+// ----- shares -----
+
+// What the person shares from another app waits until the page of its office has
+// read it.
+async function takesWhatOtherAppsShare() {
+  await clearApp();
+  await allow("RECORD_AUDIO");
+  // Else Android asks for it over the first call.
+  await allow("POST_NOTIFICATIONS");
+  await ask("/share/open");
+  const tooOld = await ask("/text/mobile.share.tooOld");
+  const close = await ask("/text/mobile.report.close");
+  const shows = (text: string) =>
+    until(`"${text}"`, async () => (await nativeScreen()).includes(text));
+  const inOffice = () =>
+    until("the office", async () => (await inFront()) === ".OfficeActivity");
+
+  // With no office, it waits for the first one.
+  await shareWith("TEXT", "No office yet");
+  const app = await runningApp();
+  let first = await app.firstScreen();
+  await first.locator("[data-shared]").waitFor();
+  await shot("7-no-office");
+  const page = await openOffice(app, SHARE_OFFICE, {
+    consent: true,
+    name: "Share office",
+    origin: SHARE_OFFICE,
+  });
+  await hears(page, "shared, No office yet");
+  // A new page hears of it again, until one has read it.
+  await pushes(page, "Load again", "shared, No office yet");
+  await pushes(page, "Done");
+  await pushes(page, "Load again", "heard hello");
+  await wait(2_000);
+  assert.equal(await page.getByText("shared, No office yet").count(), 0);
+
+  // Another app must not make ours give what only ours can read.
+  await shareWith("STREAM", "file:///proc/self/cmdline");
+  await shows(await ask("/text/mobile.share.failed"));
+  await tapNative(close);
+  await inOffice();
+
+  // The largest file that an office takes, and one that is too large.
+  const hashes = await makeFiles({
+    "small.txt": 600_000,
+    "full.bin": MAX_UPLOAD_BYTES,
+    "large.bin": MAX_UPLOAD_BYTES + 1,
+  });
+  await shareFiles(["small.txt", "full.bin", "large.bin"]);
+  await page
+    .getByText(
+      "shared, " +
+        `full.bin application/octet-stream ${MAX_UPLOAD_BYTES}, ` +
+        `large.bin application/octet-stream ${MAX_UPLOAD_BYTES + 1}, ` +
+        "small.txt text/plain 600000",
+      { exact: true },
+    )
+    .waitFor({ timeout: 120_000 });
+  await inOffice();
+  await pushes(page, "Read", `small.txt: ${hashes["small.txt"]}`);
+  await hears(page, "full.bin: 10 bytes, last true");
+  await hears(page, "large.bin: error");
+  await pushes(page, "Done");
+
+  // Of two offices, the person picks one, also from the other one.
+  await goBack();
+  first = await app.firstScreen();
+  await atStep(first, "offices");
+  await press(first, "add");
+  const older = await openOffice(app, OLDER_OFFICE, {
+    consent: false,
+    name: "Older office",
+    origin: OLDER_OFFICE,
+  });
+  await hears(older, "heard hello");
+  const share = async (text: string, name: string, origin: string) => {
+    await shareWith("TEXT", text);
+    await shows(origin);
+    if (text === "Picked") await shot("7-choose");
+    // As the phone writes the end of a line.
+    await tapNative(`${name}&#10;${origin}`);
+  };
+  await share("Picked", "Share office", SHARE_OFFICE);
+  const other = await app.office(SHARE_OFFICE);
+  await hears(other, "shared, Picked");
+
+  // A call goes on when the person shares to its own office. Before another
+  // office, the app asks. This one does not know "share".
+  await pushes(other, "Call");
+  await until("the call", async () => (await service()) === "microphone");
+  await share("In a call", "Share office", SHARE_OFFICE);
+  await hears(other, "shared, In a call");
+  await inOffice();
+  assert.equal(await service(), "microphone");
+  await share("To the older one", "Older office", OLDER_OFFICE);
+  await shows(await ask("/text/mobile.call.leave"));
+  await tapNative(await ask("/text/mobile.cancel"));
+  await inOffice();
+  assert.equal(await service(), "microphone");
+  await other.evaluate(`isomuxApp.postMessage('{"type":"call","on":false}')`);
+  await until("no call", async () => (await service()) === "none");
+  await goBack();
+  await atStep(await app.firstScreen(), "offices");
+  await press(
+    (await app.firstScreen()).locator(`[data-office="${OLDER_OFFICE}"]`),
+    "pick",
+  );
+  await shows(tooOld);
+  await shot("7-too-old");
+  await tapNative(close);
+
+  // So does a page that says nothing for 20 seconds, but not a locked office: there
+  // the share waits.
+  await share("To a page that says nothing", "Share office", SHARE_OFFICE);
+  const last = await app.office(SHARE_OFFICE);
+  await hears(last, "shared, To a page that says nothing");
+  const answers = async (how: string) => {
+    await ask(`/share/${how}`);
+    // As the page itself does it.
+    await last.evaluate("void setTimeout(() => location.reload(), 100)");
+    if (how !== "open") await last.getByText(how, { exact: true }).waitFor();
+  };
+  await answers("locked");
+  await wait(25_000);
+  const screen = await nativeScreen();
+  assert.ok(screen !== "" && !screen.includes(tooOld), screen);
+  await answers("open");
+  await hears(last, "shared, To a page that says nothing");
+  await answers("silent");
+  await shows(tooOld);
+  await tapNative(close);
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
   signInByCode,
   signInByLink,
+  sharesAcrossTheSignIn,
   asksForTheMicrophone,
   tellsTheAppOfACall,
   turnsNotificationsOn,
   showsNotifications,
+  takesWhatOtherAppsShare,
 ]) {
   try {
     await scenario();

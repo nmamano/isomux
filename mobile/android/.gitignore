@@ -100,5 +100,8 @@ app/src/main/assets/capacitor.config.json
 app/src/main/assets/capacitor.plugins.json
 app/src/main/res/xml/config.xml
 
+# The app's own texts in its languages (mobile/build.ts)
+app/src/main/res/values*/texts.xml
+
 # The values of our Firebase project (mobile/README.md)
 app/src/release/res/values/firebase.xml

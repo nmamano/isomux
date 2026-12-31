@@ -6455,6 +6455,13 @@ Cosas que puedes hacer por él:
   "mobile.push.allow": "Permitir",
   "mobile.push.channel": "Mensajes",
   "mobile.push.unreadable": "Mensaje nuevo en Isomux",
+  "mobile.share.copying": "Preparando…",
+  "mobile.share.office": "Elige una oficina",
+  "mobile.share.failed": "No se ha podido compartir.",
+  "mobile.share.many": "Puedes compartir hasta {count} archivos a la vez.",
+  "mobile.share.tooOld":
+    "Esta oficina necesita una actualización de Isomux antes de que puedas compartir con ella.",
+  "mobile.share.waits": "Lo que has compartido irá a la oficina que abras.",
   "mobile.addOffice": "Añadir una oficina",
   "mobile.remove": "Quitar",
   "mobile.removeAsk": "¿Quitar esta oficina?",

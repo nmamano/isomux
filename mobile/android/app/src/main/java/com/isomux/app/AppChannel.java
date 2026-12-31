@@ -35,6 +35,13 @@ final class AppChannel {
 
         void onRecording(boolean on);
 
+        /** The page said hello: it can take what waits for it. */
+        void onHello();
+
+        void onShareRead(String id, int file, long offset);
+
+        void onShareEnd(String id);
+
         /** A page that does not take "open" goes there with a new load. */
         void onOpen(String path);
     }
@@ -53,11 +60,11 @@ final class AppChannel {
         }
     }
 
-    private static final List<String> TAKES = List.of("theme", "call", "notifications", "recording");
+    private static final List<String> TAKES = List.of("theme", "call", "notifications", "recording", "share");
     private static final int MOST_TEXT = 200;
     private static final int MOST_KEY = 200;
     /** A page that says nothing for this long has no channel. */
-    private static final long HELLO_MS = 20_000;
+    static final long HELLO_MS = 20_000;
 
     private final Origin office;
     private final Shell shell;
@@ -65,6 +72,9 @@ final class AppChannel {
     private JavaScriptReplyProxy page;
     private boolean pageTakesEnd;
     private boolean pageTakesOpen;
+    private boolean pageTakesShare;
+    /** An office's own page, and no page of the sign-in. */
+    private boolean signedIn;
     /** A page takes the place of the old one, and has said nothing yet. */
     private boolean loading = true;
     private Question question;
@@ -101,9 +111,12 @@ final class AppChannel {
                 page = from;
                 pageTakesEnd = has(message.optJSONArray("takes"), "call-end");
                 pageTakesOpen = has(message.optJSONArray("takes"), "open");
+                pageTakesShare = has(message.optJSONArray("takes"), "share");
+                signedIn = message.optBoolean("signedIn");
                 question = null;
                 shell.onCall(null);
                 greet();
+                shell.onHello();
             }
             case "theme" -> {
                 String color = message.optString("color");
@@ -115,6 +128,8 @@ final class AppChannel {
                 shell.onCall(message.optBoolean("on") ? text : null);
             }
             case "recording" -> shell.onRecording(message.optBoolean("on"));
+            case "share-read" -> shell.onShareRead(message.optString("id"), message.optInt("file", -1), message.optLong("offset", -1));
+            case "share-end" -> shell.onShareEnd(message.optString("id"));
             case "notifications" -> readNotifications(message.optString("want"), message.optString("key"));
             default -> {
                 // A newer office knows more.
@@ -151,6 +166,24 @@ final class AppChannel {
         if (question != asked) return;
         question = null;
         send(answer.toString());
+    }
+
+    /** Whether the page that shows now said hello. */
+    boolean heard() {
+        return page != null && !loading;
+    }
+
+    boolean isSignedIn() {
+        return heard() && signedIn;
+    }
+
+    boolean takesShare() {
+        return pageTakesShare;
+    }
+
+    /** share: Share.message(), or a part of its files. */
+    void share(JSONObject message) {
+        send(message.toString());
     }
 
     /** The page goes to a path of its office: now, or when it says hello. */
@@ -221,6 +254,8 @@ final class AppChannel {
         page = null;
         pageTakesEnd = false;
         pageTakesOpen = false;
+        pageTakesShare = false;
+        signedIn = false;
         question = null;
     }
 

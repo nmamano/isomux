@@ -41,6 +41,13 @@
         <item name="android:paddingBottom">8dp</item>
     </style>
 
+    <!-- Only the dialogs of ShareActivity show, over the other app. -->
+    <style name="AppTheme.Share" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="alertDialogTheme">@style/Question</item>
+    </style>
+
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/office_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>

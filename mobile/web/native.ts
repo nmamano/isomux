@@ -44,12 +44,16 @@ export interface Native {
   // beside the home bar, or with a long press on the app's icon.
   // An office that was open is closed already.
   onLeave(listener: () => void): void;
-  // The person tapped a notification of an office, and no office is open.
+  // The person tapped a notification of an office, or shared something from
+  // another app, and no office is open.
   onTap(listener: () => void): void;
   // The notification that the person tapped last, once. Null when there is none.
   // path comes from the message.
   takeTap(): Promise<{ origin: string; path: string } | null>;
-  // The offices of this phone, for the notifications that come with no page.
+  // Whether something that the person shared waits for the first office.
+  hasShare(): Promise<boolean>;
+  // The offices of this phone, for the notifications that come with no page and
+  // for what the person shares.
   keepOffices(offices: { origin: string; name: string | null }[]): void;
   // The answer at the office card's address, read outside the page: an office
   // allows no other site to read it. Null when nothing answers in 8 s.

@@ -208,6 +208,9 @@ export function mountFirstScreen(
     else show(list());
   }
 
+  // On the step "type" with no office yet: says where something shared goes.
+  let lookForShare = () => {};
+
   const takeTap = () => native.takeTap().catch(() => null);
 
   async function tapped(): Promise<void> {
@@ -215,6 +218,7 @@ export function mountFirstScreen(
     if (!step || step.at === "open") return;
     const tap = await takeTap();
     if (tap) openTapped(tap);
+    else lookForShare();
   }
 
   // Cookies know no port, so another office on the same host keeps them.
@@ -310,7 +314,18 @@ export function mountFirstScreen(
       native.openOutside(GUIDE);
     });
     help.append(line(t("mobile.noOffice")), guide);
-    if (stored().length === 0) return [form, help];
+    if (stored().length === 0) {
+      const shared = line(t("mobile.share.waits"), "status");
+      shared.dataset.shared = "";
+      shared.hidden = true;
+      lookForShare = () =>
+        void native.hasShare().then(
+          (waits) => (shared.hidden = !waits),
+          () => {},
+        );
+      lookForShare();
+      return [shared, form, help];
+    }
     return [
       form,
       button("offices", t("mobile.offices"), () => show(list())),

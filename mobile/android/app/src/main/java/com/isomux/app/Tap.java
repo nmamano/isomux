@@ -4,7 +4,8 @@ import android.os.Handler;
 import android.os.Looper;
 
 /**
- * The notification that the person tapped last, until a screen takes it. Kept
+ * The notification that the person tapped last, or what they shared last (then path is null, and
+ * office too when the app has none), until a screen takes it. Kept
  * only in memory: Android gives an old intent again, and an old tap must not
  * open anything. Call it on the main thread.
  */

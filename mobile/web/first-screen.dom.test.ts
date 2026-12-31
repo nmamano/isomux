@@ -55,10 +55,13 @@ function start({
   allowHttp = false,
   language = "en",
   tap = null,
+  shared = false,
 }: {
   stored?: unknown;
   // The notification that the person tapped before this page came.
   tap?: Tap | null;
+  // Whether something that the person shared waits for the first office.
+  shared?: boolean;
   // notKept: the phone keeps no yes.
   consent?: "given" | "none" | "notKept";
   allowHttp?: boolean;
@@ -103,6 +106,7 @@ function start({
       },
       keepOffices: (offices) =>
         void keptForPhone.push(structuredClone(offices)),
+      hasShare: () => Promise.resolve(shared),
       readCard: (origin) => held(looks, origin),
       request: (options) => held(requests, options),
       openOffice: (office) => held(opens, { ...office }),
@@ -210,6 +214,15 @@ function start({
       tapped!();
       await settled();
     },
+    // From another app, while this page is there.
+    async share() {
+      shared = true;
+      tapped!();
+      await settled();
+    },
+    // Whether it says where the shared text or files go.
+    saysShared: () =>
+      root.querySelector<HTMLElement>("[data-shared]")?.hidden === false,
     urls: () => opens.map((open) => open.asked.url),
     // Nobody took the last tap.
     tapWaits: () => tap !== null,
@@ -894,6 +907,23 @@ it("asks for the consent before it opens the office of a notification", async ()
   app.press("agree");
   await settled();
   expect(app.urls()).toEqual([TAPPED]);
+});
+
+it("says that what the person shared goes to the first office, and keeps the address that they typed", async () => {
+  const app = start();
+  await app.begin("open");
+  app.type(OFFICE);
+  expect(app.saysShared()).toBe(false);
+  await app.share();
+  expect([app.saysShared(), app.field().value]).toEqual([true, OFFICE]);
+
+  document.body.replaceChildren();
+  const next = start({ shared: true });
+  await next.begin("open");
+  expect(next.saysShared()).toBe(true);
+  await next.find(OFFICE);
+  next.press("open");
+  expect(next.urls()).toEqual([`${OFFICE}/`]);
 });
 
 it("gives the phone the list of offices at the start and at each change", async () => {

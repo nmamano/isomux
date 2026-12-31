@@ -34,6 +34,10 @@
 //
 // Then come the relay of the test build, and two offices whose pages ask the app
 // for notifications. The page of the second one does not know "open".
+//
+// The last one is an office whose page takes what the person shared. The door's
+// /share/<open|locked|silent> says how it answers from then on: as a locked office
+// does, or with a page that says nothing to the app.
 
 import {
   mkdirSync,
@@ -46,6 +50,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServerEnv } from "../../scripts/conformance/env.ts";
+import { LOCKED_HEADER } from "../../shared/errors.ts";
 import { OFFICE_CARD_PATH } from "../../shared/floors.ts";
 import { CATALOGS } from "../../shared/i18n/translate.ts";
 import { getThemeById } from "../../ui/themes.ts";
@@ -299,6 +304,7 @@ try {
 
 let lastWords = 0;
 let relayAnswers = true;
+let shareOffice = "open";
 const registered: Record<string, string>[] = [];
 interface Device {
   endpoint: string;
@@ -328,6 +334,10 @@ Bun.serve({
     if (pathname === "/relay") return Response.json(registered);
     if (pathname === "/relay/silent" || pathname === "/relay/answers") {
       relayAnswers = pathname === "/relay/answers";
+      return new Response();
+    }
+    if (pathname.startsWith("/share/")) {
+      shareOffice = pathname.slice("/share/".length);
       return new Response();
     }
     if (pathname.startsWith("/devices/"))
@@ -625,4 +635,85 @@ for (const [port, name] of [
       });
     },
   });
+// "Read" takes the whole of a small file, and of a large one its last 10 bytes.
+const SHARE_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Share</title>
+<button>Read</button>
+<button>Done</button>
+<button>Call</button>
+<button>Load again</button>
+<div></div>
+<script>
+  const say = (text) => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    document.querySelector("div").append(line);
+  };
+  const tell = (message) => window.isomuxApp.postMessage(JSON.stringify(message));
+  let shared;
+  let answered;
+  const part = (file, offset) =>
+    new Promise((resolve) => {
+      answered = resolve;
+      tell({ type: "share-read", id: shared.id, file, offset });
+    });
+  const bytes = ({ data }) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+  const read = async (file) => {
+    const { name, size } = shared.files[file];
+    if (size > 1_000_000) {
+      const { error, data, last } = await part(file, size - 10);
+      return name + ": " + (error ? "error" : atob(data).length + " bytes, last " + last);
+    }
+    const parts = [];
+    for (let offset = 0, last = false; !last; offset += parts.at(-1).length) {
+      const answer = await part(file, offset);
+      parts.push(bytes(answer));
+      last = answer.last;
+    }
+    const whole = await new Blob(parts).arrayBuffer();
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", whole));
+    return name + ": " + [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  };
+  window.isomuxApp.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.type === "share-part") return answered(message);
+    if (message.type !== "share") return say("heard " + message.type);
+    shared = message;
+    const files = message.files.map(({ name, mime, size }) => [name, mime, size].join(" "));
+    say(["shared", message.text, ...files.sort()].filter(Boolean).join(", "));
+  };
+  const click = {
+    "Read": async () => {
+      for (const file of shared.files.keys()) say(await read(file));
+    },
+    "Done": () => tell({ type: "share-end", id: shared.id }),
+    "Call": () => tell({ type: "call", on: true, text: "Call with Ana" }),
+    "Load again": () => location.reload(),
+  };
+  for (const button of document.querySelectorAll("button"))
+    button.onclick = () => {
+      document.querySelector("div").replaceChildren();
+      click[button.textContent]();
+    };
+  tell({ type: "hello", signedIn: true, takes: ["call-end", "share"] });
+</script>`;
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 9,
+  fetch(req) {
+    if (new URL(req.url).pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Share office" });
+    const headers = { "Content-Type": "text/html" };
+    if (shareOffice === "locked")
+      return new Response("<p>locked</p>", {
+        status: 503,
+        headers: { ...headers, [LOCKED_HEADER]: "1" },
+      });
+    return new Response(
+      shareOffice === "silent" ? "<p>silent</p>" : SHARE_PAGE,
+      { headers },
+    );
+  },
+});
 console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

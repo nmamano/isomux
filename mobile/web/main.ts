@@ -58,6 +58,10 @@ mountFirstScreen(document.getElementById("screen")!, {
         ? null
         : { origin: tap.origin, path: tap.path };
     },
+    async hasShare() {
+      const share = await Capacitor.nativePromise("OfficeView", "hasShare", {});
+      return (share as { waits: boolean }).waits;
+    },
     keepOffices(offices) {
       Capacitor.nativePromise("OfficeView", "keepOffices", {
         offices,
