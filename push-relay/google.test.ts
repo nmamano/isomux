@@ -68,7 +68,7 @@ describe("a message to Google", () => {
     // The whole message: no collapse key and no text for the phone to show.
     expect(sent).toEqual({
       message: {
-        token: TOKEN,
+        fid: TOKEN,
         data: { o: "office-1", m: "AQID-g" },
         android: { priority: expect.any(String), ttl: "3600s" },
       },
@@ -214,7 +214,13 @@ describe("the check of Google's key", () => {
     const { server, google } = setup({ send: () => answer });
     expect(await google.check()).toBe(good);
     expect(server.requests).toHaveLength(1);
-    expect(JSON.parse(server.requests[0].body).validate_only).toBe(true);
+    const sent = JSON.parse(server.requests[0].body);
+    expect(sent.validate_only).toBe(true);
+    // The same target field as a real message, and no second one.
+    expect(sent.message).toEqual({
+      fid: expect.any(String),
+      data: expect.anything(),
+    });
   });
 
   it("fails when Google gives no access token", async () => {

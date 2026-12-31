@@ -226,7 +226,7 @@ describe("from the office to the phone", () => {
     expect(Buffer.byteLength(toApple.body)).toBeLessThanOrEqual(4096);
     const { message } = JSON.parse(googleServer.requests[0].body);
     expect(message).toMatchObject({
-      token: ANDROID,
+      fid: ANDROID,
       data: { o: id, m: closed },
     });
     expect(

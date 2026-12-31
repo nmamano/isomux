@@ -167,7 +167,7 @@ export function createGoogle(options: GoogleOptions): PushService {
       track(
         ask({
           message: {
-            token: message.token,
+            fid: message.token,
             data: { o: message.id, m: base64UrlEncode(message.body) },
             // No collapse_key: Google keeps only a few for each phone.
             android: { priority: "HIGH", ttl: `${message.ttl}s` },
@@ -180,7 +180,7 @@ export function createGoogle(options: GoogleOptions): PushService {
         ask({
           // Google checks it and sends nothing.
           validate_only: true,
-          message: { token: "no-phone", data: { o: "check" } },
+          message: { fid: "no-phone", data: { o: "check" } },
         }).then((answer) => {
           if (typeof answer === "object") {
             if (answer.status === 400 && answer.code === "INVALID_ARGUMENT")
