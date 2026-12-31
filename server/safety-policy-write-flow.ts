@@ -70,7 +70,9 @@ import {
   type ShellSyntax,
   type Payload,
   type ShellWord,
+  type Variable,
   type Variables,
+  type LinePositional,
 } from "./safety-policy-words.ts";
 import { stripHeredocBodies } from "./safety-policy-scan.ts";
 import { parseCommands } from "./safety-policy-shell.ts";
@@ -374,20 +376,33 @@ function shellWriteFlow(
   );
   // The positional parameters' values reach every value the line reads.
   const seed = inheritedVariables ?? seededVariables(shell, initialCwd);
-  const parameters = linePositional(stripped, syntax, inheritedPositional);
-  const variables = collectVariables(
+  const readNames = (parameters?: LinePositional, pwd = seed.get("PWD")) =>
+    collectVariables(
+      syntax,
+      Object.assign(pwd ? new Map(seed).set("PWD", pwd) : new Map(seed), {
+        untrackedUnknown: seed.untrackedUnknown,
+        home: seed.home,
+        positional: parameters?.all,
+        linePositional: parameters,
+      }),
+      0,
+      undefined,
+      false,
+      pwdAt && new Map(commandNodes(syntax).map((node, k) => [node, pwdAt[k]])),
+    );
+  // An argument of a call may be a name the line sets ($t). The names are
+  // read for it with the parameters unknown, and PWD too on a line that may
+  // move, so a name that gets its value from one of them is unknown there.
+  // They are read once more with the parameters it gives.
+  const lineMoves = lineMayMove(syntax);
+  let named: Variables | undefined;
+  const parameters = linePositional(
+    stripped,
     syntax,
-    Object.assign(new Map(seed), {
-      untrackedUnknown: seed.untrackedUnknown,
-      home: seed.home,
-      positional: parameters?.all,
-      linePositional: parameters,
-    }),
-    0,
-    undefined,
-    false,
-    pwdAt && new Map(commandNodes(syntax).map((node, k) => [node, pwdAt[k]])),
+    () => (named ??= readNames(undefined, lineMoves ? UNKNOWN_PWD : undefined)),
+    inheritedPositional,
   );
+  const variables = readNames(parameters);
   // A shell's words here are all it gets (shellLinePositional), except in
   // a find or xargs run (runDepth > 0).
   const exactLevel = depth === 0 || inheritedPositional !== undefined;
@@ -399,15 +414,8 @@ function shellWriteFlow(
   // (inShellFolder, task 024ad5ad).
   const pwdIsFolder = pwdIsBashs(variables);
   // bash sets PWD at each directory change: after one, it is unknown.
-  const lineMoves = lineMayMove(syntax);
   if (lineMoves)
-    variables.set("PWD", {
-      values: [],
-      state: false,
-      unresolvable: false,
-      unknown: true,
-      lineSet: !pwdIsFolder,
-    });
+    variables.set("PWD", { ...UNKNOWN_PWD, lineSet: !pwdIsFolder });
   // The folders in which each command that gives a name a value with $PWD in
   // it may run.
   const pwdFolders = new Map<ShellSyntax, Set<string>>();
@@ -2518,6 +2526,14 @@ function shellWriteFlow(
 const READ_LIST_CAP = 256;
 
 const DEVICE = /^\/dev\/+(?!shm\/|fd\/|stdin$|tcp\/|udp\/)/;
+
+/** PWD where the check does not know the folder. */
+const UNKNOWN_PWD: Variable = {
+  values: [],
+  state: false,
+  unresolvable: false,
+  unknown: true,
+};
 
 type PwdFolders = ReadonlySet<string> | undefined;
 

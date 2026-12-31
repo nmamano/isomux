@@ -1,12 +1,13 @@
 // The write check reads the positional parameters ($1, "$@") with the values
 // the line gives them (task dc5aeeec): the operands of every set on the
 // level when one runs first, a -c line's data words, and the arguments of
-// every call of a line function: literal ones, and ones made of the
-// caller's own parameters (task 2e62149a). A use that may see a value the
-// hook does not know stays unknown, as before. Each row compares the line with a twin that writes the
-// values as literal words (or with the bare use, for an unknown value), so
-// the test does not depend on the reason text. These commands are classified
-// only; none of them execute.
+// every call of a line function: literal ones, ones made of the caller's own
+// parameters (task 2e62149a), and ones made of names the hook knows (task
+// 4998c206). A use that may see a value the hook does not know stays unknown,
+// as before. Each row compares the line with a twin that writes the values as
+// literal words (or with the bare use, for an unknown value), so the test does
+// not depend on the reason text. These commands are classified only; none of
+// them execute.
 
 import { describe, expect, it } from "bun:test";
 import { dirname } from "path";
@@ -39,7 +40,9 @@ function outcome(command: string): string {
 
 const UNKNOWN_WRITE = outcome('touch "$1"');
 const UNKNOWN_FIND = outcome('find "$@" -delete');
+const UNKNOWN_WORD = outcome(`find ${A} "$1"`);
 const STATE = outcome(`touch ${STATE_ROOT}/x`);
+expect([UNKNOWN_WRITE, UNKNOWN_FIND, UNKNOWN_WORD]).not.toContain("allow");
 
 // [line, twin]: the line gets the twin's decision and reason.
 type Row = [string, string];
@@ -55,7 +58,7 @@ function same(rows: Row[], expected: "allow" | "state" | "unknown") {
       if (expected === "allow") expect(want).toBe("allow");
       if (expected === "state") expect(want).toBe(STATE);
       if (expected === "unknown")
-        expect([UNKNOWN_WRITE, UNKNOWN_FIND]).toContain(want);
+        expect([UNKNOWN_WRITE, UNKNOWN_FIND, UNKNOWN_WORD]).toContain(want);
       expect(outcome(line)).toBe(want);
     });
 }
@@ -137,6 +140,105 @@ describe("a function passes its parameters on to another", () => {
     ],
     "unknown",
   );
+});
+
+describe("an argument made of names the hook knows has their values", () => {
+  const CURL = "curl -s localhost:4000/a";
+  same(
+    [
+      // The task's lines: a loop or one value, with and without quotes.
+      [
+        `c(){ curl -s localhost:4000/$1 -d "$2"; }; for t in a b; do c "$t" '{"a":"W 8"}'; done`,
+        `${CURL} -d '{"a":"W 8"}'`,
+      ],
+      ["c(){ curl -s localhost:4000/$1; }; t=a; c $t", CURL],
+      [
+        'c(){ curl -s localhost:4000/$1; }; for t in a b; do c "$t"; done',
+        CURL,
+      ],
+      ["f(){ sed -n 1,5p $1; }; for t in a b; do f $t; done", "sed -n 1,5p a"],
+      ["f(){ git show $1; }; for t in a b; do f $t; done", "git show a"],
+      // Text around the name, and a name in JSON.
+      [
+        "f(){ sed -n 1,5p $1; }; for t in a b; do f src/${t}.ts; done",
+        "sed -n 1,5p src/a.ts",
+      ],
+      [
+        'c(){ curl -s localhost:4000/$1 -d "$2"; }; for t in a b; do c $t "{\\"a\\":\\"$t\\"}"; done',
+        `${CURL} -d '{"a":"a"}'`,
+      ],
+      // Next to a parameter of the caller, and passed on by it.
+      ['f(){ touch "$1" "$2"; }; g(){ f "$1" "$t"; }; t=b; g a', "touch a b"],
+      ['f(){ touch "$1"; }; g(){ f "$1"; }; t=a; g "$t"', "touch a"],
+      // A ~ written before the name is home: one value each, in any folder.
+      [
+        'f(){ touch "$1"; }; cd "$X"; for t in a b; do f ~/x/$t; done',
+        'cd "$X"; touch ~/x/a',
+      ],
+      // More than half as many values as the hook keeps.
+      [
+        `f(){ touch "$1"; }; for t in ${Array.from({ length: 20 }, (_, k) => `a${k}`).join(" ")}; do f $t; done`,
+        "touch a0",
+      ],
+      // Names the hook knows without the line.
+      ['f(){ touch "$1"; }; f "$PWD/x"', 'touch "$PWD/x"'],
+      ['f(){ touch "$1"; }; f $HOME/x', "touch $HOME/x"],
+    ],
+    "allow",
+  );
+  same(
+    [
+      // One value of several.
+      [`f(){ touch $1; }; for t in a ${S}/x; do f $t; done`, `touch ${S}/x`],
+      [
+        `f(){ touch "$1"; }; g(){ f "$1"; }; for t in a ${S}/x; do g "$t"; done`,
+        `touch ${S}/x`,
+      ],
+      ["f(){ touch $1; }; t=x; f ~/.isomux/$t", "touch ~/.isomux/x"],
+      ['f(){ touch "$1"; }; f "$HOME/.isomux/x"', "touch ~/.isomux/x"],
+      // An empty value without quotes gives no argument.
+      [`f(){ touch "$1"; }; t=; f $t ${S}/x`, `touch ${S}/x`],
+      // The value may be a name in the folder that starts with ~, not home.
+      [
+        `cd ${S}; f(){ touch "$1"; }; t='~/x'; f "$t"`,
+        `cd ${S}; touch './~/x'`,
+      ],
+    ],
+    "state",
+  );
+  same(
+    [
+      // The hook does not know the name, or not every value it may have.
+      ["f(){ touch $1; }; f $X", 'touch "$1"'],
+      ["f(){ touch $1; }; t=a; f $t; f $X", 'touch "$1"'],
+      [`f(){ find ${A} "$1"; }; f b; read t; f "$t"`, `find ${A} "$1"`],
+      [
+        `f(){ find ${A} "$1"; }; f b; printf -v t %s -delete; f "$t"`,
+        `find ${A} "$1"`,
+      ],
+      ["f(){ touch $1; }; for t in a $(ls); do f $t; done", 'touch "$1"'],
+      ["f(){ touch $1; }; for t in *; do f $t; done", 'touch "$1"'],
+      // A name that gets its value from a parameter, in another function.
+      [`f(){ touch $1; }; g(){ t="$1"; }; t=a; g ${S}/x; f $t`, 'touch "$1"'],
+      // A value that may be an option, or more than one word.
+      ["f(){ touch $1; }; for t in a -c; do f $t; done", 'touch "$1"'],
+      ['f(){ touch $1; }; for t in a "b c"; do f "$t"; done', 'touch "$1"'],
+      ["f(){ touch $1; }; IFS=:; t=a:b; f $t", 'touch "$1"'],
+      // bash gives the loop -c and b, not the word as written.
+      ['f(){ touch "$1"; }; for t in {-c,b}; do f "$t"; done', 'touch "$1"'],
+      // bash gives //home/..., not the ~ after the /.
+      ['f(){ touch "$1"; }; t=~/.isomux/x; f /$t', 'touch "$1"'],
+      // After a directory change, $PWD is another folder.
+      [`f(){ touch $1; }; cd ${S}; d=$PWD/a; f $d`, 'touch "$1"'],
+      [`f(){ touch "$1"; }; cd ${S}; f "$PWD/a"`, 'touch "$1"'],
+    ],
+    "unknown",
+  );
+  it("the read rules see the value too", () => {
+    const want = outcome("cat .env");
+    expect(want).not.toBe("allow");
+    expect(outcome("f(){ cat $1; }; for t in .env; do f $t; done")).toBe(want);
+  });
 });
 
 describe("a function's parameters are those of its own calls", () => {

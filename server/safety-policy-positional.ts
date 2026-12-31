@@ -4,14 +4,19 @@
  * literal operands of a set, the arguments of every call of a function of
  * the line, and a -c line's literal data words. An argument is literal, or
  * made of the caller's own parameters: then it has a value for each list of
- * the caller (task 2e62149a). Every value a use may see must come from one
- * of them; where a use may see another (the parameters the line starts
- * with, a caller the check does not see), the parameters stay unknown.
+ * the caller (task 2e62149a). Or it is made of names with known values: then
+ * it has each of them (task 4998c206). Every value a use may see must come
+ * from one of them; where a use may see another (the parameters the line
+ * starts with, a caller the check does not see), the parameters stay unknown.
  */
 
 import {
+  expandWord,
+  ifsCandidates,
   NAME_WORD_CAP,
   PAYLOAD_TEXT_CAP,
+  referenceAtRef,
+  splitFields,
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
@@ -119,6 +124,77 @@ function passes(word: ShellWord): boolean {
   return WHOLE_LIST.test(raw) || PASSED_WORD.test(raw);
 }
 
+// A word of plain names, in or outside "...", and literal text: $t, "${t}/x",
+// ~/$t, "{\"a\":\"$t\"}". Nothing else in it splits, globs or expands.
+const NAMED_WORD =
+  /^(?:~(?=\/))?(?:"(?:[^"\\$`]|\\["\\]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})*"|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\}|[\w./:=@%+,-])*$/;
+
+/**
+ * The arguments a word of names (NAMED_WORD) may give a call: one literal
+ * word for each value, or none for an empty unquoted one (task 4998c206).
+ * null: a name the check does not know, a value with a blank, a glob, a
+ * brace (a for list keeps {-i,x} as written), a backslash or an expansion,
+ * a value that starts with ~ after other text, a line that sets IFS, or an
+ * argument that starts with a dash.
+ */
+function namedArguments(
+  word: ShellWord,
+  variables: Variables,
+): ShellWord[][] | null {
+  if (!word.refs?.length || !NAMED_WORD.test(word.raw ?? "")) return null;
+  for (const ref of word.refs) {
+    const match = referenceAtRef(word.text, ref);
+    const variable = variables.get(match?.[2] ?? match?.[3] ?? "");
+    if (
+      !variable ||
+      variable.state ||
+      variable.values.some(
+        ({ text, glob }) =>
+          glob ||
+          /[\s$`*?[\]{}\\]/.test(text) ||
+          (ref.at > 0 && text[0] === "~"),
+      )
+    )
+      return null;
+  }
+  const ifs = ifsCandidates(variables);
+  if (ifs?.length !== 1) return null;
+  const { unresolvable, unknownValue, results } = expandWord(word, variables);
+  if (unresolvable || unknownValue) return null;
+  const found: ShellWord[][] = [];
+  for (const pieces of results) {
+    const fields = splitFields(pieces, ifs[0]).map(({ text }) => text);
+    if (fields.some((text) => text.startsWith("-"))) return null;
+    // At the start, a ~ from a value is home (t=~/a) or a name (t='~/a'),
+    // a quoted one is a name, and one with no quote is home.
+    const tilde = fields[0]?.startsWith("~") && !word.raw?.startsWith("~");
+    const texts = tilde && literalTilde(word) ? [] : [fields];
+    if (tilde) texts.push([`./${fields[0]}`]);
+    for (const list of texts)
+      found.push(list.map((text) => ({ text, quoted: true, dynamic: false })));
+  }
+  return found;
+}
+
+/**
+ * The lists of arguments a call may get: a word that passes stays as it is,
+ * and one made of known names has each of its values (namedArguments).
+ * null: another word, or more lists than VARIABLE_VALUE_CAP.
+ */
+function argumentLists(
+  args: ShellWord[],
+  names: () => Variables,
+): ShellWord[][] | null {
+  let lists: ShellWord[][] = [[]];
+  for (const word of args) {
+    if (word.redirect) continue;
+    const found = passes(word) ? [[word]] : namedArguments(word, names());
+    if (!found || lists.length * found.length > VARIABLE_VALUE_CAP) return null;
+    lists = lists.flatMap((list) => found.map((one) => [...list, ...one]));
+  }
+  return lists;
+}
+
 /**
  * The list a call gives its function when it stands where the parameters
  * hold `from`: each word is one that passes. null: more words
@@ -202,7 +278,9 @@ function certainSet(node: WordsNode): boolean {
 /**
  * The lists the positional parameters may hold at a use on a line level
  * (Variables.positional), or undefined when a use may see a value the check
- * does not know. inherited: the list a -c line's data words give it.
+ * does not know. names: the names of the line, read with the parameters
+ * unknown; asked for only when an argument needs them. inherited: the list
+ * a -c line's data words give it.
  *
  * Each command reads the lists of its place (at). For the top level they are
  * the inherited list and the operands of each set there; for a function's
@@ -221,13 +299,15 @@ function certainSet(node: WordsNode): boolean {
  *   command or function, and one that cannot fail (certainSet);
  * - a use in a function's body sees only calls the check reads: the line's
  *   definitions are all ones lineDefinitions finds, the function is not
- *   command_not_found_handle, each argument of a call is literal or passes
- *   parameters on, and nothing may export a function to a child shell (export -f, set -a)
- *   or run one as a coproc.
+ *   command_not_found_handle, each argument of a call is literal, passes
+ *   parameters on or is made of known names (argumentLists), and nothing
+ *   may export a function to a child shell (export -f, set -a) or run one
+ *   as a coproc.
  */
 export function linePositional(
   text: string,
   syntax: ShellSyntax[],
+  names: () => Variables,
   inherited?: string[] | null,
 ): LinePositional | undefined {
   const lists = new Map<string, string[]>();
@@ -425,17 +505,14 @@ export function linePositional(
     ]))
       for (const candidate of candidatesOf(one))
         for (const to of targets.get(candidate.name) ?? []) {
-          const list = wordValues(candidate.args);
-          if (list) give(to, list);
-          else if (
-            candidate.args.every((word) => word.redirect || passes(word))
-          )
-            calls.set(place, [
-              ...(calls.get(place) ?? []),
-              { to, args: candidate.args },
-            ]);
-          else if (used.has(to)) return undefined;
-          else unread.add(to);
+          const found = argumentLists(candidate.args, names);
+          if (!found && used.has(to)) return undefined;
+          if (!found) unread.add(to);
+          for (const args of found ?? []) {
+            const list = wordValues(args);
+            if (list) give(to, list);
+            else calls.set(place, [...(calls.get(place) ?? []), { to, args }]);
+          }
         }
   }
   // Each list goes once through each call of its place, so recursion ends
