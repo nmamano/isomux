@@ -14,14 +14,15 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { act, render, fireEvent, waitFor, cleanup } =
+const { act, render, waitFor, cleanup } =
   await import("@testing-library/react");
 const { useEffect } = await import("react");
 const { StoreProvider, useAppState, useDispatch } =
   await import("../store.tsx");
 const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
-const { primaryPointer } = await import("../test-support/pointer.ts");
+const { primaryPointer, touchPress } =
+  await import("../test-support/pointer.ts");
 const { AskCard } = await import("./AskCard.tsx");
 const { citationBlock } = await import("./cite.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
@@ -374,8 +375,12 @@ it("on an iPhone, a tap cites into the agent's chat draft and asks for the compo
   expect(document.activeElement === input).toBe(false);
   await selectInPrompt(view, "First point here.");
   expect(pills(view).length).toBe(1);
+  const finger = touchPress(pills(view)[0]);
   await act(async () => {
-    fireEvent.pointerDown(pills(view)[0], { button: 0 });
+    finger.down();
+  });
+  await act(async () => {
+    finger.lift();
   });
   const block = citationBlock("First point here.");
   await waitFor(() =>

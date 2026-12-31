@@ -731,10 +731,13 @@ export function LogView({
         : undefined,
     );
 
+    // An iPhone opens the keyboard only for a focus in the tap itself, so the
+    // focus does not wait for the frame below (task 951d0663).
+    ta?.focus({ preventScroll: true });
     setInput(newDraft);
     // The textarea is controlled - wait one frame for React to flush the new
-    // value into the DOM, then focus + position caret + resize. preventScroll
-    // keeps the chat from jumping when the textarea grabs focus.
+    // value into the DOM, then position caret + resize. preventScroll keeps
+    // the chat from jumping when the textarea grabs focus.
     requestAnimationFrame(() => {
       const ta2 = textareaRef.current;
       if (!ta2) return;

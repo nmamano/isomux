@@ -87,6 +87,7 @@ import { joinSpoken } from "./spoken-punctuation.ts";
 import { MicIcon } from "./components/MicIcon.tsx";
 import { VoiceInputAlert } from "./log-view/VoiceInputAlert.tsx";
 import { followVisibleArea, visibleArea } from "./visible-area.ts";
+import { caretToEnd } from "./textarea-caret.ts";
 
 // setTimeout runs a longer delay at once, and an app session lasts 30 days.
 // A clamped timer fires early only to read the status again; the recheck
@@ -304,6 +305,10 @@ export function usePhonePanelBox(
   return active ? box : null;
 }
 
+export function lowPanel(box: { height: number } | null): boolean {
+  return box !== null && box.height < 300;
+}
+
 /** The chat panel's classes. A low phone panel (a phone on its side) has a
  *  one-line text box; a keyboard over that one takes the header too. */
 export function chatPanelClass(
@@ -313,7 +318,7 @@ export function chatPanelClass(
   return [
     "app-widget-panel",
     isMobile && "app-widget-panel-phone",
-    box && box.height < 300 && "app-widget-panel-low",
+    lowPanel(box) && "app-widget-panel-low",
     box && box.height < 200 && "app-widget-panel-short",
   ]
     .filter(Boolean)
@@ -992,6 +997,7 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
             stateChangedAt={state.stateChangedAt.get(agent.id)}
             connected={state.connected}
             open={open}
+            low={lowPanel(phoneBox)}
             directHref={directHref}
             installEntry={
               headerInstall && (
@@ -1101,6 +1107,7 @@ export function WidgetChat({
   textDraft,
   attachmentsDraft,
   focusRequest,
+  low,
   onFocusRequestHandled,
 }: {
   // The app the chat is over. Without one (the Inbox's AgentChatPanel) a
@@ -1136,9 +1143,12 @@ export function WidgetChat({
     add: (files: File[]) => void;
     remove: (ids: string[]) => void;
   };
-  // A caret to focus the composer at, once (an ask's "Discuss in chat").
+  // Set once text went to the end of the draft (an ask's Cite or "Discuss in
+  // chat"): the box takes the focus, with its caret at the end.
   focusRequest?: number;
   onFocusRequestHandled?: () => void;
+  // The panel is low (lowPanel), so its text box has one line.
+  low?: boolean;
 }) {
   const { t } = useI18n();
   const { agents, isMobile } = useAppState();
@@ -1209,9 +1219,15 @@ export function WidgetChat({
     const ta = textarea.current;
     if (!ta) return;
     ta.focus({ preventScroll: true });
-    const caret = Math.min(focusRequest, ta.value.length);
-    ta.setSelectionRange(caret, caret);
+    caretToEnd(ta);
   }, [focusRequest, onFocusRequestHandled]);
+  // On a small phone the keyboard makes the panel low after that focus. The
+  // box gets lower, and iOS does not scroll it to the caret.
+  useLayoutEffect(() => {
+    const ta = textarea.current;
+    if (!low || !ta || document.activeElement !== ta) return;
+    if (ta.selectionStart === ta.value.length) caretToEnd(ta);
+  }, [low]);
   useEffect(() => {
     if (open && !wasOpen.current) follow.current = true;
     wasOpen.current = open;

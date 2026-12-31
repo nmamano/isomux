@@ -237,7 +237,7 @@ async function selectInPrompt(
 
 async function press(pill: HTMLButtonElement) {
   await act(async () => {
-    fireEvent.pointerDown(pill, { button: 0 });
+    fireEvent.pointerDown(pill, { button: 0, pointerType: "mouse" });
   });
 }
 

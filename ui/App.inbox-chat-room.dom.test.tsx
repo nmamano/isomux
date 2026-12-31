@@ -2,7 +2,9 @@
 // through the real App and store: while the panel is open, the Inbox's content
 // (the asks list under the header) keeps a reserve right of the panel on a
 // desktop. On a phone the panel covers the Inbox and stays in the visible
-// area as the keyboard opens and closes (task f2e2e953). The panel's own
+// area as the keyboard opens and closes (task f2e2e953). On a small phone the
+// keyboard makes the panel low and its text box one line high; the box keeps
+// the caret's line in view (task 951d0663). The panel's own
 // behavior is in ui/App.inbox-agent-chat.dom.test.tsx. happy-dom does no
 // layout: the reserve and the box are read from the elements' styles, and
 // their look is checked in a browser.
@@ -17,6 +19,8 @@ const { recordRawStyles, rawStyle } =
 recordRawStyles();
 const { resolveVars } = await import("./test-support/css-vars.ts");
 const { act, fireEvent, waitFor } = await import("@testing-library/react");
+const { layOutTextareas, scrolledToEnd } =
+  await import("./test-support/textarea-layout.ts");
 const { CHAT_PANEL_WIDTH, CHAT_PANEL_RIGHT } =
   await import("./AppWidgetPage.tsx");
 const {
@@ -265,3 +269,80 @@ for (const banner of [0, 40]) {
     });
   });
 }
+
+// The panel's text box with the heights its CSS gives it: about three lines,
+// and one line in a low panel. The draft is taller than both.
+const DRAFT = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join("\n");
+async function onSmallPhone(
+  run: (
+    ta: HTMLTextAreaElement,
+    keyboard: (up: boolean) => Promise<void>,
+    view: View,
+  ) => Promise<void>,
+) {
+  const undoLayout = layOutTextareas({
+    box: (el) =>
+      el.closest(".app-widget-panel-low")
+        ? 40
+        : el.closest("[data-agent-chat-panel]")
+          ? 64
+          : null,
+  });
+  try {
+    await onPhone(0, async (view, move) => {
+      const ta = chatComposer(view)!;
+      await act(async () => fireEvent.change(ta, { target: { value: DRAFT } }));
+      const keyboard = async (up: boolean) => {
+        await move({ innerHeight: 800, offsetTop: 0, height: up ? 280 : 800 });
+        // The case is reached: the panel is low only over the keyboard.
+        expect(ta.clientHeight).toBe(up ? 40 : 64);
+      };
+      await keyboard(false);
+      await run(ta, keyboard, view);
+    });
+  } finally {
+    undoLayout();
+  }
+}
+
+it("on a small phone, the keyboard that Discuss in chat opens leaves the caret's line in view in the one-line text box", async () => {
+  await onSmallPhone(async (ta, keyboard, view) => {
+    await act(async () =>
+      fireEvent.click(
+        view.container.querySelector<HTMLButtonElement>(
+          '[data-ask="q1"] button[data-ask-about]',
+        )!,
+      ),
+    );
+    expect(ta.value.startsWith(DRAFT)).toBe(true);
+    expect(document.activeElement === ta).toBe(true);
+    expect(scrolledToEnd(ta)).toEqual({ overflows: true, atEnd: true });
+
+    // The focus comes first, and the panel gets low after it.
+    await keyboard(true);
+    expect(ta.selectionStart).toBe(ta.value.length);
+    expect(scrolledToEnd(ta)).toEqual({ overflows: true, atEnd: true });
+  });
+});
+
+it("on a small phone, the keyboard does not move a caret inside the draft, and does not scroll a text box without the focus", async () => {
+  await onSmallPhone(async (ta, keyboard) => {
+    // The member taps into line 3.
+    const caret = DRAFT.indexOf("line 3") + 4;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+    ta.scrollTop = 30;
+    await keyboard(true);
+    expect([ta.selectionStart, ta.selectionEnd]).toEqual([caret, caret]);
+    expect(ta.scrollTop).toBe(30);
+
+    // The keyboard is for another field, and the member reads the draft's top.
+    await keyboard(false);
+    ta.setSelectionRange(DRAFT.length, DRAFT.length);
+    ta.blur();
+    ta.scrollTop = 0;
+    await keyboard(true);
+    expect(document.activeElement === ta).toBe(false);
+    expect(ta.scrollTop).toBe(0);
+  });
+});

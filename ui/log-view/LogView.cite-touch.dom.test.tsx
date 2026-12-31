@@ -22,7 +22,8 @@ const { StateCtx, StoreProvider, useAppState, useDispatch } =
   await import("../store.tsx");
 const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
-const { primaryPointer } = await import("../test-support/pointer.ts");
+const { primaryPointer, touchPress } =
+  await import("../test-support/pointer.ts");
 const { en } = await import("../../shared/i18n/en.ts");
 const { citationBlock } = await import("./cite.ts");
 const { layOutTextareas, scrolledToEnd } =
@@ -501,8 +502,12 @@ it("on an iPhone, a tap on the pill after a long draft shows the end of the draf
     ta.scrollTop = 0;
     const shown = pill();
     expect(shown === null).toBe(false);
+    const finger = touchPress(shown!);
     await act(async () => {
-      fireEvent.pointerDown(shown!, { button: 0 });
+      finger.down();
+    });
+    await act(async () => {
+      finger.lift();
     });
     await settle();
     expect(ta.value).toBe(`${draft}\n\n${citationBlock(REPLY)}`);
@@ -517,3 +522,44 @@ it("on an iPhone, a tap on the pill after a long draft shows the end of the draf
     undoLayout();
   }
 });
+
+// Task 951d0663, both seen on a real iPhone. The message box grows upwards with
+// the cite: a cite before the click put the box under the rest of the tap,
+// which moved the caret into the cited text. And the keyboard opens only for a
+// box that has the focus when the click returns: not for a focus on touchend,
+// nor for one a frame after the click.
+for (const by of ["touch", "pen"] as const)
+  it(`on an iPad, a tap with a ${by === "pen" ? "Pencil" : "finger"} cites on its click, not before, and the message box has the focus when the click returns`, async () => {
+    const { view, cleanup } = await selectOn({
+      coarse: true,
+      userAgent: MAC, // an iPad says that it is a Mac
+      platform: "MacIntel",
+    });
+    try {
+      const ta = composer(view.container);
+      const shown = pill();
+      expect(shown === null).toBe(false);
+      const tap = touchPress(shown!, by);
+      for (const step of [tap.down, tap.up]) {
+        await act(async () => step());
+        await settle();
+        expect(ta.value).toBe("");
+        expect(document.activeElement === ta).toBe(false);
+        expect(pill() === shown).toBe(true);
+      }
+
+      let focusedInClick = false;
+      await act(async () => {
+        tap.click();
+        focusedInClick = document.activeElement === ta;
+      });
+      expect(focusedInClick).toBe(true);
+      await settle();
+      expect(ta.value).toBe(citationBlock(REPLY));
+      expect(document.activeElement === ta).toBe(true);
+      expect(ta.selectionStart).toBe(ta.value.length);
+      expect(pill() === null).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });

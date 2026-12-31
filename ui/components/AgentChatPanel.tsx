@@ -18,6 +18,7 @@ import {
   CHAT_PANEL_CSS,
   WidgetChat,
   chatPanelClass,
+  lowPanel,
   usePhonePanelBox,
 } from "../AppWidgetPage.tsx";
 import { AgentOptions } from "./AgentOptions.tsx";
@@ -156,6 +157,7 @@ export function AgentChatPanel({
         }}
         attachmentsDraft={attachmentsDraft}
         focusRequest={state.pendingComposerFocus.get(agent.id)}
+        low={lowPanel(phoneBox)}
         onFocusRequestHandled={onFocusHandled}
       />
     </section>

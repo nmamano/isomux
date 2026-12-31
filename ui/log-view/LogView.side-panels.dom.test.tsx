@@ -17,6 +17,7 @@ const { EditorView } = await import("@codemirror/view");
 const { LogView } = await import("./LogView.tsx");
 const { StateCtx, DispatchCtx, reducer } = await import("../store.tsx");
 const { LanguageProvider } = await import("../i18n.tsx");
+const { touchPress } = await import("../test-support/pointer.ts");
 const { stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
@@ -333,9 +334,18 @@ for (const mobile of [false, true]) {
       expect(hit === undefined).toBe(false);
       return hit!;
     });
-    act(() => {
-      fireEvent.pointerDown(cite);
-    });
+    if (mobile) {
+      const finger = touchPress(cite);
+      act(() => {
+        finger.down();
+      });
+      act(() => {
+        finger.lift();
+      });
+    } else
+      act(() => {
+        fireEvent.pointerDown(cite, { pointerType: "mouse" });
+      });
     await settle();
     expect(chat.draft()).toBe(
       citationBlock("two", { path: FILE, fromLine: 2, toLine: 2 }),

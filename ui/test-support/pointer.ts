@@ -28,3 +28,53 @@ export function primaryPointer(coarse: boolean): () => void {
   stubGlobal("matchMedia", stub);
   return () => stubGlobal("matchMedia", real);
 }
+
+/** One tap of a finger, or of an Apple Pencil, on `target`, with the events in
+ *  the order a real iPhone sent them (task 951d0663): the mouse events and the
+ *  click come at the end, also after a prevented pointerdown. They go to what
+ *  is under the finger by then, so a target that left the page gets none.
+ *  Call each step inside act(). */
+export function touchPress(
+  target: Element,
+  pointerType: "touch" | "pen" = "touch",
+) {
+  const pointer = (type: string) =>
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerType,
+      }),
+    );
+  const touch = (type: string) =>
+    target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+  const press = {
+    down() {
+      pointer("pointerdown");
+      touch("touchstart");
+    },
+    /** The finger leaves the screen: the part of the tap before its click. */
+    up() {
+      pointer("pointerup");
+      touch("touchend");
+    },
+    click() {
+      for (const type of ["mousedown", "mouseup", "click"])
+        if (target.isConnected)
+          target.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              detail: 1,
+            }),
+          );
+    },
+    lift() {
+      press.up();
+      press.click();
+    },
+  };
+  return press;
+}

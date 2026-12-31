@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Portal } from "../components/Portal.tsx";
 import { useI18n } from "../i18n.tsx";
 import type { CiteSelection } from "./useSelectionCite.ts";
@@ -22,9 +23,13 @@ export const PILL_EDGE_PAD = 4;
  *    "top" (the mobile editor) is the top-right corner; "bottom" (the chat
  *    and asks on iOS touch) is the bottom-right corner, just above the
  *    message box (chatCitePinnedBox) or an Inbox ask's reply field.
- *  - Activates on pointerdown, like the terminal's "Send to chat" pill: a
- *    touch blur can otherwise remove the pill before its click fires.
- *    preventDefault keeps the focus and the selection where they are.
+ *  - A mouse activates it on pointerdown, like the terminal's "Send to chat"
+ *    pill. preventDefault keeps the focus and the selection where they are.
+ *  - A finger or a pen activates it on the click that ends its tap. A cite
+ *    makes the message box grow up over the pill's place: on pointerdown the
+ *    box would get the rest of the tap, and a tap moves its caret. On
+ *    touchend, an iPhone does not open the keyboard for the message box (both
+ *    seen with a finger on a real iPhone, task 951d0663).
  *
  * Never touches scroll position or layout outside its own box.
  */
@@ -40,6 +45,8 @@ export function CiteSelectionButton({
   pinned?: "top" | "bottom";
 }) {
   const { t } = useI18n();
+  // The last pointerdown was a finger's or a pen's: its click cites.
+  const citesOnClick = useRef(false);
   // Vertical placement: above the selection if room, else below.
   const aboveTop = cite.rect.top - PILL_HEIGHT - PILL_GAP;
   const placement =
@@ -73,14 +80,15 @@ export function CiteSelectionButton({
           if (e.button !== 0) return;
           e.preventDefault();
           e.stopPropagation();
-          onClick();
+          citesOnClick.current = e.pointerType !== "mouse";
+          if (!citesOnClick.current) onClick();
         }}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
           // detail === 0 is a keyboard click (Enter/Space), with no
           // pointerdown before it.
-          if (e.detail === 0) onClick();
+          if (e.detail === 0 || citesOnClick.current) onClick();
         }}
         title={t("logView.cite.hint")}
         style={{
