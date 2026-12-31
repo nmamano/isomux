@@ -4,7 +4,7 @@
 // prompt is open and its card has not expired, and says how it settled
 // (promptClosed). The office is untrusted here: an id it sends that this
 // process did not make, or sends again, changes nothing.
-import { test, expect, afterAll } from "bun:test";
+import { test, expect, afterAll, afterEach, jest } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -21,6 +21,7 @@ import { calculator, cmd } from "./test-fixtures/apps";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-prompt-card-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => void jest.useRealTimers());
 
 const CALC = 101;
 const CMD = 104;
@@ -114,6 +115,10 @@ const until = async <T>(get: () => T | undefined, what: string) => {
 };
 const settled = async () => {
   for (let i = 0; i < 5; i++) await Bun.sleep(0);
+};
+// On fake timers until() and settled() never end: this waits on no timer.
+const flush = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
 };
 const failedCode = (r: ComputerResult) => {
   expect(r.ok).toBe(false);
@@ -260,35 +265,41 @@ test("calls that stopped waiting share the one card, and its close names each of
 });
 
 test("a card expires after its time: the prompt at the computer stays, the old id is dead, and a later call opens a new card", async () => {
+  // The clock moves only where the test moves it, so a slow box cannot expire
+  // the card early or end the retry's wait before its answer.
+  jest.useFakeTimers();
   const t = setup({ promptWaitMs: 20, promptRemoteMs: 300 });
-  expect(failedCode(await t.call(CALC))).toBe("app_unanswered");
+  const pending = t.call(CALC);
+  await flush();
   const first = t.opened[0];
-  // Not expired at once.
+  jest.advanceTimersByTime(20);
+  expect(failedCode(await pending)).toBe("app_unanswered");
+  jest.advanceTimersByTime(279);
   expect(t.core.openPrompts()).toEqual([first]);
   expect(t.closed).toEqual([]);
 
-  const expired = await until(() => t.closed[0], "expired promptClosed");
-  expect(expired).toEqual({
-    kind: "promptClosed",
-    id: first.id,
-    expired: true,
-  });
+  jest.advanceTimersByTime(1);
+  expect(t.closed).toEqual([
+    { kind: "promptClosed", id: first.id, expired: true },
+  ]);
   expect(t.local).toHaveLength(1);
   expect(t.local[0].signal?.aborted).toBe(false);
   expect(t.core.openPrompts()).toEqual([]);
   t.core.answerPrompt(first.id, "session");
-  await settled();
+  await flush();
   expect(grantsOf(t.store)).toEqual({ session: [], always: [] });
 
   // A retry joins the prompt still open at the computer, with a new card.
   const retry = t.call(CALC);
-  const second = await until(() => t.opened[1], "second promptOpened");
+  await flush();
+  expect(t.opened).toHaveLength(2);
+  const second = t.opened[1];
   expect(second.id).toMatch(ID);
   expect(second.id).not.toBe(first.id);
   expect(t.local).toHaveLength(1);
   expect(t.core.openPrompts()).toEqual([second]);
   t.core.answerPrompt(first.id, "always");
-  await settled();
+  await flush();
   expect(grantsOf(t.store)).toEqual({ session: [], always: [] });
   t.core.answerPrompt(second.id, "session");
   expect((await retry).ok).toBe(true);
