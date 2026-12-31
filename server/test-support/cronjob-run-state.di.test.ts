@@ -5,6 +5,7 @@
 // cronjob-manager-runs.di.test.ts.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { stopWaitsOver } from "./cronjob-manager-fixture.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 import { resolveToken, _testResetTokens } from "../identity/tokens.ts";
@@ -35,7 +36,7 @@ async function waitFor(pred: () => boolean, label: string) {
 
 // A scheduler that never fires on its own.
 const idleScheduler: CronDeps["scheduler"] = {
-  setTimeout: (() => 0) as unknown as typeof setTimeout,
+  setTimeout: stopWaitsOver(),
   clearTimeout: () => {},
   setInterval: (() => 0) as unknown as typeof setInterval,
   clearInterval: () => {},
@@ -311,7 +312,7 @@ describe("a cron run's one state", () => {
     expectWordedText(
       swept.errorReason ?? undefined,
       swept.errorReasonMessage,
-      "systemEntries.scheduleRun.serverRestarted",
+      "systemEntries.scheduleRun.deliveryCut",
     );
 
     t += 60_000;

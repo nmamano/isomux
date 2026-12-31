@@ -14,6 +14,9 @@ export type RunTerminalFields = Pick<
   "status" | "endedAt" | "errorReason" | "errorReasonMessage"
 >;
 
+// What a refused reopen puts back: the turn is the run's again.
+export type RunBeforeReopen = RunTerminalFields & Pick<CronjobRun, "turn">;
+
 export interface RunEnd {
   status: Exclude<CronjobRun["status"], "running">;
   reason: LogText | null;
@@ -25,7 +28,7 @@ export type RunTransition =
   // ended (not skipped) -> running: a follow-up or an edit resumes the run.
   | { kind: "reopen" }
   // running -> the ended fields it had before a refused reopen.
-  | { kind: "restore"; to: RunTerminalFields };
+  | { kind: "restore"; to: RunBeforeReopen };
 
 // The fields of a run that ends now. errorReason is the English (what agents,
 // the API and older rows read), errorReasonMessage the parts each reader
@@ -82,7 +85,7 @@ export function runTransitionPatch(
   row: RunTerminalFields,
   t: RunTransition,
   now: number,
-): RunTerminalFields | null {
+): RunTerminalFields | RunBeforeReopen | null {
   switch (t.kind) {
     case "end":
       return row.status === "running" ? runEndFields(t.end, now) : null;
@@ -97,6 +100,7 @@ export function runTransitionPatch(
             endedAt: t.to.endedAt,
             errorReason: t.to.errorReason,
             errorReasonMessage: t.to.errorReasonMessage,
+            turn: t.to.turn,
           }
         : null;
   }

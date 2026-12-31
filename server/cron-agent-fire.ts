@@ -43,6 +43,7 @@ import {
   runStartFields,
   type RunEnd,
 } from "./cronjob-run-state.ts";
+import type { ServerStays } from "./cronjob-restart.ts";
 import type { CommandRun, DeliveryRun, RunOwner } from "./cronjob-run-slots.ts";
 import type { CwdProblem } from "./cwd-utils.ts";
 
@@ -205,6 +206,8 @@ export interface AgentFireDeps {
   endRun: (owner: RunOwner, end: RunEnd, extra?: Partial<CronjobRun>) => void;
   findRun: (jobId: string, runId: string) => CronjobRun | null;
   startCwdText: (problem: CwdProblem) => LogText;
+  // Asked before an end counts that a stop of the server can have caused.
+  serverStays: ServerStays;
 }
 
 // The fire of a command job. The row is written before anything runs, so
@@ -245,6 +248,7 @@ export function fireCommandJob(
     ...(extra.slot ? { slotAt: extra.slot.at } : {}),
     startedAt: now,
     ...startState,
+    turn: "first",
     promptSnapshot:
       extra.block === undefined
         ? job.prompt
@@ -394,9 +398,13 @@ export function fireCommandJob(
     }
   };
 
-  const toTheEnd = async (): Promise<
-    Refused | Failed | { kind: "ended"; result: AskRunResult }
-  > => {
+  type Ended = { kind: "ended"; result: AskRunResult };
+  const endedByItself = (begun: Refused | Failed | Ended): boolean =>
+    begun.kind === "ended" &&
+    (begun.result.timedOut ||
+      (begun.result.exitCode === 0 && begun.result.signal === null));
+
+  const toTheEnd = async (): Promise<Refused | Failed | Ended> => {
     const starting = start();
     deps.track(job, { what: "a schedule's start", done: starting });
     const begun = await starting;
@@ -412,6 +420,11 @@ export function fireCommandJob(
     const begun = await toTheEnd();
     // A run that was stopped before its command started has ended.
     if (!deps.owns(owner)) return;
+    // A stop of the server ends the command too, or its start. Then nothing is
+    // sent and the row stays: the next boot ends it (cronjob-restart.ts).
+    if (owner.stopped === undefined && !endedByItself(begun)) {
+      if (!(await deps.serverStays()) || !deps.owns(owner)) return;
+    }
     if (begun.kind === "refused") {
       deps.endRun(owner, { status: "failed", reason: begun.reason });
       return;
@@ -488,6 +501,7 @@ export function fireToAgentJob(
     ...(extra.slot ? { slotAt: extra.slot.at } : {}),
     startedAt: now,
     ...startState,
+    turn: "first",
     promptSnapshot: prompt,
     agentTypeSnapshot: job.agentType,
     modelFamilySnapshot: job.modelFamily,

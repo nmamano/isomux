@@ -5922,6 +5922,20 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Cannot start: {member}'s own OS user is not ready. If this happens again, ask an office owner.",
   "systemEntries.scheduleRun.serverRestarted":
     "Run stopped: the Isomux server restarted.",
+  "systemEntries.scheduleRun.commandCut":
+    "Run stopped: the Isomux server restarted while the command ran. Isomux does not run it again.",
+  "systemEntries.scheduleRun.deliveryCut":
+    "Run stopped: the Isomux server restarted during the send. The agent may or may not have the message.",
+  "systemEntries.scheduleRun.cutTwice":
+    "Run stopped: the Isomux server restarted a second time during the run.",
+  "systemEntries.scheduleRun.noTimeLeft":
+    "Run stopped: the Isomux server restarted after the run had used its {minutes} minutes.",
+  "systemEntries.scheduleRun.goOnRefused":
+    "Run stopped: the Isomux server restarted, and the run could not continue. {reason}",
+  "systemEntries.scheduleRun.ownerPaused":
+    "Company sign-in could not confirm this schedule's manager.",
+  "systemEntries.scheduleRun.continued":
+    "The Isomux server restarted. Isomux resumed the run.",
   "systemEntries.scheduleRun.sessionFailed": "Cannot start session: {error}",
   "systemEntries.scheduleRun.startCwd.missing":
     "Cannot start: the folder {path} does not exist.",

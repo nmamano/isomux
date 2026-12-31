@@ -146,7 +146,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 ## Automations
 
-- **Schedule recurring agent runs**: daily at HH:MM, weekly on a weekday, monthly on a day of the month, or every N minutes. A schedule can also run on demand only, from "Run now" or a webhook.
+- **Schedule recurring agent runs**: daily at HH:MM, weekly on a weekday, monthly on a day of the month, or every N minutes. A schedule can also run on demand only, from "Run now" or a webhook. A session run that a server restart cuts continues after it.
 - Each run is a **fresh agent session**, a **message to an agent** you already have, or a **command** with no model.
 - **Browsable run history**: every run is preserved as a transcript.
 - **Resume or fork** any past run, turning a daily summary into an interactive follow-up.

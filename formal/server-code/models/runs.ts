@@ -22,6 +22,8 @@ const CRASH: boolean = true;
 const FAILED_SAVES: number = 0;
 
 const STEP = 150_000; // half of the shortest interval
+const STOP_SHOWS = 1_000; // the wait of a run's end for a server stop (server/restart-wake.ts)
+const GO_ON = 10_000; // the wait of a cut run after the boot
 const PERIOD = 2;
 type Slot = 0 | 1 | 2;
 type Fault = "none" | "cronjobs.json" | "runs.json";
@@ -49,7 +51,13 @@ let turnedOnLate = false;
 let told: string[] = [];
 let owed: string[] = [];
 let failures = 0;
-let faults = { start: false, waited: false, caughtUp: false, notice: false };
+let faults = {
+  start: false,
+  waited: false,
+  caughtUp: false,
+  notice: false,
+  again: false,
+};
 let seen = {
   waitOver: false,
   lateRefused: false,
@@ -58,7 +66,13 @@ let seen = {
   keptAtBoot: false,
   refused: false,
   webhook: false,
+  cutTwice: false,
 };
+// The runs that a restart cut and that wait to go on, with the timer of each; and the runs that went on.
+let cut: { run: string; start: () => void }[] = [];
+let wentOn: string[] = [];
+let goesOnNow: (() => void)[] = [];
+let stopping = { on: false };
 let server: any = null;
 let tickNow: any = null;
 
@@ -109,6 +123,12 @@ const wait = (run: string, stage: "check" | "await") =>
 const begins = (run: string, go: (value?: any) => void) => {
   if (isDead()) return;
   const mine = flights.find((flight) => flight.run === run);
+  if (cut.some((one) => one.run === run)) {
+    if (wentOn.includes(run) || KIND !== "session")
+      faults = { ...faults, again: true };
+    wentOn = [...wentOn, run];
+    cut = cut.filter((one) => one.run !== run);
+  }
   if (!allowed() || mine?.ended || rowOf(run)?.status === "failed")
     faults = { ...faults, start: true };
   flights = [
@@ -118,7 +138,9 @@ const begins = (run: string, go: (value?: any) => void) => {
 };
 const thisRun = () => moving || lastRow();
 
-const createSession = (options: { agentId: string }) => {
+// A session names itself first, as the engines do; a resumed one has its name.
+const openSession = (options: { agentId: string }, resumed: boolean) => {
+  const run = options.agentId.slice("cronrun-".length);
   let answer: (events: any[]) => void = () => {};
   const turn = new Promise<any[]>((go) => {
     answer = go;
@@ -128,11 +150,19 @@ const createSession = (options: { agentId: string }) => {
     close = go;
   });
   let at = 0;
-  begins(options.agentId.slice("cronrun-".length), answer);
+  begins(run, answer);
+  let named = resumed;
   return {
     stream: () => ({
       [Symbol.asyncIterator]: () => ({
         next: async () => {
+          if (!named) {
+            named = true;
+            return {
+              value: { kind: "system_init", sessionId: `s-${run}` },
+              done: false,
+            };
+          }
           const events = await turn;
           const value = events[at];
           at = at + 1;
@@ -149,17 +179,14 @@ const createSession = (options: { agentId: string }) => {
   };
 };
 
-// The streak that the run ends: the failed unattended rows since the last completed one, rows cut by a restart left out.
-const isCut = (row: any) =>
-  JSON.stringify(row.errorReasonMessage ?? "").includes("serverRestarted");
+// The streak that the run ends: the failed unattended rows since the last completed one.
 const unattended = (row: any) => row.trigger !== "manual";
 const streak = () => {
   const all = rows();
   const from = all.map((row) => row.status).lastIndexOf("completed") + 1;
   return all
     .slice(from)
-    .filter((row) => row.status === "failed" && unattended(row) && !isCut(row))
-    .length;
+    .filter((row) => row.status === "failed" && unattended(row)).length;
 };
 const onEvent = (event: any) => {
   if (
@@ -204,7 +231,14 @@ const agents = {
   },
   getAgent: () => ({ name: "t" }),
 };
+const runningRows = (): string[] =>
+  (cronFiles.loadCronjobs().length === 0 ? [] : rows())
+    .filter((row) => row.status === "running")
+    .map((row) => row.id);
 const boot = () => {
+  goesOnNow = [];
+  const mine = { on: false };
+  stopping = mine;
   if (ISOLATED)
     modelHost.host = {
       member: "m",
@@ -232,7 +266,11 @@ const boot = () => {
     member as never,
   );
   server = createCronjobManager({
-    resolveBackend: () => ({ createSession }),
+    resolveBackend: () => ({
+      createSession: (options: any) => openSession(options, false),
+      resumeSession: (_id: string, options: any) => openSession(options, true),
+      checkSessionResumable: () => null,
+    }),
     resolveEnv: () => ({}),
     resolveEnvironmentKey: () => "key",
     resolveEnvironmentRevision: () => "1",
@@ -240,7 +278,11 @@ const boot = () => {
     persistence: cronFiles,
     clock: { now: () => now * STEP },
     scheduler: {
-      setTimeout: () => 0,
+      setTimeout: (run: () => void, ms: number) => {
+        if (ms === STOP_SHOWS) setImmediate(run);
+        if (ms === GO_ON) goesOnNow = [...goesOnNow, run];
+        return 0;
+      },
       clearTimeout: () => {},
       setInterval: (tick: () => void) => {
         tickNow = tick;
@@ -265,9 +307,16 @@ const boot = () => {
     }),
     deliverToAgent: target.deliverCronjobToAgent,
     reportFailure,
-    isStopping: () => false,
+    isStopping: () => mine.on,
   } as never);
+  const open = runningRows();
   server.startCronjobScheduler();
+  // The boot goes on with the oldest first; the other cut rows it ended.
+  cut = open
+    .filter((run) => rowOf(run)?.status === "running")
+    .map((run, i) => ({ run, start: goesOnNow[i] }));
+  if (open.some((run) => wentOn.includes(run)))
+    seen = { ...seen, cutTwice: true };
   return target;
 };
 disk.files = { "/w/file": "" };
@@ -323,6 +372,8 @@ export const tick = (fault: Fault) =>
 const goesDown = () => {
   begin();
   restarts = restarts + 1;
+  cut = [];
+  goesOnNow = [];
   server = null;
   tickNow = null;
   flights = [];
@@ -337,7 +388,44 @@ export const tickAndCrash = () => {
   goesDown();
 };
 export const crash = () => {
-  if (server && restarts < RESTARTS) goesDown();
+  if (server && CRASH && restarts < RESTARTS) goesDown();
+};
+// The server stops: its hook runs, and the engines and commands get the signal too.
+export const stop = () => {
+  if (!server || restarts === RESTARTS) return;
+  begin();
+  stopping.on = true;
+  server.serverStops();
+  for (const flight of flights)
+    if (flight.stage === "running")
+      flight.go(
+        KIND === "command"
+          ? {
+              exitCode: 143,
+              signal: null,
+              timedOut: false,
+              durationMs: 0,
+              output: "",
+            }
+          : [{ kind: "error", message: "terminated by signal SIGTERM" }],
+      );
+  goesDown();
+};
+// A run that a restart cut goes on.
+export const goOn = (which: Slot) => {
+  const one = cut[which];
+  if (
+    !server ||
+    !one?.start ||
+    flights.some((flight) => flight.run === one.run)
+  )
+    return;
+  begin("none", one.run);
+  const { start } = one;
+  cut = cut.map((other) =>
+    other === one ? { ...other, start: undefined as never } : other,
+  );
+  start();
 };
 export const start = (fault: Fault) => {
   if (server || (fault !== "none" && failures === FAILED_SAVES)) return;
@@ -491,3 +579,4 @@ export const noOverlap = (): boolean =>
   flights.filter(
     (flight) => !flight.ended && rowOf(flight.run)?.trigger === "scheduled",
   ).length <= 1;
+export const goOnOnce = (): boolean => !faults.again;

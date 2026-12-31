@@ -6,6 +6,8 @@
 // same cronjob, write a "skipped" row instead of firing. Manual "Run now" and
 // webhook runs bypass the overlap rule. A slot that came due while the server
 // was down fires once on the first tick after boot, however many were missed.
+// A session run that a restart cut goes on once after the boot, and holds its
+// slot meanwhile (cronjob-restart.ts).
 //
 // A job with an agent target opens no session: each fire sends the prompt to
 // that agent as a message from the schedule (fireToAgent).
@@ -115,7 +117,11 @@ import { officeFolderTaken, type TakenFolder } from "./office-folder-rule.ts";
 import { assertMemberOpen } from "./member-removal.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { memoryStore } from "./memory-store.ts";
-import type { BackendSession, CreateSessionOptions } from "./backends/types.ts";
+import type {
+  BackendSession,
+  CreateSessionOptions,
+  NormalizedEvent,
+} from "./backends/types.ts";
 import { sumSplits, type PersistedSplit } from "./usage-split.ts";
 import {
   validateCronjobPermissionMode,
@@ -158,6 +164,17 @@ import {
   type SessionRun,
 } from "./cronjob-run-slots.ts";
 import { createRunEnds, createRunNotices } from "./cronjob-run-ends.ts";
+import {
+  createServerStays,
+  endCouldBeServerStop,
+  goOnRefused,
+  planCutRun,
+  rowNamesNoSession,
+  usedRunMs,
+  type CutRunPlan,
+} from "./cronjob-restart.ts";
+import { restartWakeDelayMs } from "./restart-wake.ts";
+import { usageLimitStoppedText } from "./limit-resume.ts";
 import type {
   CronjobEvent,
   CronjobManagerDeps,
@@ -172,6 +189,7 @@ import {
   dropPastWaits,
   hasLimitWait,
   limitHold,
+  runLimitAhead,
 } from "./cronjob-limit-wait.ts";
 import {
   keyFingerprint,
@@ -229,7 +247,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     migrateCronjobsPromptFromOfficeConfig,
     loadRuns,
     loadRunsStrict,
-    saveRuns,
     appendRun,
     updateRunOrThrow,
     findRun,
@@ -240,7 +257,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     rollRunSessionUsageOnResume,
     setRunRestoredResumeCost,
     listAllCronjobIdsOnDisk,
+    runHadSession,
   } = deps.persistence;
+
+  const isStopping = deps.isStopping ?? serverStopping;
+  const serverStays = createServerStays({ scheduler, isStopping });
 
   // The latest Claude resume of each run: an answer of an older one (a
   // replaced session) does not refine the base.
@@ -401,6 +422,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     runEnv,
     resolveRunEnvironment,
     pinRunEnvironment,
+    memberRunUserId,
+    prepareMemberResume,
+    checkResumableSession,
   } = environment;
   const log = createRunLog({ deps, slots, jobOf, jobIdForRun, eventHandler });
   const {
@@ -409,7 +433,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     writeLog,
     writeLoginHintIfAuthNeeded,
   } = log;
-  const { sendRunMessage, editRunMessage } = createRunFollowUps({
+  const { sendRunMessage, editRunMessage, continueRun } = createRunFollowUps({
     deps,
     environment,
     log,
@@ -427,6 +451,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     killOnTimeout,
     endRow,
     endRun,
+    endsForReal,
+    sendOwnTurn,
   });
 
   function computeNextFire(
@@ -1039,12 +1065,21 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // reading once the turn is done - otherwise a successful Codex run would
   // stay open until the hard timeout. Same one-turn shape applies to resumed
   // and edit-forked sessions installed via installResumedActive.
+  //
+  // An end that a stop of the server can have caused waits, before it is
+  // logged (endsForReal).
   async function consumeUntilTurnCompleted(active: SessionRun) {
     try {
       for await (const ev of active.session.stream()) {
         // A replaced run (a refused send undid its resume, and a retry
         // installed a new one) must not write into the run's log.
         if (!owns(active)) return;
+        if (
+          failedEnd(ev) &&
+          (isStopping() || endCouldBeServerStop(failedEnd(ev)!)) &&
+          !(await endsForReal(active))
+        )
+          return;
         processNormalizedEvent(active, ev);
         if (ev.kind === "approval_request") {
           const reason = msg("systemEntries.scheduleRun.permissionRequested");
@@ -1094,14 +1129,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       }
       // Stream ended without a turn_completed - should not happen with healthy
       // backends, but if it does (e.g. transport closed mid-turn), record it.
-      // After a kill or an end, the close ended the stream: endRun refuses.
+      // After a kill or an end, the close ended the stream: the run is not the
+      // turn's any more.
+      if (!(await endsForReal(active))) return;
       endRun(active, {
         status: "failed",
         reason: msg("systemEntries.scheduleRun.streamEnded"),
       });
     } catch (err) {
       // The run already ended (a kill closed the session): not news for it.
-      if (!owns(active)) return;
+      if (!(await endsForReal(active))) return;
       console.error(
         `Cronjob run ${active.runId} stream error:`,
         errMessage(err),
@@ -1116,6 +1153,26 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         reason: msg("systemEntries.streamError", { error: errorText(err) }),
       });
     }
+  }
+
+  // The failed end that an event is for a turn, or null.
+  function failedEnd(
+    ev: NormalizedEvent,
+  ): Parameters<typeof endCouldBeServerStop>[0] | null {
+    if (ev.kind === "error") return { status: "failed", error: ev.message };
+    return ev.kind === "turn_completed" &&
+      !ev.engineInput &&
+      ev.status !== "completed"
+      ? ev
+      : null;
+  }
+
+  // Whether an end of the run `owner` holds counts, asked before it leaves a
+  // trace. False when the run is not the owner's any more, and when the server
+  // stops: that end is the stop's, the row stays "running", and the next boot
+  // goes on with it (cronjob-restart.ts).
+  async function endsForReal(owner: RunOwner): Promise<boolean> {
+    return owns(owner) && (await serverStays()) && owns(owner);
   }
 
   // Ends the run `owner` holds, once: the first end wins and every later one
@@ -1153,7 +1210,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         );
       }
     }
-    const firstEnd = !(owner.kind === "session" && owner.isResume);
+    const firstEnd = !(owner.kind === "session" && owner.turn === "followUp");
     const onCard = job !== undefined && tellOutages(job, owner, end, fallsBack);
     endRow(
       owner.jobId,
@@ -1272,6 +1329,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     endRun: (owner, end, extra) => endRun(owner, end, extra),
     findRun,
     startCwdText: (problem) => runCwdText(problem, "start"),
+    serverStays,
   };
 
   function fire(
@@ -1367,12 +1425,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // After a restart, the first refresh of an MCP server's sign-in runs:
     // the session starts when it is done, as a member's after its checks.
     if (deps.mcpStartWait?.(job.userId)) {
-      startAfterChecks(job, run, prompt, async () => ({
+      startAfterChecks(job, run, async () => ({
         recheck: () => deps.limitRefusal?.(job) ?? null,
       }));
       return run;
     }
-    return startRunSession(job, run, trigger, prompt);
+    return startRunSession(job, run, "first");
   }
 
   // The row of a session job's run, before its session.
@@ -1398,6 +1456,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       ...(extra.slotAt !== undefined ? { slotAt: extra.slotAt } : {}),
       startedAt: now,
       ...startState,
+      turn: "first",
       promptSnapshot: extra.prompt,
       agentTypeSnapshot: job.agentType,
       modelFamilySnapshot: job.modelFamily,
@@ -1454,9 +1513,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     appendRun(job.id, run);
     extra.slot?.commit();
     eventHandler({ type: "cronjob_run_updated", run });
-    startAfterChecks(job, run, prompt, (goOn) =>
-      memberRunChecks(job, run, goOn),
-    );
+    startAfterChecks(job, run, (goOn) => memberRunChecks(job, run, goOn));
     return run;
   }
 
@@ -1464,38 +1521,40 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // the wait for its MCP servers (mcpStartWait), all for the job as it was at
   // the fire (the row's snapshot). The run holds a "preparing" slot meanwhile.
   // After each await it stops, starting nothing, when the run lost its slot (a
-  // delete ended it) or the server is stopping (the next boot ends the row,
-  // start()); after the last, the host and limit checks run again. Any throw
-  // ends the run failed: nothing here rejects.
+  // delete ended it) or the server is stopping (the next boot goes on with the
+  // run); after the last, the host and limit checks run again. A refusal or a
+  // throw ends the run failed, once a stop would have shown (a stop ends the
+  // member's runner too): nothing here rejects.
   function startAfterChecks(
     job: Cronjob,
     run: CronjobRun,
-    prompt: string,
     checks: (goOn: () => boolean) => Promise<RunChecks>,
+    start: () => void = () => {
+      startRunSession(job, run, "first");
+    },
+    // Of a run that goes on after a restart: its slot, held from the boot.
+    owner: PreparingRun = holdPreparing(run),
+    failure: (reason: LogText) => LogText = (reason) => reason,
   ): void {
-    const owner: PreparingRun = {
-      kind: "preparing",
-      jobId: job.id,
-      runId: run.id,
-      trigger: run.trigger,
-    };
-    slots.hold(owner);
-    const fail = (reason: LogText) =>
+    const fail = async (why: LogText) => {
+      if (!(await endsForReal(owner))) return;
+      const reason = failure(why);
       endRun(
         owner,
         { status: "failed", reason },
         { previewText: renderLogText(english, reason) },
       );
+    };
     const goOn = () =>
       owns(owner) &&
-      !(deps.isStopping ?? serverStopping)() &&
+      !isStopping() &&
       cronjobs.some((value) => value.id === job.id);
     void hostHold.call(job, "a schedule's start", async () => {
       try {
         const checked = await checks(goOn);
         if (!goOn()) return;
         if ("refusal" in checked) {
-          fail(checked.refusal);
+          await fail(checked.refusal);
           return;
         }
         await deps.mcpStartWait?.(job.userId);
@@ -1504,18 +1563,29 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         // owner may have demoted the maker or saved a pack meanwhile.
         const late = startRefusal(job) ?? checked.recheck();
         if (late !== null) {
-          fail(late);
+          await fail(late);
           return;
         }
-        startRunSession(job, run, owner.trigger, prompt);
+        start();
       } catch (err) {
-        fail(errMessage(err) || "Cannot start");
+        await fail(errorText(err) || "Cannot start");
       } finally {
         // A start that failed before its session ended the row itself; the
         // slot goes too. A session that started holds its own slot.
         slots.drop(owner);
       }
     });
+  }
+
+  function holdPreparing(run: CronjobRun): PreparingRun {
+    const owner: PreparingRun = {
+      kind: "preparing",
+      jobId: run.cronjobId,
+      runId: run.id,
+      trigger: run.trigger,
+    };
+    slots.hold(owner);
+    return owner;
   }
 
   // What the checks before a start give: why it may not start, or the limit
@@ -1559,14 +1629,87 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return { recheck: () => check?.recheck() ?? null };
   }
 
+  // A run that a restart cut goes on (planCutRun), in the slot that `owner`
+  // holds since the boot. `held`: the job as it is now, with the folder, the
+  // engine and the rights that the run started with, so that every check of a
+  // start judges what will run. Its target and command are left out: an edit
+  // may have added one, and the run is still a session in that folder.
+  function goOnAfterCut(
+    owner: PreparingRun,
+    plan: Extract<CutRunPlan, { do: "goOn" }>,
+  ): void {
+    const live = jobOf(owner.jobId);
+    const run = findRun(owner.jobId, owner.runId);
+    // A delete or a pack ended the run meanwhile.
+    if (!owns(owner) || !live || run?.status !== "running") {
+      slots.drop(owner);
+      return;
+    }
+    const { target: _target, command: _command, ...rest } = live;
+    const held: Cronjob = {
+      ...rest,
+      cwd: run.cwdSnapshot,
+      agentType: run.agentTypeSnapshot,
+      modelFamily: run.modelFamilySnapshot,
+      effort: run.effortSnapshot,
+      permissionMode: run.permissionModeSnapshot,
+      codexSandbox: run.codexSandboxSnapshot,
+      hostChanges: run.hostChanges,
+    };
+    const leaf = run.currentSessionId ?? run.rootSessionId;
+    const memberId = memberRunUserId(run);
+    // In the start's own step, after the last await.
+    const mayGoOn = (limits: () => LogText | null) => (): LogText | null => {
+      if (held.userId && deps.memberPaused?.(held.userId))
+        return msg("systemEntries.scheduleRun.ownerPaused");
+      const signIn = signInOf(held);
+      // The waits as they are now: an edit meanwhile replaced the job.
+      const waits = jobOf(owner.jobId) ?? live;
+      const reset = runLimitAhead(waits, run, signIn, clock.now());
+      if (reset !== null) return usageLimitStoppedText(reset);
+      const problem = memberId === null ? cwdProblem(held.cwd) : null;
+      if (problem) return runCwdText(problem, "start");
+      return (
+        limits() ?? (plan.fromStart ? null : checkResumableSession(run, leaf))
+      );
+    };
+    startAfterChecks(
+      held,
+      run,
+      async (goOn) => {
+        if (memberId === null)
+          return { recheck: mayGoOn(() => deps.limitRefusal?.(held) ?? null) };
+        const checked = await memberRunChecks(held, run, goOn);
+        if ("refusal" in checked || !goOn()) return checked;
+        if (!plan.fromStart) {
+          const problem = await prepareMemberResume(run, leaf, memberId);
+          if (problem) return { refusal: runCwdText(problem, "start") };
+        }
+        return { recheck: mayGoOn(checked.recheck) };
+      },
+      () => {
+        // Before the session opens: whatever stops it now, the next boot does
+        // not go on with it again. Throws on a failed write.
+        const marked = updateRunOrThrow(run.cronjobId, run.id, (row) =>
+          row.status === "running" ? { turn: "continued" } : null,
+        );
+        if (!marked) throw new Error("the run ended");
+        if (plan.fromStart) startRunSession(held, marked, "continued");
+        else continueRun(marked, plan.leftMs);
+      },
+      owner,
+      goOnRefused,
+    );
+  }
+
   // The session of a run whose checks passed: the office's run in fire(),
-  // or the start in startAfterChecks.
+  // or the start in startAfterChecks. The prompt is the row's.
   function startRunSession(
     job: Cronjob,
     run: CronjobRun,
-    trigger: CronjobRun["trigger"],
-    prompt: string,
+    turn: "first" | "continued",
   ): CronjobRun {
+    const { trigger, promptSnapshot: prompt } = run;
     const jobId = job.id;
     const runId = run.id;
     const placeholderSessionId = run.rootSessionId;
@@ -1669,7 +1812,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       trigger,
       pendingEntries: [],
       toolCallTimestamps: new Map(),
-      isResume: false,
+      turn,
+      limitMs: HARD_TIMEOUT_MS,
     };
     slots.hold(active);
     active.consumerPromise = consumeUntilTurnCompleted(active);
@@ -1678,41 +1822,66 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       HARD_TIMEOUT_MS,
     );
 
-    // Send the prompt as the first user message. session.send awaits the
-    // backend's bootstrap (Codex: initialize + thread/start; Claude: SDK
-    // handshake) and can reject if spawn / auth fails - wrap so async
-    // bootstrap errors finalize the run instead of crashing the tick.
-    //
     // The time goes first (server/sent-time.ts), but not before a "/": the
     // engine runs a command only at the start of the message.
     const stamp = prompt.trimStart().startsWith("/")
       ? ""
       : sentTimeStamp(clock.now(), opts.env?.TZ ?? localTimeZone());
+    // The prompt was written ahead of time, by a member or an agent, and may
+    // end in a webhook's data: no file mention in it is read.
+    sendOwnTurn(
+      active,
+      job.userId,
+      opts.env,
+      `${stamp}${defuseFileMentions(prompt)}`,
+    );
+
+    return run;
+  }
+
+  // Sends the message of the run's own turn: the prompt, or the one that lets
+  // it go on after a restart. session.send awaits the backend's bootstrap
+  // (Codex: initialize + thread/start; Claude: SDK handshake) and can reject if
+  // spawn / auth fails - wrap so async bootstrap errors finalize the run
+  // instead of crashing the tick.
+  function sendOwnTurn(
+    active: SessionRun,
+    userId: string | null | undefined,
+    env: CreateSessionOptions["env"],
+    text: string,
+  ): void {
     void (async () => {
       try {
-        // Member usage cap: a run of a member's cronjob. The run's slot is
-        // set above; the same owner must still hold it after the provider
+        if (active.turn === "continued" && active.sessionId)
+          writeLog(
+            active,
+            "system",
+            msg("systemEntries.scheduleRun.continued"),
+          );
+        // Member usage cap: a run of a member's cronjob. The caller set the
+        // run's slot; the same owner must still hold it after the provider
         // read.
-        if (memberUsageCap().isEnabled() && managerCapped(job.userId)) {
+        if (memberUsageCap().isEnabled() && managerCapped(userId)) {
           const admission = await memberUsageCap().admit(
-            billingAccountFor(job.agentType, opts.env),
+            billingAccountFor(active.agentType, env),
           );
           if (!owns(active)) return;
           if (admission.kind === "refused") {
-            const text = usageCapText(admission);
-            writeLog(active, "error", text);
-            endRun(active, { status: "failed", reason: text });
+            const reason = usageCapText(admission);
+            writeLog(active, "error", reason);
+            endRun(active, { status: "failed", reason });
             return;
           }
         }
-        // The prompt was written ahead of time, by a member or an agent, and
-        // may end in a webhook's data: no file mention in it is read.
-        await session.send(`${stamp}${defuseFileMentions(prompt)}`);
+        await active.session.send(text);
       } catch (err) {
         // The run already ended (a kill, or a turn that ended before the send
         // settled): a late send failure is not news for it.
-        if (!owns(active)) return;
-        console.error(`Cronjob run ${runId} input error:`, errMessage(err));
+        if (!(await endsForReal(active))) return;
+        console.error(
+          `Cronjob run ${active.runId} input error:`,
+          errMessage(err),
+        );
         writeLog(
           active,
           "error",
@@ -1723,8 +1892,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         endRun(active, { status: "failed", reason: errorText(err) });
       }
     })();
-
-    return run;
   }
 
   // Tracks a session in the step that started it, and answers its stop.
@@ -1744,7 +1911,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const wait = active.session.serverWait?.();
     if (wait?.waiting) {
       const reason = msg("systemEntries.scheduleRun.waitedForServer", {
-        minutes: HARD_TIMEOUT_MS / 60_000,
+        minutes: Math.max(1, Math.round(active.limitMs / 60_000)),
       });
       writeLog(active, "error", reason);
       endRun(active, { status: "timed_out", reason });
@@ -2062,7 +2229,64 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return moved;
   }
 
-  function startCronjobScheduler() {
+  // The rows that still say running: their runs were cut. Each ends here, or
+  // takes its slot here, before the first tick, and goes on later: once the
+  // agents are restored, a few at a time, as their own wakes do
+  // (restart-wake.ts).
+  function settleCutRuns(agentsReady: Promise<unknown> | undefined): void {
+    if (agentsReady) notices.hold();
+    const goOns: { at: number; start: () => void }[] = [];
+    for (const jobId of listAllCronjobIdsOnDisk())
+      for (const row of loadRuns(jobId)) {
+        if (row.status !== "running") continue;
+        const plan = planCutRun(row, {
+          jobExists: jobOf(jobId) !== undefined,
+          hadSession: !rowNamesNoSession(row) || runHadSession(jobId, row.id),
+          usedMs: usedRunMs(
+            row,
+            loadRunLogWithAncestors(
+              jobId,
+              row.id,
+              row.currentSessionId ?? row.rootSessionId,
+            ).at(-1)?.timestamp ?? null,
+            HARD_TIMEOUT_MS,
+          ),
+          limitMs: HARD_TIMEOUT_MS,
+        });
+        if (plan.do === "end") {
+          const { reason, told } = plan;
+          endRow(
+            jobId,
+            row.id,
+            { kind: "end", end: { status: "failed", reason } },
+            (saved) => told && afterRunEnd(saved, true),
+          );
+          continue;
+        }
+        const owner = holdPreparing(row);
+        goOns.push({
+          at: row.startedAt,
+          start: () => goOnAfterCut(owner, plan),
+        });
+      }
+    goOns.sort((a, b) => a.at - b.at);
+    const go = () => {
+      notices.release();
+      goOns.forEach(({ start }, i) =>
+        scheduler.setTimeout(start, restartWakeDelayMs(i)),
+      );
+    };
+    // A restore that failed leaves nothing to wait for.
+    if (agentsReady)
+      agentsReady.then(go, go).catch((err: unknown) => {
+        console.error("[cron] the cut runs did not go on:", errMessage(err));
+      });
+    else go();
+  }
+
+  // `agentsReady`: settles when the agents are restored. Until then no run goes
+  // on, and no failure notice goes out: the maker of a schedule is not known.
+  function startCronjobScheduler(agentsReady?: Promise<unknown>) {
     // Load configs and cronjobsPrompt (with one-shot migration from the legacy
     // location in office-config.json - see migrateCronjobsPromptFromOfficeConfig).
     cronjobs = loadCronjobs();
@@ -2124,29 +2348,40 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     }
     if (dirty) saveSlots();
 
-    for (const jobId of listAllCronjobIdsOnDisk()) {
-      const runs = loadRuns(jobId);
-      let mutated = false;
-      for (const r of runs) {
-        if (r.status === "running") {
-          Object.assign(
-            r,
-            runEndFields(
-              {
-                status: "failed",
-                reason: msg("systemEntries.scheduleRun.serverRestarted"),
-              },
-              now,
-            ),
-          );
-          mutated = true;
-        }
-      }
-      if (mutated) saveRuns(jobId, runs);
-    }
+    settleCutRuns(agentsReady);
 
     scheduler.setTimeout(() => tick(), 5_000); // initial tick after small delay
     scheduler.setInterval(() => tick(), TICK_INTERVAL_MS);
+  }
+
+  // The server's stop hook (office-managers.ts): what the next boot needs to go
+  // on with the runs that the stop cuts. First the ends that wait: such a run
+  // is not cut. A run that went on before does not go on again, and a run that
+  // waits for its go-on keeps the time of its first cut.
+  function serverStops(): void {
+    runEnds.save();
+    const now = clock.now();
+    for (const active of slots.sessionOwners()) {
+      if (active.turn !== "first") continue;
+      const { jobId, runId, sessionId } = active;
+      try {
+        updateRunOrThrow(jobId, runId, (row) =>
+          row.status === "running"
+            ? {
+                cutAt: now,
+                // The save of the session's id can have failed.
+                ...(sessionId && rowNamesNoSession(row)
+                  ? { rootSessionId: sessionId, currentSessionId: sessionId }
+                  : {}),
+              }
+            : null,
+        );
+      } catch (err) {
+        console.error(
+          `[cron] the stop time of run ${runId} of ${jobId} is not saved: ${errMessage(err)}`,
+        );
+      }
+    }
   }
 
   // The rule: session-usage.ts. Every session of every run adds its total,
@@ -2208,6 +2443,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     sendRunMessage,
     editRunMessage,
     startCronjobScheduler,
+    serverStops,
     readCronjobLifetimeUsage,
   };
 }

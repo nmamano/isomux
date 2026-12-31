@@ -1,5 +1,5 @@
 // A message into a finished run, and an edit of one: both resume the run's
-// session for one more turn.
+// session for one more turn. Also a run that goes on after a restart cut it.
 import { claudeConfigRoot } from "./claude-session-root.ts";
 import { english } from "./i18n.ts";
 import {
@@ -7,7 +7,7 @@ import {
   renderLogText,
   type LogText,
 } from "../shared/i18n/log-message.ts";
-import { errorText } from "./localized-error.ts";
+import { LocalizedError, errorText } from "./localized-error.ts";
 import {
   cronjobRunStreamId,
   type Cronjob,
@@ -19,6 +19,7 @@ import { cwdProblem } from "./cwd-utils.ts";
 import { defuseFileMentions, formatPrefix } from "../shared/identity.ts";
 import { errMessage } from "../shared/errors.ts";
 import { stripOutboundEnvelope } from "./agent-turn.ts";
+import { RESTART_WAKE_TEXT } from "./restart-wake.ts";
 import { sentTimeStamp } from "./sent-time.ts";
 import { localTimeZone } from "../shared/time-zone.ts";
 import {
@@ -40,7 +41,7 @@ import type { RunSendResult, UserSendAcceptance } from "./internal-types.ts";
 import {
   runTransitionPatch,
   type RunEnd,
-  type RunTerminalFields,
+  type RunBeforeReopen,
   type RunTransition,
 } from "./cronjob-run-state.ts";
 import type { RunOwner, RunSlots, SessionRun } from "./cronjob-run-slots.ts";
@@ -86,6 +87,13 @@ export function createRunFollowUps(ctx: {
     t: Exclude<RunTransition, { kind: "reopen" }>,
   ) => CronjobRun | null;
   endRun: (owner: RunOwner, end: RunEnd) => void;
+  endsForReal: (owner: RunOwner) => Promise<boolean>;
+  sendOwnTurn: (
+    active: SessionRun,
+    userId: string | null | undefined,
+    env: CreateSessionOptions["env"],
+    text: string,
+  ) => void;
 }) {
   const {
     deps,
@@ -103,6 +111,8 @@ export function createRunFollowUps(ctx: {
     killOnTimeout,
     endRow,
     endRun,
+    endsForReal,
+    sendOwnTurn,
   } = ctx;
   const {
     sessionAccessForRun,
@@ -112,7 +122,7 @@ export function createRunFollowUps(ctx: {
     checkResumableSession,
   } = ctx.environment;
   const { writeLog, emitRunErrorEntry } = ctx.log;
-  const { owns, sessionOwner } = slots;
+  const { sessionOwner } = slots;
   const { resolveBackend: getBackend, clock, scheduler } = deps;
   const {
     updateRun,
@@ -140,9 +150,10 @@ export function createRunFollowUps(ctx: {
   // nothing. THROWS when the row cannot be saved: nothing resumes then.
   function reopenRun(jobId: string, runId: string): CronjobRun | null {
     const now = clock.now();
-    const updated = updateRunOrThrow(jobId, runId, (row) =>
-      runTransitionPatch(row, { kind: "reopen" }, now),
-    );
+    const updated = updateRunOrThrow(jobId, runId, (row) => {
+      const patch = runTransitionPatch(row, { kind: "reopen" }, now);
+      return patch && { ...patch, turn: "followUp" };
+    });
     if (updated) eventHandler({ type: "cronjob_run_updated", run: updated });
     return updated;
   }
@@ -158,20 +169,18 @@ export function createRunFollowUps(ctx: {
   // by run (task 44872c41). Same contract as agent sends: in memory only.
   const runSendDedupe = createUserSendDedupe();
 
-  // Wire up a SessionRun around a backend session (resumed or freshly forked).
-  // Reopens the run row as "running", starts the consumer + hard timeout, and
-  // returns the active so callers can persist log entries / call session.send.
-  // Throws when the row's state refuses the reopen: no turn runs on it.
-  function installResumedActive(
+  // The owner of a turn on a backend session, resumed or freshly forked.
+  function resumedTurn(
     run: CronjobRun,
     session: BackendSession,
     stop: () => void,
     sessionId: string,
     account: SessionRun["account"],
+    how: Pick<SessionRun, "turn" | "trigger" | "limitMs">,
   ): SessionRun {
     const streamId = cronjobRunStreamId(run.id);
     const owner = jobOf(run.cronjobId)?.userId ?? null;
-    const active: SessionRun = {
+    return {
       kind: "session",
       stop,
       jobId: run.cronjobId,
@@ -188,27 +197,45 @@ export function createRunFollowUps(ctx: {
       consumerPromise: Promise.resolve(),
       hardTimeoutTimer: null,
       lastAssistantText: "",
-      // Force trigger="manual" for resumed turns regardless of the run row's
-      // original trigger. hasInFlightScheduledRun uses active.trigger to gate
-      // the cron scheduler - if a user resumes a scheduled run, we don't want
-      // the scheduler to suppress the cronjob's next regular fire while the
-      // user-driven follow-up is in flight. (run.trigger on disk is unchanged
-      // - that's history, not in-flight semantics.)
-      trigger: "manual",
       pendingEntries: [],
       toolCallTimestamps: new Map(),
-      isResume: true,
+      ...how,
     };
+  }
+
+  // Holds the run with a follow-up turn, whose row goes back to "running", and
+  // starts its consumer and hard timeout. Returns the active so callers can
+  // persist log entries / call session.send. Throws when the row's state
+  // refuses the reopen: no turn runs on it.
+  function installResumedActive(
+    run: CronjobRun,
+    session: BackendSession,
+    stop: () => void,
+    sessionId: string,
+    account: SessionRun["account"],
+  ): SessionRun {
+    const active = resumedTurn(run, session, stop, sessionId, account, {
+      turn: "followUp",
+      // Not the run row's original trigger. hasInFlightScheduledRun uses
+      // active.trigger to gate the cron scheduler - if a user resumes a
+      // scheduled run, we don't want the scheduler to suppress the cronjob's
+      // next regular fire while the user-driven follow-up is in flight.
+      // (run.trigger on disk is unchanged - that's history, not in-flight
+      // semantics.)
+      trigger: "manual",
+      limitMs: HARD_TIMEOUT_MS,
+    });
     slots.hold(active);
     // Read after the hold: a row another owner holds reads "running", and a
     // restore to "running" does nothing.
     const row = findRun(run.cronjobId, run.id);
-    const before: RunTerminalFields | null = row
+    const before: RunBeforeReopen | null = row
       ? {
           status: row.status,
           endedAt: row.endedAt,
           errorReason: row.errorReason,
           errorReasonMessage: row.errorReasonMessage,
+          turn: row.turn,
         }
       : null;
     try {
@@ -452,11 +479,12 @@ export function createRunFollowUps(ctx: {
 
       // installResumedActive marks the row "running"; a refused send puts it
       // back.
-      const before: RunTerminalFields = {
+      const before: RunBeforeReopen = {
         status: run.status,
         endedAt: run.endedAt,
         errorReason: run.errorReason,
         errorReasonMessage: run.errorReasonMessage,
+        turn: run.turn,
       };
       let active: SessionRun;
       try {
@@ -516,7 +544,7 @@ export function createRunFollowUps(ctx: {
         try {
           await session.send(prefixedText);
         } catch (err) {
-          if (!owns(active)) return;
+          if (!(await endsForReal(active))) return;
           console.error(`Cronjob run ${runId} send error:`, errMessage(err));
           writeLog(
             active,
@@ -722,10 +750,10 @@ export function createRunFollowUps(ctx: {
         promptSkipped = true;
         return;
       }
-      backendUsers.push({
-        index,
-        text: editBackendUserText(stripOutboundEnvelope(m.text)),
-      });
+      const text = editBackendUserText(stripOutboundEnvelope(m.text));
+      // Isomux's own message after a restart (continueRun): not in the log.
+      if (text === RESTART_WAKE_TEXT) return;
+      backendUsers.push({ index, text });
     });
     const logUsers: EditLogUser[] = oldEntries
       .filter((e) => e.kind === "user_message")
@@ -917,7 +945,7 @@ export function createRunFollowUps(ctx: {
       try {
         await session.send(prefixedText);
       } catch (err) {
-        if (!owns(active)) return;
+        if (!(await endsForReal(active))) return;
         console.error(`Cronjob run ${runId} edit-send error:`, errMessage(err));
         writeLog(
           active,
@@ -931,5 +959,50 @@ export function createRunFollowUps(ctx: {
     })();
   }
 
-  return { sendRunMessage, editRunMessage };
+  // The run's session goes on after a restart cut its turn. The caller made
+  // the checks, holds the run and saved its row as "continued". Throws only
+  // while the caller still holds the run, and the caller ends it then.
+  function continueRun(run: CronjobRun, leftMs: number): void {
+    const { id: runId, cronjobId: jobId } = run;
+    const leaf = run.currentSessionId ?? run.rootSessionId;
+    let options: CreateSessionOptions;
+    let session: BackendSession;
+    try {
+      options = buildRunSessionOptions(run, leaf);
+      session = getBackend(run.agentTypeSnapshot).resumeSession(leaf, options);
+    } catch (err) {
+      // As in sendIntoRun: endRun never runs for this turn's token.
+      revokeRunToken(jobId, runId);
+      restoredCostRolls.delete(runId);
+      throw new LocalizedError(
+        msg("systemEntries.scheduleRun.resumeFailed", {
+          error: errorText(err),
+        }),
+      );
+    }
+    const active = resumedTurn(
+      run,
+      session,
+      trackSession(jobId, session),
+      leaf,
+      sessionAccount(run.agentTypeSnapshot, options.env),
+      // The run's own trigger: a scheduled one still makes the next slot a
+      // skip.
+      { turn: "continued", trigger: run.trigger, limitMs: leftMs },
+    );
+    slots.hold(active);
+    active.consumerPromise = consumeUntilTurnCompleted(active);
+    active.hardTimeoutTimer = scheduler.setTimeout(
+      () => killOnTimeout(active),
+      leftMs,
+    );
+    sendOwnTurn(
+      active,
+      jobOf(jobId)?.userId,
+      options.env,
+      `${stampFor(clock.now(), options)}${RESTART_WAKE_TEXT}`,
+    );
+  }
+
+  return { sendRunMessage, editRunMessage, continueRun };
 }

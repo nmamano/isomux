@@ -9,12 +9,12 @@ import { describe, it, expect, afterEach } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { stopWaitsOver } from "./cronjob-manager-fixture.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 import * as cronPersistence from "../cronjob-persistence.ts";
 import { _testResetTokens } from "../identity/tokens.ts";
 import { STATE_ROOT } from "../config.ts";
-import { expectWordedText } from "./worded.ts";
 import type { Cronjob, CronjobRun } from "../../shared/types.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
 import {
@@ -61,7 +61,7 @@ type Step = "fail" | "gone" | "ok" | { limitResetsAt: number };
 function fakeScheduler() {
   const intervals: (() => void)[] = [];
   const scheduler: CronDeps["scheduler"] = {
-    setTimeout: (() => 0) as unknown as typeof setTimeout,
+    setTimeout: stopWaitsOver(),
     clearTimeout: () => {},
     setInterval: ((fn: () => void) => {
       intervals.push(fn);
@@ -443,28 +443,6 @@ describe("a run end reports once, and only at its first end", () => {
     await settle();
     expect(b.reports.length).toBe(0);
     expect(b.clears.length).toBe(0);
-  });
-
-  it("a run a restart cut does not shift the count: the next failure is the first", async () => {
-    // Office A starts a run that never ends; the restart ends it.
-    const a = office({});
-    const job = a.mgr.addCronjob(jobInput());
-    a.clock.t = a.jobNow(job.id).nextFireAt! + 1;
-    a.tick();
-    expect(a.lastRun(job.id).status).toBe("running");
-
-    const b = a.reboot({ steps: ["fail"] });
-    // The ENABLING CONDITION: the boot ended the cut run as failed.
-    const cut = b.runs(job.id)[0];
-    expect(cut.status).toBe("failed");
-    expectWordedText(
-      cut.errorReason ?? undefined,
-      cut.errorReasonMessage,
-      "systemEntries.scheduleRun.serverRestarted",
-    );
-    expect(b.reports.length).toBe(0);
-    await b.fireScheduled(job.id);
-    expect(b.reports.map((r) => r.jobId)).toEqual([job.id]);
   });
 
   it("deleting a job with a scheduled run in flight reports nothing", async () => {

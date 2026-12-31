@@ -7144,7 +7144,8 @@ function runBackgroundBoot(
     }
   })();
 
-  if (!startOpts.skipSchedulers) cronjobManager.startCronjobScheduler();
+  if (!startOpts.skipSchedulers)
+    cronjobManager.startCronjobScheduler(restorePromise);
 
   // Boot the scheduled-message tick loop (catch-up of past-due entries happens
   // on its first, slightly-delayed tick). Same skipSchedulers gate as cron so

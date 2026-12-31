@@ -334,9 +334,7 @@ export function createRunEnvironment(ctx: {
 
   // The folder check of a follow-up or an edit of an isolated member's run,
   // through their host. The claim comes first, before any await, so a second
-  // send or edit meanwhile is busy; the caller releases it on a refusal. A
-  // Claude run's session root is searched through their host and pinned, so
-  // checkResumableSession and the turn's env read the pin.
+  // send or edit meanwhile is busy; the caller releases it on a refusal.
   async function memberRunFolderCheck(
     run: CronjobRun,
     leaf: string,
@@ -346,6 +344,17 @@ export function createRunEnvironment(ctx: {
     problem: CwdProblem | null;
   }> {
     const claim = slots.claim(run.id);
+    return { claim, problem: await prepareMemberResume(run, leaf, userId) };
+  }
+
+  // That check with no claim, for a caller that holds the run. A Claude run's
+  // session root is searched through the member's host and pinned, so
+  // checkResumableSession and the turn's env read the pin.
+  async function prepareMemberResume(
+    run: CronjobRun,
+    leaf: string,
+    userId: string,
+  ): Promise<CwdProblem | null> {
     const problem = await agentCwdProblem(run.cwdSnapshot, userId);
     if (!problem && run.agentTypeSnapshot === "claude") {
       try {
@@ -368,7 +377,7 @@ export function createRunEnvironment(ctx: {
         run.agentTypeSnapshot,
         () => pinRunEnvironment(run, leaf, runEnv(run, userId)),
       );
-    return { claim, problem };
+    return problem;
   }
 
   // Per-backend resume-precheck: a moved/renamed cwd or missing on-disk
@@ -418,6 +427,7 @@ export function createRunEnvironment(ctx: {
     runTurnCap,
     memberRunUserId,
     memberRunFolderCheck,
+    prepareMemberResume,
     checkResumableSession,
   };
 }

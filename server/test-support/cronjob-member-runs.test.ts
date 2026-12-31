@@ -26,6 +26,7 @@ import {
 } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
+import { stopWaitsOver } from "./cronjob-manager-fixture.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { MENTION_BODY, claudeFileMentions } from "./claude-file-mentions.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
@@ -90,7 +91,7 @@ function deferred<T>() {
 function fakeScheduler() {
   const intervals: { fn: () => void }[] = [];
   const scheduler: CronDeps["scheduler"] = {
-    setTimeout: (() => 0) as unknown as typeof setTimeout,
+    setTimeout: stopWaitsOver(),
     clearTimeout: () => {},
     setInterval: ((fn: () => void) => {
       intervals.push({ fn });

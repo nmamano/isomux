@@ -47,6 +47,17 @@ END_SAVE == "retried"
 \* A notice that cannot be saved (the agent's queue, the member's ask) stays
 \* in memory, and each tick sends it again until it is taken.
 NOTICE_SAVE == "retried"
+\* A session run that a restart cut goes on once after the boot, with its row
+\* saved as "continued" before its session opens (planCutRun,
+\* server/cronjob-restart.ts). A run cut again, a command and a send to an
+\* agent end failed, with the notice rule.
+CUT_SESSION_RUN == "goesOnOnce"
+CUT_OTHER_RUN == "failed"
+\* A stop of the server is no end of a run: an end that the stop can have
+\* caused waits until the stop shows (serverStays). The stop hook saves the
+\* ends that wait for the disk (serverStops).
+STOP_END == "waits"
+STOP_HOOK == "savesEnds"
 \* END CONFORMANCE
 
 CONSTANTS
@@ -71,6 +82,8 @@ Fam(f) == f \in Families
 ASSUME TICK_ORDER = "rowThenSave" /\ NOTICE_EVERY >= 1
 ASSUME TURN_ON_NEXT = "afterNow"
 ASSUME END_SAVE = "retried" /\ NOTICE_SAVE = "retried"
+ASSUME CUT_SESSION_RUN = "goesOnOnce" /\ CUT_OTHER_RUN = "failed"
+ASSUME STOP_END = "waits" /\ STOP_HOOK = "savesEnds"
 ASSUME Kind \in {"session", "command", "target"} /\ Host \in {"office", "member"}
 
 \* Where the check and the start of a run are apart (an await between).
@@ -103,7 +116,8 @@ VARIABLES
                 \* provider-fallback.ts): "none" (no fallback can apply) |
                 \* "own" (the member's, the office's behind it) | "office"
     jd,         \* the job in cronjobs.json
-    rowOf,      \* run -> its row in runs.json: [st, trig, slot, at] or none
+    rowOf,      \* run -> its row in runs.json: [st, trig, slot, at, turn] or
+                \*   none. turn: "first" | "continued" (it went on after a cut)
     nRuns,      \* runs started (row or not)
     phase,      \* run -> "none" | "check" (before the member's check) |
                 \*   "await" (checked, awaiting the start) | "running" | "done"
@@ -138,16 +152,22 @@ VARIABLES
     noticeBad,  \* a notice went to a run with none due, or twice
     stuck,      \* a tick with a disk that works left an end or a notice
     late,       \* what a tick's retry did: "end", "notice"
+    owed,       \* the runs that this boot found cut and that did not go on yet
+    goOns,      \* ghost: run -> how often it went on after a cut
+    cuts,       \* ghost: run -> how often a restart cut it
+    goneTwice,  \* ghost: a run went on although it had ended
     steps, restarts
 
 noticeVars == <<unsaved, unsent, endSt, due, noticeBad, stuck, late>>
+cutVars == <<owed, goOns, cuts, goneTwice>>
 
 vars == <<now, up, cover, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
           makerOk, noPack, badStart, lateBad, catchUp, caught,
           waitOver, refusedSeen, consumed, firedAt, waitBroken, lastFire,
-          tooSoon, onAt, onCaught, notices, noticeVars, steps, restarts>>
+          tooSoon, onAt, onCaught, notices, noticeVars, cutVars, steps, restarts>>
 
-NoRow == [st |-> "none", trig |-> "none", slot |-> 0, at |-> 0]
+NoRow == [st |-> "none", trig |-> "none", slot |-> 0, at |-> 0,
+          turn |-> "first"]
 
 \* nextScheduledFire for an interval: the first anchor + k * Period after t.
 NextAfter(anchor, t) ==
@@ -220,6 +240,10 @@ Init ==
   /\ noticeBad = FALSE
   /\ stuck = FALSE
   /\ late = {}
+  /\ owed = {}
+  /\ goOns = [r \in Runs |-> 0]
+  /\ cuts = [r \in Runs |-> 0]
+  /\ goneTwice = FALSE
   /\ steps = 0
   /\ restarts = 0
 
@@ -231,11 +255,16 @@ SaveJob(j) == \/ jd' = j
 \* recheck).
 ChecksPass == makerOk /\ (noPack \/ ~PackApplies)
 
+Live == {"check", "await", "running"}
+\* The cuts after a restart that finds the phases `ph`.
+CutNow(ph) == [r \in Runs |-> cuts[r] + (IF ph[r] \in Live THEN 1 ELSE 0)]
+
 \* A scheduled session, command or member run in flight makes the next slot
 \* a skip (scheduledInFlight); a send to an agent never does.
 InFlight ==
-  \E r \in Runs : trig[r] = "scheduled" /\ phase[r] \in {"check", "await", "running"}
+  \E r \in Runs : trig[r] = "scheduled" /\ phase[r] \in Live
                   /\ Kind # "target"
+                  /\ ~(Bug("noHoldAtBoot") /\ r \in owed)
 Idle == up /\ pending = 0
 
 Free == nRuns < MaxRuns
@@ -245,7 +274,8 @@ New == nRuns + 1
 Start(r) == badStart' = (badStart \/ ~ChecksPass)
 
 \* A row as appendRun writes it: `at` is its start time (startedAt).
-RowRec(st, tg, sl) == [st |-> st, trig |-> tg, slot |-> sl, at |-> now]
+RowRec(st, tg, sl) ==
+  [st |-> st, trig |-> tg, slot |-> sl, at |-> now, turn |-> "first"]
 
 \* The row write of run r when `w` (written); a run whose row write failed
 \* goes on only in the rowNotThrown mutant (ROW_SAVE: the write throws and
@@ -257,7 +287,7 @@ Row(w, r, st, tg, sl) ==
 \* ---------------------------------------------------------------------------
 \* The failure notice after a run's end (afterRunEnd): the streak counts the
 \* unattended failed runs, newest first, back to a completed one; running,
-\* skipped, manual and restart-cut runs neither count nor end it. `st` is
+\* skipped and manual runs neither count nor end it. `st` is
 \* what is counted: the rows (the code) or the real ends (the property).
 StreakAt(st, tg) ==
   LET stop == {p \in Runs : st[p] = "completed"}
@@ -322,13 +352,16 @@ TrySave(b, tg, okR, okN) ==
   IF okR THEN SaveEnds(b, tg, okN)
   ELSE IF Bug("endNotRetried") THEN [b EXCEPT !.q = <<>>] ELSE b
 
-\* A restart loses what waits. Only those runs are excused: an end that was
-\* not saved becomes a run that the restart cut, and a notice that waited is
-\* due no more.
+\* A restart loses what waits. Only those runs are excused: of an end that was
+\* not saved nothing is left, so the boot takes the run for one that the
+\* restart cut, and it can go on although it had ended (W_EndedGoesOn). A
+\* notice that waited is due no more. Not excused: a stop whose hook could
+\* save the end and did not (Restart).
 Waiting(b) == {b.q[i].r : i \in 1..Len(b.q)}
-Lost(b) ==
+Lost(b, excused) ==
   [b EXCEPT !.q = <<>>, !.un = 0,
-     !.es = [r \in Runs |-> IF r \in Waiting(b) THEN "cut" ELSE b.es[r]],
+     !.es = [r \in Runs |-> IF r \in Waiting(b) /\ excused
+                             THEN "cut" ELSE b.es[r]],
      !.due = @ \ (Waiting(b) \cup {b.un})]
 
 \* The end of run r with status st, in phase ph (endRun). A row that is not
@@ -380,7 +413,7 @@ FireAs(tg, sl, w, crash) ==
       b0 == IF Bug("rowBeforeEnds") THEN Book ELSE TrySave(Book, trig, w, TRUE)
       b0N == IF Bug("rowBeforeEnds") THEN Book ELSE TrySave(Book, trig, w, FALSE)
       Put(b, st) == IF w THEN [b EXCEPT !.rows[New] = RowRec(st, tg, sl)] ELSE b
-      Fin(b) == SetBook(IF crash THEN Lost(b) ELSE b)
+      Fin(b) == SetBook(IF crash THEN Lost(b, TRUE) ELSE b)
       Base == {b0} \cup (IF FALSE \in Oks THEN {b0N} ELSE {})
   IN
   /\ Free
@@ -444,39 +477,69 @@ Fired(sl) ==
 \* The member's check, after the first await (memberRunChecks; for a
 \* command, inside fireCommandJob's async part).
 MemberCheck(r) ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ up /\ pending = 0
   /\ phase[r] = "check"
   /\ IF ChecksPass
      THEN /\ phase' = [phase EXCEPT ![r] = "await"]
           /\ UNCHANGED <<rowOf, notices, noticeVars, jm, jd>>
-     ELSE EndRun(r, "failed", Null)
+     ELSE EndRunAs(r, "failed", Null,
+                   IF r \in owed THEN "lateRefused" ELSE "done")
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
                  steps, restarts>>
 
 \* The start after the last await: the checks again, in the start's own
-\* step; a refusal ends the run failed.
+\* step; a refusal ends the run failed. For a run that goes on after a cut,
+\* also the usage-limit wait, and it can end here for what the model leaves
+\* out (no time left, a conversation that does not resume, a mark that cannot
+\* be saved). It starts with its row marked in the same step. The sign-in of
+\* a run is not modelled: Held reads the one that the next run uses.
 LateStart(r) ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cuts>>
   /\ up /\ pending = 0
   /\ phase[r] = "await"
-  /\ IF ~Bug("noRecheck") /\ ~ChecksPass
-     THEN /\ EndRunAs(r, "failed", Null, "lateRefused")
-          /\ UNCHANGED lateBad
-     ELSE /\ phase' = [phase EXCEPT ![r] = "running"]
-          /\ lateBad' = (lateBad \/ ~ChecksPass)
-          /\ UNCHANGED <<rowOf, notices, noticeVars, jm, jd>>
+  /\ LET again == r \in owed
+         ok == /\ ChecksPass \/ Bug("noRecheck")
+               /\ ~again \/ Past(Held(jm)) \/ Bug("goOnIgnoresWait")
+         marks == again /\ ~Bug("markLater") /\ ~Bug("goOnUnmarked")
+     IN \/ /\ ~ok \/ again
+           /\ EndRunAs(r, "failed", Null, "lateRefused")
+           /\ owed' = owed \ {r}
+           /\ UNCHANGED <<lateBad, waitBroken, goOns, goneTwice>>
+        \/ /\ ok
+           /\ phase' = [phase EXCEPT ![r] = "running"]
+           /\ lateBad' = (lateBad \/ ~ChecksPass)
+           /\ rowOf' = IF marks THEN [rowOf EXCEPT ![r].turn = "continued"]
+                       ELSE rowOf
+           /\ owed' = IF Bug("markLater") THEN owed ELSE owed \ {r}
+           /\ goOns' = IF again THEN [goOns EXCEPT ![r] = @ + 1] ELSE goOns
+           /\ waitBroken' = (waitBroken \/ (again /\ ~Past(Held(jm))))
+           /\ goneTwice' = (goneTwice \/ (again
+                              /\ endSt[r] \in {"completed", "failed"}))
+           /\ UNCHANGED <<notices, noticeVars, jm, jd>>
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, catchUp, caught, waitOver, refusedSeen,
-                 consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught, steps,
+                 consumed, firedAt, lastFire, tooSoon, onAt, onCaught, steps,
                  restarts>>
+
+\* Only in the markLater mutant: the row is marked after the session opened.
+MarkLater(r) ==
+  /\ Bug("markLater")
+  /\ Idle /\ phase[r] = "running" /\ r \in owed
+  /\ rowOf' = [rowOf EXCEPT ![r].turn = "continued"]
+  /\ owed' = owed \ {r}
+  /\ UNCHANGED <<now, up, cover, jm, jd, nRuns, phase, trig, slotOf, pending,
+                 makerOk, noPack, badStart, lateBad, catchUp, caught, waitOver,
+                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
+                 onAt, onCaught, notices, noticeVars, goOns, cuts, goneTwice,
+                 steps, restarts>>
 
 \* A run ends: completed, failed, timed out (failed here), or stopped by a
 \* usage limit that resets at a later time.
 End(r) ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ up /\ pending = 0
   /\ phase[r] = "running"
   /\ \/ EndRun(r, "completed", Null)
@@ -499,7 +562,7 @@ End(r) ==
 \* synchronous block (pending names its slot). A row write that throws
 \* (FireThrows) changes nothing: the slot stays for the next tick.
 Tick ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ Idle
   /\ Timed
   /\ Aligned
@@ -543,7 +606,7 @@ Realign ==
   /\ UNCHANGED <<now, up, cover, rowOf, nRuns, phase, trig, slotOf, pending,
                  makerOk, noPack, badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
-                 onAt, onCaught, notices, noticeVars, steps, restarts>>
+                 onAt, onCaught, notices, noticeVars, cutVars, steps, restarts>>
 
 \* The owner turns the fallback on or off, a sign-in comes or goes, or the
 \* member's limit starts or ends: at any step but inside a tick, also while
@@ -556,7 +619,7 @@ Flip ==
   /\ UNCHANGED <<now, up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
                  makerOk, noPack, badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
-                 onAt, onCaught, notices, noticeVars, restarts>>
+                 onAt, onCaught, notices, noticeVars, cutVars, restarts>>
 
 \* The fire of the slot `pending`: fire() writes the row, then commit
 \* (FireSlot.commit) moves the job past the slot and saves it, then the run
@@ -572,16 +635,16 @@ TickFire ==
              \/ FireThrows /\ UNCHANGED <<nRuns, trig, slotOf, rowOf, phase,
                                           badStart, notices, noticeVars, refusedSeen>>
           /\ UNCHANGED <<jm, jd, catchUp, caught, waitOver, consumed, firedAt,
-                         waitBroken, lastFire, tooSoon, up, restarts>>
+                         waitBroken, lastFire, tooSoon, up, cutVars, restarts>>
      ELSE \/ /\ Fire("scheduled", pending)
              /\ Commit
              /\ Fired(pending)
-             /\ UNCHANGED <<up, restarts>>
+             /\ UNCHANGED <<up, cutVars, restarts>>
           \/ /\ FireThrows
              /\ UNCHANGED <<nRuns, trig, slotOf, rowOf, phase, badStart,
                             notices, noticeVars, refusedSeen, jm,
                             jd, catchUp, caught, waitOver, consumed, firedAt,
-                            waitBroken, lastFire, tooSoon, up, restarts>>
+                            waitBroken, lastFire, tooSoon, up, cutVars, restarts>>
           \/ /\ Limit("crash")
              \* The row is written; a crash comes before the commit.
              /\ restarts < MaxRestarts
@@ -589,12 +652,14 @@ TickFire ==
              /\ Fired(pending)
              /\ up' = FALSE
              /\ restarts' = restarts + 1
-             /\ UNCHANGED <<jm, jd>>
+             /\ cuts' = CutNow(phase')
+             /\ owed' = {}
+             /\ UNCHANGED <<jm, jd, goOns, goneTwice>>
   /\ UNCHANGED <<now, makerOk, noPack, lateBad, steps, onAt, onCaught>>
 
 \* Run now (a member) and a webhook delivery: no on check, no skip.
 Trigger ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ Idle
   /\ Fam("triggers")
   /\ \E tg \in {"manual", "webhook"} : Fire(tg, 0)
@@ -622,7 +687,7 @@ EndAll(b, r) ==
                       !.q = Append(@, [r |-> r, st |-> "failed", card |-> FALSE])]
               ELSE b, r + 1)
 Change ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ Idle
   /\ steps < MaxSteps
   /\ steps' = steps + 1
@@ -679,7 +744,7 @@ Change ==
 \* for the disk. `stuck` records a tick that found the disk working and left
 \* one behind.
 Retry ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ Idle
   /\ unsaved # <<>> \/ unsent # 0
   /\ \E okR, okN \in Oks :
@@ -699,7 +764,7 @@ Retry ==
 \* The clock: between ticks (a tick runs every minute, a step is longer),
 \* and while the server is down.
 Advance ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, cutVars>>
   /\ \/ ~up
      \/ Idle /\ Aligned
         /\ ~(Timed /\ jm.on /\ jm.next # Null /\ now >= jm.next /\ Free)
@@ -711,16 +776,35 @@ Advance ==
                  lastFire, tooSoon, onAt, onCaught, notices, noticeVars, steps,
                  restarts>>
 
-\* A restart: with "crash" at any step, else between steps.
+\* A restart: with "crash" at any step, else a stop between two steps. The
+\* stop hook first saves the ends that wait (STOP_HOOK); what the disk
+\* still refuses is lost, as after a crash. A run that is live goes on or ends
+\* at the boot: the end that the stop gives its processes is no end of the run
+\* (STOP_END). The stopEndsRuns mutant takes it for one: a session failed, a
+\* command completed with the signal in its message.
+RECURSIVE StopEnds(_, _)
+StopEnds(b, r) ==
+  IF r > MaxRuns THEN b
+  ELSE StopEnds(IF phase[r] = "running" /\ rowOf[r].st = "running"
+                THEN LET st == IF Kind = "session" THEN "failed" ELSE "completed"
+                     IN [RealEnd(b, r, st, trig) EXCEPT
+                           !.q = Append(@, [r |-> r, st |-> st, card |-> FALSE])]
+                ELSE b, r + 1)
 Crash ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, goOns, goneTwice>>
   /\ up
-  /\ Limit("crash") \/ Idle
   /\ restarts < MaxRestarts
   /\ restarts' = restarts + 1
   /\ up' = FALSE
   /\ pending' = 0
-  /\ SetBook(Lost(Book))
+  /\ \E stop \in BOOLEAN, okR, okN \in Oks :
+       LET b0 == IF stop /\ Bug("stopEndsRuns") THEN StopEnds(Book, 1) ELSE Book
+           b1 == IF stop /\ ~Bug("stopDropsEnds")
+                 THEN TrySave(b0, trig, okR, okN) ELSE b0
+       IN /\ IF stop THEN Idle ELSE Limit("crash")
+          /\ SetBook(Lost(b1, ~stop \/ ~okR))
+  /\ cuts' = CutNow(phase)
+  /\ owed' = {}
   /\ UNCHANGED <<now, jm, jd, nRuns, phase, trig, slotOf, makerOk,
                  noPack, badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire,
@@ -730,8 +814,11 @@ Crash ==
 \* that is on is kept (the catch-up), unless it has its scheduled row
 \* (BOOT_SLOT_CHECK): then the job takes the fields the tick gave it after
 \* that row, and a next slot that is overdue too is the catch-up. A slot
-\* that is not overdue: the next slot from the last fire. Every running
-\* row ends as cut by the restart.
+\* that is not overdue: the next slot from the last fire. Every running row:
+\* a session run that was not cut before is owed a go-on and holds its slot
+\* from here (an isolated member's with the checks through their host first);
+\* any other ends failed. A notice waits until the agents are restored: Retry
+\* sends it.
 WithRow(sl) ==
   {r \in Runs : rowOf[r].trig = "scheduled" /\ rowOf[r].slot = sl}
 \* The job past the slot it names, after that slot's row.
@@ -747,8 +834,15 @@ RECURSIVE PastRows(_, _)
 PastRows(j, k) ==
   IF k = 0 \/ j.next = Null \/ j.next > now \/ WithRow(j.next) = {}
   THEN j ELSE PastRows(PastRow(j), k - 1)
+RECURSIVE EndCut(_, _, _)
+EndCut(b, S, r) ==
+  IF r > MaxRuns THEN b
+  ELSE EndCut(IF r \in S
+              THEN [RealEnd(b, r, "failed", trig) EXCEPT
+                      !.q = Append(@, [r |-> r, st |-> "failed", card |-> FALSE])]
+              ELSE b, S, r + 1)
 Boot ==
-  /\ UNCHANGED cover
+  /\ UNCHANGED <<cover, goOns, cuts, goneTwice>>
   /\ ~up
   /\ up' = TRUE
   /\ LET overdue == jd.on /\ Timed /\ jd.next # Null /\ jd.next <= now
@@ -763,21 +857,32 @@ Boot ==
         /\ consumed' = IF overdue /\ ~keep
                        THEN consumed \cup {jd.next} ELSE consumed
         /\ catchUp' = (keep /\ j2.next # Null /\ j2.next <= now)
-  /\ rowOf' = [r \in Runs |-> IF rowOf[r].st = "running"
-                               THEN [rowOf[r] EXCEPT !.st = "cut"]
-                               ELSE rowOf[r]]
-  /\ phase' = [r \in Runs |-> IF phase[r] \in {"check", "await", "running"}
-                               THEN "done" ELSE phase[r]]
+  /\ LET cut == {r \in Runs : rowOf[r].st = "running"}
+         go == {r \in cut : /\ Kind = "session" \/ Bug("commandGoesOn")
+                            /\ rowOf[r].turn = "first"}
+     IN /\ owed' = go
+        /\ phase' = [r \in Runs |->
+             IF r \in go THEN IF Host = "member" THEN "check" ELSE "await"
+             ELSE IF phase[r] \in Live THEN "done" ELSE phase[r]]
+        /\ IF Bug("cutNotTold")
+           THEN LET b == EndCut(Book, cut \ go, 1)
+                IN SetBook([b EXCEPT !.q = <<>>,
+                     !.rows = [r \in Runs |-> IF r \in cut \ go
+                                 THEN [rowOf[r] EXCEPT !.st = "failed"]
+                                 ELSE rowOf[r]]])
+           ELSE \E okR \in Oks :
+                  SetBook(TrySave(EndCut(Book, cut \ go, 1), trig, okR, FALSE))
   /\ UNCHANGED <<now, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, lateBad, caught, waitOver, refusedSeen,
-                 firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught, notices,
-                 noticeVars, steps, restarts>>
+                 firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
+                 stuck, late, steps, restarts>>
 
 Next ==
   \/ Retry
   \/ Realign \/ Flip
   \/ Tick \/ TickFire \/ Trigger \/ Change \/ Advance \/ Crash \/ Boot
   \/ \E r \in Runs : MemberCheck(r) \/ LateStart(r) \/ End(r)
+                    \/ MarkLater(r)
 
 Spec == Init /\ [][Next]_vars
 
@@ -838,7 +943,24 @@ EndKept ==
 \* At most one scheduled session or command in flight.
 NoOverlap ==
   Cardinality({r \in Runs : trig[r] = "scheduled" /\ Kind # "target"
-                 /\ phase[r] \in {"check", "await", "running"}}) <= 1
+                 /\ phase[r] \in Live}) <= 1
+
+\* A session run goes on at most once, however often it is cut. A command and
+\* a send to an agent never start again.
+GoOnOnce ==
+  \A r \in Runs : goOns[r] <= (IF Kind = "session" THEN 1 ELSE 0)
+
+\* The work of a run that a restart cut is not lost in silence: a session run
+\* goes on, or a check refuses that (NoticeRule then says who hears of it).
+\* Any other run ends failed, also when the stop ended its command first.
+CutGoesOn ==
+  up => \A r \in Runs : cuts[r] > 0 =>
+          IF Kind = "session" THEN phase[r] = "done" => goOns[r] = 1
+          ELSE endSt[r] = "failed"
+
+\* A run that ended does not go on. Excused: an end that the disk refused
+\* until the server was gone (Lost).
+NoGoOnAfterEnd == ~goneTwice
 
 \* ---------------------------------------------------------------------------
 \* Witnesses: each must be reachable.
@@ -864,7 +986,24 @@ W_Lifted == ~(pending # 0 /\ jm.wait # Null /\ now < jm.wait)
 \* A slot is due when a wait begins: the tick moves it.
 W_DueHeld == ~(Idle /\ jm.on /\ jm.next # Null /\ jm.next <= now
                /\ Held(jm) # Null /\ now < Held(jm))
-W_Cut == ~(\E r \in Runs : rowOf[r].st = "cut")
+W_WentOn == ~(\E r \in Runs : goOns[r] = 1 /\ rowOf[r].st = "completed")
+\* A run that went on is cut again.
+W_SecondCut ==
+  ~(~up /\ \E r \in Runs : rowOf[r].turn = "continued" /\ rowOf[r].st = "running")
+\* A run cut twice with no go-on between the cuts is still owed.
+W_OwedTwice == ~(\E r \in owed : cuts[r] = 2)
+\* The checks refuse a run that is owed a go-on.
+W_GoOnRefused ==
+  ~(\E r \in owed : phase[r] = "await" /\ ~ChecksPass)
+\* A due slot is skipped for a run that is owed a go-on.
+W_OwedSkips ==
+  ~(\E r \in owed, p \in Runs : rowOf[p].st = "skipped" /\ p > r
+                               /\ rowOf[p].at = now /\ cuts[r] = 1
+                               /\ phase[r] \in Live)
+\* A run whose end was lost with the disk goes on although it had ended.
+W_EndedGoesOn == ~(\E r \in Runs : goOns[r] = 1 /\ endSt[r] = "cut")
+\* A cut command, or a cut send, is told.
+W_CutTold == ~(\E r \in Runs : cuts[r] > 0 /\ notices[r] = 1)
 W_Webhook == ~(\E r \in Runs : trig[r] = "webhook" /\ phase[r] = "running")
 W_LateStart == ~(Split /\ \E r \in Runs : phase[r] = "running")
 W_LateRefused == ~(\E r \in Runs : phase[r] = "lateRefused")

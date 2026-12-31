@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Cronjob } from "../shared/types.ts";
+import type { Cronjob, CronjobRun } from "../shared/types.ts";
 import { createAppRegistry } from "./app-registry.ts";
 import { OFFICE_DATABASE, openOfficeDatabase } from "./audit-store.ts";
 import {
@@ -255,6 +255,50 @@ it("turns every schedule, app, webhook and company sign-in off, and drops the wo
     closed: [],
   } satisfies CopySetupFile);
   expect(statSync(join(root, COPY_SETUP_FILE)).mode & 0o777).toBe(0o600);
+});
+
+// The boot goes on with a run that a restart cut (cronjob-restart.ts), and
+// the old office still does that work.
+it("no schedule run that was at work goes on in the copy", () => {
+  office();
+  const row = (id: string, over: Partial<CronjobRun>) => ({
+    id,
+    cronjobId: "0a1b2c3d",
+    status: "running",
+    rootSessionId: `s-${id}`,
+    turn: "first",
+    ...over,
+  });
+  const rows = [
+    row("done", { status: "completed" }),
+    row("cut", { cutAt: 5 }),
+    row("command", { commandSnapshot: "./check.sh" }),
+    row("again", { turn: "continued" }),
+  ];
+  put("cronjobs/0a1b2c3d/runs.json", rows);
+  // Another job's file that does not parse stays, and holds nothing back.
+  put("cronjobs/0a1b2c3e/runs.json", "{broken");
+  put("cronjobs/0a1b2c3f/runs.json", [row("other", {})]);
+
+  const paused = pause();
+  const runs = () => read("cronjobs/0a1b2c3d/runs.json") as CronjobRun[];
+  // The boot goes on only with a row that says what its turn is.
+  const after = runs();
+  expect(after.map((r) => [r.id, r.status, r.turn])).toEqual([
+    ["done", "completed", "first"],
+    ["cut", "running", undefined],
+    ["command", "running", undefined],
+    ["again", "running", undefined],
+  ]);
+  const [other] = read("cronjobs/0a1b2c3f/runs.json") as CronjobRun[];
+  expect([other.id, other.turn]).toEqual(["other", undefined]);
+  expect(readFileSync(join(root, "cronjobs/0a1b2c3e/runs.json"), "utf8")).toBe(
+    "{broken",
+  );
+  expect(paused.setAside).toEqual([]);
+
+  pause();
+  expect(runs()).toEqual(after);
 });
 
 it("a message that waited in the old office is refused in the message log of the copy, never delivered", () => {

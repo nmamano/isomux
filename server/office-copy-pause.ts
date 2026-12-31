@@ -6,8 +6,10 @@
 //   and company sign-in (its provider and groups stay).
 // - gone: the queued messages, the scheduled messages, the turns in flight,
 //   the resume after a usage limit (agents.json, killed agents too), an app's
-//   ranBeforeMove, and the lock's three app records. The old office still
-//   does that work. The message log's waiting rows end as refused.
+//   ranBeforeMove, the mark of a schedule's run in progress (its row then only
+//   ends at the boot, cronjob-restart.ts), and the lock's three app records.
+//   The old office still does that work. The message log's waiting rows end as
+//   refused.
 // - members with their own OS user: `movedIn: {home: "", copied: true}`, so
 //   their agents wait for the enable command and never run as the office
 //   user.
@@ -20,6 +22,7 @@
 import { Database } from "bun:sqlite";
 import {
   existsSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -185,6 +188,12 @@ export function pauseCopiedOffice(input: {
     step(`drop ${name}`);
     rmSync(at(name), { force: true });
   }
+  step("schedule runs");
+  for (const file of runFiles(input.stateRoot))
+    edit(at(file), (content) => {
+      for (const run of objects(content))
+        if (run.status === "running") delete run.turn;
+    });
   step("message log");
   if (existsSync(at(OFFICE_DATABASE))) {
     const db = new Database(at(OFFICE_DATABASE), { readwrite: true });
@@ -215,6 +224,15 @@ export function pauseCopiedOffice(input: {
       );
     }
   return paused;
+}
+
+// Each schedule's runs.json (cronjob-persistence.ts).
+function runFiles(stateRoot: string): string[] {
+  const jobs = join(stateRoot, "cronjobs");
+  if (!existsSync(jobs)) return [];
+  return readdirSync(jobs, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join("cronjobs", entry.name, "runs.json"));
 }
 
 function readSetupFile(path: string): CopySetupFile | null {

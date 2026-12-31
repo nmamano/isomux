@@ -76,6 +76,8 @@ export function makeFakeCronPersistence(): CronPersistence {
     accumulateRunSessionUsage: () => true,
     appendRunLog: () => true,
     loadRunLog: () => [],
+    runHadSession: (job, run) =>
+      [...claudeRoots.keys()].some((key) => key.startsWith(`${job}/${run}/`)),
     loadRunLogWithAncestors: () => [],
   };
 }

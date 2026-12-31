@@ -17,7 +17,7 @@ import {
   type LogMessage,
 } from "../../shared/i18n/log-message.ts";
 import { settle } from "./settle.ts";
-import { expectWorded, expectWordedText } from "./worded.ts";
+import { expectWorded } from "./worded.ts";
 import type { CronjobRun } from "../../shared/types.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
 import {
@@ -537,37 +537,6 @@ describe("CronjobManager: a slot due across a restart", () => {
     expect(after.mgr.getRunsForCronjob(onDemand.id)).toEqual([]);
     expect(job(after, onDemand.id).nextFireAt).toBeNull();
     after.fake.sessions.forEach((s) => s.close());
-  });
-
-  it("a run cut by the restart is recorded as failed and does not run again", async () => {
-    const clock = { t: FIXED_NOW };
-    const before = serverOn(makeFakeCronPersistence(), clock);
-    const { id } = before.mgr.addCronjob(intervalInput("CutJob"));
-    before.mgr.startCronjobScheduler();
-    clock.t = job(before, id).nextFireAt! + 13_000;
-    before.sched.intervals[0].fn();
-    await settle();
-    const [cut] = before.mgr.getRunsForCronjob(id);
-    expect(cut.status).toBe("running");
-
-    // The restart comes before the next due time.
-    const bootAt = clock.t + 40_000;
-    expect(job(before, id).nextFireAt!).toBeGreaterThan(bootAt + 60_000);
-    clock.t = bootAt;
-    const after = serverOn(diskCopy(before.persistence), clock);
-    await bootAndTick(after, clock);
-
-    const runs = after.mgr.getRunsForCronjob(id);
-    expect(runs.map((r) => [r.id, r.status])).toEqual([[cut.id, "failed"]]);
-    expect(runs[0].endedAt).toBe(bootAt);
-    // Its reason is worded for each reader (task ef6b1c31).
-    expectWordedText(
-      runs[0].errorReason ?? undefined,
-      runs[0].errorReasonMessage,
-      "systemEntries.scheduleRun.serverRestarted",
-    );
-    expect(after.fake.createSessionCount).toBe(0);
-    before.fake.sessions.forEach((s) => s.close());
   });
 });
 

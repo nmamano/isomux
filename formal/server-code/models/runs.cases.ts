@@ -150,8 +150,8 @@ export default {
         "server/cronjob-manager.ts": [
           [
             `      owns(owner) &&
-      !(deps.isStopping ?? serverStopping)() &&`,
-            "      !(deps.isStopping ?? serverStopping)() &&",
+      !isStopping() &&`,
+            "      !isStopping() &&",
           ],
         ],
       },
@@ -162,6 +162,8 @@ export default {
       in: "wait",
       when: 'rows().some((row) => row.status === "skipped")',
     },
+    wentOn: { in: "crash", when: "!(wentOn.length === 0)" },
+    cutTwice: { in: "crash", when: "seen.cutTwice" },
     told: { in: "crash", when: "!(told.length === 0)" },
     catchUp: { in: "crash", when: "seen.caught" },
     waitOver: { in: "wait", when: "seen.waitOver" },

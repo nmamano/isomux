@@ -6100,6 +6100,20 @@ Coses que pots fer per ell:
     "No es pot iniciar: l'usuari del sistema propi de {member} no està llest. Si torna a passar, pregunta a un propietari de l'oficina.",
   "systemEntries.scheduleRun.serverRestarted":
     "Execució aturada: el servidor d'Isomux s'ha reiniciat.",
+  "systemEntries.scheduleRun.commandCut":
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat durant l'ordre. Isomux no la torna a executar.",
+  "systemEntries.scheduleRun.deliveryCut":
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat durant l'enviament. Pot ser que l'agent tingui el missatge o no.",
+  "systemEntries.scheduleRun.cutTwice":
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat per segona vegada durant l'execució.",
+  "systemEntries.scheduleRun.noTimeLeft":
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat quan l'execució ja havia fet servir els seus {minutes} minuts.",
+  "systemEntries.scheduleRun.goOnRefused":
+    "Execució aturada: el servidor d'Isomux s'ha reiniciat i l'execució no ha pogut continuar. {reason}",
+  "systemEntries.scheduleRun.ownerPaused":
+    "L'inici de sessió d'empresa no ha pogut confirmar el responsable d'aquesta programació.",
+  "systemEntries.scheduleRun.continued":
+    "El servidor d'Isomux s'ha reiniciat. Isomux ha reprès l'execució.",
   "systemEntries.scheduleRun.sessionFailed":
     "No es pot iniciar la sessió: {error}",
   "systemEntries.scheduleRun.startCwd.missing":

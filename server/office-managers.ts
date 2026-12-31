@@ -4,6 +4,7 @@
 // An ES live binding can be assigned only by its own module, so the state and
 // its one writer live here together.
 import { companyAllows } from "./company-sign-in/accounts.ts";
+import { runAtServerStop } from "./server-stop.ts";
 import { companionBuild, companionBuilder } from "./companion-build";
 import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
 import { BACKUPS_OFFICE } from "./backup-space-page.ts";
@@ -312,6 +313,7 @@ export interface ManagersDeps {
 // (never before).
 export let agentManager: AgentManager;
 export let cronjobManager: CronjobManager;
+runAtServerStop(async () => cronjobManager?.serverStops());
 
 export let scheduledMessageManager: ScheduledMessageManager;
 export let askStore: AskStore | undefined;

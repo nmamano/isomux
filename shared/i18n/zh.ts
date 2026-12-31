@@ -5432,6 +5432,20 @@ export const zh: Catalog = {
     "无法启动：{member} 自己的系统用户尚未就绪。如果再次发生，请联系办公室所有者。",
   "systemEntries.scheduleRun.serverRestarted":
     "运行已停止：Isomux 服务器已重启。",
+  "systemEntries.scheduleRun.commandCut":
+    "运行已停止：Isomux 服务器在命令运行期间重启。Isomux 不会再次运行该命令。",
+  "systemEntries.scheduleRun.deliveryCut":
+    "运行已停止：Isomux 服务器在发送期间重启。智能体可能收到了消息，也可能没有。",
+  "systemEntries.scheduleRun.cutTwice":
+    "运行已停止：Isomux 服务器在运行期间第二次重启。",
+  "systemEntries.scheduleRun.noTimeLeft":
+    "运行已停止：Isomux 服务器重启时，此次运行已用完 {minutes} 分钟。",
+  "systemEntries.scheduleRun.goOnRefused":
+    "运行已停止：Isomux 服务器已重启，此次运行无法继续。{reason}",
+  "systemEntries.scheduleRun.ownerPaused":
+    "公司登录无法确认此定时任务的管理者。",
+  "systemEntries.scheduleRun.continued":
+    "Isomux 服务器已重启。Isomux 已继续此次运行。",
   "systemEntries.scheduleRun.sessionFailed": "无法启动会话：{error}",
   "systemEntries.scheduleRun.startCwd.missing":
     "无法启动：文件夹 {path} 不存在。",

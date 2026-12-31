@@ -176,6 +176,13 @@ export interface CronjobRun {
   officeFallback?: true;
   // The schedule's hostChanges at the start of the run.
   hostChanges?: number;
+  // What holds the row while it says running, for the boot after a cut
+  // (server/cronjob-restart.ts): the run's own work, the same after it went on
+  // once, or a follow-up or an edit. Absent on rows of older versions and of a
+  // copied office: such a run only ends.
+  turn?: "first" | "continued" | "followUp";
+  // When a stop of the server cut the run. Absent after a crash.
+  cutAt?: number;
 }
 
 // How a command job's command ended. output is the tail of stdout and

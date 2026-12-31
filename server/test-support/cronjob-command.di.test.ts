@@ -11,6 +11,7 @@ import { describe, it, expect, afterAll, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { stopWaitsOver } from "./cronjob-manager-fixture.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 import { localizeLogParts, msg } from "../../shared/i18n/log-message.ts";
@@ -40,7 +41,7 @@ const settle = () => new Promise((r) => setTimeout(r, 25));
 function fakeScheduler() {
   const intervals: { fn: () => void }[] = [];
   const scheduler: CronDeps["scheduler"] = {
-    setTimeout: (() => 0) as unknown as typeof setTimeout,
+    setTimeout: stopWaitsOver(),
     clearTimeout: () => {},
     setInterval: ((fn: () => void) => {
       intervals.push({ fn });

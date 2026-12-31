@@ -20,6 +20,7 @@ import {
 import { FAILED_EDIT_TEXT_KEY } from "../shared/failed-edit.ts";
 import type { NormalizedEvent } from "./backends/types.ts";
 import { runSplitWriter } from "./usage-split.ts";
+import { rowNamesNoSession } from "./cronjob-restart.ts";
 import { turnStoppedText } from "./cronjob-run-state.ts";
 import type { RunSlots, SessionRun } from "./cronjob-run-slots.ts";
 import type {
@@ -109,14 +110,15 @@ export function createRunLog(ctx: {
           // id is reused, so this branch only fires for fresh-fire init or a
           // forked-then-resumed leaf where currentSessionId is already in sync.
           if (sessionId !== active.rootSessionId) {
-            // Only sync rootSessionId on the initial fire. For resumed/forked
-            // runs the root is fixed history; the leaf is currentSessionId.
-            const patch: Partial<CronjobRun> = active.isResume
-              ? { currentSessionId: sessionId }
-              : { rootSessionId: sessionId, currentSessionId: sessionId };
+            // The root is set once, over the placeholder. After that it is
+            // fixed history, and the leaf is currentSessionId.
+            const first = rowNamesNoSession(active);
+            const patch: Partial<CronjobRun> = first
+              ? { rootSessionId: sessionId, currentSessionId: sessionId }
+              : { currentSessionId: sessionId };
             const updated = updateRun(active.jobId, active.runId, patch);
             if (updated) {
-              if (!active.isResume) active.rootSessionId = sessionId;
+              if (first) active.rootSessionId = sessionId;
               eventHandler({ type: "cronjob_run_updated", run: updated });
             }
           }

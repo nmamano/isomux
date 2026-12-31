@@ -2,9 +2,12 @@
 // the order the runs ended. The manager saves the list at each run end, before
 // each fire and at each tick, so a run that ended does not read "running"
 // until the next restart. The run is announced, and its failure notice
-// counted, only after its row is saved (`saved`). A restart loses the list: the
-// boot then ends the row as cut by the restart. The failure notices that could
-// not be saved wait here too (createRunNotices).
+// counted, only after its row is saved (`saved`). A stop of the server saves
+// the list first (serverStops). A crash loses it, as does a stop while the disk
+// still refuses: the boot then takes the run for one that the restart cut, so a
+// session run goes on once although it had ended (cronjob-restart.ts). The
+// failure notices that could not be saved wait here too (createRunNotices), and
+// so do those from before the agents are restored.
 import { errMessage } from "../shared/errors.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
 import {
@@ -93,6 +96,8 @@ export interface RunNotice {
 // The failure notices of the jobs. One that could not be saved waits, one per
 // job: each tick sends it again, a completed run or a deleted job drops it,
 // and a newer one takes its place. Never throws.
+// hold: until release, a notice waits. Before the agents are restored, the one
+// that made the job cannot take it.
 export function createRunNotices(deps: {
   job: (jobId: string) => Cronjob | undefined;
   // What the next run of a job that a limit stopped does (failureNotice).
@@ -105,12 +110,17 @@ export function createRunNotices(deps: {
   ) => boolean | void;
 }) {
   const waiting = new Map<string, RunNotice>();
+  let held = false;
 
   // Words and routes the notice for the job as it is now.
   function send(jobId: string, notice: RunNotice): void {
     waiting.delete(jobId);
     const job = deps.job(jobId);
     if (!job) return;
+    if (held) {
+      waiting.set(jobId, notice);
+      return;
+    }
     const { run, streak, limited, onCard } = notice;
     try {
       const sent = deps.report(
@@ -132,10 +142,19 @@ export function createRunNotices(deps: {
     }
   }
 
+  function sendWaiting(): void {
+    for (const [jobId, notice] of [...waiting]) send(jobId, notice);
+  }
+
   return {
     send,
-    sendWaiting(): void {
-      for (const [jobId, notice] of [...waiting]) send(jobId, notice);
+    sendWaiting,
+    hold(): void {
+      held = true;
+    },
+    release(): void {
+      held = false;
+      sendWaiting();
     },
     drop(jobId: string): void {
       waiting.delete(jobId);

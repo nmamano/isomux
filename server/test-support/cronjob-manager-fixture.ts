@@ -9,6 +9,7 @@ import { FakeBackend } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 import { STATE_ROOT } from "../config.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
+import { RESTART_WAKE_CLEAR_DELAY_MS } from "../restart-wake.ts";
 
 export type CronDeps = Parameters<typeof createCronjobManager>[0];
 export type CronEvent = Parameters<NonNullable<CronDeps["eventSink"]>>[0];
@@ -25,16 +26,28 @@ export async function waitFor(pred: () => boolean, label = "cond") {
   throw new Error(`waitFor timed out: ${label}`);
 }
 
+// A setTimeout for a fake scheduler whose timers do not run by themselves. Only
+// the wait for a server stop to show (afterStopShows), which a run's end by a
+// dead engine or command takes, is over at once: no stop comes. What such a
+// wait does is in cronjob-restart.di.test.ts. Every other timer goes to
+// `later`.
+export function stopWaitsOver(
+  later: (fn: () => void, ms?: number) => unknown = () => 0,
+): typeof setTimeout {
+  return ((fn: () => void, ms?: number) => {
+    if (ms !== RESTART_WAKE_CLEAR_DELAY_MS) return later(fn, ms);
+    fn();
+    return 0;
+  }) as unknown as typeof setTimeout;
+}
+
 // A fake scheduler that records registrations and never auto-fires, so tests
 // drive time deterministically.
 export function fakeScheduler() {
   const timeouts: { fn: () => void; ms?: number }[] = [];
   const intervals: { fn: () => void; ms?: number }[] = [];
   const scheduler: CronDeps["scheduler"] = {
-    setTimeout: ((fn: () => void, ms?: number) => {
-      timeouts.push({ fn, ms });
-      return timeouts.length as unknown as ReturnType<typeof setTimeout>;
-    }) as typeof setTimeout,
+    setTimeout: stopWaitsOver((fn, ms) => timeouts.push({ fn, ms })),
     clearTimeout: () => {},
     setInterval: ((fn: () => void, ms?: number) => {
       intervals.push({ fn, ms });

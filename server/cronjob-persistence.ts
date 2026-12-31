@@ -638,6 +638,27 @@ export function loadRunLog(
   }
 }
 
+// Whether the run's folder shows that its engine gave it a session: an entry in
+// its sessions map, or a log that is not the placeholder's.
+// A folder that cannot be read counts as one with a session.
+export function runHadSession(jobId: string, runId: string): boolean {
+  try {
+    if (Object.keys(readRunSessionsMap(jobId, runId)).length > 0) return true;
+    const dir = runDir(requireSafeId(jobId), requireSafeId(runId));
+    return (
+      existsSync(dir) &&
+      readdirSync(dir).some(
+        (name) => name.endsWith(".jsonl") && !name.startsWith("pending-"),
+      )
+    );
+  } catch (err) {
+    console.error(
+      `Failed to read the folder of run ${jobId}/${runId}: ${errMessage(err)}`,
+    );
+    return true;
+  }
+}
+
 // Walk the fork chain and concatenate ancestor log entries the same way
 // loadLogWithAncestors does for agents. For v1 cronjobs, runs typically have a
 // single root session, but the structure supports forks via the same mechanism.

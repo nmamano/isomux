@@ -47,11 +47,11 @@ export interface SessionRun {
   // duration_ms on the matching tool_result event when the backend itself
   // doesn't emit a durationMs.
   toolCallTimestamps: Map<string, number>;
-  // True for follow-up turns on a previously-finalized run (resumed or
-  // edit-forked). On resume the backend reuses the existing sessionId, so
-  // system_init must NOT clobber rootSessionId - only currentSessionId
-  // tracks the leaf.
-  isResume: boolean;
+  // What the turn is for its run (CronjobRun.turn). The end of a follow-up
+  // turn is not the run's own end.
+  turn: NonNullable<CronjobRun["turn"]>;
+  // The hard timeout of this turn: less than a run's limit after a cut.
+  limitMs: number;
   // Set when this activation runs an edited message's turn (editRunMessage):
   // every error entry of the turn keeps the edited text (FAILED_EDIT_TEXT_KEY),
   // so a turn that fails late still offers the text back.
@@ -98,7 +98,8 @@ export interface CommandRun {
 
 // A session job's run that waits between its record and its session start
 // (cronjob-manager.ts, startAfterChecks): an isolated member's for the checks
-// through their host, an office run for the first token of its MCP servers.
+// through their host, an office run for the first token of its MCP servers. Also
+// a run that a restart cut, from the boot until it goes on.
 // Like a session turn, a scheduled one makes the job's next slot a skip, and a
 // send or an edit into it is busy.
 export interface PreparingRun {

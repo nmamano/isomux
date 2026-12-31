@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import { STATE_ROOT } from "../config.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
+import { stopWaitsOver } from "./cronjob-manager-fixture.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 
@@ -33,7 +34,7 @@ describe("CronjobManager: a schedule turned back on", () => {
       persistence: makeFakeCronPersistence(),
       clock: { now: () => clock.t },
       scheduler: {
-        setTimeout: (() => 0) as unknown as typeof setTimeout,
+        setTimeout: stopWaitsOver(),
         clearTimeout: () => {},
         setInterval: ((fn: () => void) => {
           intervals.push(fn);

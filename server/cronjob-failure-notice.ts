@@ -11,7 +11,8 @@
 import { formatShortZonedTime, formatZonedTime } from "../shared/time-zone.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
 
-// The reason key of a row the boot ended because a restart cut its run.
+// The reason key of a cut row that the boot ends in silence: of an older
+// version, or a member's follow-up (planCutRun in cronjob-restart.ts).
 const RESTART_KEY = "systemEntries.scheduleRun.serverRestarted";
 
 // Every how many failures in a row after the first a notice is due again.
@@ -32,7 +33,7 @@ export interface FailureNotice {
 
 // How many unattended runs in a row failed, newest first. A completed run of
 // any trigger ends the count; running, skipped, manual failed and
-// restart-ended rows neither count nor end it.
+// silently ended rows (RESTART_KEY) neither count nor end it.
 export function failureStreak(runs: readonly CronjobRun[]): number {
   // Rows are stored in the order they started: that order breaks a tie of
   // start times.

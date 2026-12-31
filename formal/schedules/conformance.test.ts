@@ -39,6 +39,13 @@ import { noticeDue, unattended } from "../../server/cronjob-failure-notice.ts";
 import type { AskRunResult } from "../../server/ask-command-runner.ts";
 import { createMember, deleteUserById } from "../../server/users.ts";
 import { msg, type LogText } from "../../shared/i18n/log-message.ts";
+import { stopWaitsOver } from "../../server/test-support/cronjob-manager-fixture.ts";
+import {
+  bootProcess,
+  jobInput,
+  newClock,
+  type BootOptions,
+} from "../../server/test-support/cronjob-restart-fixture.ts";
 import { FakeBackend } from "../../server/test-support/fake-backend.ts";
 import { makeFakeCronPersistence } from "../../server/test-support/fake-cron-persistence.ts";
 import { isolateMember } from "../../server/test-support/member-host-fixture.ts";
@@ -132,7 +139,7 @@ function messagesWorld(
     },
     clock: { now: () => now },
     scheduler: {
-      setTimeout: (() => 0) as unknown as typeof setTimeout,
+      setTimeout: stopWaitsOver(),
       clearTimeout: () => {},
       setInterval: ((fn: () => void) => {
         intervals.push(fn);
@@ -404,7 +411,7 @@ function runsWorld(over: Partial<CronDeps> = {}) {
     persistence,
     clock: { now: () => now },
     scheduler: {
-      setTimeout: (() => 0) as unknown as typeof setTimeout,
+      setTimeout: stopWaitsOver(),
       clearTimeout: () => {},
       setInterval: ((fn: () => void) => {
         intervals.push(fn);
@@ -959,5 +966,103 @@ describe("Runs conformance", () => {
           : `other: next ${next}, rows ${rows.join(",")}`;
     expect(measured).toBe(str(runsDef("TURN_ON_NEXT"), "TURN_ON_NEXT"));
     w.fake.sessions.forEach((s) => s.close());
+  });
+
+  // The runs that a restart cuts, on the real run files, with one manager per
+  // server process. `cuts` restarts in a row, each while the run is at work;
+  // `starts` counts the sessions, commands and sends of every process.
+  // Returns what the last boot made of the run.
+  async function cutRun(over: Partial<AddCronjobInput>, cuts: number) {
+    const clock = newClock();
+    let starts = 0;
+    const never = new Promise<never>(() => {});
+    const opts: BootOptions = {
+      over: {
+        runCommand: () => {
+          starts++;
+          return Promise.resolve({ done: never });
+        },
+        deliverToAgent: () => {
+          starts++;
+          return never;
+        },
+      },
+    };
+    let p = await bootProcess(clock, opts);
+    const made = p.mgr.addCronjob(jobInput(over));
+    const run = await p.fire(made.id);
+    const count = () => (starts += p.fake.sessions.length);
+    for (let i = 0; i < cuts; i++) {
+      // The enabling condition: the stop finds the run at work.
+      expect(p.run(made.id, run.id).status).toBe("running");
+      await p.stop();
+      count();
+      p = await bootProcess(clock, opts);
+      await p.advance(15_000);
+    }
+    count();
+    p.crash();
+    return { starts, status: p.run(made.id, run.id).status };
+  }
+
+  // RunGoOn, RunCutCommand and RunCutTarget: a session run goes on after the
+  // first cut and not after the second; a command and a send never start
+  // again. MUTANTS: goOnUnmarked, commandGoesOn (planCutRun).
+  it("CUT_SESSION_RUN and CUT_OTHER_RUN: a cut session run goes on once, and a cut command or send ends failed", async () => {
+    const once = await cutRun({}, 1);
+    const twice = await cutRun({}, 2);
+    const measured =
+      once.starts === 2 && once.status === "running"
+        ? twice.starts === 2 && twice.status === "failed"
+          ? "goesOnOnce"
+          : "goesOnAgain"
+        : once.status;
+    expect(measured).toBe(str(runsDef("CUT_SESSION_RUN"), "CUT_SESSION_RUN"));
+    const target = {
+      kind: "agent",
+      agentId: "agent-1700000000000-abcd",
+    } as const;
+    for (const over of [{ target, command: "./check.sh" }, { target }]) {
+      const cut = await cutRun(over, 1);
+      expect(cut).toEqual({
+        starts: 1,
+        status: str(runsDef("CUT_OTHER_RUN"), "CUT_OTHER_RUN") as "failed",
+      });
+    }
+  });
+
+  // The stop of RunGoOn: the engine dies half a second before the server knows
+  // that it stops. MUTANT: stopEndsRuns (endsForReal gives true at once).
+  it("STOP_END: an end that a stop of the server can have caused waits until the stop shows", async () => {
+    const p = await bootProcess(newClock());
+    const made = p.mgr.addCronjob(jobInput());
+    const run = await p.fire(made.id);
+    await p.stopAfterDeaths();
+    // The enabling condition: the engine is gone.
+    expect(p.fake.sessions).toHaveLength(1);
+    const measured =
+      p.run(made.id, run.id).status === "running" ? "waits" : "ends";
+    expect(measured).toBe(str(runsDef("STOP_END"), "STOP_END"));
+  });
+
+  // The stop of RunSave: a run ended, the disk refused its row, and no tick
+  // came before the stop. MUTANT: stopDropsEnds (serverStops saves no end).
+  it("STOP_HOOK: the stop hook saves the ends that wait for the disk", async () => {
+    const p = await bootProcess(newClock());
+    const made = p.mgr.addCronjob(jobInput());
+    const run = await p.fire(made.id);
+    const unblock = blockWrite(join(CRON_DIR, made.id, "runs.json"));
+    try {
+      p.fake.lastSession!.completeTurn({ text: "done" });
+      await settle();
+      // The enabling condition: the end did not reach the disk.
+      expect(p.run(made.id, run.id).status).toBe("running");
+    } finally {
+      unblock();
+    }
+    await p.stop();
+    const measured =
+      p.run(made.id, run.id).status === "completed" ? "savesEnds" : "loses";
+    expect(measured).toBe(str(runsDef("STOP_HOOK"), "STOP_HOOK"));
   });
 });

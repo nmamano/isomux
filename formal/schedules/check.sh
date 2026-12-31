@@ -132,7 +132,8 @@ expect() {
 
 models=(MsgCrash MsgSave MsgFit MsgQuota MsgResume MsgResumeSave
         RunTriggers RunCrash RunSave RunSaveNotice RunWait RunCover RunNotice RunOffice
-        RunOfficeWait RunMemberSession RunMemberCommand RunTarget RunNone)
+        RunOfficeWait RunMemberSession RunMemberCommand RunTarget RunNone
+        RunGoOn RunGoOnMember RunGoOnWait RunCutCommand RunCutTarget)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -144,7 +145,7 @@ witnesses=(
   MsgCrash:W_Deduped MsgCrash:W_CancelDelivered MsgSave:W_RetrySave
   MsgResume:W_ResumeDeduped RunCrash:W_SlotChecked RunSave:W_SlotChecked
   RunTriggers:W_Ran RunTriggers:W_Skipped RunTriggers:W_Webhook
-  RunTriggers:W_CatchUp RunCrash:W_Cut RunCrash:W_CatchUp
+  RunTriggers:W_CatchUp RunCrash:W_CatchUp
   RunWait:W_Wait RunWait:W_WaitOver RunNotice:W_Notice RunNotice:W_Refused
   RunMemberSession:W_LateStart RunMemberCommand:W_LateStart
   RunTarget:W_LateStart RunMemberSession:W_LateRefused
@@ -155,6 +156,10 @@ witnesses=(
   RunCover:W_Lifted RunCover:W_DueHeld
   RunSaveNotice:W_LateEnd RunSaveNotice:W_LateNotice
   RunSaveNotice:W_CardDrops
+  RunCrash:W_WentOn RunGoOn:W_WentOn RunGoOn:W_SecondCut RunGoOn:W_OwedTwice
+  RunGoOn:W_GoOnRefused RunGoOn:W_OwedSkips RunGoOnMember:W_WentOn
+  RunGoOnMember:W_GoOnRefused RunGoOnMember:W_PackEnds RunGoOnWait:W_WentOn
+  RunSave:W_EndedGoesOn RunCutCommand:W_CutTold RunCutTarget:W_CutTold
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -199,6 +204,19 @@ mutants=(
   'noRecheck:"noRecheck":RunOfficeWait:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunMemberCommand:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunTarget:MakerLimitsAtStart'
+  'noRecheck:"noRecheck":RunGoOn:MakerLimitsAtStart'
+  'noRecheck:"noRecheck":RunGoOnMember:MakerLimitsAtStart'
+  'goOnUnmarked:"goOnUnmarked":RunGoOn:GoOnOnce'
+  'markLater:"markLater":RunGoOn:GoOnOnce'
+  'commandGoesOn:"commandGoesOn":RunCutCommand:GoOnOnce'
+  'commandGoesOn:"commandGoesOn":RunCutTarget:GoOnOnce'
+  'noHoldAtBoot:"noHoldAtBoot":RunGoOn:NoOverlap'
+  'goOnIgnoresWait:"goOnIgnoresWait":RunGoOnWait:WaitHolds'
+  'cutNotTold:"cutNotTold":RunGoOn:NoticeRule'
+  'cutNotTold:"cutNotTold":RunCutCommand:NoticeRule'
+  'stopEndsRuns:"stopEndsRuns":RunGoOn:CutGoesOn'
+  'stopEndsRuns:"stopEndsRuns":RunCutCommand:CutGoesOn'
+  'stopDropsEnds:"stopDropsEnds":RunSave:NoGoOnAfterEnd'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

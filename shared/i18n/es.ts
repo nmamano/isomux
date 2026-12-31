@@ -6097,6 +6097,20 @@ Cosas que puedes hacer por él:
     "No se puede iniciar: el usuario del sistema propio de {member} no está listo. Si vuelve a pasar, pregunta a un propietario de la oficina.",
   "systemEntries.scheduleRun.serverRestarted":
     "Ejecución detenida: el servidor de Isomux se reinició.",
+  "systemEntries.scheduleRun.commandCut":
+    "Ejecución detenida: el servidor de Isomux se reinició durante el comando. Isomux no lo vuelve a ejecutar.",
+  "systemEntries.scheduleRun.deliveryCut":
+    "Ejecución detenida: el servidor de Isomux se reinició durante el envío. Puede que el agente tenga el mensaje o no.",
+  "systemEntries.scheduleRun.cutTwice":
+    "Ejecución detenida: el servidor de Isomux se reinició por segunda vez durante la ejecución.",
+  "systemEntries.scheduleRun.noTimeLeft":
+    "Ejecución detenida: el servidor de Isomux se reinició cuando la ejecución ya había usado sus {minutes} minutos.",
+  "systemEntries.scheduleRun.goOnRefused":
+    "Ejecución detenida: el servidor de Isomux se reinició y la ejecución no pudo continuar. {reason}",
+  "systemEntries.scheduleRun.ownerPaused":
+    "El inicio de sesión de empresa no pudo confirmar al responsable de esta programación.",
+  "systemEntries.scheduleRun.continued":
+    "El servidor de Isomux se reinició. Isomux retomó la ejecución.",
   "systemEntries.scheduleRun.sessionFailed":
     "No se puede iniciar la sesión: {error}",
   "systemEntries.scheduleRun.startCwd.missing":
