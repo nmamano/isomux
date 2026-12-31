@@ -85,13 +85,13 @@ On Linux, an owner can run a member's agents, terminals, apps and scheduled runs
 
 Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once, with the unused sign-in links they made for others and an office move they began. Their agents, apps, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, runs in progress stop, and their webhooks get a new secret. Apps they made in the browser, or that a deleted agent of theirs made, pass stopped. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
 
-Their secret values, MCP sign-ins and own Claude and Codex sign-ins are deleted at once. This does not revoke a key, an OAuth grant or a sign-in at its provider: revoke it there.
+Their secret values, MCP sign-ins, own Claude and Codex sign-ins, API keys and Bedrock or Vertex AI settings, and the Discord webhook for their pages are deleted at once. This does not revoke a key, an OAuth grant or a sign-in at its provider: revoke it there.
 
 The member stays in `Settings` → `Members` → `Removed members` for 30 days, then Isomux deletes them with their personal Claude and Codex folders. `Delete now` deletes them at once.
 
 ## Restore a member
 
-In `Settings` → `Members` → `Removed members`, pick `Restore`. The member comes back with their room access, settings and variables. Their secrets come back without values, and their MCP servers need a new sign-in. The agents, apps, schedules and webhooks that the owner still has come back to them; schedules and webhooks stay off. Send them a new sign-in link.
+In `Settings` → `Members` → `Removed members`, pick `Restore`. The member comes back with their room access, settings and variables. Their secrets come back without values, and their MCP servers need a new sign-in. They enter their own API keys, Bedrock or Vertex AI settings, and the Discord webhook for their pages again. The agents, apps, schedules and webhooks that the owner still has come back to them; schedules and webhooks stay off. Send them a new sign-in link.
 
 ## External access on a self-hosted office
 

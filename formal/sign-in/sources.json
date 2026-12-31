@@ -45,7 +45,8 @@
         "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19",
         "evictSessionsOf": "13f94acbca7505f444f55d78365f7347d148b24b6f12ddd4ed0d64f54cf81a72",
         "isSessionHashLive": "391e1fb38ddcd57f34f5afb5e5c0bcf4a8e15f853752c1f08dbb38b5b4d237b6",
-        "sessionLiveness": "a21b16b28b680e0d338f0bbdc5d144abe47e61fc035e893747eb7b6225a8eaff"
+        "sessionLiveness": "a21b16b28b680e0d338f0bbdc5d144abe47e61fc035e893747eb7b6225a8eaff",
+        "endSessionsForRestore": "76e2650579c72818d77646dbb54509593a2ccb6096e432ddfd50801ba3829ffd"
       }
     },
     {
@@ -88,19 +89,20 @@
     {
       "path": "server/auth/state.ts",
       "symbols": {
-        "saveEnds": "14f4fb9f99b3c852e13b3076f97a8556654b0d8fad972c07a27f7e690e64a954"
+        "saveEnds": "14f4fb9f99b3c852e13b3076f97a8556654b0d8fad972c07a27f7e690e64a954",
+        "persistSessions": "aa49533ed1977f87dab7d153e9c357dae0171e455d137b7481a8e9c57c23aba3"
       }
     },
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "8f330e4f0efd1803bd3dd9707a6909bb768702c0c863b94f8123a46fb9b5f4dc"
+        "createUsersRoutes": "8df3bad91bb31f7ee2665fae69e912af1079d034bfdec9c5601b030ad249aeb1"
       }
     },
     {
       "path": "server/office-sign-out.ts",
       "symbols": {
-        "signOutEnds": "dd47cc68b05f0015cb84fe4bf157ce4e9f3de9e7bb0a453547a9d9ce715c7dac"
+        "signOutEnds": "01a4a6af0bd2e0f067c4ccb1dc0fcd35c52a20936b0e9442dc2c25750485e55f"
       }
     },
     {

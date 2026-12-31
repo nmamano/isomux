@@ -255,6 +255,17 @@ export interface PagerSettingsStore {
   setHoldUntil(userId: string, at: number): void;
 }
 
+// Drops where the member's pages go (the webhook and the mention) and keeps
+// their other settings. Throws when that is not saved.
+export function endPagerAddress(
+  settings: Pick<PagerSettingsStore, "get" | "update">,
+  userId: string,
+): void {
+  const { webhookUrl, discordUserId } = settings.get(userId);
+  if (webhookUrl === undefined && discordUserId === undefined) return;
+  settings.update(userId, { webhookUrl: null, discordUserId: null });
+}
+
 export function createPagerSettingsStore(
   persistence: PagerSettingsPersistence,
 ): PagerSettingsStore {

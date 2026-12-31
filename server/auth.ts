@@ -26,6 +26,7 @@ export {
   type LogoutResult,
   logoutBySessionHash,
   evictSessionsForUserId,
+  endSessionsForRestore,
   type SessionLookup,
   validateSession,
   revalidateByHash,

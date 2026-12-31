@@ -63,6 +63,7 @@ import {
 import {
   providerApiKeyProblem,
   readProviderApiKey,
+  PROVIDER_API_KEY_PROVIDERS,
   removeProviderApiKey,
   saveProviderApiKey,
   type ProviderApiKeyProvider,
@@ -1824,8 +1825,9 @@ export class ProviderAccountManager {
   }
 
   // A removed member's own Claude and Codex sign-ins (task 548d607b): their
-  // sign-ins in progress are cancelled and the credential files in their
-  // provider homes are deleted. No provider process runs.
+  // sign-ins in progress are cancelled, and their API keys, their cloud entry
+  // and the credential files in their provider homes are deleted. No provider
+  // process runs.
   async signOutRemovedMember(userId: string): Promise<void> {
     const providers = ["claude", "codex"] as const;
     const homes = providers.map((provider) =>
@@ -1848,6 +1850,9 @@ export class ProviderAccountManager {
         closing.push(this.bounded(state.client.close()));
       }
     await Promise.all(closing);
+    for (const provider of PROVIDER_API_KEY_PROVIDERS)
+      removeProviderApiKey(provider, { userId });
+    removeClaudeCloudEntry({ userId });
     providers.forEach((provider, i) => {
       const home = homes[i];
       try {

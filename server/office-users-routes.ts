@@ -39,6 +39,7 @@ import { noteAuditTarget, notePromptContent } from "./audit-context.ts";
 import {
   authStep,
   endLinksMadeBy,
+  endSessionsForRestore,
   evictSessionsForUserId,
   ownerRemovalWouldStrandOffice,
   removeOwnerUnlessStranding,
@@ -66,6 +67,9 @@ import {
   cronjobManager,
   extensionService,
   computerService,
+  pagerDelivery,
+  pagerSettings,
+  webPushDelivery,
   webPushStore,
   whatsappSupervisor,
   discordSupervisor,
@@ -74,6 +78,7 @@ import {
 import { publicAppsOf, unpublishAppsOfFormerOwner } from "./office-apps.ts";
 import { settleWebhookRefusals } from "./office-webhooks.ts";
 import type { createSessionProjection } from "./office-session-projection.ts";
+import { endPagerAddress } from "./pager-settings.ts";
 import type { ProviderAccountManager } from "./provider-account-manager.ts";
 import { refreshPresenceForUser } from "./presence.ts";
 import { personalProviderHome } from "./provider-homes.ts";
@@ -1388,6 +1393,10 @@ export function createUsersRoutes(
         dropOAuthTokensOfScope({ kind: "user", userId: target.id });
         removeManagedUserEnv(target.id);
         webPushStore.removeMember(target.id);
+        // Where their pages go: an open page can outlive the record.
+        endPagerAddress(pagerSettings, target.id);
+        pagerDelivery.rescheduleMember(target.id);
+        webPushDelivery.rescheduleMember(target.id);
         // Logs the linked device out and deletes the WhatsApp session.
         await whatsappSupervisor.removeMember(target.id);
         // Stops their Discord bots and deletes the tokens and routes.
@@ -1395,9 +1404,10 @@ export function createUsersRoutes(
         // Stops their Telegram bot and deletes the token, routes and chats.
         telegramSupervisor.disconnect(target.id);
         removeMemberSkillFolders(target.id);
-        // Their own Claude and Codex sign-ins (task 548d607b). Another
-        // member's agent can still run a Claude session pinned to that home,
-        // with the token in memory: its process is released.
+        // Their own Claude and Codex sign-ins, API keys and cloud entry (task
+        // 548d607b). Another member's agent can still run a Claude session
+        // pinned to that home, with the token in memory: its process is
+        // released.
         await providerAccounts.signOutRemovedMember(target.id);
         agentManager.releaseClaudeRoot(
           personalProviderHome(target.id, "claude"),
@@ -1472,14 +1482,15 @@ export function createUsersRoutes(
         agentManager.refreshLimitedClaudeFamilies(target.id);
         if (!refusal) {
           await evictSessionsForUserId(target.id);
-          if ((await revokeInvitesForUser(target)) > 0) emitInvitesList();
           // A removed member keeps no sign-in email: it is free for another
-          // member, and a restored member comes back without one.
+          // member, and a restored member comes back without one. Before the
+          // links: a failed write of those throws.
           try {
             removeMemberEmail(target.id);
           } catch {
             console.error("[users] a removed member's email was not cleared");
           }
+          if ((await revokeInvitesForUser(target)) > 0) emitInvitesList();
         }
       }
       announceAppAudienceChanges(appAudienceBefore);
@@ -1515,6 +1526,20 @@ export function createUsersRoutes(
       // here, before anything moves.
       if ((await revokeInvitesForUser({ id, name: member.user.name })) > 0)
         emitInvitesList();
+      // The same for their sessions and their sign-in email.
+      const notSaved = {
+        ok: false as const,
+        status: 500 as const,
+        code: "not_saved",
+        error:
+          "The office could not end this member's old sign-ins, so the member was not restored. Try again.",
+      };
+      if (!(await endSessionsForRestore(id))) return notSaved;
+      try {
+        removeMemberEmail(id);
+      } catch {
+        return notSaved;
+      }
       // Files first, then the record, then the archive goes: the live
       // record wins at boot, so a crash part way loses nothing. A refused
       // seat moves nothing, nor does a caller who lost the right while the

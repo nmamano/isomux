@@ -23,7 +23,12 @@ import {
   validateSession,
 } from "../auth.ts";
 import * as persistence from "../persistence.ts";
-import { getUserById, getUserByName, setUserRoleById } from "../users.ts";
+import {
+  getUserById,
+  getUserByName,
+  setUserRoleById,
+  updateUserById,
+} from "../users.ts";
 import { managedUserEnvNotesPath, managedUserEnvPath } from "../user-env.ts";
 import * as apiTokens from "../api-tokens.ts";
 import { MEMBER_BEING_REMOVED } from "../member-removal.ts";
@@ -54,6 +59,19 @@ import {
 } from "../provider-homes.ts";
 import { setSessionClaudeConfigDir } from "../persistence.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
+import * as managers from "../office-managers.ts";
+import {
+  PROVIDER_KEYS_DIR,
+  providerApiKeyPath,
+  readProviderApiKey,
+  saveProviderApiKey,
+  type ProviderApiKeyOwner,
+} from "../provider-api-keys.ts";
+import {
+  claudeCloudEntryPath,
+  readClaudeCloudEntry,
+  saveClaudeCloudEntry,
+} from "../claude-cloud-entries.ts";
 
 let server: TestServer | null = null;
 // Undo what a case broke in the shared state root, after the server stops:
@@ -216,6 +234,24 @@ async function spawn(
   );
   if (!info) throw new Error(`spawn ${name} returned null`);
   return info;
+}
+
+// While `broken`, each write of this state file throws, as a full disk would.
+// One per case: a second spyOn would wrap the first.
+function writesOf(file: string) {
+  const writes = { broken: false, failed: 0 };
+  const real = persistence.atomicWriteFileSync;
+  const spy = spyOn(persistence, "atomicWriteFileSync").mockImplementation(
+    (path, data, mode) => {
+      if (writes.broken && path === join(STATE_ROOT, file)) {
+        writes.failed++;
+        throw new Error("simulated write failure");
+      }
+      return real(path, data, mode);
+    },
+  );
+  restores.push(() => spy.mockRestore());
+  return writes;
 }
 
 const managerOf = (srv: TestServer, agentId: string) =>
@@ -979,6 +1015,205 @@ describe("the member's own Claude and Codex sign-ins", () => {
   });
 });
 
+// The keys and the cloud entry of the Model providers page are the member's
+// own sign-ins too.
+describe("the member's own API keys and cloud entry", () => {
+  const routes = {
+    "Claude key": {
+      path: (o: ProviderApiKeyOwner) => providerApiKeyPath("claude", o),
+      save: (o: ProviderApiKeyOwner) =>
+        saveProviderApiKey("claude", o, "sk-ant-test"),
+      saved: (o: ProviderApiKeyOwner) =>
+        readProviderApiKey("claude", o) !== null,
+    },
+    "Codex key": {
+      path: (o: ProviderApiKeyOwner) => providerApiKeyPath("codex", o),
+      save: (o: ProviderApiKeyOwner) =>
+        saveProviderApiKey("codex", o, "sk-test"),
+      saved: (o: ProviderApiKeyOwner) =>
+        readProviderApiKey("codex", o) !== null,
+    },
+    "cloud entry": {
+      path: claudeCloudEntryPath,
+      save: (o: ProviderApiKeyOwner) =>
+        saveClaudeCloudEntry(o, {
+          cloud: "vertex",
+          projectId: "test-project",
+          region: "global",
+          credential: { kind: "machine" },
+        }),
+      saved: (o: ProviderApiKeyOwner) => readClaudeCloudEntry(o) !== null,
+    },
+  };
+  const savedOf = (owner: ProviderApiKeyOwner) =>
+    Object.entries(routes)
+      .filter(([, route]) => route.saved(owner))
+      .map(([name]) => name);
+  const ALL = Object.keys(routes);
+
+  async function officeWithKeys() {
+    const srv = (server = await startTestServer());
+    restores.push(() =>
+      rmSync(PROVIDER_KEYS_DIR, { recursive: true, force: true }),
+    );
+    const owner = await srv.seedOwner("Morgan");
+    await srv.seedMember("Mia");
+    return { srv, owner, mia: { userId: idOf("Mia") } };
+  }
+
+  it("go at the removal, a restore brings none back, and the heir's and the office's stay", async () => {
+    const { srv, owner, mia } = await officeWithKeys();
+    const others = [{ userId: idOf("Morgan") }, { office: true as const }];
+    for (const one of [mia, ...others])
+      for (const route of Object.values(routes)) route.save(one);
+    expect(savedOf(mia)).toEqual(ALL);
+
+    await removeMember(srv, "Mia", owner.rawSessionId);
+    expect(savedOf(mia)).toEqual([]);
+    for (const other of others) expect(savedOf(other)).toEqual(ALL);
+
+    await restore(srv, mia.userId, owner.rawSessionId);
+    expect(idOf("Mia")).toBe(mia.userId);
+    expect(savedOf(mia)).toEqual([]);
+  });
+
+  for (const [name, route] of Object.entries(routes))
+    it(`${name}: a file that cannot be deleted keeps the member, and a retry removes them`, async () => {
+      const { srv, owner, mia } = await officeWithKeys();
+      // A folder in the file's place: the delete of the file fails.
+      mkdirSync(join(route.path(mia), "x"), { recursive: true });
+      const failed = await api(srv, "/api/users/Mia", {
+        method: "DELETE",
+        rawSessionId: owner.rawSessionId,
+      });
+      expect(failed.status).toBeGreaterThanOrEqual(500);
+      expect(getUserById(mia.userId)).toBeDefined();
+
+      rmSync(route.path(mia), { recursive: true });
+      await removeMember(srv, "Mia", owner.rawSessionId);
+      expect(getUserById(mia.userId)).toBeUndefined();
+    });
+});
+
+describe("where the member's pages go", () => {
+  const TOKEN = "fake-page-token-0001";
+  const hook = (token: string) =>
+    `https://discord.com/api/webhooks/${"1".repeat(18)}/${token}`;
+  const MIAS = hook(TOKEN);
+  const MORGANS = hook("fake-page-token-0002");
+  const DISCORD_ID = "2".repeat(18);
+
+  async function pagedOffice() {
+    const sent: { url: string; text: string }[] = [];
+    const srv = (server = await startTestServer({
+      startServer: {
+        pagerFetch: async (url, init) => {
+          const { content } = JSON.parse(init.body as string);
+          sent.push({ url, text: content });
+          return new Response(null, { status: 204 });
+        },
+      },
+    }));
+    const owner = await srv.seedOwner("Morgan");
+    const mia = await srv.seedMember("Mia");
+    const saveSettings = async (
+      name: string,
+      rawSessionId: string,
+      body: unknown,
+    ) =>
+      expect(
+        (
+          await api(srv, `/api/users/${name}/pager-settings`, {
+            method: "PATCH",
+            rawSessionId,
+            body,
+          })
+        ).status,
+      ).toBe(200);
+    await saveSettings("Mia", mia.rawSessionId, {
+      webhookUrl: MIAS,
+      discordUserId: DISCORD_ID,
+      repeatMinutes: 30,
+      askRings: "every",
+    });
+    return { srv, owner, miaId: idOf("Mia"), sent, saveSettings };
+  }
+
+  it("gets no more after the removal, also when the heir deletes the agent that paged; a restore brings back the other page settings only", async () => {
+    const { srv, owner, miaId, sent, saveSettings } = await pagedOffice();
+    await saveSettings("Morgan", owner.rawSessionId, { webhookUrl: MORGANS });
+    const room = srv.agentManager.getRooms()[0].id;
+    expect(updateUserById(miaId, { allowedRooms: [room] }).ok).toBe(true);
+    const agent = await spawn(srv, "Asker", "Mia");
+    const opened = await api(srv, `/api/agents/${agent.id}/asks`, {
+      method: "POST",
+      bearer: getAgentTokenRaw(agent.id)!,
+      body: { text: "Restart it?", member: ["Mia", "Morgan"], page: true },
+    });
+    expect(opened.status).toBe(201);
+    const to = (url: string) => sent.filter((one) => one.url === url);
+    await waitUntil(
+      () => to(MIAS).length === 1 && to(MORGANS).length === 1,
+      "the page to both",
+    );
+
+    await removeMember(srv, "Mia", owner.rawSessionId);
+    expect(managerOf(srv, agent.id)).toBe(idOf("Morgan"));
+
+    // Past the space between two sends to one address.
+    const realNow = Date.now;
+    const clock = spyOn(Date, "now").mockImplementation(
+      () => realNow() + 60_000,
+    );
+    restores.push(() => clock.mockRestore());
+    await srv.agentManager.kill(agent.id);
+    // Both notices leave in the same step, so Morgan's says that Mia's would
+    // have gone out too.
+    await waitUntil(() => to(MORGANS).length === 2, "the close to Morgan");
+    await sleep(20);
+    expect(to(MIAS)).toHaveLength(1);
+    expect(filesHolding(srv.stateRoot, TOKEN)).toEqual([]);
+
+    await restore(srv, miaId, owner.rawSessionId);
+    expect(managers.pagerSettings.get(miaId)).toEqual({
+      repeatMinutes: 30,
+      askRings: "every",
+    });
+  });
+
+  it("a write that fails keeps the member, and a retry removes them", async () => {
+    const { srv, owner, miaId } = await pagedOffice();
+    const writes = writesOf("pager-settings.json");
+    writes.broken = true;
+    const failed = await api(srv, "/api/users/Mia", {
+      method: "DELETE",
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(writes.failed).toBe(1);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    expect(getUserById(miaId)).toBeDefined();
+
+    writes.broken = false;
+    await removeMember(srv, "Mia", owner.rawSessionId);
+    expect(filesHolding(srv.stateRoot, TOKEN)).toEqual([]);
+  });
+
+  it("a mention with no address goes too, and a member with neither needs no write", async () => {
+    const { srv, owner, saveSettings } = await pagedOffice();
+    const kim = await srv.seedMember("Kim");
+    const kimId = idOf("Kim");
+    await saveSettings("Kim", kim.rawSessionId, { discordUserId: DISCORD_ID });
+    await removeMember(srv, "Kim", owner.rawSessionId);
+    expect(managers.pagerSettings.get(kimId).discordUserId).toBeUndefined();
+
+    await srv.seedMember("Lee");
+    const writes = writesOf("pager-settings.json");
+    writes.broken = true;
+    await removeMember(srv, "Lee", owner.rawSessionId);
+    expect(writes.failed).toBe(0);
+  });
+});
+
 describe("provider homes at boot", () => {
   const ORPHAN = "0dd1d00d";
   const EXPIRED = "abcdef01";
@@ -1380,5 +1615,95 @@ describe("sign-in links across a delete and a restore", () => {
 
     await removeMember(srv, "Mia", owner.rawSessionId);
     expect(gap).toEqual(DEAD);
+  });
+});
+
+// A browser signed in before the removal stays signed out after a restore,
+// also when the end of its session never reached the sessions file.
+describe("browser sessions across a delete and a restore", () => {
+  const statusOf = async (srv: TestServer, rawSessionId: string) =>
+    (await api(srv, "/api/sessions", { rawSessionId })).status;
+  const stored = (userId: string) =>
+    Object.values(
+      JSON.parse(readFileSync(join(STATE_ROOT, "sessions.json"), "utf8")) as {
+        [hash: string]: { userId: string };
+      },
+    ).filter((row) => row.userId === userId).length;
+
+  // Mia is removed while the sessions file cannot be written: her session has
+  // ended and its row is still in the file.
+  async function removedWithRow() {
+    const srv = (server = await startTestServer());
+    const owner = (await srv.seedOwner("Morgan")).rawSessionId;
+    const old = (await srv.seedMember("Mia")).rawSessionId;
+    const miaId = idOf("Mia");
+    expect(await statusOf(srv, old)).toBe(200);
+    const writes = writesOf("sessions.json");
+    writes.broken = true;
+    await removeMember(srv, "Mia", owner);
+    expect(writes.failed).toBeGreaterThan(0);
+    expect(await statusOf(srv, old)).toBe(401);
+    writes.broken = false;
+    return { srv, owner, old, miaId, writes };
+  }
+
+  type Step = (r: {
+    srv: TestServer;
+    owner: string;
+    old: string;
+  }) => Promise<TestServer>;
+  const between: [string, Step][] = [
+    ["at once", async ({ srv }) => srv],
+    ["after a restart", ({ srv }) => srv.restart()],
+    [
+      "after a restart and a use of the old cookie",
+      async ({ srv, owner, old }) => {
+        const again = await srv.restart();
+        // The first request of a boot saves the file, and the next save on a
+        // request comes 30 s later: the use drops the row from memory only.
+        expect(await statusOf(again, owner)).toBe(200);
+        expect(await statusOf(again, old)).toBe(401);
+        return again;
+      },
+    ],
+  ];
+  for (const [when, step] of between)
+    it(`a restore ${when} leaves the old browser signed out, also after the next restart`, async () => {
+      const removed = await removedWithRow();
+      const { owner, old, miaId } = removed;
+      const now = (server = await step(removed));
+      // The case is there: a boot would read the row.
+      expect(stored(miaId)).toBe(1);
+
+      await restore(now, miaId, owner);
+      expect(await statusOf(now, old)).toBe(401);
+      const next = (server = await now.restart());
+      expect(await statusOf(next, owner)).toBe(200);
+      expect(await statusOf(next, old)).toBe(401);
+    });
+
+  it("a restore that cannot save their end is refused, and a retry works", async () => {
+    const { srv, owner, old, miaId, writes } = await removedWithRow();
+    const now = (server = await srv.restart());
+    writes.broken = true;
+    // The second one finds no session in memory.
+    for (let i = 0; i < 2; i++) {
+      const failed = await api(now, `/api/removed-members/${miaId}/restore`, {
+        method: "POST",
+        rawSessionId: owner,
+        body: {},
+      });
+      expect([failed.status, errCode(failed)]).toEqual([500, "not_saved"]);
+      expect(getUserById(miaId)).toBeUndefined();
+      expect((await listRemoved(now, owner)).map((m) => m.user.id)).toEqual([
+        miaId,
+      ]);
+    }
+
+    writes.broken = false;
+    await restore(now, miaId, owner);
+    const next = (server = await now.restart());
+    expect(getUserById(miaId)).toBeDefined();
+    expect(await statusOf(next, old)).toBe(401);
   });
 });

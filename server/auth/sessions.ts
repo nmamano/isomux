@@ -18,6 +18,7 @@ import {
   persistSessions,
   type RevokeResult,
   safeHashEq,
+  saveEnds,
   sessions,
   type StoredSession,
   unsavedEnds,
@@ -106,12 +107,25 @@ export async function logoutBySessionHash(
 // so a disk write failure rolls them back and surfaces the error. Here the
 // caller ends authority (a deleted user, an operator's revoke), and a rollback
 // would keep it. Log loudly and continue; `saved: false` tells the caller
-// the sessions come back at a restart. For a deleted user the next
-// validateSession on any reused cookie re-evicts the disk row.
+// the sessions come back at a restart. For a deleted user they sign nobody in
+// while there is no record, and endSessionsForRestore ends them before a
+// restore.
 export async function evictSessionsForUserId(
   userId: string,
 ): Promise<{ count: number; saved: boolean }> {
   return mutate(() => evictSessionsOf(userId));
+}
+
+// Before a removed member comes back: false when the end of their sessions is
+// not on disk. The file is always written: validateByHash drops a session with
+// no user record from memory only, so an old one can be in the file with no
+// session here and no mark in unsavedEnds.
+export async function endSessionsForRestore(userId: string): Promise<boolean> {
+  return mutate(() => {
+    evictSessionsOf(userId);
+    unsavedEnds.sessions = true;
+    return saveEnds();
+  });
 }
 
 // The body of evictSessionsForUserId. Caller holds the mutex.

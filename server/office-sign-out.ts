@@ -15,6 +15,7 @@ import {
   whatsappSupervisor,
 } from "./office-managers.ts";
 import { cancelOfficeMoveOf } from "./office-move-wiring.ts";
+import { endPagerAddress } from "./pager-settings.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 
 // Runs one step. False when it threw. The log line is fixed text: these files
@@ -73,10 +74,8 @@ export const signOutEnds: Pick<
       webPushStore.removeMember(userId);
     });
     const webhookEnded = done("the page webhook", () => {
-      const { webhookUrl, discordUserId } = pagerSettings.get(userId);
-      pageWebhook = webhookUrl !== undefined;
-      if (webhookUrl === undefined && discordUserId === undefined) return;
-      pagerSettings.update(userId, { webhookUrl: null, discordUserId: null });
+      pageWebhook = pagerSettings.get(userId).webhookUrl !== undefined;
+      endPagerAddress(pagerSettings, userId);
     });
     // The open pages go by the settings as they are now.
     pagerDelivery.rescheduleMember(userId);

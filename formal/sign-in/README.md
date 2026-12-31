@@ -1,6 +1,6 @@
 # The sign-in model in Tamarin and TLA+
 
-The sign-in model shows how an Isomux office signs people and devices in: sign-in links, email sign-in with its code, the confirm link, sessions, member delete and restore, admin revoke, agents, the offered office tab, and the pairing codes of the browser extension and the computer companion. Tamarin checks the claims that need an attacker who reads, replays and forges every message on the network: no takeover of a session or a device, and what an admin revoke ends. TLC checks the claims that restate the server's checks, on TLA+ copies of the same rules. The rules copy the server's checks; each rule's comment names the function or route it copies. A small spec of its own, `MadeByOwner.tla`, checks what an owner made before they lost the role or were signed out: links for other members and an office move.
+The sign-in model shows how an Isomux office signs people and devices in: sign-in links, email sign-in with its code, the confirm link, sessions, member delete and restore, admin revoke, agents, the offered office tab, and the pairing codes of the browser extension and the computer companion. Tamarin checks the claims that need an attacker who reads, replays and forges every message on the network: no takeover of a session or a device, and what an admin revoke ends. TLC checks the claims that restate the server's checks, on TLA+ copies of the same rules. The rules copy the server's checks; each rule's comment names the function or route it copies. A small spec of its own, `MadeByOwner.tla`, checks what an owner made before they lost the role or were signed out: links for other members and an office move. Another, `RestoredSessions.tla`, checks that no session from before a member removal works after a restore.
 
 A lemma stays in Tamarin only when its claim needs the attacker's message deduction (a `K()` fact) or a proof for any number of sessions, or when a kept lemma needs it (a witness that its premise can happen). The comment line `// Tamarin:` above each lemma gives that reason.
 
@@ -54,7 +54,7 @@ Each one keeps every attack of the code:
 
 ## The TLA+ specs
 
-This section is about the first two specs, and [MadeByOwner](#what-an-owner-made) about the third.
+This section is about the first two specs. [MadeByOwner](#what-an-owner-made) and [RestoredSessions](#sessions-across-a-restore) are about the others.
 
 `SignInCore.tla` copies the rules of core.spthy, `SignInEmail.tla` those of email.spthy, without the attacker's knowledge: anyone can use any link, code, session or credential at any time (an accept with no browser, a redeem with no device, the mailbox sign-in). That only adds traces. The rules that only give the attacker something (the leaks, a mailbox or agent compromise, the disk reads, the offered tab) are left out.
 
@@ -76,11 +76,21 @@ Each model of these two specs has one owner and one member, and up to 8 steps. E
 
 - **Requests are two steps**, the authorization and the write, so an event can come between them.
 - **Two writes of an event can fail**, the links and the end of the move, and the server can restart at any step: a link row that is gone from memory only comes back from the file. The sessions write needs no failure here: O can sign in at any time while they have a record, so a session that a restart brings back adds nothing.
-- **A delete is two steps**, as in the code: the record and the move in one mutex section, then the sessions and the links. A restore can come between them. In the code the sessions and the links are two mutex sections, and here they are one step. That hides nothing: with the sessions gone and the links still there, the state is that of a failed links write.
+- **A delete is two steps**, as in the code: the record and the move in one mutex section, then the sessions and the links. A restore can come between them. In the code the sessions and the links are two mutex sections, and here they are one step. With the sessions gone and the links still there, the state is that of a failed links write. A failed write of the sessions is in `RestoredSessions.tla`.
 - **With the role back, a request whose session is live is an owner's.** O can ask for a link, lose the role, get it back and then get the link: that link works. A request whose own session ended never counts as one.
 - **The revoke says what it did not save.** The claims do not hold for a part that its answer reported as not saved.
 
 A mutant leaves out one guard of the server (`Bugs`). `check.sh` also runs each event alone, for the links and for the move, with every guard left out (`noGuards-*`): each one reaches the violation. A witness here is an invariant `W_*` that TLC must report as violated.
+
+### Sessions across a restore
+
+`RestoredSessions.tla` has the sessions of one member, in memory and in `sessions.json`, across removals, restores and restarts. The state space is finite, with three sessions and no step bound.
+
+- **The write can fail** at the removal and at the restore. A removal goes on without it; a restore is refused.
+- **A restart can come at any step**, also between the record and the end of the sessions.
+- **A cookie used with no record** drops its session from memory only (`validateByHash`), so the file can hold a session that neither the memory nor the mark of `saveEnds` shows. The restore therefore always writes the file (`endSessionsForRestore`); the mutant `always` leaves that out.
+
+The mutants (`Bugs`) and the `W_*` witnesses work as in `MadeByOwner.tla`.
 
 ## What it proves
 
@@ -102,6 +112,8 @@ The numbers are the lemma numbers in the theories; a TLA+ claim keeps the name o
 | 14 `code_in_asking_browser`, `code_after_restart`, `wall_row_code_only` | TLA+, email                | A wall row signs in only through its code, never as a link; the code signs in only the browser that asked for it, and only while the server that minted it runs.                                                                      |
 | 12 `revoke_*`                                                           | Tamarin, core              | After an admin revoke of m, the attacker holds a session or a device of m only through a new escape after the revoke, an agent of m, or a session of another owner.                                                                   |
 | 13 `exec_*`                                                             | TLA+, and Tamarin for five | Each honest flow can run. Tamarin keeps the flows that show a kept lemma's premise can happen: `exec_attacker_spawns_agent`, `exec_tab_mints_link`, `exec_revoke_then_sign_in`, `exec_revoke_then_pair` and `exec_wall_code_sign_in`. |
+
+`RestoredSessions.tla` has one claim (TLA+): a session from before a member removal signs nobody in after the restore, also after a restart (`OldSessionsDead`).
 
 `MadeByOwner.tla` has claims of its own (TLA+): what an owner made before a delete, a demotion or an admin revoke opens nothing after it (`LinksEnded`, `MoveEnded`), and no such event takes a link that another owner or the admin socket made (`OthersStay`).
 
@@ -138,7 +150,7 @@ To find a trace again after a rule change: run `tamarin-prover interactive forma
 
 - **API tokens.** A token has no `device:manage`, but it has `agent:manage`: it can spawn an agent, and that agent mints pairing codes. The model counts a stolen token as a compromised agent.
 - **Company sign-in** (`formal/company-sign-in`), a way in of its own. In the steps of this model it refuses links and wall mails, which only takes traces away, and a revoke also disconnects the member's company account.
-- **Failed writes** (but `MadeByOwner.tla` has them). Paths where a write to the state files fails and the code rolls back.
+- **Failed writes** (but `MadeByOwner.tla` has them for the links and the move, and `RestoredSessions.tla` for the sessions). Paths where a write to the state files fails and the code rolls back.
 - **The peek.** The accept page reads a link outside the auth mutex (`peekInvite`) to choose what to show. The model has only the check that `acceptInvite` does inside the mutex, as one step.
 - **Owners made later.** Owners exist from the start (`CreateMember(o, 'owner')`); there is no promotion (`MadeByOwner.tla` has one).
 - **A browser that changes member.** A browser whose session ended and that then signs in as another member is a new browser in the model, except for the email code, which signs in the browser that asked (`SignInEmail.tla` `AcceptCode`). A browser keeps its pending cookie after a code accept, which only adds traces.

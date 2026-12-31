@@ -23,7 +23,8 @@
 // Seam: startTestServer() with a configured Public URL, the mail transport
 // replaced by a capture (setMailTransportForTest). Zero LLM.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, spyOn } from "bun:test";
+import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import type { SeededIdentity } from "./harness.ts";
 import {
@@ -52,6 +53,9 @@ import {
 import { chmodSync, readFileSync, writeFileSync } from "fs";
 import { mintApiToken } from "../api-tokens.ts";
 import { getUserByName } from "../users.ts";
+import * as persistence from "../persistence.ts";
+import { STATE_ROOT } from "../config.ts";
+import { mintMemberLink } from "./member-link.ts";
 
 const ORIGIN = "https://office.example.test";
 const PASSWORD = "pw-SECRET-7f3a91";
@@ -59,8 +63,11 @@ const PASSWORD = "pw-SECRET-7f3a91";
 let server: TestServer | null = null;
 let sent: OutgoingMail[] = [];
 let failSends = false;
+let writeSpy: { mockRestore(): void } | null = null;
 
 afterEach(async () => {
+  writeSpy?.mockRestore();
+  writeSpy = null;
   try {
     setMailTransportForTest(null);
   } catch {
@@ -725,6 +732,62 @@ describe("member email: deleting a member", () => {
       session: owner.rawSessionId,
     });
     expect(restored.status).toBeLessThan(300);
+    expect(getMemberEmail(piaId)).toBeNull();
+  });
+
+  // Pia has an address; while `broken` names a state file, its writes throw.
+  async function withFailingWrites() {
+    const { srv, owner } = await office();
+    await pendingMember(srv, owner, "Pia");
+    const piaId = getUserByName("Pia")!.id;
+    expect((await setEmail(srv, owner, "Pia", "pia@example.com")).status).toBe(
+      200,
+    );
+    const writes = { broken: null as string | null, failed: 0 };
+    const real = persistence.atomicWriteFileSync;
+    writeSpy = spyOn(persistence, "atomicWriteFileSync").mockImplementation(
+      (path, data, mode) => {
+        if (path === writes.broken) {
+          writes.failed++;
+          throw new Error("simulated write failure");
+        }
+        return real(path, data, mode);
+      },
+    );
+    const call = (method: string, path: string) =>
+      api(srv, path, { method, session: owner.rawSessionId });
+    return {
+      piaId,
+      writes,
+      remove: () => call("DELETE", "/api/users/Pia"),
+      restore: () => call("POST", `/api/removed-members/${piaId}/restore`),
+    };
+  }
+
+  it("an address the removal could not clear goes at the restore, which is refused while that cannot be saved", async () => {
+    const { piaId, writes, remove, restore } = await withFailingWrites();
+    writes.broken = MEMBER_EMAILS_FILE;
+    expect((await remove()).status).toBe(204);
+    expect(writes.failed).toBe(1);
+    expect(getMemberEmail(piaId)?.email).toBe("pia@example.com");
+
+    const refused = await restore();
+    expect([refused.status, code(refused)]).toEqual([500, "not_saved"]);
+    expect(getUserByName("Pia")).toBeUndefined();
+
+    writes.broken = null;
+    expect((await restore()).status).toBeLessThan(300);
+    expect(getUserByName("Pia")?.id).toBe(piaId);
+    expect(getMemberEmail(piaId)).toBeNull();
+  });
+
+  it("their address is free also when the removal could not save the end of their sign-in links", async () => {
+    const { piaId, writes, remove } = await withFailingWrites();
+    await mintMemberLink("Pia");
+    writes.broken = join(STATE_ROOT, "invites.json");
+    expect((await remove()).status).toBeGreaterThanOrEqual(500);
+    expect(writes.failed).toBeGreaterThan(0);
+    expect(getUserByName("Pia")).toBeUndefined();
     expect(getMemberEmail(piaId)).toBeNull();
   });
 });

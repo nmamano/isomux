@@ -166,11 +166,13 @@ disk_mb=${TLC_DISK_MB:-20000}
 logs=$tla_cache/logs
 
 # The module of a cfg: SignInEmail*.cfg checks SignInEmail.tla,
-# MadeByOwner.cfg MadeByOwner.tla, every other cfg SignInCore.tla.
+# MadeByOwner.cfg MadeByOwner.tla, RestoredSessions.cfg RestoredSessions.tla,
+# every other cfg SignInCore.tla.
 module_of() {
   case "$1" in
     SignInEmail*) echo SignInEmail ;;
     MadeByOwner*) echo MadeByOwner ;;
+    RestoredSessions*) echo RestoredSessions ;;
     *) echo SignInCore ;;
   esac
 }
@@ -266,7 +268,7 @@ expect() {
 }
 
 # The TLC models that hold every property (README "The TLA+ specs").
-models=(SignInLinks SignInDevices SignInEmail MadeByOwner)
+models=(SignInLinks SignInDevices SignInEmail MadeByOwner RestoredSessions)
 
 # <label>|<base cfg>|<tags>: a run of that model meets the tags in order
 # (the witness W; grep MarkAny and Mark( in the .tla for the tags). A
@@ -370,12 +372,19 @@ mutants=(
   'restoreDrops:"restoreDrops":MadeByOwner:LinksEnded'
   'removeThrows:"removeThrows":MadeByOwner:MoveEnded'
   'extendMaker:"extendMaker":MadeByOwner:LinksEnded'
+  # In RestoredSessions too. always: the restore writes the file only when it
+  # ended a session or saveEnds has its mark.
+  'ends:"ends":RestoredSessions:OldSessionsDead'
+  'always:"always":RestoredSessions:OldSessionsDead'
+  'refuses:"refuses":RestoredSessions:OldSessionsDead'
 )
 
-# The witnesses of MadeByOwner: states that the shipped model must reach, each
-# an invariant W_* that TLC must report as violated.
+# The witnesses of MadeByOwner and RestoredSessions: states that the shipped
+# model must reach, each an invariant W_* that TLC must report as violated.
 owner_witnesses=(W_OtherAfterEvent W_StaleRow W_StaleMove W_NewLinkAfterReturn
   W_NewMoveAfterReturn W_RestoreBeforeTail)
+restored_witnesses=(W_BackInMemory W_NoMark W_Refused W_NewSession
+  W_RestoreFirst)
 
 # MadeByOwner with every guard left out: each event alone, for the links and
 # for the move, must reach the violation.
@@ -393,6 +402,11 @@ run_tlc_all() {
     IFS=: read -r label bugs base prop <<<"$entry"
     derive "$base" "$scratch/tlc/$base-$label.cfg" "$prop" "$bugs" ""
     expect "$base-$label" "$(module_of "$base")" "$scratch/tlc/$base-$label.cfg" "$prop"
+  done
+  base=RestoredSessions
+  for w in "${restored_witnesses[@]}"; do
+    derive "$base" "$scratch/tlc/$base-$w.cfg" "$w" "" ""
+    expect "$base-$w" "$base" "$scratch/tlc/$base-$w.cfg" "$w"
   done
   base=MadeByOwner
   for w in "${owner_witnesses[@]}"; do
