@@ -4944,7 +4944,7 @@ Cosas que puedes hacer por él:
   "officeMove.report.leftBehind.push":
     "Vuelve a activar las Notificaciones en cada dispositivo, en Integraciones → Avisos.",
   "officeMove.report.leftBehind.mail":
-    "Vuelve a configurar el correo en Ajustes → Oficina → Correo.",
+    "Esta oficina aún no puede enviar correo: configúralo en Ajustes → Oficina → Correo.",
   "officeMove.report.leftBehind.sshKeys":
     "Las claves SSH que inician sesión en la máquina antigua se quedaron allí. Esta máquina conserva las suyas.",
   "officeMove.report.renamed":

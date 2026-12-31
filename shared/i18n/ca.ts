@@ -4949,7 +4949,7 @@ Coses que pots fer per ell:
   "officeMove.report.leftBehind.push":
     "Torna a activar les Notificacions a cada dispositiu, a Integracions → Avisos.",
   "officeMove.report.leftBehind.mail":
-    "Torna a configurar el correu a Configuració → Oficina → Correu.",
+    "Aquesta oficina encara no pot enviar correu: configura'l a Configuració → Oficina → Correu.",
   "officeMove.report.leftBehind.sshKeys":
     "Les claus SSH que inicien sessió a la màquina antiga s'hi han quedat. Aquesta màquina conserva les seves.",
   "officeMove.report.renamed":

@@ -4784,7 +4784,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.report.leftBehind.push":
     "Turn Notifications on again on each device, in Integrations → Pager.",
   "officeMove.report.leftBehind.mail":
-    "Set up mail again in Settings → Office → Mail.",
+    "This office cannot send mail yet: set it up in Settings → Office → Mail.",
   "officeMove.report.leftBehind.sshKeys":
     "The SSH keys that log in to the old machine stayed there. This machine keeps its own.",
   "officeMove.report.renamed":

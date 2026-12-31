@@ -4431,7 +4431,7 @@ export const zh: Catalog = {
   "officeMove.report.leftBehind.push":
     "请在每台设备上的“集成 → 呼叫”中重新打开通知。",
   "officeMove.report.leftBehind.mail":
-    "请在“设置 → 办公室 → 邮件”中重新设置邮件。",
+    "这个办公室还不能发送邮件：请在“设置 → 办公室 → 邮件”中设置。",
   "officeMove.report.leftBehind.sshKeys":
     "可登录旧机器的 SSH 密钥留在了旧机器上。这台机器保留自己的密钥。",
   "officeMove.report.renamed":
