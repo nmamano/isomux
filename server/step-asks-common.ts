@@ -153,6 +153,7 @@ export const STEP_FAMILY = {
   "member-pack": "members",
   "member-preferences": "members",
   "member-view": "members",
+  "room-order": "members",
   "member-avatar": "members",
   "member-os-user": "members",
   "member-remove": "members",
@@ -164,6 +165,8 @@ export const STEP_FAMILY = {
   "sign-in-link-extend": "credentials",
   "member-email": "credentials",
   "session-revoke": "credentials",
+  "provider-remove": "credentials",
+  "push-device-off": "credentials",
   "api-token": "credentials",
   "api-token-revoke": "credentials",
   "secret-delete": "credentials",
@@ -180,6 +183,8 @@ export const STEP_FAMILY = {
   "telegram-route": "messaging",
   "whatsapp-route": "messaging",
   "messaging-route": "messaging",
+  "messaging-route-delete": "messaging",
+  "messaging-disconnect": "messaging",
 } as const satisfies Record<AskStep["kind"], StepFamilyName>;
 
 // The steps of one family.

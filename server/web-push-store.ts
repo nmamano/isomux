@@ -265,8 +265,11 @@ export interface WebPushStore {
     input: PushDeviceInput,
     stillAllowed?: () => boolean,
   ): Promise<PushDeviceRecord>;
-  // False when the member has no device with this id.
+  // The member turned it off. False when they have no device with this id.
   remove(userId: string, id: string): boolean;
+  // The devices the member turned off since the server started: the name and
+  // when. In memory only; one that the push service dropped is not here.
+  removals(userId: string): readonly { label: string; at: number }[];
   removeMember(userId: string): void;
   // The members with a device.
   memberIds(): string[];
@@ -284,10 +287,13 @@ export interface WebPushStore {
 export function createWebPushStore(
   persistence: WebPushPersistence,
   now: () => number = Date.now,
+  // Called after a write that took devices away, for any reason.
+  devicesGone: () => void = () => {},
 ): WebPushStore {
   let file: WebPushFile = { devices: [] };
   let available = true;
   let making: Promise<VapidKeys> | null = null;
+  const removals = new Map<string, { label: string; at: number }[]>();
 
   const loaded = persistence.load();
   if (loaded.kind === "unreadable") {
@@ -376,19 +382,29 @@ export function createWebPushStore(
 
     remove(userId, id) {
       ensureAvailable();
-      const before = file.devices.length;
-      withDevices(
-        file.devices.filter((d) => !(d.id === id && d.userId === userId)),
+      const device = file.devices.find(
+        (d) => d.id === id && d.userId === userId,
       );
-      return file.devices.length !== before;
+      if (!device) return false;
+      withDevices(file.devices.filter((d) => d !== device));
+      removals.set(userId, [
+        ...(removals.get(userId) ?? []),
+        { label: device.label, at: now() },
+      ]);
+      devicesGone();
+      return true;
     },
+
+    removals: (userId) => removals.get(userId) ?? [],
 
     removeMember(userId) {
       ensureAvailable();
       const devices = file.devices.filter((d) => d.userId !== userId);
       const { [userId]: ring, ...rings } = file.rings ?? {};
-      if (ring || devices.length !== file.devices.length)
-        write({ ...file, devices, rings });
+      const had = devices.length !== file.devices.length;
+      if (ring || had) write({ ...file, devices, rings });
+      removals.delete(userId);
+      if (had) devicesGone();
     },
 
     memberIds() {
@@ -428,7 +444,9 @@ export function createWebPushStore(
 
     drop(id) {
       ensureAvailable();
+      const before = file.devices.length;
       withDevices(file.devices.filter((d) => d.id !== id));
+      if (file.devices.length !== before) devicesGone();
     },
 
     setFailure(id, failure) {

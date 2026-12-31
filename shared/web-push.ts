@@ -22,6 +22,15 @@ export function base64UrlDecode(text: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
+// Whether a device's name holds the part that an agent gave in a
+// push-device-off step (task e45ae707), in any case. No part: every device.
+export function pushDeviceMatches(label: string, part?: string): boolean {
+  return (
+    part === undefined ||
+    label.trim().toLowerCase().includes(part.trim().toLowerCase())
+  );
+}
+
 // The first 16 hex characters of SHA-256(endpoint).
 export async function pushDeviceId(endpoint: string): Promise<string> {
   const digest = await crypto.subtle.digest(

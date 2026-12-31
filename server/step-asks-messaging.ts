@@ -1,6 +1,7 @@
-// Action steps on the member's messaging routes: a Discord route, a
-// WhatsApp row, a Telegram route, and a change to any of them. One family of
-// server/step-asks.ts (STEP_FAMILY in server/step-asks-common.ts).
+// Action steps on the member's messaging apps: a Discord route, a WhatsApp
+// row, a Telegram route, a change to any of them or its end, and an app
+// disconnected with all its routes. One family of server/step-asks.ts
+// (STEP_FAMILY in server/step-asks-common.ts).
 
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
 import type { PolicyFailure } from "./policy/core.ts";
@@ -48,6 +49,7 @@ import {
   firstRoute,
   invalid,
   isObject,
+  nameRefusal,
   notAllowed,
   unknownRoute,
   type CompleteInput,
@@ -342,6 +344,11 @@ function routeValues(found: FoundRoute): Record<string, unknown> {
       };
 }
 
+const APP_LABELS = {
+  whatsapp: "WhatsApp",
+  telegram: "Telegram",
+} as const;
+
 // What the agent reads when the step is done. `target` names the agent or
 // member an action step changes.
 function doneLine(step: S, target: string): LogMessage {
@@ -373,6 +380,18 @@ function doneLine(step: S, target: string): LogMessage {
       return msg("systemEntries.stepAsk.messagingRouteSet", {
         route: step.routeId,
       });
+    case "messaging-route-delete":
+      return msg("systemEntries.stepAsk.messagingRouteDeleted", {
+        route: step.routeId,
+      });
+    // No bot name: the server found the bot, and the agent may not have
+    // named it.
+    case "messaging-disconnect":
+      return step.app === "discord"
+        ? msg("systemEntries.stepAsk.discordBotDisconnected")
+        : msg("systemEntries.stepAsk.messagingDisconnected", {
+            app: APP_LABELS[step.app],
+          });
   }
 }
 
@@ -659,6 +678,71 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
     };
   }
 
+  // A messaging-disconnect step as the agent sent it, with a Discord bot's
+  // id for its name. Only for the agent's manager, checked before any read:
+  // what another member has connected is not this agent's to learn.
+  function completeDisconnect(
+    body: Record<string, unknown>,
+    input: CompleteInput,
+  ): { ok: true; step: AskStep } | StepFailure {
+    const { memberUserId, managerUserId } = input;
+    const kind = "messaging-disconnect";
+    const refused = nameRefusal(
+      {
+        kind: "browser-pairing",
+        memberUserId,
+        managerUserId,
+        isOfficeOwner: () => deps.isOfficeOwner(memberUserId),
+      },
+      () => invalid("the messaging apps are the manager's: ask your manager"),
+    );
+    if (refused) return refused;
+    const { app, botName } = body;
+    if (app !== "whatsapp" && app !== "telegram" && app !== "discord")
+      return invalid("step.app is whatsapp, discord or telegram");
+    if (app !== "discord")
+      return botName === undefined
+        ? { ok: true, step: { kind, app } }
+        : invalid("step.botName is for discord only");
+    if (
+      botName !== undefined &&
+      (typeof botName !== "string" || botName.trim() === "")
+    )
+      return invalid("step.botName is the name of a Discord bot");
+    if (!deps.runs) return invalid("this office runs no action steps");
+    const bots = deps.runs.discord.bots(memberUserId);
+    if (bots.length === 0)
+      return {
+        ok: false,
+        status: 409,
+        code: "step_done",
+        message: "this step is done",
+      };
+    const name = botName?.trim().toLowerCase();
+    const named =
+      name === undefined
+        ? bots
+        : bots.filter((bot) => bot.name.trim().toLowerCase() === name);
+    if (named.length === 0)
+      return {
+        ok: false,
+        status: 422,
+        code: "unknown_bot",
+        message: "your manager has no Discord bot with this name",
+      };
+    if (named.length > 1)
+      return {
+        ok: false,
+        status: 409,
+        code: "bot_name_needed",
+        message:
+          name === undefined
+            ? "your manager has more than one Discord bot: give botName"
+            : "more than one of your manager's Discord bots has this name: ask your manager to disconnect it in Integrations, Messages",
+      };
+    return { ok: true, step: { kind, app, botId: named[0].id } };
+  }
+
   // Why the member could not apply a messaging-route step, or null: the
   // route's PATCH as the member, then the agent the route has after the
   // change (set.agentId, else the route's own) by the routes' own rule, so
@@ -790,6 +874,29 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               ? runs.telegram.agentProblem(memberUserId, found.route.agentId)
               : runs.whatsapp.agentProblem(memberUserId, found.route.agentId);
         return problem === null && allSet(step.set, routeValues(found));
+      }
+      case "messaging-route-delete": {
+        const runs = deps.runs;
+        return !!runs && !findRoute(runs, memberUserId, step.routeId, step.app);
+      }
+      // WhatsApp keeps its rows while a dead link is made again, so its link
+      // alone being gone is no disconnect.
+      case "messaging-disconnect": {
+        const runs = deps.runs;
+        if (!runs) return false;
+        switch (step.app) {
+          case "whatsapp":
+            return (
+              !runs.whatsapp.linked(memberUserId) &&
+              runs.whatsapp.rows(memberUserId).length === 0
+            );
+          case "telegram":
+            return !runs.telegram.connected(memberUserId);
+          case "discord":
+            return !runs.discord
+              .bots(memberUserId)
+              .some((bot) => bot.id === step.botId);
+        }
       }
     }
   }
@@ -957,6 +1064,19 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
       }
       case "messaging-route":
         return completeMessagingRoute(body, memberUserId);
+      case "messaging-route-delete": {
+        const { routeId } = body;
+        if (typeof routeId !== "string" || routeId === "")
+          return invalid(
+            "step.routeId is the id of one of the member's routes",
+          );
+        if (!deps.runs) return invalid("this office runs no action steps");
+        const found = findRoute(deps.runs, memberUserId, routeId);
+        if (!found) return unknownRoute();
+        return { ok: true, step: { kind, app: found.app, routeId } };
+      }
+      case "messaging-disconnect":
+        return completeDisconnect(body, input);
     }
   }
 
@@ -984,6 +1104,29 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               method: "PATCH",
               path: `/api/${step.app}/routes/${encodeURIComponent(step.routeId)}`,
               body: step.set,
+            },
+          ],
+        };
+      case "messaging-route-delete":
+        return {
+          ok: true,
+          routes: [
+            {
+              method: "DELETE",
+              path: `/api/${step.app}/routes/${encodeURIComponent(step.routeId)}`,
+            },
+          ],
+        };
+      case "messaging-disconnect":
+        return {
+          ok: true,
+          routes: [
+            {
+              method: "DELETE",
+              path:
+                step.app === "discord"
+                  ? `/api/discord/bots/${encodeURIComponent(step.botId)}`
+                  : `/api/${step.app}`,
             },
           ],
         };
@@ -1160,6 +1303,14 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
       }
       case "messaging-route":
         return messagingRouteRefusal(step, askingAgentId, memberUserId);
+      case "messaging-route-delete":
+        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
+          ? notAllowed("this member cannot delete this route")
+          : null;
+      case "messaging-disconnect":
+        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
+          ? notAllowed("this member cannot disconnect this app")
+          : null;
     }
   }
 

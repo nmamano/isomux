@@ -35,6 +35,7 @@ import {
   type InstructionsScope,
   type ProviderAccountProvider,
   type ProviderAccountScope,
+  type ProviderCredential,
   type StepAskRequest,
 } from "../shared/types.ts";
 import type {
@@ -325,6 +326,19 @@ export interface StepRunDeps {
     seen: boolean;
     refusal(): { code: string; message: string } | null;
   } | null;
+  // Whether the member's or the office's account of this engine has this
+  // credential now (task e45ae707). "unknown" while a sign-in cannot be told:
+  // its check failed, or another sign-in waits or was interrupted.
+  providerCredential(
+    userId: string,
+    provider: ProviderAccountProvider,
+    scope: ProviderAccountScope,
+    credential: ProviderCredential,
+  ): Promise<"yes" | "no" | "unknown">;
+  // The devices that get the member's push notifications, and the ones they
+  // turned off since the server started, with when.
+  pushDevices(userId: string): { id: string; label: string }[];
+  pushRemovals(userId: string): { label: string; at: number }[];
   // The secret of this name in the scope, or null when there is none. Throws
   // SecretStoreUnreadableError: an unreadable file never reads as deleted.
   secret(scope: SecretScope, name: string): { createdAt: number } | null;
@@ -351,6 +365,8 @@ export interface MemberSettings {
   tucked: readonly string[];
   notifRooms: readonly string[];
   pushRooms: readonly string[];
+  // Every accessible room less the lobby, in the order of the member's tabs.
+  tabOrder: readonly string[];
 }
 
 // A step refused at create or at run.
@@ -442,6 +458,13 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
     "ownMessages",
   ],
   "messaging-route": ["kind", "routeId", "set"],
+  // The server fills app.
+  "messaging-route-delete": ["kind", "routeId"],
+  // The server stores the bot's id for botName.
+  "messaging-disconnect": ["kind", "app", "botName"],
+  "provider-remove": ["kind", "provider", "credential", "scope"],
+  "push-device-off": ["kind", "device"],
+  "room-order": ["kind", "rooms"],
   "storage-retention": ["kind", "set"],
   // The server fills targetId (task 33891b5b).
   "instructions-line": ["kind", "scope", "line"],

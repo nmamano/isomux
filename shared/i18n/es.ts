@@ -3185,6 +3185,8 @@ Cosas que puedes hacer por él:
   "asks.action.button.signInLinksRevoke": "Revocar los enlaces",
   "asks.action.button.apiTokenRevoke": "Revocar el token",
   "asks.action.button.secretDelete": "Eliminar el secreto",
+  "asks.action.button.routeDelete": "Eliminar la ruta",
+  "asks.action.button.pushOff": "Desactivar",
   "asks.action.button.roomGrant": "Dar acceso",
   "asks.action.button.roomRemove": "Quitar el acceso",
   "asks.action.button.makeOwner": "Hacer propietario",
@@ -3229,6 +3231,39 @@ Cosas que puedes hacer por él:
     "Solo {member} puede elegir el chat y aplicar.",
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "Esta ruta ya no existe.",
+  "asks.action.routeUnread": "No se pudo leer esta ruta.",
+  "asks.action.routeDeleteHint": "{agent} ya no podrá leer ni escribir ahí.",
+  "asks.action.routesLost": "También elimina sus rutas: {routes}.",
+  "asks.action.routesLostUnread": "También elimina todas sus rutas.",
+  "asks.action.providerSignIn": "Inicio de sesión",
+  "asks.action.providerCloud": "Bedrock o Vertex AI",
+  "asks.action.providerNext.signIn":
+    "Después, tus agentes de {provider} usarán tu inicio de sesión.",
+  "asks.action.providerNext.key":
+    "Después, tus agentes de {provider} usarán tu clave de API.",
+  "asks.action.providerNext.cloud":
+    "Después, tus agentes de {provider} usarán tu configuración de Bedrock o Vertex AI.",
+  "asks.action.providerNext.officeSignIn":
+    "Después, tus agentes de {provider} usarán el inicio de sesión de la oficina.",
+  "asks.action.providerNext.officeKey":
+    "Después, tus agentes de {provider} usarán la clave de API de la oficina.",
+  "asks.action.providerNext.officeCloud":
+    "Después, tus agentes de {provider} usarán la configuración de Bedrock o Vertex AI de la oficina.",
+  "asks.action.providerNext.variable":
+    "Después, tus agentes de {provider} usarán la clave de API de Variables o Secretos.",
+  "asks.action.providerUnused": "Tus agentes no lo usan ahora.",
+  "asks.action.providerNone":
+    "Después, tus agentes de {provider} dejarán de funcionar hasta que inicies sesión de nuevo.",
+  "asks.action.providerUnknown":
+    "No se pudo comprobar qué usarán después tus agentes de {provider}.",
+  "asks.action.providerOthers":
+    "Los agentes de otros miembros pueden perderlo.",
+  "asks.action.pushPrompt": "Elige un dispositivo",
+  "asks.action.pushNoMatch": "Ninguno de tus dispositivos coincide con {name}.",
+  "asks.action.pushUnread": "No se pudieron leer tus dispositivos.",
+  "asks.action.roomTabs": "Tus pestañas de salas",
+  "asks.action.roomTabsGone":
+    "Estas salas ya no están en tu barra de pestañas.",
   "asks.action.routeOtherMember": "Solo {member} puede aplicar.",
   "asks.action.browserMembers": "Miembros que eliges",
   "asks.action.browserAgentsNow": "Agentes: {agents}",
@@ -5593,6 +5628,24 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.whatsappRouted":
     "El chat de WhatsApp {chat} ahora va a {agent}.",
   "systemEntries.stepAsk.messagingRouteSet": "Ruta {route} cambiada.",
+  "systemEntries.stepAsk.messagingRouteDeleted": "Ruta {route} eliminada.",
+  "systemEntries.stepAsk.messagingDisconnected": "{app}: desconectado.",
+  "systemEntries.stepAsk.discordBotDisconnected":
+    "Bot de Discord desconectado.",
+  "systemEntries.stepAsk.providerSignedOut": "Sesión de {provider} cerrada.",
+  "systemEntries.stepAsk.providerSignedOutOffice":
+    "Sesión de {provider} de la oficina cerrada.",
+  "systemEntries.stepAsk.providerKeyRemoved":
+    "Clave de API de {provider} quitada.",
+  "systemEntries.stepAsk.providerKeyRemovedOffice":
+    "Clave de API de {provider} de la oficina quitada.",
+  "systemEntries.stepAsk.providerCloudRemoved":
+    "Bedrock o Vertex AI quitado de {provider}.",
+  "systemEntries.stepAsk.providerCloudRemovedOffice":
+    "Bedrock o Vertex AI de la oficina quitado de {provider}.",
+  "systemEntries.stepAsk.pushDeviceOff":
+    "Notificaciones push desactivadas en un dispositivo.",
+  "systemEntries.stepAsk.roomOrderSet": "Pestañas de salas reordenadas.",
   "systemEntries.stepAsk.storageRetentionSet": "Limpieza automática cambiada.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Línea añadida a las instrucciones.",

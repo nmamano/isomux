@@ -10,6 +10,7 @@ import type {
   MemberViewRoomStep,
 } from "../../shared/action-steps.ts";
 import { LOBBY_ROOM_ID } from "../../shared/types.ts";
+import { applyRoomOrder } from "../../shared/room-order.ts";
 import {
   roomViewLevel,
   viewStepRooms,
@@ -44,6 +45,7 @@ import type {
   Step,
   Value,
 } from "./ask-action-view.ts";
+import { otherMemberLine } from "./ask-action-sign-in.tsx";
 
 const PREFERENCE_LABEL: Record<string, PlainMessageKey> = {
   language: "settings.sidebar.language",
@@ -772,5 +774,44 @@ export function removedMemberView(
     // Restored or purged by someone else: a restore after a purge fails,
     // but the card cannot tell the two apart.
     goneDone: true,
+  };
+}
+
+// The member's room tabs now and after: the rooms of the step first, each
+// other one after them. A room that is no tab any more is left out.
+export function roomOrderView(
+  ctx: ActionContext,
+  s: Step<"room-order">,
+): ActionView {
+  const { allRooms, isMember, rooms, self, t } = ctx;
+  const name = (id: string) =>
+    (rooms.find((r) => r.id === id) ?? allRooms.find((r) => r.id === id))
+      ?.name ?? id;
+  const value = (ids: readonly string[]): Value => ({
+    value: ids.join(" "),
+    label: ids.map(name).join(", "),
+  });
+  const tucked = isMember ? self?.tucked : undefined;
+  const tabs = tucked
+    ? rooms.filter((r) => r.id !== LOBBY_ROOM_ID && !tucked.includes(r.id))
+    : null;
+  const left = tabs && s.rooms.some((id) => tabs.some((r) => r.id === id));
+  return {
+    name: t("asks.action.roomTabs"),
+    rows: [
+      {
+        key: "order",
+        label: t("asks.sortDir"),
+        ...(tabs ? { current: value(tabs.map((r) => r.id)) } : {}),
+        requested: value(
+          tabs ? applyRoomOrder(tabs, s.rooms).map((r) => r.id) : s.rooms,
+        ),
+      },
+    ],
+    loading: isMember && !tabs,
+    lines: [!isMember && otherMemberLine(ctx)],
+    marks: {},
+    gone: left === false ? t("asks.action.roomTabsGone") : null,
+    noApply: !isMember,
   };
 }

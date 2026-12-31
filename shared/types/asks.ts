@@ -154,6 +154,9 @@ export type {
   MemberOsUserStepRun,
   BrowserAccessSet,
   BrowserAccessStepRun,
+  MessagingDisconnectStep,
+  ProviderCredential,
+  PushDeviceOffStepRun,
 } from "../action-steps.ts";
 export { isActionStep } from "../action-steps.ts";
 

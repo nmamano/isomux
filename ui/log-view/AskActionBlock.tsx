@@ -25,18 +25,22 @@
 // What each kind draws is in ask-action-members.tsx,
 // ask-action-member-os-user.tsx, ask-action-sign-in.tsx and
 // ask-action-office.tsx; the outside-channel route cards (whatsapp-route,
-// discord-route, telegram-route, messaging-route) are in
-// ask-action-routes.tsx.
+// discord-route, telegram-route, messaging-route, messaging-route-delete,
+// messaging-disconnect) are in ask-action-routes.tsx.
 // Task 2ff2729f: the ages of the daily automatic cleanup
 // (storage-retention).
 // Task 8852553c: a member's sign-in link given another 3 days
 // (sign-in-link-extend) and a member's avatar (member-avatar).
+// Task e45ae707: one credential of a Claude or Codex account removed
+// (provider-remove), push turned off for one device (push-device-off) and
+// rooms put first among the member's tabs (room-order).
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { errorText } from "../error-text.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { updateScreen } from "../update-watch.ts";
+import { unsubscribeIfDevice } from "../push-subscription.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
@@ -45,6 +49,7 @@ import type {
   MemberOsUserWire,
   PrunePlanWire,
   PruneResultWire,
+  PushDevicesRes,
 } from "../../shared/contract-shapes.ts";
 import { categoryLabel } from "../components/StoragePane.tsx";
 import {
@@ -81,6 +86,7 @@ import {
   memberViewView,
   preferencesView,
   removedMemberView,
+  roomOrderView,
 } from "./ask-action-members.tsx";
 import {
   appPublicView,
@@ -100,6 +106,10 @@ import {
   linkExtendView,
   linksRevokeView,
   memberSessionsView,
+  providerRemoveView,
+  pushChoices,
+  pushChosen,
+  pushDeviceOffView,
   secretDeleteView,
   sessionRevokeView,
   signInLinkView,
@@ -122,7 +132,24 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
     case "discord-route":
     case "telegram-route":
     case "browser-access":
+    case "room-order":
       return "asks.action.apply";
+    case "messaging-route-delete":
+      return "asks.action.button.routeDelete";
+    // The Messages page's own labels.
+    case "messaging-disconnect":
+      return step.app === "whatsapp"
+        ? "integrations.whatsapp.unlink"
+        : "integrations.discord.disconnect";
+    // The Model providers page's own labels.
+    case "provider-remove":
+      return step.credential === "sign-in"
+        ? "common.signOut"
+        : step.credential === "api-key"
+          ? "settings.signIn.apiKeyRemove"
+          : "integrations.remove";
+    case "push-device-off":
+      return "asks.action.button.pushOff";
     case "sign-in-link":
       return "asks.action.button.signInLink";
     case "api-token":
@@ -246,16 +273,21 @@ export function AskActionBlock({
       ? `/api/users/${encodeURIComponent(owner.name)}/secrets`
       : null;
   }
-  // A browser-access step reads the viewer's browsers, so only the member
-  // the ask is for reads them.
-  const browserMember =
-    step.kind === "browser-access" &&
-    memberUserId !== undefined &&
-    sessionContext?.userId === memberUserId;
+  // A step on the member's own browsers, accounts or devices reads the
+  // viewer's, so only the member the ask is for reads them.
+  const isMember =
+    memberUserId !== undefined && sessionContext?.userId === memberUserId;
+  const browserMember = step.kind === "browser-access" && isMember;
+  // The viewer's own devices.
+  const pushPath = () => {
+    const name = memberUserId && memberOf(users, memberUserId)?.name;
+    return name ? `/api/users/${encodeURIComponent(name)}/push-devices` : null;
+  };
   // The settings the state does not carry, read when the card shows: the
   // office settings (again on each office settings change), the backup
   // settings, the member's rooms, hidden ones included, the access settings,
-  // the tokens of a token's owner, and the secrets of a secret's scope.
+  // the tokens of a token's owner, the secrets of a secret's scope, and the
+  // member's own provider accounts and push devices.
   const read =
     step.kind === "office-settings"
       ? "/api/office/settings"
@@ -279,7 +311,11 @@ export function AskActionBlock({
                         ? secretsPath(step)
                         : browserMember
                           ? "/api/me/browser"
-                          : null;
+                          : step.kind === "provider-remove" && isMember
+                            ? "/api/me/provider-accounts"
+                            : step.kind === "push-device-off" && isMember
+                              ? pushPath()
+                              : null;
   const [fetched, setFetched] = useState<unknown>(undefined);
   // The path whose read last ended, answered or failed.
   const [readEnded, setReadEnded] = useState<string | null>(null);
@@ -290,6 +326,11 @@ export function AskActionBlock({
   // Apply waits for the next read.
   const [stale, setStale] = useState(false);
   const route = useRouteAsk({ step, askId, memberUserId, isMobile });
+  const [pushPick, setPushPick] = useState<string | null>(null);
+  const pushDevice =
+    step.kind === "push-device-off"
+      ? pushChosen(pushChoices(fetched, step), pushPick)
+      : null;
   const roomsKey =
     step.kind === "member-view"
       ? [...rooms, ...allRooms].map((r) => r.id).join(" ")
@@ -358,10 +399,12 @@ export function AskActionBlock({
   const [preview, setPreview] = useState<PrunePlanWire | null>(null);
   // Nil's UI rule (AGENTS.md, 2026-11-05): a destructive Apply asks again
   // before it runs, as the card has no Undo: a removal, a delete for good, a
-  // prune, a sign-out, a revoke, a secret, a room access taken away, an owner made a
-  // member, an app opened to everyone, and an update (its restart cuts every turn, with no way back). A
-  // prune's first click is its preview. The others run on the first click:
-  // the card already shows what they change.
+  // prune, a sign-out, a revoke, a secret, a messaging route, an app
+  // disconnected, an account's credential, push on a device, a room access
+  // taken away, an owner made a member, an app opened to everyone, and an
+  // update (its restart cuts every turn, with no way back). A prune's first
+  // click is its preview. The others run on the first click: the card already
+  // shows what they change.
   const confirms =
     step.kind === "member-remove" ||
     step.kind === "member-purge" ||
@@ -371,6 +414,10 @@ export function AskActionBlock({
     step.kind === "sign-in-links-revoke" ||
     step.kind === "api-token-revoke" ||
     step.kind === "secret-delete" ||
+    step.kind === "messaging-route-delete" ||
+    step.kind === "messaging-disconnect" ||
+    step.kind === "provider-remove" ||
+    step.kind === "push-device-off" ||
     step.kind === "office-update" ||
     step.kind === "app-public" ||
     (step.kind === "member-room" && !step.grant) ||
@@ -600,7 +647,9 @@ export function AskActionBlock({
                 : step.kind === "instructions-line"
                   ? // The line as the card shows it: a changed rule is refused.
                     { scope: step.scope, line: step.line }
-                  : undefined)),
+                  : pushDevice
+                    ? { deviceId: pushDevice.id }
+                    : undefined)),
       );
       // Through the store, as this card may be gone: the ask closed as the
       // link or token was made.
@@ -611,6 +660,11 @@ export function AskActionBlock({
         setOsRun(++osRunRef.current);
         if (osUserPath) void readOsUser(osUserPath);
       }
+      if (pushDevice)
+        void unsubscribeIfDevice(
+          pushDevice.id,
+          (fetched as PushDevicesRes).publicKey,
+        );
       setPhase("ran");
     } catch (err) {
       running.current = false;
@@ -621,6 +675,8 @@ export function AskActionBlock({
         setStale(true);
         setReads((n) => n + 1);
       }
+      // The device may be gone.
+      if (step.kind === "push-device-off") setReads((n) => n + 1);
       // Another device made the change: the card shows how it ended.
       if (
         step.kind === "member-os-user" &&
@@ -734,6 +790,7 @@ export function AskActionBlock({
     allRooms,
     appOsUser,
     askingAgentId,
+    blocker,
     browser,
     browserMember,
     drawnAt,
@@ -741,6 +798,7 @@ export function AskActionBlock({
     i18n,
     invitesList,
     invitesLoaded,
+    isMember,
     isMobile,
     language,
     managerLine,
@@ -755,7 +813,9 @@ export function AskActionBlock({
     osView,
     osWarned,
     phase,
+    pickName: `ask-${askId}-device`,
     preview,
+    pushPick,
     read,
     readEnded,
     rich,
@@ -763,6 +823,7 @@ export function AskActionBlock({
     self,
     sessionContext,
     setOsPassword,
+    setPushPick,
     setting,
     small,
     stale,
@@ -822,6 +883,8 @@ export function AskActionBlock({
       case "discord-route":
       case "telegram-route":
       case "messaging-route":
+      case "messaging-route-delete":
+      case "messaging-disconnect":
         return route.viewOf(step);
       case "storage-retention":
         return storageRetentionView(ctx, step);
@@ -841,6 +904,12 @@ export function AskActionBlock({
         return appPublicView(ctx, step);
       case "secret-delete":
         return secretDeleteView(ctx, step);
+      case "provider-remove":
+        return providerRemoveView(ctx, step);
+      case "push-device-off":
+        return pushDeviceOffView(ctx, step);
+      case "room-order":
+        return roomOrderView(ctx, step);
     }
   })();
 

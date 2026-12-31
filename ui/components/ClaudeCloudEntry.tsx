@@ -25,7 +25,7 @@ import { ConfirmRemoveButton, PairLabel } from "./provider-row.tsx";
 import type { MemberSignIns } from "./ProviderSignInCard.tsx";
 
 // Product names: never translated.
-const CLOUD_NAME: Record<ClaudeCloudName, string> = {
+export const CLOUD_NAME: Record<ClaudeCloudName, string> = {
   bedrock: "Amazon Bedrock",
   vertex: "Google Vertex AI",
 };

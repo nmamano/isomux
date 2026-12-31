@@ -153,7 +153,7 @@
     {
       "path": "server/web-push-store.ts",
       "symbols": {
-        "createWebPushStore": "3a7d8722a6c296ff382655b6922ef389ed97fd87da3a88ed7b302145723b6c0f"
+        "createWebPushStore": "99b07047c0ffa55ca3a8f5793aab8025016043315a150a45af206b53e65d5f28"
       }
     },
     {
@@ -177,7 +177,7 @@
     {
       "path": "server/discord/supervisor.ts",
       "symbols": {
-        "createDiscordSupervisor": "7a99b8e7d41f9044f56d4fb99add3db7513377128b5f7afe4f9e469ef9290ef8"
+        "createDiscordSupervisor": "109d51280e16fb999d76c51ec66ca712f93b8fff8437f6e926b86b8718a11d14"
       }
     },
     {

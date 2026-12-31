@@ -12,7 +12,11 @@ import type { AgentAccess } from "./agent-access.ts";
 import type { GhostVariant } from "./avatar.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
 import type { MemberPack } from "./pack-fit.ts";
-import type { AskStep } from "./types.ts";
+import type {
+  AskStep,
+  ProviderAccountProvider,
+  ProviderAccountScope,
+} from "./types.ts";
 import type { BrowserAccess } from "./browser-extension-protocol.ts";
 import type {
   WhatsAppRouteTrigger,
@@ -171,6 +175,32 @@ export type ActionStepRequest =
   // of each delivery gives it); the server finds its app at the create. Only
   // the keys of `set` change: the rest of the route keeps its values.
   | MessagingRouteStep
+  // One route of the member in any messaging app deleted (task e45ae707). The
+  // agent names it by its id; the server finds its app at the create.
+  | {
+      kind: "messaging-route-delete";
+      app: "discord" | "whatsapp" | "telegram";
+      routeId: string;
+    }
+  // The member's WhatsApp, Telegram bot or one Discord bot disconnected, with
+  // all its routes (task e45ae707). The agent may name the bot; the server
+  // stores its id, as a bot can be renamed in Discord.
+  | MessagingDisconnectStep
+  // One credential of a Claude or Codex account removed (task e45ae707): the
+  // manager's own, or the office's.
+  | {
+      kind: "provider-remove";
+      provider: ProviderAccountProvider;
+      credential: ProviderCredential;
+      scope: ProviderAccountScope;
+    }
+  // Push turned off for one of the manager's devices (task e45ae707). The
+  // agent gives a part of the device's name, or none; the member picks the
+  // device on the card, and Apply sends it (PushDeviceOffStepRun).
+  | { kind: "push-device-off"; device?: string }
+  // Rooms put first among the manager's room tabs, in this order (task
+  // e45ae707). The other rooms keep their order after them.
+  | { kind: "room-order"; rooms: string[] }
   // The ages of the daily automatic log cleanup (task 2ff2729f), as
   // PUT /api/storage/retention takes them: each key set to its value.
   | { kind: "storage-retention"; set: StorageRetentionSet }
@@ -206,6 +236,20 @@ export type ActionStepRequest =
       ownerUserId?: string;
       secretCreatedAt: number;
     };
+
+export type MessagingDisconnectStep =
+  | { kind: "messaging-disconnect"; app: "whatsapp" | "telegram" }
+  | { kind: "messaging-disconnect"; app: "discord"; botId: string };
+
+// What a provider-remove step removes: the sign-in, the API key or the cloud
+// entry of the Model providers page.
+export type ProviderCredential = "sign-in" | "api-key" | "cloud";
+
+// The body of POST /api/asks/:askId/action for a push-device-off step: the
+// device the member picked.
+export interface PushDeviceOffStepRun {
+  deviceId: string;
+}
 
 // What a browser-access step sets. members are user ids (the agent may name
 // members by username; the server stores ids).
@@ -353,6 +397,11 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "discord-route",
   "telegram-route",
   "messaging-route",
+  "messaging-route-delete",
+  "messaging-disconnect",
+  "provider-remove",
+  "push-device-off",
+  "room-order",
   "storage-retention",
   "instructions-line",
   "member-os-user",

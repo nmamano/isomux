@@ -154,6 +154,8 @@ function doneLine(
       return "allRooms" in step
         ? msg("systemEntries.stepAsk.roomViewSetAll")
         : msg("systemEntries.stepAsk.roomViewSet", { room: target });
+    case "room-order":
+      return msg("systemEntries.stepAsk.roomOrderSet");
     case "member-remove":
       return msg("systemEntries.stepAsk.memberRemoved", { member: target });
     case "member-restore":
@@ -176,14 +178,22 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
     if (!m.accessible.includes(step.roomId)) return unknownRoom();
     if (!step.on || (step.list !== "notif" && step.list !== "push"))
       return null;
-    if (m.hidden.includes(step.roomId))
+    return offTabsRefusal(m, step.roomId);
+  }
+
+  // Why a room of the member is not one of their tabs now, or null.
+  function offTabsRefusal(
+    m: MemberSettings,
+    roomId: string,
+  ): StepFailure | null {
+    if (m.hidden.includes(roomId))
       return {
         ok: false,
         status: 409,
         code: "room_hidden",
         message: "the member hides this room: show it first",
       };
-    if (m.tucked.includes(step.roomId))
+    if (m.tucked.includes(roomId))
       return {
         ok: false,
         status: 409,
@@ -192,6 +202,25 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
       };
     return null;
   }
+
+  // Why a room of a room-order step has no place among the member's tabs now,
+  // or null.
+  function tabRefusal(m: MemberSettings, roomId: string): StepFailure | null {
+    if (roomId === LOBBY_ROOM_ID)
+      return {
+        ok: false,
+        status: 422,
+        code: "lobby_first",
+        message: "the lobby is always the first tab",
+      };
+    return m.tabOrder.includes(roomId)
+      ? offTabsRefusal(m, roomId)
+      : unknownRoom();
+  }
+
+  // The rooms of the step that still have a place, in its order.
+  const orderedRooms = (m: MemberSettings, rooms: readonly string[]) =>
+    rooms.filter((id) => tabRefusal(m, id) === null);
 
   // The rooms a step for all rooms works on now: `change` and `left` as in
   // viewStepRooms, and whether no room can be on the list. A member's grant
@@ -440,6 +469,15 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
         }
         return onList(member, step.list, step.roomId) === step.on;
       }
+      // The tabs start with the step's rooms. With none of them left, nothing
+      // was ordered: not done.
+      case "room-order": {
+        const member = deps.runs?.memberSettings(memberUserId);
+        if (!member) return false;
+        const first = orderedRooms(member, step.rooms);
+        const tabs = orderedRooms(member, member.tabOrder);
+        return first.length > 0 && first.every((id, i) => tabs[i] === id);
+      }
       case "member-remove":
         return !!deps.runs && deps.runs.member(step.userId) === null;
       case "member-restore":
@@ -558,6 +596,24 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
         const userId = deps.runs.memberIdByName(body.username);
         if (!userId) return unknownMember();
         return { ok: true, step: { kind, userId, pack } };
+      }
+      case "room-order": {
+        // The rule of member-view: the tabs are the manager's own.
+        if (!managerUserId || memberUserId !== managerUserId)
+          return invalid(
+            "a member's room tabs are their own: ask your manager",
+          );
+        const { rooms } = body;
+        if (
+          !Array.isArray(rooms) ||
+          rooms.length === 0 ||
+          !rooms.every((id) => typeof id === "string" && id !== "") ||
+          new Set(rooms).size !== rooms.length
+        )
+          return invalid(
+            "step.rooms is a list of one or more room ids, each once",
+          );
+        return { ok: true, step: { kind, rooms: [...(rooms as string[])] } };
       }
       case "member-preferences":
       case "member-view": {
@@ -840,6 +896,25 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
           ],
         };
       }
+      // The whole order, as the page saves it: the other rooms keep theirs
+      // after the step's, hidden and tucked ones too.
+      case "room-order": {
+        const member = deps.runs?.memberSettings(memberUserId);
+        if (!member) return unknownMember();
+        const first = orderedRooms(member, step.rooms);
+        if (first.length === 0)
+          return tabRefusal(member, step.rooms[0]) ?? unknownRoom();
+        const order = [
+          ...first,
+          ...member.tabOrder.filter((id) => !first.includes(id)),
+        ];
+        return {
+          ok: true,
+          routes: [
+            { method: "PUT", path: "/api/me/view/order", body: { order } },
+          ],
+        };
+      }
     }
   }
 
@@ -1009,6 +1084,25 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
                 : "only an office owner can delete a removed member",
             )
           : null;
+      case "room-order": {
+        if (
+          !askingAgentId ||
+          !step.rooms.every(
+            (id) =>
+              runs.roomOpen(id) && runs.agentReachesRoom(askingAgentId, id),
+          )
+        )
+          return unknownRoom();
+        const member = runs.memberSettings(memberUserId);
+        if (!member) return unknownMember();
+        for (const id of step.rooms) {
+          const refused = tabRefusal(member, id);
+          if (refused) return refused;
+        }
+        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
+          ? notAllowed("this member cannot change the order of their rooms")
+          : null;
+      }
     }
   }
 

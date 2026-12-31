@@ -40,12 +40,14 @@ Your manager's setting of one of their browsers (**Agents** and **Open their own
 
 Adding one line to your instructions, your room's or your manager's: the `instructions-line` step, on the `ask-replies` page.
 
-Routing one of the member's WhatsApp chats or Discord places to an agent, or changing the settings of one of their routes: fetch the `route-asks` page.
+Routing one of the member's WhatsApp chats, Discord places or Telegram chats to an agent, changing or deleting a route, or disconnecting one of these apps: fetch the `route-asks` page.
 
 Turning a member's own OS user on or off: fetch the `os-user-asks` page.
 
-Your manager's room lists (shown, tucked, sound, push): fetch the `room-view-asks` page.
+Your manager's room lists (shown, tucked, sound, push) and the order of their room tabs: fetch the `room-view-asks` page.
+
+Removing a Claude or Codex sign-in, API key or cloud entry, or turning push off for one of your manager's devices: fetch the `account-asks` page.
 
 Making an app public: fetch the `public-apps` page.
 
-There is an action step for each setting that no agent can change. For a setting a privileged agent can change, ask for the privileged level with `agent-access` instead, except to delete a secret.
+There is an action step for each setting that no agent can change. For a setting a privileged agent can change, ask for the privileged level with `agent-access` instead, except to delete a secret, delete a messaging route or disconnect a messaging app.

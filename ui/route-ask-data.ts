@@ -1,6 +1,7 @@
 // The data the whatsapp-route, discord-route and telegram-route ask cards
-// read (task 33210f25), and the messaging-route card of each app (task
-// 2ff2729f): the viewer's WhatsApp chats and rows, their Discord bots, the
+// read (task 33210f25), and the messaging-route, messaging-route-delete and
+// messaging-disconnect cards of each app (tasks 2ff2729f, e45ae707): the
+// viewer's WhatsApp chats and rows, their Discord bots, the
 // servers each bot sees and their routes, and the chats their Telegram bot
 // has seen and their Telegram routes. A card cannot know its shape
 // before this lands (a chat picker, a "moves" line, the current values), so
@@ -18,7 +19,7 @@
 // a read for another viewer replaces the state (another viewer's data is never
 // returned). A rejected request keeps the held value of that part (chats,
 // rows, the bot list, one bot's guilds, routes); it reads as [] only when
-// nothing is held.
+// nothing is held, and routesUnread says so for the routes.
 
 import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch, ApiError } from "./api.ts";
@@ -31,8 +32,37 @@ import type {
   DiscordRoute,
 } from "../shared/discord.ts";
 import type { TelegramChatSeen, TelegramRoute } from "../shared/telegram.ts";
+import type { AskStep } from "../shared/types.ts";
 
-export interface WhatsAppRouteData {
+export type RouteApp = "whatsapp" | "discord" | "telegram";
+
+// Whether the card of this step reads the viewer's data of this app.
+export function readsRouteApp(
+  step: AskStep | undefined,
+  app: RouteApp,
+): boolean {
+  switch (step?.kind) {
+    case "whatsapp-route":
+      return app === "whatsapp";
+    case "discord-route":
+      return app === "discord";
+    case "telegram-route":
+      return app === "telegram";
+    case "messaging-route":
+    case "messaging-route-delete":
+    case "messaging-disconnect":
+      return step.app === app;
+    default:
+      return false;
+  }
+}
+
+// No read of the routes landed yet: the empty list is not known to be empty.
+interface RoutesRead {
+  routesUnread?: true;
+}
+
+export interface WhatsAppRouteData extends RoutesRead {
   chats: WhatsAppChatSeen[];
   rows: WhatsAppRoute[];
 }
@@ -43,12 +73,12 @@ export interface DiscordRouteBot {
   guilds: DiscordGuildSeen[];
 }
 
-export interface DiscordRouteData {
+export interface DiscordRouteData extends RoutesRead {
   bots: DiscordRouteBot[];
   routes: DiscordRoute[];
 }
 
-export interface TelegramRouteData {
+export interface TelegramRouteData extends RoutesRead {
   chats: TelegramChatSeen[];
   routes: TelegramRoute[];
 }
@@ -139,6 +169,14 @@ function useRouteData<T>(
 const settled = <T>(res: PromiseSettledResult<T>, held: T | undefined) =>
   res.status === "fulfilled" ? res.value : (held ?? ([] as T));
 
+const routesRead = (
+  res: PromiseSettledResult<unknown>,
+  held: RoutesRead | null,
+): RoutesRead =>
+  res.status === "fulfilled" || (held && !held.routesUnread)
+    ? {}
+    : { routesUnread: true };
+
 const whatsapp = makeStore<WhatsAppRouteData>(async (held) => {
   const [chats, rows] = await Promise.allSettled([
     apiFetch<WhatsAppChatSeen[]>("GET", "/api/whatsapp/chats"),
@@ -147,6 +185,7 @@ const whatsapp = makeStore<WhatsAppRouteData>(async (held) => {
   return {
     chats: settled(chats, held?.chats),
     rows: settled(rows, held?.rows),
+    ...routesRead(rows, held),
   };
 });
 
@@ -181,7 +220,11 @@ const discord = makeStore<DiscordRouteData>(async (held) => {
       };
     });
   } else bots = held?.bots ?? [];
-  return { bots, routes: settled(routes, held?.routes) };
+  return {
+    bots,
+    routes: settled(routes, held?.routes),
+    ...routesRead(routes, held),
+  };
 });
 
 const telegram = makeStore<TelegramRouteData>(async (held) => {
@@ -192,6 +235,7 @@ const telegram = makeStore<TelegramRouteData>(async (held) => {
   return {
     chats: settled(chats, held?.chats),
     routes: settled(routes, held?.routes),
+    ...routesRead(routes, held),
   };
 });
 
@@ -242,18 +286,12 @@ export function useTelegramRouteData(
 export function useRouteAskPrefetch(): void {
   const { asks, sessionContext } = useAppState();
   const viewerId = sessionContext?.userId ?? null;
-  // A messaging-route ask (task 2ff2729f) reads the data of its app.
-  const owns = (kind: string, app: "whatsapp" | "discord" | "telegram") =>
+  const owns = (app: RouteApp) =>
     viewerId !== null &&
-    asks.some(
-      (e) =>
-        e.memberUserId === viewerId &&
-        (e.step?.kind === kind ||
-          (e.step?.kind === "messaging-route" && e.step.app === app)),
-    );
-  const wantWhatsApp = owns("whatsapp-route", "whatsapp");
-  const wantDiscord = owns("discord-route", "discord");
-  const wantTelegram = owns("telegram-route", "telegram");
+    asks.some((e) => e.memberUserId === viewerId && readsRouteApp(e.step, app));
+  const wantWhatsApp = owns("whatsapp");
+  const wantDiscord = owns("discord");
+  const wantTelegram = owns("telegram");
   useEffect(() => {
     if (viewerId !== null && wantWhatsApp) loadWhatsAppRouteData(viewerId);
   }, [viewerId, wantWhatsApp]);

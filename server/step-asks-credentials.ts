@@ -1,12 +1,13 @@
-// Action steps on credentials: sign-in links, sessions, API tokens and
-// secrets. One family of server/step-asks.ts (STEP_FAMILY in
-// server/step-asks-common.ts).
+// Action steps on credentials: sign-in links, sessions, API tokens, secrets,
+// Claude and Codex accounts, and devices with push. One family of
+// server/step-asks.ts (STEP_FAMILY in server/step-asks-common.ts).
 
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { parseApiTokenCreate } from "./routes/handlers/api-tokens.ts";
 import { normalizeEmail } from "../shared/member-email.ts";
 import { checkSecretName } from "../shared/secret-hosts.ts";
+import { pushDeviceMatches } from "../shared/web-push.ts";
 import { SecretStoreUnreadableError } from "./secret-store.ts";
 import type {
   StepAskDeps,
@@ -18,6 +19,7 @@ import type {
 import {
   firstRoute,
   invalid,
+  isObject,
   nameRefusal,
   notAllowed,
   stepScope,
@@ -72,6 +74,28 @@ function secretRoute(
     : null;
 }
 
+const PROVIDER_LABELS = { claude: "Claude", codex: "Codex" } as const;
+const PROVIDER_REMOVED = {
+  "sign-in": {
+    personal: "systemEntries.stepAsk.providerSignedOut",
+    office: "systemEntries.stepAsk.providerSignedOutOffice",
+  },
+  "api-key": {
+    personal: "systemEntries.stepAsk.providerKeyRemoved",
+    office: "systemEntries.stepAsk.providerKeyRemovedOffice",
+  },
+  cloud: {
+    personal: "systemEntries.stepAsk.providerCloudRemoved",
+    office: "systemEntries.stepAsk.providerCloudRemovedOffice",
+  },
+} as const;
+// The Model providers page's own requests.
+const PROVIDER_REMOVE_PATH = {
+  "sign-in": "disconnect",
+  "api-key": "api-key/remove",
+  cloud: "cloud/remove",
+} as const;
+
 // What the agent reads when the step is done. `target` names the agent or
 // member an action step changes.
 function doneLine(step: S, target: string): LogMessage {
@@ -100,8 +124,23 @@ function doneLine(step: S, target: string): LogMessage {
         : msg("systemEntries.stepAsk.memberEmailSet", { member: target });
     case "secret-delete":
       return msg("systemEntries.stepAsk.secretDeleted", { name: step.name });
+    case "provider-remove":
+      return msg(
+        PROVIDER_REMOVED[step.credential][
+          step.scope === "office" ? "office" : "personal"
+        ],
+        { provider: PROVIDER_LABELS[step.provider] },
+      );
+    // No name: the member picked the device, and the agent did not read it.
+    case "push-device-off":
+      return msg("systemEntries.stepAsk.pushDeviceOff");
   }
 }
+
+const pushDeviceRoute = (memberName: string, deviceId: string): StepRoute => ({
+  method: "DELETE",
+  path: `/api/users/${encodeURIComponent(memberName)}/push-devices/${encodeURIComponent(deviceId)}`,
+});
 
 export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
   // Whether the step is done now, for the member the ask is for (isDone in
@@ -180,6 +219,31 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           !!deps.runs &&
           !!scope &&
           deps.runs.secret(scope, step.name)?.createdAt !== step.secretCreatedAt
+        );
+      }
+      // A sign-in that cannot be told is not gone.
+      case "provider-remove":
+        return (
+          (await deps.runs?.providerCredential(
+            memberUserId,
+            step.provider,
+            step.scope,
+            step.credential,
+          )) === "no"
+        );
+      // The member turned off a device that matches since the ask opened, or
+      // has none left. One that the push service dropped does not count.
+      case "push-device-off": {
+        const runs = deps.runs;
+        if (!runs) return false;
+        return (
+          runs.pushDevices(memberUserId).length === 0 ||
+          (since !== null &&
+            runs
+              .pushRemovals(memberUserId)
+              .some(
+                (r) => r.at >= since && pushDeviceMatches(r.label, step.device),
+              ))
         );
       }
     }
@@ -359,6 +423,58 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           step: { kind, ...secret, secretCreatedAt: now.createdAt },
         };
       }
+      case "provider-remove": {
+        const { provider, credential } = body;
+        if (provider !== "claude" && provider !== "codex")
+          return invalid("step.provider is claude or codex");
+        if (
+          credential !== "sign-in" &&
+          credential !== "api-key" &&
+          credential !== "cloud"
+        )
+          return invalid("step.credential is sign-in, api-key or cloud");
+        if (credential === "cloud" && provider !== "claude")
+          return invalid("only claude has a cloud entry");
+        const scope = input.scope === "office" ? "office" : "personal";
+        // Who may be asked to sign in may be asked to sign out.
+        const refused = nameRefusal(
+          {
+            kind: "provider-sign-in",
+            scope,
+            memberUserId,
+            managerUserId: input.managerUserId,
+            isOfficeOwner,
+          },
+          () =>
+            scope === "personal"
+              ? invalid(
+                  "a personal account is the manager's own: ask your manager",
+                )
+              : notAllowed(
+                  "only an office owner can change the office's accounts",
+                ),
+        );
+        if (refused) return refused;
+        return { ok: true, step: { kind, provider, credential, scope } };
+      }
+      // The answers never say whether a device matches: the card does.
+      case "push-device-off": {
+        const refused = nameRefusal(
+          {
+            kind: "browser-pairing",
+            memberUserId,
+            managerUserId: input.managerUserId,
+            isOfficeOwner,
+          },
+          () => invalid("the devices are the manager's: ask your manager"),
+        );
+        if (refused) return refused;
+        const { device } = body;
+        if (device === undefined) return { ok: true, step: { kind } };
+        if (typeof device !== "string" || device.trim() === "")
+          return invalid("step.device is a part of the device's name");
+        return { ok: true, step: { kind, device: device.trim() } };
+      }
     }
   }
 
@@ -367,7 +483,7 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
     step: S,
     memberUserId: string,
     callerSessionIdHash?: string,
-    _pick?: unknown,
+    pick?: unknown,
   ): StepRun | null {
     switch (step.kind) {
       case "sign-in-link-extend":
@@ -493,6 +609,42 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         if (now.createdAt !== step.secretCreatedAt) return unknownSecret();
         const route = secretRoute(deps.runs, step);
         return route ? { ok: true, routes: [route] } : unknownMember();
+      }
+      case "provider-remove":
+        return {
+          ok: true,
+          routes: [
+            {
+              method: "POST",
+              path: `/api/me/provider-accounts/${step.provider}/${PROVIDER_REMOVE_PATH[step.credential]}`,
+              body: { scope: step.scope },
+            },
+          ],
+        };
+      // The device the member picked on the card (PushDeviceOffStepRun).
+      case "push-device-off": {
+        const deviceId =
+          isObject(pick) && typeof pick.deviceId === "string"
+            ? pick.deviceId
+            : null;
+        if (!deviceId)
+          return invalid("send {deviceId}: the device the member picked");
+        const member = deps.runs?.member(memberUserId);
+        if (!member) return unknownMember();
+        const device = deps
+          .runs!.pushDevices(memberUserId)
+          .find((d) => d.id === deviceId);
+        if (!device || !pushDeviceMatches(device.label, step.device))
+          return {
+            ok: false,
+            status: 409,
+            code: "device_not_matching",
+            message: "this device does not match the name the ask gives",
+          };
+        return {
+          ok: true,
+          routes: [pushDeviceRoute(member.name, deviceId)],
+        };
       }
     }
   }
@@ -622,6 +774,18 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
       // Judged in complete, before its lookup.
       case "secret-delete":
         return null;
+      case "provider-remove":
+        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
+          ? notAllowed("this member cannot change these accounts")
+          : null;
+      // The device is picked on the card, so the create judges the route.
+      case "push-device-off": {
+        const member = runs.member(memberUserId);
+        if (!member) return unknownMember();
+        return runs.authorizeAs(memberUserId, pushDeviceRoute(member.name, "-"))
+          ? notAllowed("this member cannot turn off push for a device")
+          : null;
+      }
     }
   }
 
@@ -641,7 +805,7 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
   }
 
   // When each link, session or token a step's predicate reads by the
-  // ask's age was made; none for the other kinds.
+  // ask's age was made, or a device turned off; none for the other kinds.
   function stateTimes(
     step: S,
     memberUserId: string,
@@ -655,6 +819,8 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         return runs.memberSessions(step.userId).map((v) => v.createdAt);
       case "api-token":
         return runs.memberApiTokens(memberUserId).map((t) => t.createdAt);
+      case "push-device-off":
+        return runs.pushRemovals(memberUserId).map((r) => r.at);
       default:
         return [];
     }

@@ -3099,6 +3099,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.button.signInLinksRevoke": "Revoke links",
   "asks.action.button.apiTokenRevoke": "Revoke token",
   "asks.action.button.secretDelete": "Delete secret",
+  "asks.action.button.routeDelete": "Delete route",
+  "asks.action.button.pushOff": "Turn off",
   "asks.action.button.roomGrant": "Give access",
   "asks.action.button.roomRemove": "Remove access",
   "asks.action.button.makeOwner": "Make owner",
@@ -3140,6 +3142,37 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Only {member} can choose the chat and apply.",
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "This route no longer exists.",
+  "asks.action.routeUnread": "Could not read this route.",
+  "asks.action.routeDeleteHint": "{agent} can no longer read or write there.",
+  "asks.action.routesLost": "Deletes its routes too: {routes}.",
+  "asks.action.routesLostUnread": "Deletes all its routes too.",
+  "asks.action.providerSignIn": "Sign-in",
+  "asks.action.providerCloud": "Bedrock or Vertex AI",
+  "asks.action.providerNext.signIn":
+    "Your {provider} agents then use your sign-in.",
+  "asks.action.providerNext.key":
+    "Your {provider} agents then use your API key.",
+  "asks.action.providerNext.cloud":
+    "Your {provider} agents then use your Bedrock or Vertex AI settings.",
+  "asks.action.providerNext.officeSignIn":
+    "Your {provider} agents then use the office's sign-in.",
+  "asks.action.providerNext.officeKey":
+    "Your {provider} agents then use the office's API key.",
+  "asks.action.providerNext.officeCloud":
+    "Your {provider} agents then use the office's Bedrock or Vertex AI settings.",
+  "asks.action.providerNext.variable":
+    "Your {provider} agents then use the API key from Variables or Secrets.",
+  "asks.action.providerUnused": "Your agents do not use it now.",
+  "asks.action.providerNone":
+    "Your {provider} agents then stop working until you sign in again.",
+  "asks.action.providerUnknown":
+    "Could not check what your {provider} agents use after this.",
+  "asks.action.providerOthers": "Other members' agents can lose it.",
+  "asks.action.pushPrompt": "Choose a device",
+  "asks.action.pushNoMatch": "None of your devices matches {name}.",
+  "asks.action.pushUnread": "Could not read your devices.",
+  "asks.action.roomTabs": "Your room tabs",
+  "asks.action.roomTabsGone": "These rooms are no longer on your tab bar.",
   "asks.action.routeOtherMember": "Only {member} can apply.",
   "asks.action.browserMembers": "Members you pick",
   "asks.action.browserAgentsNow": "Agents: {agents}",
@@ -5431,6 +5464,21 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.whatsappRouted":
     "WhatsApp chat {chat} now goes to {agent}.",
   "systemEntries.stepAsk.messagingRouteSet": "Route {route} changed.",
+  "systemEntries.stepAsk.messagingRouteDeleted": "Route {route} deleted.",
+  "systemEntries.stepAsk.messagingDisconnected": "{app} disconnected.",
+  "systemEntries.stepAsk.discordBotDisconnected": "Discord bot disconnected.",
+  "systemEntries.stepAsk.providerSignedOut": "Signed out of {provider}.",
+  "systemEntries.stepAsk.providerSignedOutOffice":
+    "Office signed out of {provider}.",
+  "systemEntries.stepAsk.providerKeyRemoved": "{provider} API key removed.",
+  "systemEntries.stepAsk.providerKeyRemovedOffice":
+    "Office {provider} API key removed.",
+  "systemEntries.stepAsk.providerCloudRemoved":
+    "Bedrock or Vertex AI removed for {provider}.",
+  "systemEntries.stepAsk.providerCloudRemovedOffice":
+    "Office Bedrock or Vertex AI removed for {provider}.",
+  "systemEntries.stepAsk.pushDeviceOff": "Push turned off for one device.",
+  "systemEntries.stepAsk.roomOrderSet": "Room tabs reordered.",
   "systemEntries.stepAsk.storageRetentionSet": "Automatic cleanup changed.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Line added to the instructions.",

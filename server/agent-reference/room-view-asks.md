@@ -10,6 +10,8 @@ All rooms at once: send `"allRooms": true` in place of `roomId`, for example `{"
 
 Push on turns sound on too; push off leaves sound as it is. Tucked on and shown off stop sound and push; sound off stops push too. Both forms refuse 409 `step_done` when the lists are already as asked.
 
+The order of your manager's room tabs: `step` is `{"kind": "room-order", "rooms": ["<room id>", "<room id>"]}`. These rooms go first after the lobby, in this order; every other room keeps its order after them. It goes only to your manager. The create refuses 422 `unknown_room` as above, 422 `lobby_first` for the lobby, 409 `room_hidden` or `room_tucked` for a room that is not a tab, and 409 `step_done` when the tabs start with these rooms.
+
 Safe example: `GET /api/me/view`.
 
 ## Route contract

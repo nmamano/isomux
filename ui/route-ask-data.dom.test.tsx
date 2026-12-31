@@ -362,6 +362,30 @@ it("an own messaging-route ask starts the boot read of its app only, and its car
   ]);
 });
 
+// Task e45ae707: the asks that delete a route or disconnect an app name what
+// goes, from the same data.
+it.each([
+  { kind: "messaging-route-delete", app: "discord", routeId: "d_1" },
+  { kind: "messaging-route-delete", app: "whatsapp", routeId: "r1" },
+  { kind: "messaging-route-delete", app: "telegram", routeId: "t_1" },
+  { kind: "messaging-disconnect", app: "discord", botId: BOT },
+  { kind: "messaging-disconnect", app: "whatsapp" },
+  { kind: "messaging-disconnect", app: "telegram" },
+])(
+  "an own $kind ask starts the boot read of its app only: $app",
+  async (step) => {
+    goodData();
+    const entry = { ...otherKindAsk(), step } as AskEntry;
+    const { unmount } = render(<Office entries={[entry]} showAsks={false} />);
+    await settle();
+    expect(count(`/api/${step.app}/routes`)).toBe(1);
+    expect(gets.filter((p) => !p.startsWith(`/api/${step.app}`)).length).toBe(
+      0,
+    );
+    unmount();
+  },
+);
+
 it("a card mount refreshes the held data, and the card shows what changed", async () => {
   replies[WA_CHATS] = [chatLegal];
   replies[DC_BOTS] = [dcBot];

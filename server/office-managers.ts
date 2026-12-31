@@ -1219,6 +1219,9 @@ export function createManagers(
   // on notifications. Keys and devices live in web-push.json.
   webPushStore = createWebPushStore(
     createWebPushFilePersistence(join(STATE_ROOT, "web-push.json")),
+    undefined,
+    // May do a push-device-off step.
+    () => stepsChanged(),
   );
   uiBuildTracker = trackUiBuild(UI_DIST, broadcast);
   webPushDelivery = createWebPushDelivery({
@@ -1399,8 +1402,11 @@ export function createManagers(
     readRss: readProcRss,
     pager: officePagers.whatsapp,
     renderQr: (code) => renderSVG(code),
-    emitStatus: (userId, status) =>
-      liveEmit("whatsapp_status", { status }, { userId }),
+    emitStatus: (userId, status) => {
+      liveEmit("whatsapp_status", { status }, { userId });
+      // The end of a link may do a messaging-disconnect step.
+      if (status.state === "unlinked") stepsChanged();
+    },
     hooks: {
       allowlist: (userId) => routes.allowlist(userId),
       onMessage: (userId, msg) => whatsappInbound.onMessage(userId, msg),
@@ -1530,6 +1536,8 @@ export function createManagers(
     pager: officePagers.discord,
     emitStatus: (userId, bots) =>
       liveEmit("discord_status", { bots }, { userId }),
+    // May do a messaging-disconnect step.
+    onBotsEnded: () => stepsChanged(),
     hooks: {
       onMessage: (userId, botId, msg) =>
         discordInbound.onMessage(userId, botId, msg),
@@ -1630,8 +1638,11 @@ export function createManagers(
     },
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
     pager: officePagers.telegram,
-    emitStatus: (userId, bot) =>
-      liveEmit("telegram_status", { bot }, { userId }),
+    emitStatus: (userId, bot) => {
+      liveEmit("telegram_status", { bot }, { userId });
+      // A disconnect may do a messaging-disconnect step.
+      if (bot === null) stepsChanged();
+    },
     onError: (userId, error) => {
       console.error(
         `[telegram] ${userId}: ${error instanceof Error ? error.message : String(error)}`,

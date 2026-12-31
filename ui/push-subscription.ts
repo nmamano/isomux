@@ -113,6 +113,20 @@ export async function unsubscribe(): Promise<void> {
   await sub?.unsubscribe();
 }
 
+// After a device was turned off elsewhere on the page (an ask's card): ends
+// this browser's subscription when it is that device. Never throws.
+export async function unsubscribeIfDevice(
+  deviceId: string,
+  publicKey: string,
+): Promise<void> {
+  try {
+    if (pushSupport(readPushEnv()) !== "ok") return;
+    if ((await currentDeviceId(publicKey)) === deviceId) await unsubscribe();
+  } catch (err) {
+    console.error("[push] this browser kept its subscription:", err);
+  }
+}
+
 // Sign-out: remove this browser from the member's devices and unsubscribe
 // it, so the lock screen stops showing their pages. Best effort: it never
 // throws, and it gives up after FORGET_DEVICE_TIMEOUT_MS.

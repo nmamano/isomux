@@ -31,11 +31,16 @@ import {
   agentManager,
   discordRoutes,
   discordSupervisor,
+  providerAccountManager,
   telegramRoutes,
+  webPushStore,
   whatsappRoutes,
   whatsappSupervisor,
 } from "./office-managers.ts";
 import { readBots } from "./discord/store.ts";
+import { readClaudeCloudEntry } from "./claude-cloud-entries.ts";
+import { readProviderApiKey } from "./provider-api-keys.ts";
+import { roomsForMember } from "./room-order.ts";
 import { readBot as readTelegramBot, readChatsSeen } from "./telegram/store.ts";
 import { STATE_ROOT } from "./config.ts";
 import { readLink } from "./whatsapp/store.ts";
@@ -170,7 +175,8 @@ export function officeStepRuns(deps: {
     },
     memberSettings: (userId) => {
       const user = getUserById(userId);
-      return user
+      const accessible = user && deps.accessibleRoomIdsFor(user);
+      return user && accessible
         ? {
             pack: user.pack ?? null,
             language: user.language ?? null,
@@ -179,11 +185,14 @@ export function officeStepRuns(deps: {
             ...(user.voiceOutput ? { voiceOutput: user.voiceOutput } : {}),
             ...(user.voiceName ? { voiceName: user.voiceName } : {}),
             officeVoice: officeVoiceForMember(user),
-            accessible: [...deps.accessibleRoomIdsFor(user)],
+            accessible: [...accessible],
             hidden: user.hidden,
             tucked: user.tucked,
             notifRooms: user.notifRooms,
             pushRooms: user.pushRooms,
+            tabOrder: roomsForMember(agentManager.getRooms(), user)
+              .map((room) => room.id)
+              .filter((id) => id !== LOBBY_ROOM_ID && accessible.has(id)),
           }
         : null;
     },
@@ -300,6 +309,27 @@ export function officeStepRuns(deps: {
     },
     osUserNames: deps.osUserNames,
     browser: deps.browser,
+    // A key or a cloud entry is a file: only a sign-in asks the accounts.
+    providerCredential: async (userId, provider, scope, credential) => {
+      const owner = scope === "office" ? { office: true as const } : { userId };
+      if (credential === "api-key")
+        return readProviderApiKey(provider, owner) ? "yes" : "no";
+      if (credential === "cloud")
+        return readClaudeCloudEntry(owner) ? "yes" : "no";
+      const account = (await providerAccountManager.list(userId)).find(
+        (a) => a.provider === provider && a.scope === scope,
+      );
+      if (account?.accountStatus === "connected") return "yes";
+      // The status beside a sign-in that waits or was cut is no reading.
+      return account?.accountStatus === "not_connected" &&
+        account.loginStatus !== "waiting_external" &&
+        account.loginStatus !== "interrupted"
+        ? "no"
+        : "unknown";
+    },
+    pushDevices: (userId) =>
+      webPushStore.list(userId).map((d) => ({ id: d.id, label: d.label })),
+    pushRemovals: (userId) => [...webPushStore.removals(userId)],
     secret: (scope, name) =>
       deps.secrets.list(scope).find((row) => row.name === name) ?? null,
     app: (askingAgentId, name) => {

@@ -1,5 +1,5 @@
 // Asks request and wire shapes. Re-exported by shared/contract-shapes.ts.
-import type { MemberViewList } from "../action-steps.ts";
+import type { MemberViewList, ProviderCredential } from "../action-steps.ts";
 import type { AgentAccess } from "../agent-access.ts";
 import type { ApiTokenLimits } from "../api-token-limits.ts";
 import type { MemberPack } from "../pack-fit.ts";
@@ -63,6 +63,11 @@ export interface AskStepReq {
   react?: boolean;
   prefix?: string;
   line?: string;
+  app?: "whatsapp" | "discord" | "telegram";
+  botName?: string;
+  credential?: ProviderCredential;
+  device?: string;
+  rooms?: string[];
   osUser?: string;
   existing?: boolean;
 }

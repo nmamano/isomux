@@ -62,7 +62,7 @@ export const AGENT_REFERENCE_TOPICS = {
   "ask-steps":
     "A member must sign in to Claude, Codex or an MCP server, pair Chrome, or set the room's GitHub issue link",
   "route-asks":
-    "Only a member can route one of their WhatsApp chats, Discord places or Telegram chats to an agent",
+    "Only a member can route one of their WhatsApp chats, Discord places or Telegram chats to an agent, change or delete a route, or disconnect one of these apps",
   "sign-in-asks":
     "Only a member can make, extend or take back a member's sign-in link, or sign a member out",
   "secret-exchange":
@@ -75,7 +75,9 @@ export const AGENT_REFERENCE_TOPICS = {
     "Your ask's button opens an office page or a page outside the office",
   "os-user-asks": "You need a member's own OS user turned on or off",
   "room-view-asks":
-    "You read which of your manager's rooms are shown, tucked, or have sound or push on, or ask to change that",
+    "You read which of your manager's rooms are shown, tucked, or have sound or push on, or ask to change that or the order of their room tabs",
+  "account-asks":
+    "You need a Claude or Codex sign-in, API key or cloud entry removed, or push turned off for one of your manager's devices",
   "browser-files":
     "You upload a server file into a page, or save a file from a tab on the server",
   "variable-requests":
@@ -119,6 +121,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "ask-links": "asks",
   "os-user-asks": "asks",
   "room-view-asks": "asks",
+  "account-asks": "asks",
   "browser-files": "browser",
   "variable-requests": "connections",
   "ask-edits": "asks",

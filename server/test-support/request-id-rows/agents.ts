@@ -331,6 +331,7 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
           "step.set.agentId",
           "step.set.members[]",
           "step.limits.rooms[]",
+          "step.rooms[]",
         ].map((field) => [
           field,
           { status: [400, 409, 422], why: "a step names no item of Carol's" },
@@ -367,6 +368,11 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
         list: "tucked",
         roomId: b.bob.room,
         on: true,
+      })),
+      // A room that is not the first of Bob's tabs.
+      stepAsk(async (b) => ({
+        kind: "room-order",
+        rooms: [b.bob.room],
       })),
       stepAsk(async (b) => ({
         kind: "session-revoke",
@@ -467,6 +473,7 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
           "step.set.agentId",
           "step.set.members[]",
           "step.limits.rooms[]",
+          "step.rooms[]",
         ],
         body: async (b) => ({
           step: {

@@ -87,6 +87,7 @@ export interface ActionContext
   isMobile: boolean;
   small: number;
   muted: ReturnType<typeof actionTextStyles>["muted"];
+  blocker: ReturnType<typeof actionTextStyles>["blocker"];
   askingAgentId: string;
   // The member the ask is for, and their own record.
   memberUserId?: string;
@@ -121,6 +122,14 @@ export interface ActionContext
   osResult: MemberOsUserWire["attempt"] | null;
   osPassword: string;
   setOsPassword: (password: string) => void;
+  // Whether the viewer is the member the ask is for. A step on the viewer's
+  // own accounts or devices is read and run only by them.
+  isMember: boolean;
+  // A push-device-off step: the device the member picked, and the group name
+  // of its choices.
+  pushPick: string | null;
+  setPushPick: (deviceId: string) => void;
+  pickName: string;
 }
 
 // The card's text sizes, and the muted and blocker line styles.

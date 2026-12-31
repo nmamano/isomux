@@ -448,6 +448,23 @@ const BUTTON_CASES: Record<
   "whatsapp-route": { sets: true, steps: [step({ kind: "whatsapp-route" })] },
   "discord-route": { sets: true, steps: [step({ kind: "discord-route" })] },
   "telegram-route": { sets: true, steps: [step({ kind: "telegram-route" })] },
+  "room-order": { sets: true, steps: [step({ kind: "room-order" })] },
+  "provider-remove": {
+    sets: false,
+    steps: [step({ kind: "provider-remove", credential: "sign-in" })],
+  },
+  "push-device-off": {
+    sets: false,
+    steps: [step({ kind: "push-device-off" })],
+  },
+  "messaging-route-delete": {
+    sets: false,
+    steps: [step({ kind: "messaging-route-delete", app: "discord" })],
+  },
+  "messaging-disconnect": {
+    sets: false,
+    steps: [step({ kind: "messaging-disconnect", app: "discord" })],
+  },
   "sign-in-link": { sets: false, steps: [step({ kind: "sign-in-link" })] },
   "api-token": { sets: false, steps: [step({ kind: "api-token" })] },
   "member-sessions": {
@@ -522,7 +539,7 @@ it("a step that sets values keeps Apply; each step that makes or ends something 
   const setters = cases.filter((c) => c.sets).flatMap((c) => c.steps);
   const actions = cases.filter((c) => !c.sets).flatMap((c) => c.steps);
   // The enabling condition: both sides hold steps.
-  expect([setters.length, actions.length]).toEqual([14, 24]);
+  expect([setters.length, actions.length]).toEqual([15, 28]);
   expect(
     setters
       .filter((s) => actionButtonKey(s) !== "asks.action.apply")

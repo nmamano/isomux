@@ -2837,6 +2837,8 @@ export const zh: Catalog = {
   "asks.action.button.signInLinksRevoke": "撤销链接",
   "asks.action.button.apiTokenRevoke": "撤销令牌",
   "asks.action.button.secretDelete": "删除密钥",
+  "asks.action.button.routeDelete": "删除路由",
+  "asks.action.button.pushOff": "关闭",
   "asks.action.button.roomGrant": "授予访问权限",
   "asks.action.button.roomRemove": "移除访问权限",
   "asks.action.button.makeOwner": "设为所有者",
@@ -2877,6 +2879,37 @@ export const zh: Catalog = {
   "asks.action.telegramOtherMember": "只有 {member} 可以选择聊天并应用。",
   "asks.action.routeName": "{app}：{name}",
   "asks.action.routeGone": "这条路由已不存在。",
+  "asks.action.routeUnread": "无法读取这条路由。",
+  "asks.action.routeDeleteHint": "{agent} 将无法再读取或发送那里的消息。",
+  "asks.action.routesLost": "同时删除其路由：{routes}。",
+  "asks.action.routesLostUnread": "同时删除其所有路由。",
+  "asks.action.providerSignIn": "登录",
+  "asks.action.providerCloud": "Bedrock 或 Vertex AI",
+  "asks.action.providerNext.signIn":
+    "之后，你的 {provider} 智能体将使用你的登录。",
+  "asks.action.providerNext.key":
+    "之后，你的 {provider} 智能体将使用你的 API 密钥。",
+  "asks.action.providerNext.cloud":
+    "之后，你的 {provider} 智能体将使用你的 Bedrock 或 Vertex AI 设置。",
+  "asks.action.providerNext.officeSignIn":
+    "之后，你的 {provider} 智能体将使用办公室的登录。",
+  "asks.action.providerNext.officeKey":
+    "之后，你的 {provider} 智能体将使用办公室的 API 密钥。",
+  "asks.action.providerNext.officeCloud":
+    "之后，你的 {provider} 智能体将使用办公室的 Bedrock 或 Vertex AI 设置。",
+  "asks.action.providerNext.variable":
+    "之后，你的 {provider} 智能体将使用“变量”或“密钥”中的 API 密钥。",
+  "asks.action.providerUnused": "你的智能体目前不使用它。",
+  "asks.action.providerNone":
+    "之后，你的 {provider} 智能体将停止工作，直到你重新登录。",
+  "asks.action.providerUnknown":
+    "无法检查你的 {provider} 智能体之后会使用什么。",
+  "asks.action.providerOthers": "其他成员的智能体可能无法再使用它。",
+  "asks.action.pushPrompt": "选择一台设备",
+  "asks.action.pushNoMatch": "你的设备中没有与 {name} 匹配的。",
+  "asks.action.pushUnread": "无法读取你的设备。",
+  "asks.action.roomTabs": "你的房间标签",
+  "asks.action.roomTabsGone": "这些房间已不在你的标签栏上。",
   "asks.action.routeOtherMember": "只有 {member} 可以应用。",
   "asks.action.browserMembers": "你选择的成员",
   "asks.action.browserAgentsNow": "代理：{agents}",
@@ -4986,6 +5019,21 @@ export const zh: Catalog = {
   "systemEntries.stepAsk.whatsappRouted":
     "已将 WhatsApp 聊天 {chat} 转给 {agent}。",
   "systemEntries.stepAsk.messagingRouteSet": "已更改路由 {route}。",
+  "systemEntries.stepAsk.messagingRouteDeleted": "已删除路由 {route}。",
+  "systemEntries.stepAsk.messagingDisconnected": "已断开 {app}。",
+  "systemEntries.stepAsk.discordBotDisconnected": "已断开 Discord 机器人。",
+  "systemEntries.stepAsk.providerSignedOut": "已退出 {provider} 登录。",
+  "systemEntries.stepAsk.providerSignedOutOffice":
+    "已退出办公室的 {provider} 登录。",
+  "systemEntries.stepAsk.providerKeyRemoved": "已移除 {provider} API 密钥。",
+  "systemEntries.stepAsk.providerKeyRemovedOffice":
+    "已移除办公室的 {provider} API 密钥。",
+  "systemEntries.stepAsk.providerCloudRemoved":
+    "已移除 {provider} 的 Bedrock 或 Vertex AI。",
+  "systemEntries.stepAsk.providerCloudRemovedOffice":
+    "已移除办公室 {provider} 的 Bedrock 或 Vertex AI。",
+  "systemEntries.stepAsk.pushDeviceOff": "已关闭一台设备的推送通知。",
+  "systemEntries.stepAsk.roomOrderSet": "已调整房间标签的顺序。",
   "systemEntries.stepAsk.storageRetentionSet": "已更改自动清理。",
   "systemEntries.stepAsk.instructionsLineAdded": "已将这一行添加到指令中。",
   "systemEntries.stepAsk.discordRouted":

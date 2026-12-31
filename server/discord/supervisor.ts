@@ -125,6 +125,9 @@ export interface DiscordSupervisorDeps {
   gatewayUrl: string;
   // The member's bots changed (status, a connect, a removal).
   emitStatus(userId: string, bots: DiscordBot[]): void;
+  // A member's bot was disconnected, or all of them ended, and the stored
+  // bots are written: DiscordHooks.onBotRemoved runs before that write.
+  onBotsEnded?(userId: string): void;
   // A page to the bot's member when the bot goes dead (slice 2). The key is
   // stable per (member, bot, reason), so one dead state raises one page.
   pager?: DiscordPager;
@@ -334,6 +337,10 @@ export function createDiscordSupervisor(
     guard("a Discord status push", () =>
       deps.emitStatus(userId, membersBots(userId).map(botOf)),
     );
+  }
+
+  function botsEnded(userId: string): void {
+    guard("the end of a member's bots", () => deps.onBotsEnded?.(userId));
   }
 
   // Adds `since` to a status that has it: the one place that keeps the time.
@@ -902,6 +909,7 @@ export function createDiscordSupervisor(
       );
       removeCursors(deps.stateRoot, userId, botId);
       emit(userId);
+      botsEnded(userId);
       return true;
     },
 
@@ -941,6 +949,7 @@ export function createDiscordSupervisor(
         console.error("[discord] a member's Discord directory was not removed");
       }
       emit(userId);
+      botsEnded(userId);
       return { count, saved };
     },
 

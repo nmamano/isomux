@@ -3187,6 +3187,8 @@ Coses que pots fer per ell:
   "asks.action.button.signInLinksRevoke": "Revoca els enllaços",
   "asks.action.button.apiTokenRevoke": "Revoca el token",
   "asks.action.button.secretDelete": "Elimina el secret",
+  "asks.action.button.routeDelete": "Elimina la ruta",
+  "asks.action.button.pushOff": "Desactiva",
   "asks.action.button.roomGrant": "Dona accés",
   "asks.action.button.roomRemove": "Treu l'accés",
   "asks.action.button.makeOwner": "Fes-lo propietari",
@@ -3228,6 +3230,38 @@ Coses que pots fer per ell:
     "Només {member} pot triar el xat i aplicar.",
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "Aquesta ruta ja no existeix.",
+  "asks.action.routeUnread": "No s'ha pogut llegir aquesta ruta.",
+  "asks.action.routeDeleteHint": "{agent} ja no hi podrà llegir ni escriure.",
+  "asks.action.routesLost": "També n'elimina les rutes: {routes}.",
+  "asks.action.routesLostUnread": "També n'elimina totes les rutes.",
+  "asks.action.providerSignIn": "Inici de sessió",
+  "asks.action.providerCloud": "Bedrock o Vertex AI",
+  "asks.action.providerNext.signIn":
+    "Després, els teus agents de {provider} faran servir el teu inici de sessió.",
+  "asks.action.providerNext.key":
+    "Després, els teus agents de {provider} faran servir la teva clau d'API.",
+  "asks.action.providerNext.cloud":
+    "Després, els teus agents de {provider} faran servir la teva configuració de Bedrock o Vertex AI.",
+  "asks.action.providerNext.officeSignIn":
+    "Després, els teus agents de {provider} faran servir l'inici de sessió de l'oficina.",
+  "asks.action.providerNext.officeKey":
+    "Després, els teus agents de {provider} faran servir la clau d'API de l'oficina.",
+  "asks.action.providerNext.officeCloud":
+    "Després, els teus agents de {provider} faran servir la configuració de Bedrock o Vertex AI de l'oficina.",
+  "asks.action.providerNext.variable":
+    "Després, els teus agents de {provider} faran servir la clau d'API de Variables o Secrets.",
+  "asks.action.providerUnused": "Els teus agents no ho fan servir ara.",
+  "asks.action.providerNone":
+    "Després, els teus agents de {provider} deixaran de funcionar fins que tornis a iniciar sessió.",
+  "asks.action.providerUnknown":
+    "No s'ha pogut comprovar què faran servir després els teus agents de {provider}.",
+  "asks.action.providerOthers": "Els agents d'altres membres ho poden perdre.",
+  "asks.action.pushPrompt": "Tria un dispositiu",
+  "asks.action.pushNoMatch": "Cap dels teus dispositius coincideix amb {name}.",
+  "asks.action.pushUnread": "No s'han pogut llegir els teus dispositius.",
+  "asks.action.roomTabs": "Les teves pestanyes de sales",
+  "asks.action.roomTabsGone":
+    "Aquestes sales ja no són a la teva barra de pestanyes.",
   "asks.action.routeOtherMember": "Només {member} pot aplicar.",
   "asks.action.browserMembers": "Membres que tries",
   "asks.action.browserAgentsNow": "Agents: {agents}",
@@ -5594,6 +5628,23 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.whatsappRouted":
     "El xat de WhatsApp {chat} ara va a {agent}.",
   "systemEntries.stepAsk.messagingRouteSet": "Ruta {route} canviada.",
+  "systemEntries.stepAsk.messagingRouteDeleted": "Ruta {route} eliminada.",
+  "systemEntries.stepAsk.messagingDisconnected": "{app}: desconnectat.",
+  "systemEntries.stepAsk.discordBotDisconnected":
+    "Bot de Discord desconnectat.",
+  "systemEntries.stepAsk.providerSignedOut": "Sessió de {provider} tancada.",
+  "systemEntries.stepAsk.providerSignedOutOffice":
+    "Sessió de {provider} de l'oficina tancada.",
+  "systemEntries.stepAsk.providerKeyRemoved": "Clau d'API de {provider} treta.",
+  "systemEntries.stepAsk.providerKeyRemovedOffice":
+    "Clau d'API de {provider} de l'oficina treta.",
+  "systemEntries.stepAsk.providerCloudRemoved":
+    "Bedrock o Vertex AI tret de {provider}.",
+  "systemEntries.stepAsk.providerCloudRemovedOffice":
+    "Bedrock o Vertex AI de l'oficina tret de {provider}.",
+  "systemEntries.stepAsk.pushDeviceOff":
+    "Notificacions push desactivades en un dispositiu.",
+  "systemEntries.stepAsk.roomOrderSet": "Pestanyes de sales reordenades.",
   "systemEntries.stepAsk.storageRetentionSet": "Neteja automàtica canviada.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Línia afegida a les instruccions.",

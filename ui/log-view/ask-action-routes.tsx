@@ -11,11 +11,14 @@
 // has seen whose title matches.
 // Task 2ff2729f: some settings of one existing route of the member, in
 // any app (messaging-route), read from the same held route data.
+// Task e45ae707: one route deleted (messaging-route-delete), and an app or
+// one Discord bot disconnected with its routes (messaging-disconnect).
 import { useState, type ReactNode } from "react";
 import { useAppState } from "../store.tsx";
 import type { ActionStepRequest } from "../../shared/types.ts";
 import { useI18n } from "../i18n.tsx";
-import { Data } from "../components/Data.tsx";
+import { Data, nameValues } from "../components/Data.tsx";
+import { LoadingDots } from "../components/LoadingDots.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
 import {
@@ -35,10 +38,12 @@ import type { TelegramRoute as TelegramRouteWire } from "../../shared/telegram.t
 import { messagingRight, type MessagingRight } from "../../shared/messaging.ts";
 import { RIGHT_LABEL } from "../messaging-rights.ts";
 import {
+  readsRouteApp,
   useDiscordRouteData,
   useTelegramRouteData,
   useWhatsAppRouteData,
 } from "../route-ask-data.ts";
+import { otherMemberLine } from "./ask-action-sign-in.tsx";
 import {
   actionTextStyles,
   memberById,
@@ -49,8 +54,19 @@ import {
 } from "./ask-action-view.ts";
 
 export type RouteStep = Step<
-  "whatsapp-route" | "discord-route" | "telegram-route" | "messaging-route"
+  | "whatsapp-route"
+  | "discord-route"
+  | "telegram-route"
+  | "messaging-route"
+  | "messaging-route-delete"
+  | "messaging-disconnect"
 >;
+
+const APP_NAMES = {
+  whatsapp: "WhatsApp",
+  discord: "Discord",
+  telegram: "Telegram",
+} as const;
 
 // A chat a whatsapp-route step may route: its name as the bridge saw it (else
 // the row's), and its row when it has one. `phone`: the chat is the step's
@@ -196,7 +212,7 @@ export function useRouteAsk({
   viewOf: (s: RouteStep) => ActionView;
   body: Record<string, unknown> | undefined;
 } {
-  const { t, rich } = useI18n();
+  const { t, rich, language } = useI18n();
   const { agents, users, sessionContext } = useAppState();
   const { muted, blocker } = actionTextStyles(isMobile);
   // A whatsapp-route step reads the chats and rows of the viewer, so only the
@@ -204,11 +220,8 @@ export function useRouteAsk({
   // their own chats. The data is shared and read at boot
   // (ui/route-ask-data.ts), so the card draws its shape at once.
   const viewerId = sessionContext?.userId ?? null;
-  const waMember =
-    (step.kind === "whatsapp-route" ||
-      (step.kind === "messaging-route" && step.app === "whatsapp")) &&
-    !!memberUserId &&
-    viewerId === memberUserId;
+  const isMember = !!memberUserId && viewerId === memberUserId;
+  const waMember = isMember && readsRouteApp(step, "whatsapp");
   const waData = useWhatsAppRouteData(waMember ? viewerId : null);
   const waChats = waData?.chats ?? null;
   const waRows = waData?.rows ?? null;
@@ -227,11 +240,7 @@ export function useRouteAsk({
   // A discord-route step reads the viewer's bots, the servers each bot sees
   // and their routes, so only the member the ask is for reads them, as for
   // WhatsApp.
-  const dcMember =
-    (step.kind === "discord-route" ||
-      (step.kind === "messaging-route" && step.app === "discord")) &&
-    !!memberUserId &&
-    viewerId === memberUserId;
+  const dcMember = isMember && readsRouteApp(step, "discord");
   const dcData = useDiscordRouteData(dcMember ? viewerId : null);
   const dcBots = dcData?.bots ?? null;
   const dcRoutes = dcData?.routes ?? [];
@@ -246,11 +255,7 @@ export function useRouteAsk({
   // A telegram-route step reads the chats the viewer's bot has seen and
   // their routes, so only the member the ask is for reads them, as for
   // WhatsApp.
-  const tgMember =
-    (step.kind === "telegram-route" ||
-      (step.kind === "messaging-route" && step.app === "telegram")) &&
-    !!memberUserId &&
-    viewerId === memberUserId;
+  const tgMember = isMember && readsRouteApp(step, "telegram");
   const tgData = useTelegramRouteData(tgMember ? viewerId : null);
   const tgChats = tgData?.chats ?? null;
   const tgRoutes = tgData?.routes ?? [];
@@ -487,16 +492,114 @@ export function useRouteAsk({
     };
   }
 
+  const otherMember =
+    !isMember &&
+    otherMemberLine({
+      memberById: (id) => memberById(users, id),
+      memberUserId,
+      muted,
+      rich,
+    });
+
+  // The member's routes in an app, null until they are read. `unread`: the
+  // read failed.
+  const routesIn = (
+    app: "whatsapp" | "discord" | "telegram",
+  ): {
+    list: { id: string; name: string; agentId: string; dead?: string }[] | null;
+    unread: boolean;
+  } => {
+    const data =
+      app === "discord" ? dcData : app === "telegram" ? tgData : waData;
+    return {
+      list: (data && ("rows" in data ? data.rows : data.routes)) ?? null,
+      unread: data?.routesUnread === true,
+    };
+  };
+
+  // Holds the place of the line that says what goes.
+  const loadingLine = (
+    <div key="loading" style={muted}>
+      <LoadingDots />
+    </div>
+  );
+
+  function routeDeleteView(s: Step<"messaging-route-delete">): ActionView {
+    const { list, unread } = routesIn(s.app);
+    const found = list?.find((r) => r.id === s.routeId);
+    // A dead route stopped before.
+    const agent = found?.dead
+      ? undefined
+      : agents.find((a) => a.id === found?.agentId);
+    const gone = isMember && list !== null && !unread && !found;
+    return {
+      name: t("asks.action.routeName", {
+        app: APP_NAMES[s.app],
+        name: found?.name ?? s.routeId,
+      }),
+      lines: [
+        isMember && list === null && loadingLine,
+        agent && (
+          <div key="stops" style={muted}>
+            {rich("asks.action.routeDeleteHint", {
+              agent: <Data>{agent.name}</Data>,
+            })}
+          </div>
+        ),
+        unread && !found && (
+          <div key="unread" style={muted}>
+            {t("asks.action.routeUnread")}
+          </div>
+        ),
+        otherMember,
+      ],
+      marks: { "data-ask-action-route": s.routeId },
+      gone: gone ? t("asks.action.routeGone") : null,
+      goneDone: true,
+      noApply: !isMember,
+      // The member who confirms has seen which route goes.
+      waiting: list === null,
+    };
+  }
+
+  function disconnectView(s: Step<"messaging-disconnect">): ActionView {
+    const { list, unread } = routesIn(s.app);
+    const lost = (
+      s.app === "discord" ? dcRoutes.filter((r) => r.botId === s.botId) : list
+    )?.map((r) => r.name);
+    const bot =
+      s.app === "discord"
+        ? dcBots?.find((b) => b.botId === s.botId)?.name
+        : undefined;
+    return {
+      name: bot
+        ? t("asks.action.routeName", { app: APP_NAMES[s.app], name: bot })
+        : APP_NAMES[s.app],
+      lines: [
+        isMember && list === null && loadingLine,
+        (unread || !!lost?.length) && (
+          <div key="lost" data-ask-action-routes-lost="" style={muted}>
+            {unread
+              ? t("asks.action.routesLostUnread")
+              : rich("asks.action.routesLost", {
+                  routes: nameValues(lost ?? [], language),
+                })}
+          </div>
+        ),
+        otherMember,
+      ],
+      marks: { "data-ask-action-disconnect": s.app },
+      gone: null,
+      noApply: !isMember,
+      // The member who confirms has seen which routes go.
+      waiting: list === null,
+    };
+  }
+
   // The route's name and app, and a row per key of `set`: the value now
   // (the default when the route stores no key) and the one asked. Only the
   // member reads their routes; a route their list no longer has is gone.
   function messagingRouteView(s: Step<"messaging-route">): ActionView {
-    const isMember =
-      s.app === "discord"
-        ? dcMember
-        : s.app === "telegram"
-          ? tgMember
-          : waMember;
     const list: { id: string }[] | null =
       s.app === "discord"
         ? (dcData?.routes ?? null)
@@ -571,7 +674,6 @@ export function useRouteAsk({
       typeof s.set.agentId === "string"
         ? agents.find((a) => a.id === s.set.agentId)
         : undefined;
-    const member = memberUserId ? memberById(users, memberUserId) : undefined;
     const lines: ReactNode[] = [];
     if (target && !belowStandard(agentAccessOf(target)))
       lines.push(
@@ -589,18 +691,11 @@ export function useRouteAsk({
           )}
         </div>,
       );
-    if (!isMember)
-      lines.push(
-        <div key="other" data-ask-action-route-other="" style={muted}>
-          {rich("asks.action.routeOtherMember", {
-            member: member ? <Data>{member.name}</Data> : "",
-          })}
-        </div>,
-      );
+    lines.push(otherMember);
     const routeName = (found as { name?: string } | undefined)?.name;
     return {
       name: t("asks.action.routeName", {
-        app: dc ? "Discord" : s.app === "telegram" ? "Telegram" : "WhatsApp",
+        app: APP_NAMES[s.app],
         name: routeName ?? s.routeId,
       }),
       rows: [
@@ -987,6 +1082,10 @@ export function useRouteAsk({
         return telegramRouteView(s);
       case "messaging-route":
         return messagingRouteView(s);
+      case "messaging-route-delete":
+        return routeDeleteView(s);
+      case "messaging-disconnect":
+        return disconnectView(s);
     }
   }
 

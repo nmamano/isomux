@@ -1,12 +1,21 @@
-// The ask action cards on sign-in links, sessions, API tokens and secrets.
+// The ask action cards on sign-in links, sessions, API tokens, secrets,
+// Claude and Codex accounts, and devices with push.
 import { Fragment } from "react";
+import { CLOUD_NAME } from "../components/ClaudeCloudEntry.tsx";
 import { Data } from "../components/Data.tsx";
 import { TokenSendReachLine } from "../components/TokenSendReachLine.tsx";
 import { noTranslate } from "../no-translate.ts";
 import type {
   ApiTokenListRes,
+  PushDevicesRes,
   SecretListRes,
 } from "../../shared/contract-shapes.ts";
+import type { ProviderAccountsWire } from "../../shared/types.ts";
+import { pushDeviceMatches } from "../../shared/web-push.ts";
+import {
+  providerRemovalEffect,
+  type ProviderRemovalEffect,
+} from "../integrations/provider-use.ts";
 import { formatSince } from "../components/access-shared.tsx";
 import { LoadingDots } from "../components/LoadingDots.tsx";
 import { formatDateTime } from "../../shared/i18n/time.ts";
@@ -428,4 +437,218 @@ export function secretDeleteView(
     // The member who confirms has seen what uses it.
     waiting: loading,
   };
+}
+
+const PROVIDER_LABELS = { claude: "Claude", codex: "Codex" } as const;
+
+const NEXT_CREDENTIAL = {
+  personal: {
+    "sign-in": "asks.action.providerNext.signIn",
+    "api-key": "asks.action.providerNext.key",
+    cloud: "asks.action.providerNext.cloud",
+    variable: "asks.action.providerNext.variable",
+  },
+  office: {
+    "sign-in": "asks.action.providerNext.officeSignIn",
+    "api-key": "asks.action.providerNext.officeKey",
+    cloud: "asks.action.providerNext.officeCloud",
+    variable: "asks.action.providerNext.variable",
+  },
+} as const;
+
+function effectKey(effect: ProviderRemovalEffect) {
+  switch (effect.state) {
+    case "moves":
+      return NEXT_CREDENTIAL[effect.scope][effect.credential];
+    case "unused":
+      return "asks.action.providerUnused";
+    case "none":
+      return "asks.action.providerNone";
+    case "unknown":
+      return "asks.action.providerUnknown";
+  }
+}
+
+export function providerRemoveView(
+  ctx: ActionContext,
+  s: Step<"provider-remove">,
+): ActionView {
+  const { fetched, isMember, isMobile, muted, read, readEnded, small, t } = ctx;
+  const provider = PROVIDER_LABELS[s.provider];
+  const loading = isMember && readEnded !== read;
+  const accounts = (fetched as Partial<ProviderAccountsWire> | undefined)
+    ?.accounts;
+  const account = accounts?.find(
+    (a) => a.provider === s.provider && a.scope === s.scope,
+  );
+  const effect =
+    isMember && !loading && providerRemovalEffect(accounts ?? [], s);
+  // The page's own warnings of a sign-out.
+  const warning =
+    s.credential !== "sign-in"
+      ? null
+      : account?.externalCli
+        ? t("settings.signIn.externalWarning", { provider })
+        : account?.explicitDirectory
+          ? t("settings.signIn.directoryWarning")
+          : null;
+  const credential =
+    s.credential === "sign-in"
+      ? t("asks.action.providerSignIn")
+      : s.credential === "api-key"
+        ? t("settings.signIn.apiKeyLabel")
+        : account?.cloud
+          ? CLOUD_NAME[account.cloud.name]
+          : t("asks.action.providerCloud");
+  return {
+    name: t("asks.action.routeName", { app: provider, name: credential }),
+    lines: [
+      s.scope === "office" && (
+        <div key="owner" style={{ fontSize: small }}>
+          {t("integrations.office")}
+        </div>
+      ),
+      warning && (
+        <div key="warning" style={{ ...muted, color: "var(--orange-text)" }}>
+          {warning}
+        </div>
+      ),
+      s.scope === "office" && (
+        <div key="others" data-ask-action-others="" style={muted}>
+          {t("asks.action.providerOthers")}
+        </div>
+      ),
+      isMember && (
+        <div
+          key="effect"
+          {...(effect ? { "data-ask-action-effect": effect.state } : {})}
+          // On a phone the line often takes two: the button keeps its place
+          // when it comes.
+          style={{ ...muted, minHeight: isMobile ? "3em" : undefined }}
+        >
+          {effect ? t(effectKey(effect), { provider }) : <LoadingDots />}
+        </div>
+      ),
+      !isMember && otherMemberLine(ctx),
+    ],
+    marks: { "data-ask-action-provider": s.provider },
+    gone: null,
+    noApply: !isMember,
+    // The member who confirms has seen what their agents do next.
+    waiting: loading,
+  };
+}
+
+// The devices a push-device-off step can turn off, null until they are read.
+export function pushChoices(
+  fetched: unknown,
+  s: Step<"push-device-off">,
+): PushDevicesRes["devices"] | null {
+  return (
+    (fetched as Partial<PushDevicesRes> | undefined)?.devices?.filter((d) =>
+      pushDeviceMatches(d.label, s.device),
+    ) ?? null
+  );
+}
+// The device that Apply turns off: the one picked, or the only one.
+export function pushChosen(
+  choices: PushDevicesRes["devices"] | null,
+  pick: string | null,
+): PushDevicesRes["devices"][number] | null {
+  return (
+    choices?.find((d) => d.id === pick) ??
+    (choices?.length === 1 ? choices[0] : null)
+  );
+}
+
+export function pushDeviceOffView(
+  ctx: ActionContext,
+  s: Step<"push-device-off">,
+): ActionView {
+  const {
+    fetched,
+    isMember,
+    muted,
+    pickName,
+    pushPick,
+    read,
+    readEnded,
+    rich,
+    setPushPick,
+    t,
+  } = ctx;
+  const choices = isMember ? pushChoices(fetched, s) : null;
+  const chosen = pushChosen(choices, pushPick);
+  const label = (d: { label: string }) => d.label || t("push.settings.unnamed");
+  const name = t("push.settings.switch");
+  const only = choices?.length === 1 ? label(choices[0]) : null;
+  return {
+    name: only ? t("asks.action.routeName", { app: name, name: only }) : name,
+    lines: [
+      // While it reads, the button is dimmed and no line comes: with one
+      // match, the most common case, only the name changes.
+      isMember && !choices && readEnded === read && (
+        <div key="unread" data-ask-action-blocker="" style={ctx.blocker}>
+          {t("asks.action.pushUnread")}
+        </div>
+      ),
+      choices?.length === 0 && s.device !== undefined && (
+        <div
+          key="none"
+          data-ask-action-push-none=""
+          data-ask-action-blocker=""
+          style={ctx.blocker}
+        >
+          {rich("asks.action.pushNoMatch", { name: <Data>{s.device}</Data> })}
+        </div>
+      ),
+      choices && choices.length > 1 && (
+        <fieldset
+          key="pick"
+          data-ask-action-push-pick=""
+          style={{ border: "none", margin: "4px 0 0", padding: 0 }}
+        >
+          <legend style={muted}>{t("asks.action.pushPrompt")}</legend>
+          {choices.map((d) => (
+            <label
+              key={d.id}
+              style={{ display: "flex", gap: 6, alignItems: "baseline" }}
+            >
+              <input
+                type="radio"
+                name={pickName}
+                value={d.id}
+                checked={chosen?.id === d.id}
+                onChange={() => setPushPick(d.id)}
+              />
+              <span {...noTranslate()}>{label(d)}</span>
+            </label>
+          ))}
+        </fieldset>
+      ),
+      !isMember && otherMemberLine(ctx),
+    ],
+    marks: {},
+    gone: null,
+    noApply: !isMember,
+    waiting: chosen === null,
+  };
+}
+
+// The line for a viewer who is not the member the ask is for: only the member
+// can apply it.
+export function otherMemberLine({
+  memberById,
+  memberUserId,
+  muted,
+  rich,
+}: Pick<ActionContext, "memberById" | "memberUserId" | "muted" | "rich">) {
+  const member = memberUserId ? memberById(memberUserId) : undefined;
+  return (
+    <div key="other" style={muted}>
+      {rich("asks.action.routeOtherMember", {
+        member: member ? <Data>{member.name}</Data> : "",
+      })}
+    </div>
+  );
 }
