@@ -14,6 +14,8 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "closeOffice", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "keepOffices", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "takeTap", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "openOutside", returnType: CAPPluginReturnPromise),
   ]
   private var office: OfficeViewController?
@@ -147,6 +149,12 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       deleted.notify(queue: .main) { done() }
     }
   }
+
+  /// Notifications come later on the iPhone. A call of a method that a plugin
+  /// does not have never ends.
+  @objc func keepOffices(_ call: CAPPluginCall) { call.resolve() }
+
+  @objc func takeTap(_ call: CAPPluginCall) { call.resolve() }
 
   @objc func openOutside(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)), url.scheme == "https"

@@ -30,6 +30,15 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:exported="false" />
 
+        <!-- A task of its own, so that the app's screens stay as they are. -->
+        <activity
+            android:name=".TapActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <service
             android:name=".CallService"
             android:exported="false"

@@ -2,6 +2,7 @@
 // and opens it. The next start of the app opens that office by itself.
 
 import { readOfficeAnswer } from "../../shared/office-answer.ts";
+import { officeHref } from "../../shared/office-path.ts";
 import {
   readOfficeAddress,
   type AddressRefusal,
@@ -120,6 +121,7 @@ export function mountFirstScreen(
 
   function store(offices: StoredOffice[]): void {
     storage.setItem(OFFICES_KEY, JSON.stringify(offices));
+    native.keepOffices(offices);
   }
 
   const others = (origin: string) =>
@@ -194,8 +196,25 @@ export function mountFirstScreen(
     else show(list({ origin, why: "unreachable" }));
   }
 
-  function openStored({ origin, name }: StoredOffice): void {
-    open({ ok: true, origin, url: `${origin}/` }, name, false);
+  function openStored({ origin, name }: StoredOffice, path = "/"): void {
+    open({ ok: true, origin, url: officeHref(path, origin) }, name, false);
+  }
+
+  // The person tapped a notification. Its office can be out of the list by now.
+  function openTapped(tap: { origin: string; path: string }): void {
+    const { origin } = new URL(tap.origin);
+    const office = stored().find((one) => one.origin === origin);
+    if (office) openStored(office, tap.path);
+    else show(list());
+  }
+
+  const takeTap = () => native.takeTap().catch(() => null);
+
+  async function tapped(): Promise<void> {
+    // begin() asks by itself, and an open office takes the tap.
+    if (!step || step.at === "open") return;
+    const tap = await takeTap();
+    if (tap) openTapped(tap);
   }
 
   // Cookies know no port, so another office on the same host keeps them.
@@ -371,13 +390,17 @@ export function mountFirstScreen(
       // answer would come over the list.
       if (step?.at !== "report") show(list());
     });
+    native.onTap(() => void tapped());
     const started = native.start().catch(() => "stay" as const);
     const [last] = stored();
+    native.keepOffices(stored());
     if (!last) return show(type());
     const start = await started;
+    const tap = await takeTap();
     // The person left the office first.
     if (step) return;
-    if (start === "open") openStored(last);
+    if (tap) openTapped(tap);
+    else if (start === "open") openStored(last);
     else show(list());
   }
 

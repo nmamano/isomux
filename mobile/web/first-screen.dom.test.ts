@@ -33,6 +33,8 @@ const card = (name: string | null): OfficeAnswer => ({
   text: JSON.stringify({ isomux: 1, name }),
 });
 
+type Tap = { origin: string; path: string };
+
 // A request that the test ends when it wants.
 interface Held<A, R> {
   asked: A;
@@ -52,8 +54,11 @@ function start({
   consent = "given",
   allowHttp = false,
   language = "en",
+  tap = null,
 }: {
   stored?: unknown;
+  // The notification that the person tapped before this page came.
+  tap?: Tap | null;
   // notKept: the phone keeps no yes.
   consent?: "given" | "none" | "notKept";
   allowHttp?: boolean;
@@ -75,6 +80,9 @@ function start({
   const forgets: Held<{ origin: string; signOut: boolean }, void>[] = [];
   const requests: Held<ReportRequest, HttpResult>[] = [];
   let leave: (() => void) | null = null;
+  let tapped: (() => void) | null = null;
+  // The last one is what the phone has for a notification.
+  const keptForPhone: unknown[] = [];
   const outside: string[] = [];
   const root = document.createElement("div");
   document.body.append(root);
@@ -87,6 +95,14 @@ function start({
       },
       onLeave: (listener) => void (leave = listener),
       closeOffice: () => held(closes, null),
+      onTap: (listener) => void (tapped = listener),
+      takeTap() {
+        const taken = tap;
+        tap = null;
+        return Promise.resolve(taken);
+      },
+      keepOffices: (offices) =>
+        void keptForPhone.push(structuredClone(offices)),
       readCard: (origin) => held(looks, origin),
       request: (options) => held(requests, options),
       openOffice: (office) => held(opens, { ...office }),
@@ -135,6 +151,7 @@ function start({
     requests,
     outside,
     written,
+    keptForPhone,
     field,
     press,
     control,
@@ -187,6 +204,15 @@ function start({
       leave!();
       await settled();
     },
+    // A tap on a notification, while this page is there.
+    async tap(to: Tap) {
+      tap = to;
+      tapped!();
+      await settled();
+    },
+    urls: () => opens.map((open) => open.asked.url),
+    // Nobody took the last tap.
+    tapWaits: () => tap !== null,
     expectList(...offices: { origin: string; name: string | null }[]) {
       expect([screen.step(), screen.rows()]).toEqual(["offices", offices]);
     },
@@ -766,6 +792,123 @@ it("opens no office when the long press comes before the start is known", async 
   await app.begin("open");
   app.expectList(ANAS);
   expect(app.opens).toHaveLength(0);
+});
+
+// ----- a tap on a notification -----
+
+// The app's native side writes every origin with its port.
+const TAP = { origin: `${OTHER}:443`, path: "/chats/ana?at=2#last" };
+const TAPPED = `${OTHER}/chats/ana?at=2#last`;
+
+for (const startsFor of ["open", "stay", "leave"] satisfies PageStart[]) {
+  it(`opens the office of the notification that started the app, when the start says ${startsFor}`, async () => {
+    const app = start({ stored: [ANAS, SECOND], tap: TAP });
+    expect(app.step()).toBeUndefined();
+    await app.begin(startsFor);
+    expect(app.urls()).toEqual([TAPPED]);
+    expect([app.step(), app.name()]).toEqual(["open", "The second"]);
+    // It is the last office now, and an old tap opens nothing.
+    await app.end("closed");
+    app.expectList(SECOND, ANAS);
+    expect(app.opens).toHaveLength(1);
+  });
+}
+
+for (const [step, reach] of [
+  ["offices", () => {}],
+  ["type", (app) => app.press("add")],
+  [
+    "found",
+    async (app) => {
+      app.press("add");
+      await app.find("third.example.com");
+    },
+  ],
+  ["write", (app) => app.press("report")],
+] satisfies [string, (app: ReturnType<typeof start>) => unknown][]) {
+  it(`opens the office of a notification that comes at the step "${step}"`, async () => {
+    const app = start({ stored: [ANAS, SECOND] });
+    await app.begin("stay");
+    await reach(app);
+    expect(app.step()).toBe(step);
+    await app.tap(TAP);
+    expect(app.urls()).toEqual([TAPPED]);
+    expect(app.step()).toBe("open");
+  });
+}
+
+// The office ends first, and its end and the tap come one right after the other.
+it("leaves the tap to an open office, and opens the next one once that has ended", async () => {
+  const app = start({ stored: [ANAS, SECOND] });
+  await app.begin("open");
+  await app.tap(TAP);
+  expect([app.opens.length, app.tapWaits()]).toEqual([1, true]);
+  app.opens[0]!.resolve("closed");
+  await settled();
+  await app.tap(TAP);
+  expect(app.opens.map((open) => open.asked.origin)).toEqual([OFFICE, OTHER]);
+});
+
+for (const [label, reach] of [
+  ["before the start", async (app) => app.begin("open")],
+  [
+    "at the list",
+    async (app) => {
+      await app.begin("stay");
+      await app.tap({ origin: `${THIRD}:443`, path: "/" });
+    },
+  ],
+] satisfies [string, (app: ReturnType<typeof start>) => Promise<void>][]) {
+  it(`shows the list for a tap ${label} on a notification of an office that is gone`, async () => {
+    const app = start({
+      stored: [ANAS, SECOND],
+      tap: label === "before the start" ? { origin: THIRD, path: "/" } : null,
+    });
+    await reach(app);
+    app.expectList(ANAS, SECOND);
+    expect([app.opens.length, app.tapWaits()]).toEqual([0, false]);
+  });
+}
+
+// The path comes in a message.
+for (const path of [
+  "//evil.example.com/",
+  "https://evil.example.com/",
+  "\\\\evil.example.com",
+  "javascript:alert(1)",
+  `blob:${OTHER}/1`,
+  `http://${new URL(OTHER).host}/chats`,
+  "https://",
+]) {
+  it(`opens the start of the office for the path ${path}`, async () => {
+    const app = start({ stored: [ANAS, SECOND], tap: { ...TAP, path } });
+    await app.begin("open");
+    expect(app.urls()).toEqual([`${OTHER}/`]);
+  });
+}
+
+it("asks for the consent before it opens the office of a notification", async () => {
+  const app = start({ stored: [ANAS, SECOND], tap: TAP, consent: "none" });
+  await app.begin("open");
+  expect([app.step(), app.opens.length]).toEqual(["consent", 0]);
+  app.press("agree");
+  await settled();
+  expect(app.urls()).toEqual([TAPPED]);
+});
+
+it("gives the phone the list of offices at the start and at each change", async () => {
+  const app = start({ stored: [ANAS] });
+  expect(app.keptForPhone).toEqual([[ANAS]]);
+  await app.begin("stay");
+  app.press("add");
+  await app.find("other.example.com", "The second");
+  app.press("open");
+  await app.end("closed");
+  expect(app.keptForPhone.at(-1)).toEqual([SECOND, ANAS]);
+  app.remove(OFFICE);
+  app.forgets[0]!.resolve();
+  await settled();
+  expect(app.keptForPhone.at(-1)).toEqual([SECOND]);
 });
 
 const HTTP = { origin: "http://localhost:4000", name: null };

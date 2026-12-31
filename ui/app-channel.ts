@@ -3,6 +3,7 @@
 // Android web view, there is no channel: then nothing here does anything.
 
 import { useSyncExternalStore } from "react";
+import { officeHref } from "../shared/office-path.ts";
 import { resetBetweenTestFiles } from "./test-file-resets.ts";
 
 // What the shell puts on the page before its first script, in the shape of
@@ -97,20 +98,6 @@ function sendRecording(): void {
     post({ type: "recording", on: recording });
 }
 
-function openPath(path: unknown): void {
-  const here = window.location;
-  let href = "/";
-  try {
-    const target = new URL(typeof path === "string" ? path : "/", here.origin);
-    // A blob: address of this office has its origin too.
-    if (target.origin === here.origin && target.protocol === here.protocol)
-      href = target.href;
-  } catch {
-    // Not an address: the office's start.
-  }
-  here.assign(href);
-}
-
 function takeAnswer(message: AppMessage): void {
   if (!question || message.want !== question.want) return;
   // The app is ours: only what the page does with it needs a check.
@@ -142,7 +129,7 @@ function read(text: string): void {
       endCall?.();
       break;
     case "open":
-      openPath(message.path);
+      window.location.assign(officeHref(message.path, window.location.origin));
       break;
     case "notifications":
       takeAnswer(message);

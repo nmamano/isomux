@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.CookieManager;
 import androidx.activity.result.ActivityResult;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -25,14 +26,18 @@ public class OfficeViewPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         JSObject answer = new JSObject();
-        answer.put("as", ((MainActivity) getActivity()).takeNewStart() ? "open" : "stay");
+        boolean isNewStart = ((MainActivity) getActivity()).takeNewStart();
+        // An app that ended in a recording: the page of each office says it again.
+        if (isNewStart) PushStore.endRecordings(getContext());
+        answer.put("as", isNewStart ? "open" : "stay");
         call.resolve(answer);
     }
 
     /**
-     * open({url, origin, voice, call}) resolves with {ended: "closed"} when the person
+     * open({url, origin, voice, call, notifications}) resolves with {ended: "closed"} when the person
      * went back from the office, or "failed" when a page of it did not load.
-     * voice and call have the words of OfficeActivity.VOICE_WORDS and CALL_WORDS.
+     * voice, call and notifications have the words of OfficeActivity.VOICE_WORDS and
+     * CALL_WORDS, and of OfficeNotifications.WORDS.
      */
     @PluginMethod
     public void open(PluginCall call) {
@@ -47,6 +52,7 @@ public class OfficeViewPlugin extends Plugin {
         intent.putExtra(OfficeActivity.ORIGIN, call.getString("origin"));
         intent.putExtra(OfficeActivity.VOICE, words(call, "voice", OfficeActivity.VOICE_WORDS));
         intent.putExtra(OfficeActivity.CALL, words(call, "call", OfficeActivity.CALL_WORDS));
+        intent.putExtra(OfficeActivity.NOTIFICATIONS, words(call, "notifications", OfficeNotifications.WORDS));
         startActivityForResult(call, intent, "officeEnded");
     }
 
@@ -78,7 +84,7 @@ public class OfficeViewPlugin extends Plugin {
 
     /**
      * forget({origin, signOut}) deletes the person's yes for the microphone in
-     * that office, and with signOut the office's cookies.
+     * that office and its notifications, and with signOut the office's cookies.
      */
     @PluginMethod
     public void forget(PluginCall call) {
@@ -89,6 +95,10 @@ public class OfficeViewPlugin extends Plugin {
             return;
         }
         VoiceConsent.forget(getContext(), origin);
+        getActivity().runOnUiThread(() -> {
+            Push.turnOff(getContext(), origin);
+            PushStore.setRecording(getContext(), origin, false);
+        });
         if (!call.getBoolean("signOut", false)) {
             call.resolve();
             return;
@@ -116,6 +126,31 @@ public class OfficeViewPlugin extends Plugin {
                 });
             }
         });
+    }
+
+    /**
+     * keepOffices({offices: [{origin, name}], texts}): what a notification needs
+     * when no page is there. texts has the names of PushNotifications.
+     */
+    @PluginMethod
+    public void keepOffices(PluginCall call) {
+        PushStore.setList(getContext(), call.getArray("offices", new JSArray()), call.getObject("texts", new JSObject()));
+        call.resolve();
+    }
+
+    /** The page hears "tap" when the person tapped a notification, and takes it here: {origin, path}, or {}. */
+    @PluginMethod
+    public void takeTap(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            Tap tap = Tap.take();
+            JSObject answer = new JSObject();
+            if (tap != null) answer.put("origin", tap.office().text()).put("path", tap.path());
+            call.resolve(answer);
+        });
+    }
+
+    void tellOfTap() {
+        notifyListeners("tap", new JSObject());
     }
 
     @PluginMethod

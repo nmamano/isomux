@@ -45,6 +45,28 @@ mountFirstScreen(document.getElementById("screen")!, {
     onLeave(listener) {
       Capacitor.addListener("OfficeView", "leave", listener);
     },
+    onTap(listener) {
+      Capacitor.addListener("OfficeView", "tap", listener);
+    },
+    async takeTap() {
+      const tap = (await Capacitor.nativePromise(
+        "OfficeView",
+        "takeTap",
+        {},
+      )) as { origin?: string; path: string };
+      return tap.origin === undefined
+        ? null
+        : { origin: tap.origin, path: tap.path };
+    },
+    keepOffices(offices) {
+      Capacitor.nativePromise("OfficeView", "keepOffices", {
+        offices,
+        texts: {
+          unreadable: t("mobile.push.unreadable"),
+          channel: t("mobile.push.channel"),
+        },
+      }).catch(() => {});
+    },
     readCard(origin) {
       const read = Capacitor.nativePromise("CapacitorHttp", "request", {
         method: "GET",
@@ -89,6 +111,12 @@ mountFirstScreen(document.getElementById("screen")!, {
           decline: t("mobile.consent.decline"),
           privacy: t("mobile.privacy"),
           privacyUrl: PRIVACY_URL,
+        },
+        // The app's own question before an office's notifications.
+        notifications: {
+          title: t("mobile.push.ask", { address: origin }),
+          agree: t("mobile.push.allow"),
+          decline: t("mobile.consent.decline"),
         },
       })) as { ended: OfficeViewEnd };
       return ended;

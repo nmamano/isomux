@@ -36,6 +36,18 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation project(':capacitor-android')
+    // Not in the test build, which has a stand-in: no test run is a phone at Google.
+    releaseImplementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    testImplementation "junit:junit:$junitVersion"
 }
 
 apply from: 'capacitor.build.gradle'
+
+// Without them, the app builds and never gets a notification.
+tasks.matching { it.name in ['packageRelease', 'bundleRelease'] }.configureEach {
+    doFirst {
+        if (!file('src/release/res/values/firebase.xml').exists()) {
+            throw new GradleException('no firebase.xml: see mobile/README.md')
+        }
+    }
+}

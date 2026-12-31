@@ -6,32 +6,48 @@
 // phone's keys, and what the app lets out of the office's address.
 
 import { strict as assert } from "node:assert";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "playwright-core";
 import {
   allow,
   browserInFront,
   clearApp,
+  closeApp,
   closeNotifications,
   disconnect,
+  everySound,
   goBack,
   goHome,
   inFront,
   lockScreen,
   nativeScreen,
+  noNotification,
+  notificationDump,
+  notifications,
   openNotifications,
+  openNotificationSettings,
   picture,
+  runningApp,
   screenshot,
   service,
   startApp,
+  swipeNotification,
+  tapBundle,
   tapIcon,
   tapNative,
+  tapNotification,
+  tellApp,
   unlockScreen,
 } from "./android-app.ts";
+import { pushDeviceId } from "../../shared/web-push.ts";
 
 const OFFICE = "http://localhost:4170";
 const DOOR = "http://localhost:4171";
 const MICROPHONE_OFFICE = "http://localhost:4174";
 const CALL_OFFICE = "http://localhost:4175";
+const PUSH_OFFICE = "http://localhost:4177";
+const OLDER_OFFICE = "http://localhost:4178";
 // Nothing listens there.
 const NOBODY = "http://localhost:4172";
 
@@ -548,6 +564,363 @@ async function tellsTheAppOfACall() {
   assert.equal(await service(), "none");
 }
 
+// ----- notifications -----
+
+// Presses a button of a push office and waits for what its page then says.
+async function pushes(page: Page, button: string, says?: string) {
+  await page
+    .getByRole("button", { name: button, exact: true })
+    .click({ noWaitAfter: true });
+  if (says) await hears(page, says);
+}
+const hears = (page: Page, text: string) =>
+  page.getByText(text, { exact: true }).waitFor();
+
+type Registered = Record<"phone" | "token" | "key" | "id" | "endpoint", string>;
+const relay = async () => JSON.parse(await ask("/relay")) as Registered[];
+const devices = async (office: string) =>
+  JSON.parse(await ask(`/devices/${new URL(office).port}`)) as {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+  }[];
+
+interface Payload {
+  title: string;
+  body?: string;
+  tag?: string;
+  url?: string;
+  renotify?: boolean;
+}
+// A message of the office for the newest address that its page got.
+async function message(office: string, payload: Payload) {
+  const query = encodeURIComponent(JSON.stringify(payload));
+  const answer = await ask(`/message/${new URL(office).port}?${query}`);
+  return JSON.parse(answer) as { o: string; m: string };
+}
+const notified = (title: string, office = "") =>
+  until(`the notification "${title}"`, async () =>
+    (await notifications()).some(
+      (one) => one.title === title && one.tag.startsWith(office),
+    ),
+  );
+async function send(office: string, payload: Payload) {
+  await tellApp(await message(office, payload));
+  await notified(payload.title);
+  // Android gives an app one sound in a second.
+  await wait(1_200);
+}
+
+// The app asks for each office, and then the phone once for the whole app. The
+// registration outlives the app's end, and a new address keeps its keys.
+async function turnsNotificationsOn() {
+  await clearApp();
+  let app = await startApp();
+  const yes = await ask("/text/mobile.push.allow");
+  const no = await ask("/text/mobile.consent.decline");
+  const before = (await relay()).length;
+  let page = await openOffice(app, PUSH_OFFICE, {
+    consent: true,
+    name: "Push office",
+    origin: PUSH_OFFICE,
+  });
+  await hears(page, "heard hello");
+  await pushes(page, "State", "state off");
+
+  await pushes(page, "On");
+  await until("the question with the address", async () =>
+    (await nativeScreen()).includes(PUSH_OFFICE),
+  );
+  await shot("6-question");
+  await tapNative(no);
+  await hears(page, "on off");
+  // The phone's own question: after the first no it asks again.
+  await pushes(page, "On");
+  await tapNative(yes);
+  await tapNative("permission_deny_button");
+  await hears(page, "on off");
+  await pushes(page, "On");
+  await tapNative(yes);
+  await tapNative(
+    "permission_deny_and_dont_ask_again_button",
+    "permission_deny_button",
+  );
+  await hears(page, "on denied");
+  await pushes(page, "State", "state denied");
+  assert.equal((await relay()).length, before);
+
+  // As a yes in the phone's settings.
+  await allow("POST_NOTIFICATIONS");
+  await pushes(page, "State", "state off");
+  await ask("/relay/silent");
+  await pushes(page, "On");
+  await tapNative(yes);
+  await hears(page, "on failed");
+  await ask("/relay/answers");
+  await pushes(page, "On");
+  await tapNative(yes);
+  await hears(page, "on on device save");
+  const made = (await relay()).slice(before);
+  assert.equal(made.length, 1);
+  const { id, endpoint, ...rest } = made[0];
+  assert.deepEqual(rest, {
+    phone: "android",
+    token: "test-phone-1",
+    key: "key of 4177",
+  });
+  assert.match(id, /^[\w-]{22}$/);
+  // It is on: no question, and nothing new at the relay.
+  await pushes(page, "On", "on on device save");
+  await pushes(page, "Saved");
+  await pushes(page, "State", "state on device");
+
+  // Google gives the phone a new address, and the page hears hello for it.
+  await pushes(page, "Saved");
+  await tellApp({ phone: "test-phone-2" });
+  await hears(page, "heard hello");
+  const replaces = await pushDeviceId(endpoint);
+  await pushes(page, "State", `state on device save ${replaces}`);
+  const all = await devices(PUSH_OFFICE);
+  const [old, now] = [
+    all.find((one) => one.endpoint === endpoint)!,
+    all.at(-1)!,
+  ];
+  assert.deepEqual(now.keys, old.keys);
+  assert.deepEqual((await relay()).slice(before + 1), [
+    { ...made[0], token: "test-phone-2", endpoint: now.endpoint },
+  ]);
+
+  app = await startApp();
+  page = await app.office(PUSH_OFFICE);
+  await pushes(page, "State", `state on device save ${replaces}`);
+  await pushes(page, "Saved");
+  await pushes(page, "State", "state on device");
+
+  // Off and on at once gives another one, and so do new keys of the office.
+  await pushes(page, "Off and on");
+  await tapNative(yes);
+  await hears(page, "on on device save");
+  const [again] = (await relay()).slice(before + 2);
+  assert.notEqual(again.id, id);
+  assert.equal(again.token, "test-phone-2");
+  await pushes(page, "New key", "state off");
+  await pushes(page, "State", "state off");
+  await pushes(page, "On");
+  await tapNative(yes);
+  await hears(page, "on on device save");
+
+  // The person switches them off in the phone's settings.
+  await openNotificationSettings();
+  await tapNative("All Isomux notifications");
+  await shot("6-settings");
+  app = await startApp();
+  page = await app.office(PUSH_OFFICE);
+  await pushes(page, "State", "state denied device save");
+}
+
+// Two offices. A tap leads to the right one, with the app closed or in another
+// office, and no office shows more than it may.
+async function showsNotifications() {
+  await clearApp();
+  await everySound();
+  await allow("RECORD_AUDIO");
+  let app = await startApp();
+  const yes = await ask("/text/mobile.push.allow");
+  let page = await openOffice(app, PUSH_OFFICE, {
+    consent: true,
+    name: "Push office",
+    origin: PUSH_OFFICE,
+  });
+  await pushes(page, "On");
+  await tapNative(yes);
+  await tapNative("permission_allow_button");
+  await hears(page, "on on device save");
+  await goBack();
+  let first = await app.firstScreen();
+  await atStep(first, "offices");
+  await press(first, "add");
+  let older = await openOffice(app, OLDER_OFFICE, {
+    consent: false,
+    name: "Older office",
+    origin: OLDER_OFFICE,
+  });
+  // The phone said yes for the whole app: only the app asks for this office.
+  await pushes(older, "On");
+  await tapNative(yes);
+  await hears(older, "on on device save");
+
+  // Two notifications: each one leads to its own place.
+  const body = "é".repeat(1_300);
+  // About as long as an office sends.
+  await send(PUSH_OFFICE, { title: "First", body, url: "/one" });
+  await send(OLDER_OFFICE, { title: "Second", body: "Hello", url: "/two?a=2" });
+  await openNotifications();
+  await shot("6-notifications");
+  await closeNotifications();
+  const [one, two] = ["First", "Second"].map(async (title) =>
+    (await notifications()).find((it) => it.title === title)!,
+  );
+  // Android itself cuts a long text.
+  assert.ok((await one).text.startsWith("é".repeat(500)));
+  assert.equal((await one).office, "Push office");
+  assert.equal((await one).sound, true);
+  assert.deepEqual(
+    { ...(await two), tag: "" },
+    {
+      tag: "",
+      title: "Second",
+      text: "Hello",
+      office: "Older office",
+      sound: true,
+    },
+  );
+  await tapNotification("First");
+  page = await app.office(PUSH_OFFICE);
+  await hears(page, "at /one");
+  assert.deepEqual(
+    (await notifications()).map((it) => it.title),
+    ["Second"],
+  );
+  await tapNotification("Second");
+  older = await app.office(OLDER_OFFICE);
+  await hears(older, "at /two?a=2");
+  await until("no notification", noNotification);
+
+  // Its page does not know "open": the app loads the address, and never leaves
+  // the office for it.
+  await send(OLDER_OFFICE, { title: "Away", url: `//${new URL(DOOR).host}/` });
+  await tapNotification("Away");
+  await until("another page", async () => !older.url().endsWith("/two?a=2"));
+  assert.equal(new URL(older.url()).origin, OLDER_OFFICE);
+
+  await send(OLDER_OFFICE, { title: "Swiped" });
+  await swipeNotification("Swiped");
+  await until("no notification", noNotification);
+  // A tap on the closed bundle does what the app's icon does.
+  await send(PUSH_OFFICE, { title: "Left", url: "/left" });
+  await send(OLDER_OFFICE, { title: "Right", url: "/right" });
+  const [screen, address] = [await inFront(), older.url()];
+  await goHome();
+  await tapBundle("Right");
+  await until("the app", async () => (await inFront()) === screen);
+  assert.equal(older.url(), address);
+  await until("no notification", noNotification);
+
+  // The app is closed. The tap opens nothing at the next start.
+  await closeApp();
+  await send(PUSH_OFFICE, { title: "Cold", url: "/cold" });
+  await tapNotification("Cold");
+  app = await runningApp();
+  page = await app.office(PUSH_OFFICE);
+  await hears(page, "at /cold");
+  app = await startApp();
+  page = await app.office(PUSH_OFFICE);
+  await hears(page, "at /");
+
+  // The same tag takes the place of the one before, and only in its own office.
+  await send(PUSH_OFFICE, {
+    title: "Ask",
+    tag: "a",
+    url: "/a",
+    renotify: true,
+  });
+  await send(OLDER_OFFICE, { title: "Other", tag: "a", renotify: true });
+  await send(PUSH_OFFICE, {
+    title: "Answered",
+    tag: "a",
+    url: "/answered",
+    renotify: false,
+  });
+  const shown = (await notifications()).map((it) => [it.title, it.sound]);
+  assert.deepEqual(shown.sort(), [
+    ["Answered", false],
+    ["Other", true],
+  ]);
+
+  // This page knows "open". With a call, the app asks first.
+  await pushes(page, "Call");
+  await until("the call", async () => (await service()) === "microphone");
+  await tapNotification("Answered");
+  const question = await ask("/text/mobile.call.leave");
+  // Only then: the call's own notification has the same button.
+  const asks = () =>
+    until("the question", async () =>
+      (await nativeScreen()).includes(question),
+    );
+  await asks();
+  await tapNative(await ask("/text/mobile.call.end"));
+  await hears(page, "call off");
+  await hears(page, "heard open /answered");
+  // The person stays, and that tap is over. The next one goes on when the call
+  // ends by itself under the question.
+  const ends = () =>
+    page.evaluate(`isomuxApp.postMessage('{"type":"call","on":false}')`);
+  for (const stays of [true, false]) {
+    await pushes(page, "Call");
+    await until("the call", async () => (await service()) === "microphone");
+    await send(PUSH_OFFICE, { title: "Under a call", url: "/under" });
+    await tapNotification("Under a call");
+    await asks();
+    if (stays) {
+      await tapNative(await ask("/text/mobile.cancel"));
+      // The slow phone takes the tap some time later.
+      await until("no question any more", async () => {
+        const screen = await nativeScreen();
+        return screen !== "" && !screen.includes(question);
+      });
+    }
+    await ends();
+    await until("no call", async () => (await service()) === "none");
+    if (!stays) await hears(page, "heard open /under");
+    else {
+      await wait(2_000);
+      assert.equal(await page.getByText("heard open /under").count(), 0);
+    }
+  }
+  // While a page loads, the tap waits for its hello.
+  await pushes(page, "Load slowly");
+  await hears(page, "at /slow");
+  await send(PUSH_OFFICE, { title: "Soon", url: "/soon" });
+  await tapNotification("Soon");
+  await hears(page, "heard open /soon");
+
+  // Recorded, it says nothing. What does not open says only that it came.
+  await pushes(page, "Record");
+  const secret = await message(PUSH_OFFICE, { title: "Secret", body: "Text" });
+  await tellApp(secret);
+  await notified("Isomux", secret.o);
+  const hidden = (await notifications()).find((it) =>
+    it.tag.startsWith(secret.o),
+  )!;
+  assert.deepEqual([hidden.text, hidden.office], ["", null]);
+  const { o, m } = await message(OLDER_OFFICE, { title: "" });
+  await tellApp({ o, m: secret.m });
+  await notified(await ask("/text/mobile.push.unreadable"), o);
+  // As in the browser, a message with no title has the app's name.
+  await tellApp({ o, m });
+  await notified("Isomux", o);
+
+  // Off, an office's notifications go, and none comes after it.
+  await pushes(page, "Off", "off off");
+  await until("only the other office's", async () =>
+    (await notifications()).every((it) => it.tag.startsWith(o)),
+  );
+  await tellApp(secret);
+  await wait(3_000);
+  const left = await notifications();
+  assert.ok(left.length > 0 && left.every((it) => it.tag.startsWith(o)));
+  // So do those of an office that the person takes out of the app. "Load slowly" left
+  // one page behind.
+  await goBack();
+  await hears(page, "at /");
+  await goBack();
+  first = await app.firstScreen();
+  await atStep(first, "offices");
+  const row = first.locator(`[data-office="${OLDER_OFFICE}"]`);
+  await row.locator('[data-action="remove"]').click();
+  await row.locator('[data-action="remove-yes"]').click();
+  await until("no notification", noNotification);
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
@@ -555,6 +928,8 @@ for (const scenario of [
   signInByLink,
   asksForTheMicrophone,
   tellsTheAppOfACall,
+  turnsNotificationsOn,
+  showsNotifications,
 ]) {
   try {
     await scenario();
@@ -562,6 +937,10 @@ for (const scenario of [
   } catch (error) {
     process.exitCode = 1;
     console.error(`FAILED ${scenario.name}`, error);
+    await writeFile(
+      join(folder, `failed-${scenario.name}.txt`),
+      await notificationDump().catch(String),
+    );
     await shot(`failed-${scenario.name}`);
   }
 }

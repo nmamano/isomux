@@ -8,12 +8,14 @@ import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
 import com.getcapacitor.WebViewListener;
 
 /** The first screen. */
 public class MainActivity extends BridgeActivity {
 
     private boolean newStart;
+    private final Runnable onTap = this::tellOfTap;
 
     /**
      * True once, and only when the person started the app. Android also makes
@@ -52,6 +54,23 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         // Both bars stand on our dark background, also on a phone in light mode.
         EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        Tap.show(onTap);
+    }
+
+    @Override
+    public void onPause() {
+        Tap.hide(onTap);
+        super.onPause();
+    }
+
+    private void tellOfTap() {
+        PluginHandle office = getBridge() == null ? null : getBridge().getPlugin("OfficeView");
+        if (office != null) ((OfficeViewPlugin) office.getInstance()).tellOfTap();
     }
 
     @Override

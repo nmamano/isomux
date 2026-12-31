@@ -8,7 +8,6 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -105,15 +104,16 @@ public class OfficeActivity extends AppCompatActivity {
     /** The line of the notification while a call of the page has the microphone. */
     private String call;
     private AlertDialog leaveDialog;
-    /** The person hung up to leave: the office goes when the page has ended its call. */
-    private boolean leaving;
-    private final ActivityResultLauncher<String> askForNotifications = registerForActivityResult(
-        new ActivityResultContracts.RequestPermission(),
-        (allowed) -> {
-            // The one from before the yes does not show.
-            if (allowed && call != null) startCallService();
-        }
-    );
+    /** The person hung up: this comes when the page has ended its call. */
+    private Runnable afterCall;
+    /** What a tap on a notification waits for, while the question stands: it goes on when the call ends by itself. */
+    private Runnable tapped;
+    private NotificationPermission permission;
+    /** The words of our own question for notifications, by OfficeNotifications.WORDS. */
+    static final String NOTIFICATIONS = "notifications";
+    private OfficeNotifications notifications;
+    private final Runnable onTap = this::takeTap;
+    private final Runnable onNewAddress = () -> channel.greet();
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -137,8 +137,44 @@ public class OfficeActivity extends AppCompatActivity {
                 public void onCall(String text) {
                     showCall(text);
                 }
+
+                @Override
+                public void onNotifications(AppChannel.Question question, String key) {
+                    notifications.take(question, key);
+                }
+
+                @Override
+                public void onNotificationsOff(AppChannel.Question open) {
+                    notifications.turnOff(open);
+                }
+
+                @Override
+                public void onNotificationsSaved(String key) {
+                    Push.saved(OfficeActivity.this, origin, key);
+                }
+
+                @Override
+                public void onRecording(boolean on) {
+                    PushStore.setRecording(OfficeActivity.this, origin, on);
+                }
+
+                @Override
+                public void onOpen(String path) {
+                    // The office's address stands before it, so it leads to no other place.
+                    String start = page(getIntent().getStringExtra(ORIGIN));
+                    if (webView != null) load(path.startsWith("/") ? start + path.substring(1) : start);
+                }
             }
         );
+        permission = new NotificationPermission(this);
+        notifications = new OfficeNotifications(
+            this,
+            origin,
+            getIntent().getBundleExtra(NOTIFICATIONS),
+            channel,
+            permission
+        );
+        Push.listen(onNewAddress);
         frame = new FrameLayout(this);
         frame.setBackgroundColor(getColor(R.color.office_background));
         setContentView(frame);
@@ -203,11 +239,25 @@ public class OfficeActivity extends AppCompatActivity {
         super.onStart();
         // Android takes the service only from an app that shows.
         if (call != null) startCallService();
+        if (notifications != null) notifications.onStart();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Tap.show(onTap);
+    }
+
+    @Override
+    protected void onPause() {
+        Tap.hide(onTap);
+        super.onPause();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        if (notifications != null) notifications.onStop();
         // An office can set a cookie with no new page.
         CookieManager.getInstance().flush();
     }
@@ -215,8 +265,13 @@ public class OfficeActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         clock.removeCallbacksAndMessages(null);
+        Push.stopListening(onNewAddress);
         refuse();
+        afterCall = null;
+        tapped = null;
         showCall(null);
+        if (notifications != null) notifications.closeQuestion();
+        if (channel != null) channel.end();
         if (webView != null) webView.destroy();
         for (WebView window : windows) window.destroy();
         super.onDestroy();
@@ -272,10 +327,11 @@ public class OfficeActivity extends AppCompatActivity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap icon) {
             refuse();
-            showCall(null);
+            notifications.closeQuestion();
             fill(getColor(R.color.office_background));
-            // This comes late: the new page can have said its color already.
-            channel.greet();
+            channel.onLoad();
+            // After onLoad(): a tap that goes on now waits for the new page.
+            showCall(null);
         }
 
         @Override
@@ -316,6 +372,7 @@ public class OfficeActivity extends AppCompatActivity {
             refuse();
             channel.close();
             showCall(null);
+            notifications.closeQuestion();
             frame.removeView(view);
             view.destroy();
             webView = null;
@@ -421,17 +478,22 @@ public class OfficeActivity extends AppCompatActivity {
             CallService.stop(this);
             if (leaveDialog != null) leaveDialog.dismiss();
             leaveDialog = null;
-            if (leaving) finish();
+            Runnable goesOn = tapped;
+            tapped = null;
+            goAfterCall();
+            if (goesOn != null) goesOn.run();
             return;
         }
         call = text;
         if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) return;
         startCallService();
         SharedPreferences kept = getSharedPreferences("office", MODE_PRIVATE);
-        if (Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)) return;
         if (kept.getBoolean("askedNotifications", false)) return;
         kept.edit().putBoolean("askedNotifications", true).apply();
-        askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS);
+        permission.ask(() -> {
+            // The one from before the yes does not show.
+            if (call != null) startCallService();
+        });
     }
 
     private void startCallService() {
@@ -441,24 +503,63 @@ public class OfficeActivity extends AppCompatActivity {
     }
 
     private void leaveOffice() {
+        afterHangUp(this::finish, null);
+    }
+
+    /** With a call, it asks the person first. ifItEnds: what comes when the call ends by itself under the question, or null. */
+    private void afterHangUp(Runnable then, Runnable ifItEnds) {
         if (call == null) {
-            finish();
+            then.run();
             return;
         }
+        // The person hung up a moment ago.
+        if (afterCall != null) return;
+        if (leaveDialog != null) leaveDialog.dismiss();
+        tapped = ifItEnds;
         Bundle words = getIntent().getBundleExtra(CALL);
         leaveDialog = new AlertDialog.Builder(this)
             .setTitle(words.getString("leave"))
-            .setPositiveButton(words.getString("end"), (shown, button) -> hangUpAndLeave())
-            .setNegativeButton(words.getString("stay"), null)
+            .setPositiveButton(words.getString("end"), (shown, button) -> {
+                tapped = null;
+                hangUp(then);
+            })
+            .setNegativeButton(words.getString("stay"), (shown, button) -> tapped = null)
+            .setOnCancelListener((shown) -> tapped = null)
             .show();
     }
 
     /** The page first sends what the person said last. */
-    private void hangUpAndLeave() {
-        if (call == null) return;
-        leaving = true;
-        if (channel.endCall()) new Handler(Looper.getMainLooper()).postDelayed(this::finish, LAST_WORDS_MS);
-        else finish();
+    private void hangUp(Runnable then) {
+        if (call == null) {
+            then.run();
+            return;
+        }
+        afterCall = then;
+        if (channel.endCall()) new Handler(Looper.getMainLooper()).postDelayed(this::goAfterCall, LAST_WORDS_MS);
+        else goAfterCall();
+    }
+
+    private void goAfterCall() {
+        Runnable then = afterCall;
+        afterCall = null;
+        if (then != null) then.run();
+    }
+
+    /** The person tapped a notification, of this office or of another one. */
+    private void takeTap() {
+        if (isFinishing()) return;
+        Tap tap = Tap.take();
+        if (tap == null) return;
+        Runnable go = () -> {
+            if (origin.equals(tap.office())) {
+                channel.open(tap.path());
+                return;
+            }
+            // The first screen opens the other one.
+            Tap.put(tap);
+            finish();
+        };
+        afterHangUp(go, go);
     }
 
     /** Who gets the person's voice in this office. */

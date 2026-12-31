@@ -18,6 +18,11 @@
 //   GET /iphone/look[/<light|dark>]   sets it; the look that the iPhone has
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
+//   GET /relay   what the relay below registered, as JSON; /relay/silent and
+//                /relay/answers change whether it answers
+//   GET /devices/<port>   the devices that the page of this push office got
+//   GET /message/<port>?<payload as JSON>   {o, m} for the newest one of them, as
+//                                           the relay sends it to Google
 //   GET /last-words   how many calls of the call office below ended in peace
 //
 // Any other path of the door answers as a website that is no office. Three ports
@@ -26,6 +31,9 @@
 // for the microphone, and the page then says "answer <n>: <ok, or the name of
 // the error>". The one after it is an office whose page tells the app of a call,
 // with no microphone; it says what it heard of the app and what it told it.
+//
+// Then come the relay of the test build, and two offices whose pages ask the app
+// for notifications. The page of the second one does not know "open".
 
 import {
   mkdirSync,
@@ -41,6 +49,7 @@ import { buildServerEnv } from "../../scripts/conformance/env.ts";
 import { OFFICE_CARD_PATH } from "../../shared/floors.ts";
 import { CATALOGS } from "../../shared/i18n/translate.ts";
 import { getThemeById } from "../../ui/themes.ts";
+import { encryptPushPayload } from "../../server/web-push-crypto.ts";
 import { claimOwner } from "../../scripts/install-smoke/claim.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -289,13 +298,45 @@ try {
 }
 
 let lastWords = 0;
+let relayAnswers = true;
+const registered: Record<string, string>[] = [];
+interface Device {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+const devices = new Map<string, Device[]>();
+
+async function message(port: string, payload: string): Promise<Response> {
+  const device = devices.get(port)!.at(-1)!;
+  const body = await encryptPushPayload(new TextEncoder().encode(payload), {
+    p256dh: device.keys.p256dh,
+    auth: device.keys.auth,
+  });
+  return Response.json({
+    o: registered.find((one) => one.endpoint === device.endpoint)!.id,
+    m: Buffer.from(body).toString("base64url"),
+  });
+}
+
 Bun.serve({
   hostname: "127.0.0.1",
   port: PORT + 1,
   // A slow simulator takes long for its answers.
   idleTimeout: 120,
   async fetch(req) {
-    const { pathname } = new URL(req.url);
+    const { pathname, search } = new URL(req.url);
+    if (pathname === "/relay") return Response.json(registered);
+    if (pathname === "/relay/silent" || pathname === "/relay/answers") {
+      relayAnswers = pathname === "/relay/answers";
+      return new Response();
+    }
+    if (pathname.startsWith("/devices/"))
+      return Response.json(devices.get(pathname.slice("/devices/".length)));
+    if (pathname.startsWith("/message/"))
+      return message(
+        pathname.slice("/message/".length),
+        decodeURIComponent(search.slice(1)),
+      );
     if (pathname === "/code") {
       const code = /^\d{10}$/m.exec(newest.get(ANA) ?? "")?.[0];
       return new Response(code, { status: code ? 200 : 404 });
@@ -473,4 +514,115 @@ Bun.serve({
     });
   },
 });
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 6,
+  idleTimeout: 0,
+  async fetch(req) {
+    if (!relayAnswers) return new Promise<Response>(() => {});
+    if (new URL(req.url).pathname !== "/register")
+      return new Response(null, { status: 404 });
+    const endpoint = `http://localhost:${PORT + 6}/s/${registered.length}`;
+    registered.push({ ...((await req.json()) as object), endpoint });
+    return Response.json({ endpoint }, { status: 201 });
+  },
+});
+// Each button first takes away what the page said before.
+const PUSH_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Push</title>
+<button>State</button>
+<button>On</button>
+<button>Off</button>
+<button>Off and on</button>
+<button>Saved</button>
+<button>New key</button>
+<button>Record</button>
+<button>Call</button>
+<button>Load slowly</button>
+<div></div>
+<script>
+  const say = (text) => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    document.querySelector("div").append(line);
+  };
+  const tell = (message) => window.isomuxApp.postMessage(JSON.stringify(message));
+  const push = (want, key = "key of " + location.port) =>
+    tell({ type: "notifications", want, key });
+  window.isomuxApp.onmessage = async ({ data }) => {
+    const message = JSON.parse(data);
+    const { type, want, state, device, save, replaces } = message;
+    if (type === "notifications") {
+      if (device)
+        await fetch("/device", { method: "POST", body: JSON.stringify(device) });
+      say(
+        [want, state, device && "device", save && "save", replaces]
+          .filter(Boolean)
+          .join(" "),
+      );
+    } else if (type === "open") say("heard open " + message.path);
+    else if (type === "call-end") {
+      tell({ type: "call", on: false });
+      say("call off");
+    } else {
+      say("heard " + type);
+      tell({ type: "theme", color: "#336699" });
+    }
+  };
+  const click = {
+    "State": () => push("state"),
+    "On": () => push("on"),
+    "Off": () => push("off"),
+    "Off and on": () => {
+      push("off");
+      push("on");
+    },
+    "Saved": () => push("saved"),
+    "New key": () => push("state", "another key"),
+    "Record": () => tell({ type: "recording", on: true }),
+    "Call": () => tell({ type: "call", on: true, text: "Call with Ana" }),
+    "Load slowly": () => (location.href = "/slow"),
+  };
+  for (const button of document.querySelectorAll("button"))
+    button.onclick = () => {
+      document.querySelector("div").replaceChildren();
+      click[button.textContent]();
+    };
+  say("at " + location.pathname + location.search);
+  setTimeout(
+    () =>
+      tell({
+        type: "hello",
+        signedIn: true,
+        takes: [
+          "call-end",
+          "notifications",
+          ...(location.port === "${PORT + 7}" ? ["open"] : []),
+        ],
+      }),
+    location.pathname === "/slow" ? 15_000 : 0,
+  );
+</script>`;
+for (const [port, name] of [
+  [PORT + 7, "Push office"],
+  [PORT + 8, "Older office"],
+] as const)
+  Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    async fetch(req) {
+      const { pathname } = new URL(req.url);
+      if (pathname === OFFICE_CARD_PATH)
+        return Response.json({ isomux: 1, name });
+      if (pathname === "/device") {
+        const got = devices.get(String(port)) ?? [];
+        devices.set(String(port), [...got, (await req.json()) as Device]);
+        return new Response();
+      }
+      return new Response(PUSH_PAGE, {
+        headers: { "Content-Type": "text/html" },
+      });
+    },
+  });
 console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

@@ -10,6 +10,12 @@ One Capacitor project for iPhone and Android. The plan and its reasons:
   git and change them by hand. `OfficeView` is our plugin: it opens an office in
   a second web view, which has no Capacitor bridge and stays on the office's
   address.
+- `android/app/src/release/` and `src/debug/`: Google's part of the
+  notifications is only in the first. The test build has a stand-in, `TestPush`,
+  so no test run is a phone at Google. A release build needs the four public
+  values of our Firebase project, which are not in git:
+  `src/release/res/values/firebase.xml` with `google_app_id`,
+  `gcm_defaultSenderId`, `google_api_key` and `project_id`.
 - `test/office.ts`: a scratch office for the phone tests. Its first lines say
   how a test gets a sign-in code or link.
 - `test/`, `ios-ui-test/`: the phone tests. They run on GitHub's emulator and

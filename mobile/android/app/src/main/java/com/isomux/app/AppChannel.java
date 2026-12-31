@@ -2,6 +2,8 @@ package com.isomux.app;
 
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.webkit.WebView;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
@@ -21,16 +23,54 @@ final class AppChannel {
 
         /** The line of the call's notification, or null when no call has the microphone. */
         void onCall(String text);
+
+        /** "on" or "state". It takes one answer(), and none when the page is gone. */
+        void onNotifications(Question question, String key);
+
+        /** open: the question that still waits, or null. */
+        void onNotificationsOff(Question open);
+
+        /** The office has the device of the last answer. */
+        void onNotificationsSaved(String key);
+
+        void onRecording(boolean on);
+
+        /** A page that does not take "open" goes there with a new load. */
+        void onOpen(String path);
     }
 
-    private static final List<String> TAKES = List.of("theme", "call");
+    /** One question of the page about its notifications. Each one is another object. */
+    static final class Question {
+
+        private final String want;
+
+        private Question(String want) {
+            this.want = want;
+        }
+
+        String want() {
+            return want;
+        }
+    }
+
+    private static final List<String> TAKES = List.of("theme", "call", "notifications", "recording");
     private static final int MOST_TEXT = 200;
+    private static final int MOST_KEY = 200;
+    /** A page that says nothing for this long has no channel. */
+    private static final long HELLO_MS = 20_000;
 
     private final Origin office;
     private final Shell shell;
     /** The page that said hello last. Android drops what goes to a page that is gone. */
     private JavaScriptReplyProxy page;
     private boolean pageTakesEnd;
+    private boolean pageTakesOpen;
+    /** A page takes the place of the old one, and has said nothing yet. */
+    private boolean loading = true;
+    private Question question;
+    /** Where the newest tap leads, until a page hears of it. */
+    private String path;
+    private final Handler clock = new Handler(Looper.getMainLooper());
 
     AppChannel(Origin office, Shell shell) {
         this.office = office;
@@ -55,10 +95,13 @@ final class AppChannel {
     }
 
     private void read(JSONObject message, JavaScriptReplyProxy from) throws JSONException {
+        loading = false;
         switch (message.optString("type")) {
             case "hello" -> {
                 page = from;
                 pageTakesEnd = has(message.optJSONArray("takes"), "call-end");
+                pageTakesOpen = has(message.optJSONArray("takes"), "open");
+                question = null;
                 shell.onCall(null);
                 greet();
             }
@@ -71,10 +114,83 @@ final class AppChannel {
                 if (text.length() > MOST_TEXT) text = text.substring(0, MOST_TEXT);
                 shell.onCall(message.optBoolean("on") ? text : null);
             }
+            case "recording" -> shell.onRecording(message.optBoolean("on"));
+            case "notifications" -> readNotifications(message.optString("want"), message.optString("key"));
             default -> {
                 // A newer office knows more.
             }
         }
+        sendPath();
+    }
+
+    private void readNotifications(String want, String key) {
+        if (want.equals("off")) {
+            shell.onNotificationsOff(question);
+            send("{\"type\":\"notifications\",\"want\":\"off\",\"state\":\"off\"}");
+            return;
+        }
+        if (key.isEmpty() || key.length() > MOST_KEY) return;
+        switch (want) {
+            case "on", "state" -> {
+                question = new Question(want);
+                shell.onNotifications(question, key);
+            }
+            case "saved" -> shell.onNotificationsSaved(key);
+            default -> {
+                // A newer office knows more.
+            }
+        }
+    }
+
+    /** False when the page asked again, or said hello again. */
+    boolean waitsFor(Question asked) {
+        return question == asked;
+    }
+
+    void answer(Question asked, JSONObject answer) {
+        if (question != asked) return;
+        question = null;
+        send(answer.toString());
+    }
+
+    /** The page goes to a path of its office: now, or when it says hello. */
+    void open(String to) {
+        path = to;
+        clock.removeCallbacksAndMessages(null);
+        clock.postDelayed(
+            () -> {
+                if (path != null) shell.onOpen(takePath());
+            },
+            HELLO_MS
+        );
+        sendPath();
+    }
+
+    private void sendPath() {
+        if (path == null || page == null || loading) return;
+        String to = takePath();
+        if (!pageTakesOpen) {
+            shell.onOpen(to);
+            return;
+        }
+        try {
+            send(new JSONObject().put("type", "open").put("path", to).toString());
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private String takePath() {
+        String taken = path;
+        path = null;
+        clock.removeCallbacksAndMessages(null);
+        return taken;
+    }
+
+    /** A new page takes the place of the old one. It can have spoken already: this comes late. */
+    void onLoad() {
+        loading = true;
+        greet();
     }
 
     /**
@@ -104,6 +220,15 @@ final class AppChannel {
     void close() {
         page = null;
         pageTakesEnd = false;
+        pageTakesOpen = false;
+        question = null;
+    }
+
+    /** The office is gone from the screen. */
+    void end() {
+        close();
+        path = null;
+        clock.removeCallbacksAndMessages(null);
     }
 
     private boolean send(String text) {

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Isomux's mark in one color, for a notification of an office. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M16,2 L29,9.4 L16,16.8 L3,9.4 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2,11.5 L15,18.9 L15,30 L2,22.6 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,11.5 L17,18.9 L17,30 L30,22.6 Z" />
+</vector>

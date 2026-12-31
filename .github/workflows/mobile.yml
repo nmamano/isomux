@@ -44,7 +44,7 @@ jobs:
         working-directory: mobile/android
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleDebug testDebugUnitTest compileReleaseJavaWithJavac processReleaseMainManifest
       - name: Start an emulator
         timeout-minutes: 12
         env:
@@ -75,10 +75,9 @@ jobs:
           bun mobile/test/office.ts > office.log 2>&1 &
           timeout 120 sh -c 'until grep -q ^ready office.log; do sleep 1; done'
           # The office and its door, at the same address on the phone.
-          "$adb" reverse tcp:4170 tcp:4170
-          "$adb" reverse tcp:4171 tcp:4171
-          "$adb" reverse tcp:4174 tcp:4174
-          "$adb" reverse tcp:4175 tcp:4175
+          for port in 4170 4171 4174 4175 4176 4177 4178; do
+            "$adb" reverse "tcp:$port" "tcp:$port"
+          done
           "$adb" install mobile/android/app/build/outputs/apk/debug/app-debug.apk
           "$adb" logcat -v time > phone.log &
           mkdir -p screenshots

@@ -22,6 +22,11 @@ export const allow = (permission: string) =>
 export async function startApp() {
   await closeApp();
   await device.shell(`am start -W -n ${APP_ID}/.MainActivity`);
+  return runningApp();
+}
+
+// The app that something else started.
+export async function runningApp() {
   const view = await device.webView({ pkg: APP_ID }, { timeout: 60_000 });
   const context = (await view.page()).context();
   context.setDefaultTimeout(30_000);
@@ -88,38 +93,188 @@ export async function nativeScreen(): Promise<string> {
   );
 }
 
+// The middle of the first part of the phone's screen that isIt.
+function place(
+  screen: string,
+  isIt: (value: (name: string) => string) => boolean,
+): [number, number] | null {
+  for (const [node] of screen.matchAll(/<node [^>]*>/g)) {
+    const value = (name: string) =>
+      new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
+    if (!isIt(value)) continue;
+    const [left, top, right, bottom] = value("bounds")
+      .match(/\d+/g)!
+      .map(Number) as [number, number, number, number];
+    return [Math.round((left + right) / 2), Math.round((top + bottom) / 2)];
+  }
+  return null;
+}
+
+// Taps it. False when there is none.
+async function tapNode(...where: Parameters<typeof place>): Promise<boolean> {
+  const at = place(...where);
+  if (at) await device.shell(`input tap ${at.join(" ")}`);
+  return at !== null;
+}
+
 // Taps what the phone itself shows, such as a button of a dialog, by its text or
-// by the end of its id. The text can come in capital letters.
-export async function tapNative(wanted: string): Promise<void> {
+// by the end of its id. The text can come in capital letters. Of several, it
+// takes the one that is there.
+export async function tapNative(...wanted: string[]): Promise<void> {
   const deadline = Date.now() + 30_000;
   let seen = "";
   while (Date.now() < deadline) {
     seen = await nativeScreen();
-    for (const [node] of seen.matchAll(/<node [^>]*>/g)) {
-      const value = (name: string) =>
-        new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
-      if (
-        value("text").toLowerCase() !== wanted.toLowerCase() &&
-        !value("resource-id").endsWith(`:id/${wanted}`)
-      )
-        continue;
-      const [left, top, right, bottom] = value("bounds")
-        .match(/\d+/g)!
-        .map(Number) as [number, number, number, number];
-      await device.shell(
-        `input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`,
-      );
-      return;
-    }
+    const tapped = await tapNode(seen, (value) =>
+      wanted.some(
+        (one) =>
+          value("text").toLowerCase() === one.toLowerCase() ||
+          value("resource-id").endsWith(`:id/${one}`),
+      ),
+    );
+    if (tapped) return;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error(`the phone does not show "${wanted}": ${seen}`);
+  throw new Error(
+    `the phone does not show "${wanted.join('" or "')}": ${seen}`,
+  );
 }
 
-// The list of notifications, over whatever is in front.
-export const openNotifications = () =>
-  device.shell("cmd statusbar expand-notifications");
+// The list of notifications, over whatever is in front. While the phone still
+// closes the list after a tap in it, it does not open it again.
+export async function openNotifications(): Promise<void> {
+  for (let i = 0; i < 10; i++) {
+    await device.shell("cmd statusbar expand-notifications");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    if ((await nativeScreen()).includes('package="com.android.systemui"'))
+      return;
+  }
+  throw new Error("the list of notifications does not open");
+}
 export const closeNotifications = () => device.shell("cmd statusbar collapse");
+
+// Android puts several notifications of one app into a closed bundle.
+export async function tapNotification(title: string): Promise<void> {
+  await openNotifications();
+  for (let i = 0; i < 5; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    const opened = await tapNode(
+      await nativeScreen(),
+      (value) =>
+        value("resource-id").endsWith(":id/expand_button") &&
+        value("content-desc") === "Expand",
+    );
+    if (!opened) break;
+  }
+  await tapNative(title);
+}
+
+// Takes the only notification of the app away, as a person does: again when the
+// slow phone took the first swipe for a short one.
+export async function swipeNotification(title: string): Promise<void> {
+  const shown = async () =>
+    place(await nativeScreen(), (value) => value("text") === title);
+  await openNotifications();
+  let at = await shown();
+  if (!at) throw new Error(`the list does not show "${title}"`);
+  for (let i = 0; at && i < 4; i++) {
+    await device.shell(`input swipe 200 ${at[1]} 1000 ${at[1]} 400`);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    at = await shown();
+  }
+}
+
+// Taps the closed bundle, where it shows this title.
+export async function tapBundle(title: string): Promise<void> {
+  await openNotifications();
+  await tapNative(title);
+}
+
+// What Google does (TestPush of the test build), also when the app does not run.
+export const tellApp = (what: Record<string, string>) =>
+  device.shell(
+    `am broadcast --include-stopped-packages -n ${APP_ID}/.TestPush ` +
+      Object.entries(what)
+        .map(([name, value]) => `--es ${name} ${value}`)
+        .join(" "),
+  );
+
+export interface Shown {
+  // The relay's name of the office, and the message's tag.
+  tag: string;
+  title: string;
+  text: string;
+  office: string | null;
+  // Whether Android played its sound.
+  sound: boolean;
+}
+
+// Else Android makes the sounds of an app that has many lower, and then mutes them.
+export const everySound = () =>
+  device.shell("settings put system notification_cooldown_enabled 0");
+
+// By tag, whether the newest one made a sound. Android writes a line for each one
+// that it plays or mutes: [0|package|id|tag|uid,vibrates,sounds,...
+async function sounds(): Promise<Map<string, boolean>> {
+  const log = String(
+    await device.shell("logcat -d -b events -s notification_alert"),
+  );
+  return new Map(
+    [...log.matchAll(/\|com\.isomux\.app\|2\|([^,|]*)\|\d+,[01],([01]),/g)].map(
+      ([, tag, sound]) => [tag, sound === "1"],
+    ),
+  );
+}
+
+export const notificationDump = async () =>
+  String(await device.shell("dumpsys notification --noredact")).replaceAll(
+    "\r",
+    "",
+  );
+
+// The app's notifications in the dump, without that of a call.
+const records = (dump: string) =>
+  dump
+    .split("NotificationRecord(")
+    .slice(1)
+    .flatMap((record) => {
+      const head =
+        /^\S+ pkg=com\.isomux\.app .*? id=(-?\d+) tag=(.*?) importance=.*channel=messages .*/.exec(
+          record,
+        );
+      return head ? [{ id: head[1], tag: head[2], record }] : [];
+    });
+
+// The offices' notifications that stand on the phone. 2 is their number in the app
+// (PushNotifications).
+export async function notifications(): Promise<Shown[]> {
+  const standing = records(await notificationDump());
+  const played = await sounds();
+  const shown = new Map<string, Shown>();
+  for (const { id, tag, record } of standing) {
+    if (id !== "2") continue;
+    const extra = (name: string) =>
+      new RegExp(`android\\.${name}=\\w+ \\((.*)\\)`).exec(record)?.[1];
+    shown.set(tag, {
+      tag,
+      title: extra("title") ?? "",
+      text: extra("text") ?? "",
+      office: extra("subText") ?? null,
+      sound: played.get(tag) ?? false,
+    });
+  }
+  return [...shown.values()];
+}
+
+// Nothing stands, also no empty header of the bundle.
+export const noNotification = async () =>
+  records(await notificationDump()).length === 0;
+
+// The phone's own settings for the app's notifications.
+export const openNotificationSettings = () =>
+  device.shell(
+    `am start -W -a android.settings.APP_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE ${APP_ID}`,
+  );
 
 export const lockScreen = () => device.shell("input keyevent KEYCODE_SLEEP");
 export const unlockScreen = () =>
