@@ -99,7 +99,7 @@ UI build, and the control-plane web app's build/typecheck/lint on every
 push to main (`.github/workflows/build.yml`). Tagging
 adds two manual conditions:
 
-1. The commit has been serving Nil's own office for ~a day (dogfooding is
+1. The candidate has been serving Nil's own office (dogfooding is
    the smoke test - it exercises real agents, restarts, and the UI in a way
    no scripted check would).
 2. Nil or a delegated agent runs a small `scripts/release.sh` that verifies
@@ -108,6 +108,32 @@ adds two manual conditions:
    too (and starts each one the commit has no run of), refuses to reuse an existing tag, tags (annotated),
    and pushes the tag. The script prints the path of a timestamped log and
    tees its complete release and pre-push output there.
+
+**A release does not close main.** GitHub's main is the frozen branch, since
+only Isomux Main's pushes move it. Local main stays open.
+
+1. Isomux PM names the candidate X, a commit on local main. The office restarts
+   on X and runs it for some hours before a later landing gets a restart. The
+   release rigs test X.
+2. Tasks land on local main as usual. Nothing after X is pushed before the tag
+   exists, site-only changes included.
+3. When Nil has signed off every item up to X, X is pushed, also when a newer
+   point is signed off.
+4. A late fix is only for a fault that the release must not have, or for a
+   change that Nil asks for in an item of X. It is made on X, so the new
+   candidate is F = X plus the fix. F gets the full CI and is pushed. Then F is
+   merged into local main with a merge commit, which gets its own CI. A
+   cherry-pick on both sides is not enough: the tag would not be in main's
+   history, and `server/version.ts` and the update checker compare a box with
+   the tag through that history. While GitHub's main is at X or F, Hosted
+   deploys nothing newer.
+5. `scripts/release.sh` runs in a worktree at the pushed commit. The commit must
+   be the tip of GitHub's main until its Install smoke and Member rig runs
+   exist, since both start only from the tip. After the tag, normal pushes go on.
+
+The office runs X plus later landings, never exactly F: only CI,
+GitHub's workflows and a rig run on F do. A fix that must stay private until the
+release is a late fix, pushed last, directly before the tag.
 
 **Trying `scripts/release.sh` without publishing.** The script pushes a real
 tag to whatever `origin` is set, so run it only in a scratch clone whose
