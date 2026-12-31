@@ -32,6 +32,7 @@ const {
 } = await import("../test-support/openai-voice-fixture.tsx");
 
 const { claimMic, releaseMic } = await import("../mic-claim.ts");
+const { installEditHistory } = await import("../test-support/edit-history.ts");
 
 type AppState = import("../store.tsx").AppState;
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
@@ -222,6 +223,114 @@ it("keeps what the member types while the mic listens", () => {
   recognition.result("second");
   expect(fieldOf(view, "q1").value).toBe("first typed second");
   view.unmount();
+});
+
+// Ctrl+Z on dictated words (task 52f6fb79): the browser's undo history is the
+// stand-in of edit-history.ts.
+const selectorIn = (view: View, id: string, selector: string) =>
+  card(view, id)!.querySelector<HTMLElement>(selector)!;
+const interim = (recognition: Recognition, words: string) =>
+  recognition.result(words, false);
+
+it("puts exactly the tapped option in the field while the mic listens, and dictation goes on after it", async () => {
+  installRecognition(Recognition);
+  const keys = installEditHistory();
+  try {
+    const view = inbox([{ ...ask("q1", "a1", 5), options: ["Yes", "No"] }]);
+    fireEvent.click(micOf(card(view, "q1"))!);
+    const recognition = Recognition.instances.at(-1)!;
+    interim(recognition, "hello yes");
+    expect(fieldOf(view, "q1").value).toBe("hello yes");
+    await act(async () =>
+      fireEvent.click(selectorIn(view, "q1", "[data-ask-option]")),
+    );
+    expect(fieldOf(view, "q1").value).toBe("Yes");
+    recognition.result("on Monday");
+    expect(fieldOf(view, "q1").value).toBe("Yes on Monday");
+
+    // Ctrl+Z over the tap: dictation goes on after the words that came back.
+    while (fieldOf(view, "q1").value !== "hello yes")
+      expect(await keys.undo()).toBe(true);
+    recognition.result("and no");
+    expect(fieldOf(view, "q1").value).toBe("hello yes and no");
+    view.unmount();
+  } finally {
+    keys.remove();
+  }
+});
+
+it("Ctrl+Z goes back through dictated words to the ones from before them, and the mic button keeps the focus", async () => {
+  installRecognition(Recognition);
+  const keys = installEditHistory();
+  try {
+    const view = inbox([ask("q1", "a1", 5)]);
+    const field = fieldOf(view, "q1");
+    const start = field.value;
+    await keys.type(field, "My note.");
+    const mic = micOf(card(view, "q1"))!;
+    mic.focus();
+    fireEvent.click(mic);
+    const recognition = Recognition.instances.at(-1)!;
+    for (const words of ["let", "let us", "Let us meet"])
+      interim(recognition, words);
+    recognition.result("Let us meet.");
+    expect(field.value).toBe("My note. Let us meet.");
+    expect(document.activeElement === mic).toBe(true);
+    const back: string[] = [];
+    while (await keys.undo()) back.push(field.value);
+    expect(back.slice(-2)).toEqual(["My note.", start]);
+    view.unmount();
+  } finally {
+    keys.remove();
+  }
+});
+
+it("takes the focus from no other text field and drops no selected page text when dictated words land", async () => {
+  installRecognition(Recognition);
+  const keys = installEditHistory();
+  try {
+    const view = inbox([ask("q1", "a1", 5)]);
+    const field = fieldOf(view, "q1");
+    let focuses = 0;
+    field.addEventListener("focus", () => focuses++);
+    fireEvent.click(micOf(card(view, "q1"))!);
+    const recognition = Recognition.instances.at(-1)!;
+
+    // Another text field of the same card.
+    await act(async () =>
+      fireEvent.click(selectorIn(view, "q1", "[data-ask-automate-open]")),
+    );
+    const box = selectorIn(view, "q1", "[data-ask-automate-input]");
+    box.focus();
+    recognition.result("first");
+    expect(field.value).toBe("first");
+    expect(document.activeElement === box).toBe(true);
+    box.blur();
+
+    // Words of the page, selected for Cite.
+    const prompt = document.createRange();
+    prompt.selectNodeContents(card(view, "q1")!);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(prompt);
+    expect(getSelection()!.isCollapsed).toBe(false);
+    recognition.result("second");
+    expect(field.value).toBe("first second");
+    expect(getSelection()!.isCollapsed).toBe(false);
+    expect(focuses).toBe(0);
+
+    // Enabling: with neither, the write does go through the field's focus.
+    getSelection()!.removeAllRanges();
+    recognition.result("third");
+    expect(field.value).toBe("first second third");
+    expect(focuses).toBe(1);
+    // The same words again: no write.
+    interim(recognition, "");
+    expect(focuses).toBe(1);
+    view.unmount();
+  } finally {
+    getSelection()!.removeAllRanges();
+    keys.remove();
+  }
 });
 
 it("answers on a spoken submit, and Undo brings back the text it sent", async () => {

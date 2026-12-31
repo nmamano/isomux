@@ -20,8 +20,9 @@
 // Postpone and Rewrite show suggestions above the field, whose words replace
 // the field's ("File as a task" too: the agent files it); a tap on the one the
 // field holds sends it, as an option's does, except a suggestion that asks for
-// words after it (task 6439c0f5). A suggestion tap that erases the member's own words shows
-// a line with Undo (task 9d79a544). The
+// words after it (task 6439c0f5). An option or a suggestion that erases the
+// member's own words shows a line with Undo (task 9d79a544), and Ctrl+Z in
+// the field undoes the tap too (ask-field-edit.ts). The
 // agent can recommend a tag with words (recommendedTag): an untouched card
 // starts with it, so Enter sends it. Rewrite asks the agent to rewrite the
 // ask as the field says: the ask stays open, and until the agent changes it
@@ -90,6 +91,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -174,7 +176,14 @@ import {
   tabToReplyField,
   replyDefault,
 } from "./ask-answer.ts";
-import type { AnswerKind, Replaced, HeldAnswer } from "./ask-answer.ts";
+import type { AnswerKind, HeldAnswer } from "./ask-answer.ts";
+import {
+  createFieldSteps,
+  focusIsFree,
+  insertAsEdit,
+  type FieldState,
+  type UndoLine,
+} from "./ask-field-edit.ts";
 import {
   UPDATE_STALL_MS,
   updateWait,
@@ -296,19 +305,16 @@ function ReplyAskCard({
     storedTag === undefined ? recommendedTag : storedTag;
   // An untouched field under a tag holds the agent's words for that tag, or
   // nothing: a tag tap erases the default answer (task 52ebeb9a).
+  const untouchedText = (under: AskTag) =>
+    under === recommendedTag ? (entry.recommendedText ?? "") : "";
   const fallback =
     untouched && tag !== null
-      ? tag === recommendedTag
-        ? (entry.recommendedText ?? "")
-        : ""
+      ? untouchedText(tag)
       : replyDefault(entry, t("asks.replyDefault"));
   const reply = draft ?? fallback;
   // The field and tag before a tap replaced the member's words, and what the
   // taps left (replaceWords).
-  const [replaced, setReplaced] = useState<Replaced<
-    { draft: string | undefined; tag: AskTag | null | undefined },
-    { text: string; tag: AskTag | null }
-  > | null>(null);
+  const [replaced, setReplaced] = useState<UndoLine | null>(null);
   const replacedShown =
     replaced !== null &&
     reply === replaced.after.text &&
@@ -326,6 +332,16 @@ function ReplyAskCard({
   const ruleChangeRef = useRef<HTMLButtonElement>(null);
   const pendingAutomateFocus = useRef<"box" | "opener" | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The card as state, not a ref: the Cite pill reads its box while it
+  // renders.
+  const [cardEl, setCardEl] = useState<HTMLDivElement | null>(null);
+  // The field's writes from code, next to the browser's undo history: the
+  // steps, the write that runs now, and the field and the words the steps
+  // belong to.
+  const [steps] = useState(createFieldSteps);
+  const ownWrite = useRef<{ store: () => void; stored: boolean } | null>(null);
+  const stepsField = useRef<HTMLTextAreaElement | null>(null);
+  const shownByInput = useRef<string | null>(null);
   // Set by a pointerdown on a field without focus: only the tap that focuses
   // the field selects the default, so a later tap places the caret.
   const clickFocuses = useRef(false);
@@ -448,9 +464,16 @@ function ReplyAskCard({
     keywords: agents.map((a) => a.name),
     draft: () => draft ?? "",
     setDraft: (text) => {
-      if (hasAnswered()) return;
-      setReplaced(null);
-      dispatch({ type: "set_ask_draft", askId: entry.id, text });
+      if (hasAnswered() || text === draft) return;
+      steps.edited();
+      editField(
+        text,
+        () => {
+          setReplaced(null);
+          dispatch({ type: "set_ask_draft", askId: entry.id, text });
+        },
+        { tail: true, focusBack: true },
+      );
     },
     send: ({ text }) => {
       if (hasAnswered() || automateOpen || (tag === null && text.trim() === ""))
@@ -471,40 +494,95 @@ function ReplyAskCard({
     voice.path === "recorded" && (voice.listening || voice.transcribing);
   const answerOff = busy || voiceHolds;
 
-  // On a touch screen the focus opens the keyboard, which moves the option
-  // the member taps next to send. An option takes the tag off.
-  function fillOption(option: string) {
+  // Every write of the field from code goes through here (task 52f6fb79).
+  // `store` puts the words in the store. As an edit of the browser it runs in
+  // the field's input event (onReplyChange), so React finds the words it
+  // draws and never sets the value, which would break the undo history. The
+  // write needs the focus: on a touch screen, where the focus opens the
+  // keyboard, only a field that has it is edited, and the Undo line is the
+  // way back. Returns whether the browser took the edit.
+  function editField(
+    text: string,
+    store: () => void,
+    opts?: { tail: true; focusBack: true },
+  ): boolean {
+    const el = inputRef.current;
+    const mayEdit =
+      el !== null &&
+      el.value !== text &&
+      (document.activeElement === el ||
+        (!touchPrimary && (!opts?.focusBack || focusIsFree(cardEl))));
+    const write = { store, stored: false };
+    ownWrite.current = write;
+    const edited = mayEdit && insertAsEdit(el, text, opts);
+    ownWrite.current = null;
+    if (!write.stored) store();
+    return edited;
+  }
+
+  const fieldState = (): FieldState => ({
+    draft,
+    tag: storedTag,
+    text: reply,
+    line: replacedShown ? replaced : null,
+  });
+  function storeField(next: FieldState) {
+    setReplaced(next.line);
+    dispatch({
+      type: "set_ask_draft",
+      askId: entry.id,
+      text: next.draft ?? null,
+    });
+    dispatch({ type: "set_ask_tag", askId: entry.id, tag: next.tag });
+  }
+
+  // A tap that puts other words in the field: one step for Ctrl+Z.
+  function putField(next: FieldState) {
+    const from = fieldState();
+    voice.restartFrom(next.draft ?? "");
+    if (editField(next.text, () => storeField(next))) steps.push(from, next);
     if (!touchPrimary) pendingFocus.current = true;
-    dispatch({ type: "set_ask_draft", askId: entry.id, text: option });
-    if (tag !== null)
-      dispatch({ type: "set_ask_tag", askId: entry.id, tag: null });
+  }
+
+  // An option or a suggestion puts its words in place of the field's. When
+  // that erases the member's own words (not an option they tapped), a line
+  // under the field offers Undo, which brings back the words and the tag from
+  // before the first such tap. It shows while the field still holds what the
+  // taps left.
+  function replaceWords(text: string, nextTag: AskTag | null) {
+    const erases =
+      draft !== undefined &&
+      draft.trim() !== "" &&
+      draft !== text &&
+      !entry.options?.includes(draft);
+    putField({
+      draft: text,
+      tag: nextTag,
+      text,
+      line: afterReplacingTap(
+        replacedShown ? replaced : null,
+        erases,
+        { draft: draft ?? "", tag: storedTag },
+        { text, tag: nextTag },
+      ),
+    });
   }
 
   // A tag tap puts the tag on and writes no draft, so an untouched field
   // stays untouched and shows the tag's fallback (task 52ebeb9a). It erases
-  // none of the member's words, so it ends a suggestion's Undo line.
+  // none of the member's words, so it ends the Undo line.
   function applyTag(name: AskTag) {
+    if (untouched) {
+      putField({
+        draft: undefined,
+        tag: name,
+        text: untouchedText(name),
+        line: null,
+      });
+      return;
+    }
     setReplaced(null);
     dispatch({ type: "set_ask_tag", askId: entry.id, tag: name });
-    if (!touchPrimary) pendingFocus.current = true;
-  }
-
-  // A suggestion tap puts its words in place of the field's (task 9d79a544).
-  // When that erases the member's own words, a line under the field offers
-  // Undo, which brings back the words and the tag from before the first such
-  // tap. It shows while the field still holds what the taps left.
-  function replaceWords(text: string) {
-    const erases = !untouched && reply.trim() !== "" && reply !== text;
-    setReplaced(
-      afterReplacingTap(
-        replacedShown ? replaced : null,
-        erases,
-        { draft, tag: storedTag },
-        { text, tag },
-      ),
-    );
-    dispatch({ type: "set_ask_draft", askId: entry.id, text });
-    dispatch({ type: "set_ask_tag", askId: entry.id, tag });
     if (!touchPrimary) pendingFocus.current = true;
   }
 
@@ -518,19 +596,50 @@ function ReplyAskCard({
 
   function undoReplace() {
     if (!replaced) return;
+    const { draft: text, tag: before } = replaced.before;
+    putField({ draft: text, tag: before, text, line: null });
+  }
+
+  function onReplyChange(e: ChangeEvent<HTMLTextAreaElement>) {
+    const text = e.target.value;
+    shownByInput.current = text;
+    if (ownWrite.current) {
+      ownWrite.current.stored = true;
+      ownWrite.current.store();
+      return;
+    }
+    const { inputType } = e.nativeEvent as InputEvent;
+    const crossed = steps.cross(inputType, fieldState(), text);
+    if (crossed) {
+      voice.restartFrom(crossed.draft ?? "");
+      storeField(crossed);
+      // The browser selects the words it brings back, so the next key would
+      // erase them: the caret goes to their end.
+      if (document.activeElement === e.target) pendingFocus.current = true;
+      return;
+    }
+    if (inputType !== "historyUndo" && inputType !== "historyRedo")
+      steps.edited();
+    // Typing ends the Undo line of a replacing tap.
+    setReplaced(null);
     dispatch({
       type: "set_ask_draft",
       askId: entry.id,
-      text: replaced.before.draft ?? null,
+      // Typed words join a running dictation, so its next result does not
+      // write over them.
+      text: voice.reconcileEdit(text),
     });
-    dispatch({
-      type: "set_ask_tag",
-      askId: entry.id,
-      tag: replaced.before.tag,
-    });
-    setReplaced(null);
-    if (!touchPrimary) pendingFocus.current = true;
   }
+
+  // Words that came through no input event were set from code, and a new
+  // field has no history: either way the steps no longer match the browser's.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (el !== stepsField.current || reply !== shownByInput.current)
+      steps.clear();
+    stepsField.current = el;
+    shownByInput.current = reply;
+  });
 
   // The automate section (task 33891b5b): open or closed, and its words.
   function setAutomate(open: boolean, text?: string) {
@@ -677,8 +786,6 @@ function ReplyAskCard({
   // draft, not the reply field, as Discuss in chat does: a member cites a
   // part they still have questions about (Nil, 2026-11-14; task d9a347a6).
   // Off where the chat has no Cite (citeMode).
-  // The card as state, not a ref: the pill reads its box while it renders.
-  const [cardEl, setCardEl] = useState<HTMLDivElement | null>(null);
   const citeMode = useMemo(() => citeModeHere(), []);
   const citeEnabled =
     citeMode !== null && !noAgent && !rewriting && !held && !busy;
@@ -1476,7 +1583,7 @@ function ReplyAskCard({
       isMobile={isMobile}
       fontSize={buttonFont}
       onSend={() => sendTagged()}
-      onWords={(words) => replaceWords(words)}
+      onWords={(words) => replaceWords(words, tag)}
     />
   );
 
@@ -1902,7 +2009,9 @@ function ReplyAskCard({
                     {...marks}
                     disabled={answerOff}
                     onClick={() =>
-                      sends ? answer("reply", option) : fillOption(option)
+                      sends
+                        ? answer("reply", option)
+                        : replaceWords(option, null)
                     }
                     style={{ ...style, cursor: "pointer" }}
                   >
@@ -2058,17 +2167,7 @@ function ReplyAskCard({
                   rows={1}
                   disabled={busy}
                   data-ask-reply-input=""
-                  onChange={(e) => {
-                    // Typing ends the Undo line of a replacing tap.
-                    setReplaced(null);
-                    dispatch({
-                      type: "set_ask_draft",
-                      askId: entry.id,
-                      // Typed words join a running dictation, so its next result
-                      // does not write over them.
-                      text: voice.reconcileEdit(e.target.value),
-                    });
-                  }}
+                  onChange={onReplyChange}
                   onFocus={(e) => selectDefault(e.currentTarget)}
                   onPointerDown={(e) => {
                     clickFocuses.current =

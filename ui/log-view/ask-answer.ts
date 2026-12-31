@@ -17,7 +17,7 @@ import type {
 export type AnswerKind = "reply" | "dismiss" | "postpone";
 export type AnswerBody = AskReplyReq | (AskDismissReq & AskPostponeReq);
 
-// A replacing tap's Undo (task 9d79a544): what the reply field held before
+// A replacing tap's Undo line (task 9d79a544): what the reply field held before
 // the first tap that erased the member's words, and what the taps left. A
 // tap while the line shows keeps the first `before`, so Undo brings back the
 // member's words after a chain of taps.

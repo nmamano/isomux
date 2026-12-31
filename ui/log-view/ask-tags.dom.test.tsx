@@ -790,7 +790,10 @@ it("sends each tag with no words after a tag tap on an untouched box, and the ag
 });
 
 it("a suggestion tap over typed words shows the Undo line, and Undo brings back the typed words with the tag", async () => {
-  const view = await stack(ask("tttt3003"), ask("tttt3004"));
+  const view = await stack(
+    ask("tttt3003", { options: ["Yes", "No"] }),
+    ask("tttt3004"),
+  );
   const root = view.container;
   // Words typed after the tag.
   const id = "tttt3003";
@@ -802,6 +805,18 @@ it("a suggestion tap over typed words shows the Undo line, and Undo brings back 
     chip: "rewrite",
     line: 1,
   });
+  await click(replacedUndo(root, id));
+  expect(state(root, id)).toEqual({
+    value: "Please",
+    chip: "rewrite",
+    line: 0,
+  });
+
+  // An option after the suggestion keeps the line (task 52f6fb79): Undo
+  // brings back the words and the tag from before the suggestion.
+  await click(suggestion(root, id, "context"));
+  await click(card(root, id).querySelector<HTMLElement>("[data-ask-option]")!);
+  expect(state(root, id)).toEqual({ value: "Yes", chip: null, line: 1 });
   await click(replacedUndo(root, id));
   expect(state(root, id)).toEqual({
     value: "Please",
@@ -880,13 +895,8 @@ it("shows no Undo line when a suggestion tap after a tag tap erases only the unt
   expect(posts).toEqual([]);
 });
 
-it("takes the Undo line away when the box changes another way: typing, an option, the tag's ×, or a tag tap, which does not bring it back on a tap back to the first tag", async () => {
-  const view = await stack(
-    ask("tttt3008"),
-    ask("tttt3009", { options: ["Yes", "No"] }),
-    ask("tttt3010"),
-    ask("tttt3018"),
-  );
+it("takes the Undo line away when the box changes another way: typing, the tag's ×, or a tag tap, which does not bring it back on a tap back to the first tag", async () => {
+  const view = await stack(ask("tttt3008"), ask("tttt3010"), ask("tttt3018"));
   const root = view.container;
   const replace = async (id: string) => {
     await click(tagButton(root, id, "rewrite"));
@@ -904,14 +914,6 @@ it("takes the Undo line away when the box changes another way: typing, an option
   // Typed back to what the tap left: the line stays gone.
   await type(root, "tttt3008", wordsOf(root, "tttt3008", "context"));
   expect(replacedLines(root, "tttt3008")).toBe(0);
-
-  await replace("tttt3009");
-  await click(
-    card(root, "tttt3009").querySelectorAll<HTMLElement>(
-      "[data-ask-option]",
-    )[1],
-  );
-  expect(state(root, "tttt3009")).toEqual({ value: "No", chip: null, line: 0 });
 
   await replace("tttt3010");
   const left = input(root, "tttt3010").value;

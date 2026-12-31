@@ -353,6 +353,12 @@ row stays whole above the keyboard. Run it by hand after a change to a chat's
 composer: `ISOMUX_TEST_LIVE=1 bun test ./ui/phone-composer.live.test.ts`. It
 spends no credits.
 
+`ui/log-view/ask-field-undo.live.test.ts` checks in real Chrome that Ctrl+Z in
+an ask's reply field goes back over a tapped option and dictated words. The DOM
+tests use a stand-in for the undo history (`ui/test-support/edit-history.ts`).
+Run it by hand after a change to how the card writes that field. It spends no
+credits.
+
 The browser extension's checks are the opt-in `server/browser-extension-*.live.test.ts`
 files, with a new profile and no real accounts. They need
 `/usr/bin/google-chrome` with the CDP `Extensions.loadUnpacked` command and

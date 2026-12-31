@@ -84,6 +84,9 @@ export interface ComposerVoice {
   // A composer edit that is not dictation: while the recognizer listens, it
   // joins the session, so the next result does not write over it.
   reconcileEdit: (text: string) => string;
+  // The composer's words were replaced as a whole, not edited: while the
+  // recognizer listens, the next result goes after `text`.
+  restartFrom: (text: string) => void;
 }
 
 // The browser's mic. asking: our own question for the mic is open.
@@ -325,6 +328,11 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     return dictationRef.current.display;
   }
 
+  function restartFrom(text: string) {
+    if (browserMicRef.current === "listening")
+      dictationRef.current = startDictationSession(text, speechLocale);
+  }
+
   // Ctrl+Space push-to-talk. Latest-ref the handlers so the listener started
   // with pushToTalk dispatches to the current composer.
   useLayoutEffect(() => {
@@ -394,5 +402,6 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     start,
     stop,
     reconcileEdit,
+    restartFrom,
   };
 }
