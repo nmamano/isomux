@@ -32,6 +32,9 @@ export interface TelegramRoutesDeps {
   agent(
     agentId: string,
   ): { userId: string | null; access: AgentAccess; name: string } | null;
+  // False while the boot still restores the agents: until then a missing agent
+  // may only not be back yet, so check() marks nothing. Absent: always true.
+  agentsRestored?(): boolean;
   isOfficeOwner(userId: string): boolean;
   // The member reaches the agent's room as its direct message to the agent
   // would (row 2's room check): a route acts with the member's reach.
@@ -306,6 +309,7 @@ export function createTelegramRoutes(deps: TelegramRoutesDeps): TelegramRoutes {
       if (!problem) return null;
       // A failure marks nothing dead: the caller answers it.
       if (isPolicyFailure(problem)) return problem;
+      if (deps.agentsRestored?.() === false) return problem;
       const all = rows(userId);
       const stored = all.find((r) => r.id === route.id);
       if (stored && stored.dead !== problem) {

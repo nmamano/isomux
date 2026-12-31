@@ -324,6 +324,37 @@ describe("the boot sweep", () => {
     expect(state(o, erin.id)).toEqual(deadFor("agent_gone"));
   });
 
+  // Task 7c111bba: a promotion keeps the member's list of rooms, and the next
+  // boot clears it (migrateOwnersToRuleBasedAccess) before the agents are
+  // back. That access change checks the member's routes, and no agent is
+  // there yet. The second start in one process also proves that the flag of
+  // the first one does not count. MUTANT, per app: its routes module made
+  // without agentsRestored (dies on that app's mark in the last state).
+  it("a member made an owner keeps their live routes over the restart that clears their list of rooms", async () => {
+    let o = await office();
+    const agent = await spawnCaseys(o, o.roomA);
+    writeRoutesOf(o.srv.stateRoot, o.caseyId, agent.id);
+    const promoted = await asOwner(o, "PATCH", `/api/users/${o.caseyName}`, {
+      role: "owner",
+    });
+    expect(promoted.status).toBe(200);
+    // The enabling state: an owner with a list of rooms, and live routes.
+    const casey = () => {
+      const user = getUserByName(o.caseyName)!;
+      return { role: user.role, allowedRooms: user.allowedRooms };
+    };
+    expect(casey()).toEqual({ role: "owner", allowedRooms: [o.roomA] });
+    expect(state(o, o.caseyId)).toEqual(live);
+
+    telegramApi = fakeTelegramApi();
+    server = await o.srv.restart();
+    o = { ...o, srv: server };
+    // The boot did clear the list, and the agent is there.
+    expect(casey()).toEqual({ role: "owner", allowedRooms: [] });
+    expect(o.srv.agentManager.getAgent(agent.id)?.roomId).toBe(o.roomA);
+    expect(state(o, o.caseyId)).toEqual(live);
+  });
+
   // One member whose file cannot be written does not stop the sweep of the
   // others or the boot. The member that comes first in the sweep's order
   // gets a read-only folder. MUTANT: no catch per member (the second member

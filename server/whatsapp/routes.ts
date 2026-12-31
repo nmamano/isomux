@@ -34,6 +34,9 @@ export interface WhatsAppRoutesDeps {
   ): { userId: string | null; access: AgentAccess; name: string } | null;
   // The linked phone, or null when the member is not linked.
   linkedPhone(userId: string): string | null;
+  // False while the boot still restores the agents: until then a missing agent
+  // may only not be back yet, so check() marks nothing. Absent: always true.
+  agentsRestored?(): boolean;
   isOfficeOwner(userId: string): boolean;
   // The member reaches the agent's room as its direct message to the agent
   // would (row 2's room check): a route acts with the member's reach.
@@ -360,6 +363,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
       if (!problem) return null;
       // A failure marks nothing dead: the caller answers it.
       if (isPolicyFailure(problem)) return problem;
+      if (deps.agentsRestored?.() === false) return problem;
       const file = read(userId);
       const stored = file.routes.find((r) => r.id === route.id);
       if (stored && stored.dead !== problem) {

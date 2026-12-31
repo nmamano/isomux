@@ -46,6 +46,9 @@ export interface DiscordRoutesDeps {
   // Discord named the server at the session's start, and its list has not
   // come yet, so guilds() does not have it.
   guildAwaited(botId: string, guildId: string): boolean;
+  // False while the boot still restores the agents: until then a missing agent
+  // may only not be back yet, so check() marks nothing. Absent: always true.
+  agentsRestored?(): boolean;
   isOfficeOwner(userId: string): boolean;
   // The member reaches the agent's room as its direct message to the agent
   // would (row 2's room check): a route acts with the member's reach.
@@ -423,6 +426,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
       if (!problem) return null;
       // A failure marks nothing dead: the caller answers it.
       if (isPolicyFailure(problem)) return problem;
+      if (deps.agentsRestored?.() === false) return problem;
       const file = read(userId);
       const stored = file.find((r) => r.id === route.id);
       if (stored && stored.dead !== problem) {

@@ -42,13 +42,13 @@
     {
       "path": "server/whatsapp/routes.ts",
       "symbols": {
-        "createWhatsAppRoutes": "f116aec76f2f963b9785621660751bce6a1edb87425b6fa5578e00ba5dae6da3"
+        "createWhatsAppRoutes": "b8ff12f9d1bd01098a28ded737fae9f26b3673102fcccb1daaaf7331edbfda9d"
       }
     },
     {
       "path": "server/discord/routes.ts",
       "symbols": {
-        "createDiscordRoutes": "c2277486f5a270c2b66e6db9f8a517d238d20677bb760f077f1e839b5e436e52"
+        "createDiscordRoutes": "cbd1dd32786a57d7f06dbe4b5b754587dd8e5cf5b0c55f8c04fda4d1237a8c45"
       }
     },
     {
@@ -72,7 +72,7 @@
     {
       "path": "server/telegram/routes.ts",
       "symbols": {
-        "createTelegramRoutes": "13f15d2501186e638aa5720742f215fe16db443b46579c1a4382ca3092df4839"
+        "createTelegramRoutes": "a93ffb2a39ba61ef720b8d56da9ddfba369e9286a749566cd8dfb2d1e76fbf7d"
       }
     },
     {

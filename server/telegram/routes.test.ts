@@ -31,6 +31,7 @@ const AGENTS: Record<
   "agent-1": { userId: "u1", access: "office", name: "Rowan" },
   "agent-2": { userId: "u2", access: "office", name: "Other" },
   "agent-3": { userId: "u1", access: "chat", name: "Chat only" },
+  "agent-4": { userId: "u2", access: "office", name: "Far" },
 };
 
 function harness() {
@@ -39,17 +40,26 @@ function harness() {
   const changes: string[] = [];
   // The agents in a room their member cannot access.
   const outOfRooms = new Set<string>();
+  // False: the boot has not restored the agents yet, so none is there.
+  const boot = { restored: true };
   const deps: TelegramRoutesDeps = {
     stateRoot,
     now: () => 1_000,
     newId: () => `r${++seq}`,
-    agent: (id) => AGENTS[id] ?? null,
+    agent: (id) => (boot.restored ? (AGENTS[id] ?? null) : null),
+    agentsRestored: () => boot.restored,
     isOfficeOwner: (id) => id === "u1",
     memberReachesAgentRoom: (_userId, agentId) => !outOfRooms.has(agentId),
     membersWithBots: () => ["u1", "u2"],
     onChange: (id) => changes.push(id),
   };
-  return { routes: createTelegramRoutes(deps), stateRoot, changes, outOfRooms };
+  return {
+    routes: createTelegramRoutes(deps),
+    stateRoot,
+    changes,
+    outOfRooms,
+    boot,
+  };
 }
 
 describe("createTelegramRoutes", () => {
@@ -344,6 +354,40 @@ describe("createTelegramRoutes: the dead mark", () => {
     restorePlantedPolicies();
     h.routes.checkAll();
     expect(deadOf(h.stateRoot, "u2")).toEqual([[h.id, "agent_out_of_rooms"]]);
+  });
+
+  // Task 7c111bba. MUTANT: check() that marks while the agents are not back
+  // (dies on the first marks()); check() that answers null then (dies on the
+  // two answers: the route would deliver to an agent that is not checked).
+  it("before the boot restored the agents, a route still delivers nothing but no check marks it; the sweep after the restore marks only the route that lost its agent", () => {
+    const h = harness();
+    const made = ["agent-2", "agent-4"].map((agentId, i) => {
+      const res = h.routes.create("u2", {
+        chat: `-10060${i}`,
+        name: "x",
+        agentId,
+      });
+      if (!res.ok) throw new Error(`create failed: ${res.error}`);
+      return res.route;
+    });
+    const marks = () => deadOf(h.stateRoot, "u2").map(([, dead]) => dead);
+    const changes = h.changes.length;
+    h.boot.restored = false;
+    expect(made.map((r) => h.routes.check("u2", r))).toEqual([
+      "agent_gone",
+      "agent_gone",
+    ]);
+    h.routes.list("u2");
+    h.routes.checkAgent("agent-2");
+    h.routes.checkAll();
+    expect(marks()).toEqual([null, null]);
+    expect(h.changes.length).toBe(changes);
+
+    // Access that was lost before the restore.
+    h.outOfRooms.add("agent-4");
+    h.boot.restored = true;
+    h.routes.checkAll();
+    expect(marks()).toEqual([null, "agent_out_of_rooms"]);
   });
 
   // MUTANT: checkAgent over one member only, or checkMember over every

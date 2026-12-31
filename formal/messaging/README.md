@@ -272,4 +272,4 @@ Other tests already pin these:
 - A mark that cannot be written: before the send, the send stops. A clear that fails leaves the mark. A failed write at a 504 is a disk failure.
 - A server stop between the delivery of an answer and the close: the boot settles it from the answering mark (`formal/asks` checks it).
 - A failure of the policy core: no route check in the model fails. In the code a failure skips the delivery, refuses the reply or the Send, and marks nothing dead.
-- The boot: at start both routes modules check every member's routes (task 00d83732 slice 17), so a route that stopped fitting while the office was down is dead from the start.
+- The boot: at start both routes modules check every member's routes (task 00d83732 slice 17), so a route that stopped fitting while the office was down is dead from the start. Until the agents are back, a check refuses the route but marks nothing (task 7c111bba).

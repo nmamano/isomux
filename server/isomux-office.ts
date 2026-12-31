@@ -6888,7 +6888,9 @@ function logBootBanners(): void {
 // with no timers / no network / no LLM. Returns the restore promise
 // so the harness can await a fully-restored office; production fires and forgets
 // (listener already up). Body left at prior indentation; prettier normalizes.
-// Set once restoreAgents resolved; the automatic log cleanup waits for it.
+// Set once restoreAgents resolved. Until then a missing agent may only not be
+// back yet: no messaging route is marked dead, and the automatic log cleanup
+// waits.
 let agentsRestored = false;
 
 function runBackgroundBoot(
@@ -6928,7 +6930,6 @@ function runBackgroundBoot(
     console.error("[move] could not finish the ended move:", err);
   }
 
-  agentsRestored = false;
   const restorePromise = (async () => {
     const restored = await agentManager.restoreAgents({
       // An answer on its way when the server stopped (task 3d7c839e): its
@@ -6957,7 +6958,9 @@ function runBackgroundBoot(
     // fitting while the server was down, or before the eager marks existed,
     // is dead before it can deliver. Marks are sticky, so it runs only now:
     // the rooms are seeded at construction and restoreAgents put every
-    // persisted agent back. Each module skips a member whose file fails.
+    // persisted agent back. The flag goes first: without it, the check marks
+    // nothing. Each module skips a member whose file fails.
+    agentsRestored = true;
     for (const routes of [whatsappRoutes, discordRoutes, telegramRoutes]) {
       try {
         routes.checkAll();
@@ -6965,11 +6968,10 @@ function runBackgroundBoot(
         console.error("[routes] boot sweep failed", err);
       }
     }
-    // The automatic log cleanup waits for this (the pruner's keep-newest
-    // floor and active sessions need the live agents); ask for a check now.
+    // The automatic log cleanup waited for the agents (the pruner's
+    // keep-newest floor and active sessions need them); ask for a check now.
     // A tick still running (a due backup) ignores it, and the next check,
     // within the hour, runs the cleanup.
-    agentsRestored = true;
     requestBackupTick();
     if (restored.length > 0) {
       console.log(
@@ -7297,6 +7299,7 @@ function resetServerModuleState(): void {
   connectionIdCounter = 0;
   idempotencyCache._reset();
   resetOfficeLockGate();
+  agentsRestored = false;
 }
 
 async function stopServer(server: Server<WsData>): Promise<void> {

@@ -59,6 +59,8 @@ function harness(stateRoot?: string) {
     changes: [] as string[],
     // The office owners (an owner routes a chat to any agent).
     owners: new Set<string>(),
+    // False: the boot has not restored the agents yet, so none is there.
+    restored: true,
     n: 0,
     routes: undefined as unknown as WhatsAppRoutes,
   };
@@ -66,7 +68,8 @@ function harness(stateRoot?: string) {
     stateRoot: root,
     now: () => 1_800_000_000_000,
     newId: () => `r${++h.n}`,
-    agent: (id) => h.agents.get(id) ?? null,
+    agent: (id) => (h.restored ? (h.agents.get(id) ?? null) : null),
+    agentsRestored: () => h.restored,
     linkedPhone: (userId) => h.phones.get(userId) ?? null,
     isOfficeOwner: (userId) => h.owners.has(userId),
     memberReachesAgentRoom: () => true,
@@ -864,6 +867,42 @@ describe("whatsapp rows: marked at once when the agent stops fitting", () => {
     restore(h);
     h.routes.onLinked(U, PHONE);
     expect(h.routes.forChat(U, MOM)).toBeNull();
+  });
+
+  // Task 7c111bba. MUTANT: check() that marks while the agents are not back
+  // (dies on the first marks()); check() that answers null then (dies on the
+  // two answers: the row would deliver to an agent that is not checked).
+  it("before the boot restored the agents, a row still delivers nothing but no check marks it; the sweep after the restore marks only the row that lost its agent", () => {
+    const h = harness();
+    const made = [
+      h.routes.create(U, mom),
+      h.routes.create(U, {
+        chat: FAMILY,
+        name: "Family",
+        agentId: "agent-std",
+      }),
+    ].map((res) => {
+      if (!res.ok) throw new Error(`create failed: ${res.error}`);
+      return res.route;
+    });
+    const marks = () => h.routes.rows(U).map((r) => r.dead ?? null);
+    const changes = h.changes.length;
+    h.restored = false;
+    expect(made.map((r) => h.routes.check(U, r))).toEqual([
+      "agent_gone",
+      "agent_gone",
+    ]);
+    h.routes.list(U);
+    h.routes.checkAgent("agent-a");
+    h.routes.checkAll();
+    expect(marks()).toEqual([null, null]);
+    expect(h.changes.length).toBe(changes);
+
+    // An agent the member lost before the restore.
+    h.agents.get("agent-std")!.userId = V;
+    h.restored = true;
+    h.routes.checkAll();
+    expect(marks()).toEqual([null, "agent_not_yours"]);
   });
 
   it("checkMember: an owner who loses the role has the rows to agents they do not manage marked at once, and keeps them dead when made owner again", () => {

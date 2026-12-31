@@ -262,6 +262,8 @@ export interface ManagersDeps {
     ctx?: EmitContext,
   ) => void;
   stepsChanged: () => void;
+  // The boot put every agent back: before that, no messaging route is marked
+  // dead.
   agentsRestored: () => boolean;
   mayUseExtension: (member: string, agentId: string) => boolean;
   mayReachExtension: (member: string, agentId: string) => boolean;
@@ -1252,6 +1254,7 @@ export function createManagers(
         : null;
     },
     linkedPhone: (userId) => readLink(STATE_ROOT, userId)?.phone ?? null,
+    agentsRestored: deps.agentsRestored,
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),
@@ -1406,6 +1409,7 @@ export function createManagers(
     guilds: (botId) => discordSupervisor.guildsOfBot(botId),
     guildAwaited: (botId, guildId) =>
       discordSupervisor.guildAwaited(botId, guildId),
+    agentsRestored: deps.agentsRestored,
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),
@@ -1516,6 +1520,7 @@ export function createManagers(
         ? { userId: info.userId, access: agentAccessOf(info), name: info.name }
         : null;
     },
+    agentsRestored: deps.agentsRestored,
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),
