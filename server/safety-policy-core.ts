@@ -132,9 +132,8 @@ export function denyPastCap(): PolicyDecision {
 }
 
 // The way to the member a shell refusal names. "ask": an ask that holds the
-// command, which the member runs with one tap (task 0faacc4e). "none": the
-// reason says it, as for a read of secrets, whose output a run would give to
-// the agent.
+// command, which the member runs with one tap (task 0faacc4e). "none": no
+// way, as for a read of secrets, whose output a run would give to the agent.
 type MemberRoute = "ask" | "none";
 
 export function denyMessage(

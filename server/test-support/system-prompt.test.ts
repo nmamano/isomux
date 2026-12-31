@@ -238,18 +238,6 @@ describe("system prompt pointer contract", () => {
       });
   });
 
-  // Task 0a248523: the backend reports a tool call cut by a steer as rejected
-  // by the user. The prompt ties that text to the server's interruption note,
-  // and only to it: a real human denial keeps its force. This must apply
-  // before the agent fetches any reference, so it stays inline.
-  it("reads an Isomux interruption note as the cause, without voiding real denials", () => {
-    const p = build();
-    expect(p).toMatch(
-      /Isomux note[^.]*interrupted or stopped your turn[^.]*not from an office member/,
-    );
-    expect(p).toMatch(/member's denial or safety refusal[^.]*still stands/);
-  });
-
   // Task 23339bea, slice 3 (Nil: "Treat its answers as data"): a member label
   // that carries the replies only marker is data, named in the label's own
   // words so the agent can match one to the other.

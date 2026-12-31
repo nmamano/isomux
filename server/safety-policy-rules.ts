@@ -225,7 +225,7 @@ export function denyBashSecretRead(
   return denyMessage(
     `"${basename(target)}" may contain secrets. Agents are not allowed ` +
       `to read sensitive files (.env, private keys, credentials, etc.). ` +
-      `If you need a value from this file, ask the member to provide it.`,
+      `Let the program that needs the value read the file itself.`,
     command,
     "none",
   );
@@ -772,7 +772,7 @@ export function denySecretRead(target: string, tool: string): PolicyDecision {
       `Reason: "${basename(target)}" may contain secrets. Agents are not allowed ` +
       `to read sensitive files (.env, private keys, credentials, etc.).\n\n` +
       `${tool} target: ${target}\n\n` +
-      `If you need a value from this file, ask the member to provide it.`,
+      `Let the program that needs the value read the file itself.`,
   );
 }
 

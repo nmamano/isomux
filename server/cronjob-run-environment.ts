@@ -35,6 +35,7 @@ import {
   memorySection,
   ownOsUserLine,
   processIsolationPromptLine,
+  SECRETS_RULE,
 } from "./system-prompt.ts";
 import { hasMemberOsUser } from "./member-os-users.ts";
 import type { IsolationForm } from "./process-isolation.ts";
@@ -154,7 +155,7 @@ export function createRunEnvironment(ctx: {
     hideOwner = false,
   ): string {
     const officeConfig = loadOfficeConfig();
-    let prompt = cronjobPromptCore(cronjob, runId, trigger, PORT);
+    let prompt = `${cronjobPromptCore(cronjob, runId, trigger, PORT)}\n\n${SECRETS_RULE}`;
 
     if (officeConfig.prompt)
       prompt += `\n\n## Office Instructions\n\n${officeConfig.prompt}`;
