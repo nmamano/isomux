@@ -75,7 +75,6 @@ import type {
   AgentOutfit,
   AgentState,
   Attachment,
-  BackendModelWire,
   BackgroundTask,
   EffortLevel,
   LogEntry,
@@ -253,6 +252,7 @@ import {
 } from "./agent-host-work.ts";
 import { createAgentMoveHolds } from "./agent-move-holds.ts";
 import { createAgentOneShots } from "./agent-one-shots.ts";
+import { createAgentOpenCodeModel } from "./agent-opencode-model.ts";
 import { createEndingKills } from "./ending-kills.ts";
 import { usageAccountKey } from "./usage-account.ts";
 import type { BrowserResult } from "./browser-actions.ts";
@@ -302,8 +302,7 @@ import {
   type RunCommandResult,
 } from "./command-handlers.ts";
 import { createUsageReadings } from "./usage-readings.ts";
-import { createAgentAuth, providerDisplayName } from "./agent-auth.ts";
-import { openCodeDefaultModel } from "../shared/opencode-model.ts";
+import { createAgentAuth } from "./agent-auth.ts";
 import { createSessionAccounts } from "./session-accounts.ts";
 import { createAgentSkills } from "./agent-skills.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
@@ -522,12 +521,6 @@ import {
 // lives in createProductionAgentManager() at the bottom of this file. Tests
 // inject a FakeBackend resolver, a capturing event sink, and a fresh
 // OfficeState + persisted-agent snapshot for isolation.
-
-// The OpenCode models an agent's manager can use, in the agent's folder
-// (discovery). Rejects when discovery fails or times out.
-export type OpenCodeModelLister = (
-  agent: Readonly<AgentInfo>,
-) => Promise<BackendModelWire[]>;
 
 // A page raise, as the office attaches it (a paged ask, task 74e8fc07).
 export interface PageRaiser {
@@ -1399,6 +1392,27 @@ export function createAgentManager(deps: ManagerDeps) {
     officeLoginSync: () => deps.officeLoginSync ?? sharedOfficeLoginSync(),
     noteSwitchRelease: (managed, reason) => noteSwitchRelease(managed, reason),
   });
+  // The OpenCode model an agent gets by itself (server/agent-opencode-model.ts).
+  // Built before createSessionWake, which takes modelUnset.
+  const {
+    setOfficeFreeModel,
+    refusedFreeModelReplacer,
+    setRefusedFreeModelReplacer,
+    setOpenCodeModelLister,
+    modelUnset,
+    fillUnsetModel,
+    freeModelGeneration,
+    cancelFreeModelSearches,
+    searchFreeModel,
+  } = createAgentOpenCodeModel({
+    agents,
+    officeState,
+    emit,
+    getBackend,
+    addLogEntry,
+    updateState,
+    endsInTime,
+  });
   // The wake of a released session (server/session-wake.ts).
   const sessionWake = createSessionWake({
     agent: (agentId) => agents.get(agentId),
@@ -1974,142 +1988,6 @@ export function createAgentManager(deps: ManagerDeps) {
     pagerStore = store;
   }
 
-  // Marks an OpenCode agent the office seeded on free model `model`
-  // (AgentInfo.officeFreeModel). Persisted.
-  function setOfficeFreeModel(agentId: string, model: string): void {
-    if (!agents.has(agentId)) return;
-    for (const event of officeState.updateAgent(agentId, {
-      officeFreeModel: model,
-    }))
-      emit(event);
-  }
-
-  // The search a refused office-seeded free model starts. isomux-office
-  // registers it at boot; without one, the agent keeps today's error.
-  let refusedFreeModelReplacer: RefusedFreeModelReplacer | null = null;
-  function setRefusedFreeModelReplacer(
-    replacer: RefusedFreeModelReplacer | null,
-  ): void {
-    refusedFreeModelReplacer = replacer;
-  }
-  // Lists the OpenCode models an agent can use, for an agent with no model
-  // set (fillUnsetModel). isomux-office registers it at boot; tests stub it.
-  let openCodeModelLister: OpenCodeModelLister | null = null;
-  function setOpenCodeModelLister(lister: OpenCodeModelLister | null): void {
-    openCodeModelLister = lister;
-  }
-
-  // An OpenCode agent with no model set gets the OpenCode default before a
-  // session starts (task eecaaedc), and one chat line says which. False when
-  // no model could be set: an error line is written and the agent is in
-  // "error", so the caller must not start a session. True otherwise. Wakes
-  // that run together share one discovery (unsetModelFills).
-  const unsetModelFills = new Map<string, Promise<boolean>>();
-  // Callers test this first and await the fill only when it holds, so a send
-  // to an agent with a model keeps its timing (no added await).
-  function modelUnset(managed: ManagedAgent): boolean {
-    return (
-      managed.info.agentType === "opencode" &&
-      !managed.info.modelFamily &&
-      getBackend("opencode").requiresModel === true
-    );
-  }
-  function fillUnsetModel(
-    agentId: string,
-    managed: ManagedAgent,
-  ): Promise<boolean> {
-    if (!modelUnset(managed)) return Promise.resolve(true);
-    const inFlight = unsetModelFills.get(agentId);
-    if (inFlight) return inFlight;
-    const fill = runUnsetModelFill(agentId, managed).finally(() => {
-      if (unsetModelFills.get(agentId) === fill)
-        unsetModelFills.delete(agentId);
-    });
-    unsetModelFills.set(agentId, fill);
-    return fill;
-  }
-
-  async function runUnsetModelFill(
-    agentId: string,
-    managed: ManagedAgent,
-  ): Promise<boolean> {
-    const lister = openCodeModelLister;
-    let pick: { model: BackendModelWire; officeFree: boolean } | undefined;
-    if (lister) {
-      try {
-        const listing = lister({ ...managed.info });
-        if (!(await endsInTime(listing)))
-          throw new Error("the model list took too long");
-        pick = openCodeDefaultModel(await listing);
-      } catch (err) {
-        console.warn(
-          `[opencode] model discovery failed for ${managed.info.name}, which has no model set:`,
-          errMessage(err),
-        );
-      }
-    }
-    // A kill, an engine switch or a member's pick during discovery wins.
-    if (agents.get(agentId) !== managed) return false;
-    if (managed.info.agentType !== "opencode" || managed.info.modelFamily)
-      return true;
-    const engine = providerDisplayName("opencode");
-    if (pick) {
-      const id = pick.model.id;
-      // No session runs (the callers wake one after this), so the record
-      // changes alone; the wake reads the new model.
-      for (const event of officeState.updateAgent(agentId, {
-        modelFamily: id,
-        ...(pick.officeFree ? { officeFreeModel: id } : {}),
-      }))
-        emit(event);
-      addLogEntry(
-        agentId,
-        "system",
-        msg("systemEntries.unsetModelFilled", {
-          model: pick.model.label || id,
-          engine,
-        }),
-      );
-      return true;
-    }
-    addLogEntry(
-      agentId,
-      "error",
-      msg("systemEntries.unsetModelNone", { engine }),
-    );
-    updateState(agentId, "error");
-    return false;
-  }
-
-  // One search per owner and refused model: the Receptionist and the Free
-  // Welcome Agent of one owner share it.
-  const freeModelSearches = new Map<string, Promise<string | null>>();
-  // Bumped by cancelFreeModelSearches at shutdown, so a search that ends
-  // later changes nothing.
-  let freeModelGeneration = 0;
-  function cancelFreeModelSearches(): void {
-    freeModelGeneration++;
-    freeModelSearches.clear();
-  }
-
-  function searchFreeModel(
-    replacer: RefusedFreeModelReplacer,
-    info: Readonly<AgentInfo>,
-    refused: string,
-  ): Promise<string | null> {
-    const key = `${info.userId ?? ""}\u0000${refused}`;
-    const inFlight = freeModelSearches.get(key);
-    if (inFlight) return inFlight;
-    const search = (async () => replacer({ ...info }, refused))().finally(
-      () => {
-        if (freeModelSearches.get(key) === search)
-          freeModelSearches.delete(key);
-      },
-    );
-    freeModelSearches.set(key, search);
-    return search;
-  }
-
   // The provider refused the free model the office seeded this agent on
   // (task 0387b8de). While the search runs the agent stays busy with no turn,
   // so a new message waits in the queue and Stop ends the search. On a model
@@ -2124,7 +2002,7 @@ export function createAgentManager(deps: ManagerDeps) {
   ): Promise<void> {
     const refused = managed.info.modelFamily;
     const token = managed.sessionManager.turnCancelToken;
-    const generation = freeModelGeneration;
+    const generation = freeModelGeneration();
     const logRefs = logRefsOf(resend ?? []);
     deliveries.requeued(agentId, logRefs);
     const fail = () => {
@@ -2140,7 +2018,7 @@ export function createAgentManager(deps: ManagerDeps) {
         errMessage(err),
       );
     }
-    if (generation !== freeModelGeneration) return;
+    if (generation !== freeModelGeneration()) return;
     if (agents.get(agentId) !== managed) {
       deliveries.removed(agentId, logRefs, "killed");
       return;
@@ -2197,7 +2075,7 @@ export function createAgentManager(deps: ManagerDeps) {
         errMessage(err),
       );
     }
-    if (generation !== freeModelGeneration) return;
+    if (generation !== freeModelGeneration()) return;
     if (agents.get(agentId) !== managed) return;
     if (managed.info.modelFamily !== next) {
       if (retry.length > 0)
@@ -4611,7 +4489,7 @@ export function createAgentManager(deps: ManagerDeps) {
             // An agent the office seeded on a free model moves to another
             // free model when the provider refuses its model. A model a
             // member chose never moves.
-            const replacer = refusedFreeModelReplacer;
+            const replacer = refusedFreeModelReplacer();
             if (
               managed &&
               replacer &&

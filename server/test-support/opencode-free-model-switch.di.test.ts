@@ -461,6 +461,34 @@ describe("an agent the office seeded on a free model", () => {
     expect(h.sends(id).filter((m) => m.model === NEXT)).toEqual([]);
   });
 
+  it("changes nothing when a cancelled search ends; a later refusal starts a new search", async () => {
+    const h = await harness();
+    const held = deferred();
+    h.search.answer = () => held.promise;
+    const first = await h.spawn({ seeded: true });
+    const second = await h.spawn({ seeded: true });
+    void h.mgr.sendMessage(first, "alpha message", "tester");
+    await waitUntil(() => h.search.calls.length === 1, "search started");
+    // What the office does at its stop.
+    h.mgr.cancelFreeModelSearches();
+    h.search.answer = () => Promise.resolve(NEXT);
+    void h.mgr.sendMessage(second, "bravo message", "tester");
+    await waitUntil(() => h.search.calls.length === 2, "second search");
+    held.resolve(NEXT);
+    await waitUntil(
+      () => h.sends(second).length === 2 && h.done(second),
+      "second resent",
+    );
+    await sleep(50);
+    expect(h.sends(second).map((m) => m.model)).toEqual([SEEDED, NEXT]);
+    // Still in the refused turn: no move, no resend, no line.
+    expect(h.mgr.getAgent(first)?.state).toBe("thinking");
+    expect(h.mgr.getAgent(first)?.modelFamily).toBe(SEEDED);
+    expect(h.sends(first)).toHaveLength(1);
+    expect(h.switchLines(first)).toEqual([]);
+    expect(h.logs(first, "error")).toEqual([]);
+  });
+
   it("runs one search for two agents refused on the same model, and moves both", async () => {
     const h = await harness();
     const held = deferred();
