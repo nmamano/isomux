@@ -2,7 +2,7 @@
 // works from the app's hello that says "dictate". Without that hello the button
 // opens Integrations > Voice: mic-setup.dom.test.tsx.
 
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, setSystemTime } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
@@ -211,14 +211,6 @@ it("a dictation that ends by itself with no word says so, in every browser", asy
       ({ mic }) => mic.fail("network"),
       EN.t("logView.voice.network"),
     ],
-    [
-      "the person's press",
-      ({ view, mic }) => {
-        mic.stop = stopsEarly(mic);
-        press(view);
-      },
-      null,
-    ],
   ];
   // Last, for the words that it leaves.
   const word: (typeof ends)[number] = [
@@ -269,6 +261,80 @@ it("a dictation that ends by itself with no word says so, in every browser", asy
       reload();
     }
   } finally {
+    seenAgain();
+  }
+});
+
+// For a language that Apple hears on its servers, a failure comes only after the stop.
+it("a dictation that the person stops after 5 seconds with no word says so, and one that the page stops does not", async () => {
+  const NO_WORDS = EN.t("logView.voice.noWords");
+  type View = ReturnType<typeof openInApp>["view"];
+  type Mic = InstanceType<typeof Recognizer>;
+  // Each stops the mic after so many seconds, and the recognizer ends 2 seconds later.
+  const stops: [
+    string,
+    number,
+    (view: View, mic: Mic) => void,
+    string | null,
+  ][] = [
+    // First, because only here the app asks, and that time does not count.
+    ["a press", 4.9, press, null],
+    ["a press", 5, press, NO_WORDS],
+    [
+      "two presses",
+      5,
+      (view) => {
+        press(view);
+        press(view);
+      },
+      NO_WORDS,
+    ],
+    ["the end of push-to-talk", 5, () => void key("keyUp"), NO_WORDS],
+    [
+      "the way out of the app",
+      5,
+      () => {
+        show(false);
+        show(true);
+      },
+      null,
+    ],
+    [
+      "a press, and the words after it",
+      5,
+      (view, mic) => {
+        press(view);
+        mic.say("hello");
+      },
+      null,
+    ],
+  ];
+  let now = Date.now();
+  const pass = (seconds: number) =>
+    setSystemTime(new Date((now += seconds * 1000)));
+  try {
+    const { view } = openInApp("iPhone", ["dictate"]);
+    for (const [how, seconds, stop, line] of stops) {
+      Recognizer.all = [];
+      questions.length = 0;
+      pass(0);
+      press(view);
+      if (questions.length) {
+        pass(10);
+        await questions[0].allow();
+      }
+      const [mic] = Recognizer.all;
+      mic.allow();
+      mic.stop = mic.abort = () => {};
+      pass(seconds);
+      stop(view, mic);
+      pass(2);
+      await mic.fail("aborted");
+      expect([how, seconds, problemOn(view)]).toEqual([how, seconds, line]);
+    }
+    close(view);
+  } finally {
+    setSystemTime();
     seenAgain();
   }
 });

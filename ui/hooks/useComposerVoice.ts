@@ -104,6 +104,8 @@ export interface ComposerVoice {
 
 // The browser's mic. asking: our own question for the mic is open.
 type BrowserMic = "idle" | "asking" | "listening";
+// A person who stops the browser's mic after this long meant to say something.
+const MEANT_TO_TALK_MS = 5000;
 
 export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const i18n = useI18n();
@@ -112,8 +114,13 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const choice = useVoiceChoice();
   const [browserMic, setBrowserMic] = useState<BrowserMic>("idle");
   const browserMicRef = useRef<BrowserMic>("idle");
-  // The recognizer that ended because the member or the page stopped it.
-  const stoppedRef = useRef<object | null>(null);
+  // The recognizer that the member or the page stopped, and whether the member
+  // gets the line about no words all the same.
+  const stoppedRef = useRef<{
+    recognition: object;
+    wantsWords: boolean;
+  } | null>(null);
+  const listeningSinceRef = useRef(0);
   // The latest press on the browser's mic. An answer or an error line that
   // belongs to an older one is dropped.
   const pressRef = useRef(0);
@@ -206,6 +213,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // The latest start and stop, for Ctrl+Space and for another mic's start.
   const startRef = useRef(start);
   const stopRef = useRef(stop);
+  const stopByMemberRef = useRef(stopByMember);
   // This instance's stop as the page's running mic, the same function on
   // every render. It reaches the latest stop through the ref.
   const stopFromOther = useCallback(() => stopRef.current(), []);
@@ -300,7 +308,12 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       moveBrowserMic("idle");
       // WebKit has one code, "aborted", for each failure at Apple, for example
       // in a language that the phone does not know, and for silence.
-      if (!heardWords && !saidWhy && stoppedRef.current !== recognition)
+      // For a language that Apple hears on its servers, a failure comes only
+      // after the stop.
+      const stopped = stoppedRef.current;
+      const wantsWords =
+        stopped?.recognition !== recognition || stopped.wantsWords;
+      if (!heardWords && !saidWhy && wantsWords)
         setError(i18n.t("logView.voice.noWords"));
     };
     recognition.onerror = (event) => {
@@ -334,10 +347,11 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       if (message) setError(message);
       return;
     }
+    listeningSinceRef.current = Date.now();
     moveBrowserMic("listening");
   }
 
-  function stop(discard?: boolean) {
+  function stop(discard?: boolean, wantsWords = false) {
     // A recording is transcribed, never dropped: its words are not on the
     // draft yet.
     recorded.stop();
@@ -349,7 +363,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     }
     const recognition = recognitionRef.current;
     if (!recognition) return;
-    stoppedRef.current = recognition;
+    stoppedRef.current = { recognition, wantsWords };
     if (discard) {
       // Send path: the composer was just cleared, so drop any pending final
       // result. abort() discards it, and detaching onresult stops a trailing
@@ -361,11 +375,22 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     }
   }
 
+  // The mic button and the end of push-to-talk. The first of them counts.
+  function stopByMember() {
+    const stopped = stoppedRef.current;
+    stop(
+      false,
+      stopped !== null && stopped.recognition === recognitionRef.current
+        ? stopped.wantsWords
+        : Date.now() - listeningSinceRef.current >= MEANT_TO_TALK_MS,
+    );
+  }
+
   function toggle() {
     if (path === "recorded") {
       if (recorded.state === "recording") recorded.stop();
       else if (recorded.state !== "transcribing") start();
-    } else if (browserMicRef.current === "listening") stop();
+    } else if (browserMicRef.current === "listening") stopByMember();
     else start();
   }
 
@@ -387,6 +412,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     micShownRef.current = micShown;
     startRef.current = start;
     stopRef.current = stop;
+    stopByMemberRef.current = stopByMember;
   });
   // The engine can change while the mic runs: the member picks another one on
   // another device, or an owner changes the office default. A recording goes on.
@@ -417,7 +443,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     }
     function onKeyUp(e: KeyboardEvent) {
       if (e.code === "Space" && !e.repeat) {
-        stopRef.current();
+        stopByMemberRef.current();
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -434,7 +460,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       if (browserMicRef.current !== "listening") return;
       if (document.hidden) stopRef.current();
       // The stop had no end: the button would stay on.
-      else if (stoppedRef.current === recognitionRef.current)
+      else if (stoppedRef.current?.recognition === recognitionRef.current)
         recognitionRef.current?.abort();
     }
     document.addEventListener("visibilitychange", onVisibilityChange);
