@@ -110,6 +110,8 @@ export const MOVE_CARRIED_UNITS = [
   "engine-sessions",
   "office-environment",
   "secret-store",
+  // An SMTP account only: the swap leaves out a Hosted relay key, which the
+  // walk cannot tell apart (it never reads a file).
   "mail-account",
   "company-sign-in-secrets",
   "removed-members",

@@ -789,6 +789,20 @@ describe("leftBehindLines", () => {
     ]);
   });
 
+  it("mail to set up again comes after the named units and before the others; none when the report does not ask for it", () => {
+    const kinds = (mailToSetUp?: boolean) =>
+      leftBehindLines({
+        excluded: [unit("ssh", 3), unit("ssh-authorized-keys", 1)],
+        secretCount: 0,
+        mailToSetUp,
+      }).map((l): string => l.kind);
+    expect([kinds(true), kinds(false), kinds()]).toEqual([
+      ["sshKeys", "mail", "unit"],
+      ["sshKeys", "unit"],
+      ["sshKeys", "unit"],
+    ]);
+  });
+
   it("secrets to set again, last, only when the old office left the secret store out and had secrets; the store itself gives no unit line", () => {
     const lines = (
       excluded: { unit: string; entries: number; bytes: number }[],

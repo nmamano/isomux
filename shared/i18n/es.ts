@@ -4939,6 +4939,8 @@ Cosas que puedes hacer por él:
     "Vuelve a vincular cada ordenador en Integraciones → Uso del ordenador. Donde el acompañante aún se ejecute, selecciona primero Unpair this computer en su menú.",
   "officeMove.report.leftBehind.push":
     "Vuelve a activar las Notificaciones en cada dispositivo, en Integraciones → Avisos.",
+  "officeMove.report.leftBehind.mail":
+    "Vuelve a configurar el correo en Ajustes → Oficina → Correo.",
   "officeMove.report.leftBehind.sshKeys":
     "Las claves SSH que inician sesión en la máquina antigua se quedaron allí. Esta máquina conserva las suyas.",
   "officeMove.report.renamed":

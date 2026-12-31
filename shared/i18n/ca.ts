@@ -4944,6 +4944,8 @@ Coses que pots fer per ell:
     "Torna a vincular cada ordinador a Integracions → Ús de l'ordinador. On l'acompanyant encara s'executi, selecciona primer Unpair this computer al seu menú.",
   "officeMove.report.leftBehind.push":
     "Torna a activar les Notificacions a cada dispositiu, a Integracions → Avisos.",
+  "officeMove.report.leftBehind.mail":
+    "Torna a configurar el correu a Configuració → Oficina → Correu.",
   "officeMove.report.leftBehind.sshKeys":
     "Les claus SSH que inicien sessió a la màquina antiga s'hi han quedat. Aquesta màquina conserva les seves.",
   "officeMove.report.renamed":

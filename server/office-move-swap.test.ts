@@ -14,6 +14,8 @@
 // - D5: a crash before each op and each step, then a resume, gives the same
 //   home as a run without a crash.
 // - D6, D7: the merges of users.json and office-config.json.
+// - Task 661f64dc: of the mail settings only an SMTP account moves; else the
+//   new machine keeps its own.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
@@ -97,6 +99,8 @@ interface FixtureOpts {
   /** Slice 5c-2: two members with their own OS user in the old office's
    *  record; Alice's home is staged, Bob's is not (MEMBERS). */
   members?: boolean;
+  /** Task 661f64dc: files of the mail folder, by name, on each side. */
+  mail?: { old?: Record<string, string>; fresh?: Record<string, string> };
 }
 
 /** Slice 5c-2: the members of a fixture with `members`. */
@@ -380,6 +384,10 @@ function fixture(dir: string, opts: FixtureOpts = {}): Fixture {
     link(ms, "docs-link", "/etc/passwd");
     inputs.members = [{ userId: "u-alice", home: ALICE_HOME }];
   }
+  for (const [name, data] of Object.entries(opts.mail?.old ?? {}))
+    put(stage, `.isomux/mail/${name}`, data);
+  for (const [name, data] of Object.entries(opts.mail?.fresh ?? {}))
+    put(home, `.isomux/mail/${name}`, data);
   writeMoveInSwapFile(home, { inputs, ops: null });
   return { dir, home, root, stage, aside, backups, inputs };
 }
@@ -977,12 +985,175 @@ describe("slice 5c-2: the homes of members with their own OS user", () => {
   });
 });
 
+// Task 661f64dc. A relay key belongs to one Hosted office: under the old one,
+// the new office's mails show the old address, and stop when that office ends.
+const relayKey = (c: string) =>
+  JSON.stringify({ mode: "relay", key: `imr_${c.repeat(43)}` });
+const smtpAccount = (host: string) => ({
+  host,
+  port: 465,
+  tls: "implicit",
+  user: "u",
+  password: "p",
+  from: "office@example.com",
+  preset: null,
+});
+const OLD_RELAY = relayKey("o");
+const NEW_RELAY = relayKey("n");
+const OLD_SMTP = JSON.stringify({
+  mode: "smtp",
+  ...smtpAccount("old.example.com"),
+});
+// As a file written before the relay existed: no mode.
+const OLD_SMTP_NO_MODE = JSON.stringify(smtpAccount("old.example.com"));
+const NEW_SMTP = JSON.stringify({
+  mode: "smtp",
+  ...smtpAccount("new.example.com"),
+});
+
+describe("the mail settings", () => {
+  const S = "settings.json";
+  const TMP = "settings.json.tmp";
+  type Files = Record<string, string>;
+  const cases: {
+    name: string;
+    old: Files;
+    /** null: the new machine has no mail folder yet. */
+    fresh: Files | null;
+    /** The settings files in place after the swap. */
+    here: Files;
+    /** Those of the old office set aside from the copy. */
+    fromStage: Files;
+    /** Those of the fresh office set aside. */
+    aside: Files;
+    toSetUp?: true;
+  }[] = [
+    {
+      name: "relay to relay: the new machine's key stays",
+      old: { [S]: OLD_RELAY },
+      fresh: { [S]: NEW_RELAY },
+      here: { [S]: NEW_RELAY },
+      fromStage: { [S]: OLD_RELAY },
+      aside: {},
+    },
+    {
+      name: "no settings to relay: the new machine's key stays",
+      old: {},
+      fresh: { [S]: NEW_RELAY },
+      here: { [S]: NEW_RELAY },
+      fromStage: {},
+      aside: {},
+    },
+    {
+      name: "SMTP to relay: the account moves",
+      old: { [S]: OLD_SMTP },
+      fresh: { [S]: NEW_RELAY },
+      here: { [S]: OLD_SMTP },
+      fromStage: {},
+      aside: { [S]: NEW_RELAY },
+    },
+    {
+      name: "SMTP in a file with no mode, to relay: the account moves",
+      old: { [S]: OLD_SMTP_NO_MODE },
+      fresh: { [S]: NEW_RELAY },
+      here: { [S]: OLD_SMTP_NO_MODE },
+      fromStage: {},
+      aside: { [S]: NEW_RELAY },
+    },
+    {
+      name: "relay to SMTP: the new machine's account stays",
+      old: { [S]: OLD_RELAY },
+      fresh: { [S]: NEW_SMTP },
+      here: { [S]: NEW_SMTP },
+      fromStage: { [S]: OLD_RELAY },
+      aside: {},
+    },
+    {
+      name: "relay to no settings (self-hosted): no key in use, and the report asks for mail",
+      old: { [S]: OLD_RELAY, [TMP]: OLD_RELAY },
+      fresh: null,
+      here: {},
+      fromStage: { [S]: OLD_RELAY, [TMP]: OLD_RELAY },
+      aside: {},
+      toSetUp: true,
+    },
+    {
+      name: "a file that does not read, to no settings: as a relay key",
+      old: { [S]: OLD_RELAY.slice(0, -1) },
+      fresh: {},
+      here: {},
+      fromStage: { [S]: OLD_RELAY.slice(0, -1) },
+      aside: {},
+      toSetUp: true,
+    },
+    {
+      name: "only the temp file of a cut save, to no settings: it does not move, and there was no mail to set up again",
+      old: { [TMP]: OLD_RELAY },
+      fresh: {},
+      here: {},
+      fromStage: { [TMP]: OLD_RELAY },
+      aside: {},
+    },
+    {
+      name: "no settings to no settings: nothing to set up again",
+      old: {},
+      fresh: {},
+      here: {},
+      fromStage: {},
+      aside: {},
+    },
+  ];
+  for (const c of cases)
+    it(c.name, () => {
+      // The members' addresses move whatever happens to the settings, and the
+      // fresh ones go aside.
+      const freshEmails: Files = c.fresh
+        ? { "member-emails.json": "fresh-emails" }
+        : {};
+      const f = fixture(join(scratch(), "o"), {
+        mail: {
+          old: { ...c.old, "member-emails.json": "old-emails" },
+          fresh: { ...c.fresh, ...freshEmails },
+        },
+      });
+      expect(swap(f).kind).toBe("swapped");
+      const { report } = json(join(f.root, MOVE_IN_STATE_FILE)) as {
+        report: { mailToSetUp?: boolean };
+      };
+      const mailOf = (root: string) => snap(join(root, ".isomux/mail"));
+      expect({
+        here: mailOf(f.home),
+        fromStage: mailOf(join(f.aside, MOVE_IN_FROM_STAGE)),
+        aside: mailOf(f.aside),
+        toSetUp: report.mailToSetUp ?? false,
+      }).toEqual({
+        here: { ...c.here, "member-emails.json": "old-emails" },
+        fromStage: c.fromStage,
+        aside: { ...c.aside, ...freshEmails },
+        toSetUp: c.toSetUp ?? false,
+      });
+    });
+});
+
 describe("D5: a crash at any point, then a resume", () => {
   for (const opts of [
     { label: "with a name clash", o: { oldOwnerName: "MORGAN" } },
     { label: "B2 with a system unit on the new box", o: { newUnit: null } },
     { label: "slice 5b with folders outside the home", o: { outside: true } },
     { label: "slice 5c-2 with members' homes", o: { members: true } },
+    {
+      label: "two mail relay keys",
+      o: {
+        mail: {
+          old: { "settings.json": OLD_RELAY },
+          fresh: { "settings.json": NEW_RELAY },
+        },
+      },
+    },
+    {
+      label: "a mail relay key that leaves mail to set up",
+      o: { mail: { old: { "settings.json": OLD_RELAY } } },
+    },
   ] as { label: string; o: FixtureOpts }[]) {
     it(`gives the same home as a run without a crash, before each op and each step (${opts.label})`, () => {
       const dir = join(scratch(), "o");

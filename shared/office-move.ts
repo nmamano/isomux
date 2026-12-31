@@ -269,6 +269,9 @@ export interface MoveInReport extends MoveInReportInput {
   ownerRenamedTo: string | null;
   /** The old office's own unit, set aside (null: none in the stage). */
   oldOfficeUnitSetAside: string | null;
+  /** The old office's mail settings did not move and this office has none
+   *  (absent otherwise, and in a report of an earlier release). */
+  mailToSetUp?: boolean;
   /** The top-level entries of the aside folder and its size. */
   aside: { entries: string[]; bytes: number };
   /** The agent-made units put back at the first normal boot (null: not

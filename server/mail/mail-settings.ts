@@ -90,19 +90,30 @@ function isRelaySettings(v: unknown): v is RelayMailSettings {
   );
 }
 
-export function loadMailSettings(): MailSettings | null {
-  if (!existsSync(MAIL_SETTINGS_FILE)) return null;
+/** The settings a mail/settings.json text holds, or null when it does not
+ *  read as mail settings. */
+export function parseMailSettings(text: string): MailSettings | null {
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(
-      readFileSync(MAIL_SETTINGS_FILE, "utf8"),
-    );
-    if (isRelaySettings(parsed)) return { mode: "relay", key: parsed.key };
-    return isSmtpSettings(parsed) ? { ...parsed, mode: "smtp" } : null;
+    parsed = JSON.parse(text);
   } catch {
-    // The file name only: the file holds the password.
-    console.error("[mail] could not read mail/settings.json");
     return null;
   }
+  if (isRelaySettings(parsed)) return { mode: "relay", key: parsed.key };
+  return isSmtpSettings(parsed) ? { ...parsed, mode: "smtp" } : null;
+}
+
+export function loadMailSettings(): MailSettings | null {
+  if (!existsSync(MAIL_SETTINGS_FILE)) return null;
+  let settings: MailSettings | null = null;
+  try {
+    settings = parseMailSettings(readFileSync(MAIL_SETTINGS_FILE, "utf8"));
+  } catch {
+    // Unreadable: logged below.
+  }
+  // The file name only: the file holds the password.
+  if (!settings) console.error("[mail] could not read mail/settings.json");
+  return settings;
 }
 
 const refuse = (message: string): SaveMailSettingsResult => ({

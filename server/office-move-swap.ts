@@ -6,8 +6,9 @@
 //
 // - keep: every path of the home that the new box's move scope leaves out
 //   (out or bound: its code folder, caches, the files bound to its origin,
-//   its SSH login keys, the move's own files, the move-in folder), the office id, and the
-//   new office's own user unit. The kept paths stay where they are.
+//   its SSH login keys, the move's own files, the move-in folder), the office id, the
+//   new office's own user unit, and its mail settings unless the old office
+//   brings an SMTP account. The kept paths stay where they are.
 // - ops: renames one level at a time ("a swap with holes"). A folder with a
 //   kept path inside is entered; any other entry moves whole. The first swap
 //   boot computes the ops from the home as it is then and writes them to
@@ -51,6 +52,7 @@ import { MOVE_IN_STAGE, removeMoveTree } from "./office-move-stage.ts";
 import { clearMoveInOutside } from "./office-move-outside.ts";
 import { writeUnitsRecord, type AgentUnit } from "./office-move-units.ts";
 import { OFFICE_CONFIG_BOX_KEYS } from "./persistence.ts";
+import { parseMailSettings } from "./mail/mail-settings.ts";
 import { MEMBER_OS_USERS_FILE } from "./member-os-users.ts";
 import { MOVED_MEMBER_ID } from "./office-move-members-in.ts";
 import type { CopyPaused } from "../shared/office-copy.ts";
@@ -279,6 +281,55 @@ function unitPaths(
   return [...out].filter((p) => exists(join(root, p))).sort();
 }
 
+// ---- the mail settings ----
+
+/** The office's mail settings, relative to the home. */
+const mailSettingsRel = (stateRootRel: string) =>
+  `${stateRootRel}/mail/settings.json`;
+
+/** Whether the old office's mail settings move: only an SMTP account does. A
+ *  Hosted mail relay key belongs to one machine: the relay puts that office's
+ *  address in the mails, and stops with it. */
+function mailAccountMoves(inputs: MoveInSwapInputs): boolean {
+  const rel = stateRel(inputs);
+  if (rel === null) return false;
+  let text: string;
+  try {
+    text = readFileSync(
+      join(stageOf(inputs.home), mailSettingsRel(rel)),
+      "utf8",
+    );
+  } catch {
+    return false;
+  }
+  return parseMailSettings(text)?.mode === "smtp";
+}
+
+/** The stage's mail settings when they do not move, with the temp file that a
+ *  cut save leaves (it can hold the key too). Only those that exist. */
+function mailLeftOut(inputs: MoveInSwapInputs): string[] {
+  const rel = stateRel(inputs);
+  if (rel === null || inputs.copy || mailAccountMoves(inputs)) return [];
+  const file = mailSettingsRel(rel);
+  return [file, `${file}.tmp`].filter((p) =>
+    exists(join(stageOf(inputs.home), p)),
+  );
+}
+
+/** Whether the plan left the old office's mail settings out and this office
+ *  has none. From the stored ops and the disk, so a resume says the same. */
+function mailToSetUp(
+  home: string,
+  ops: MoveInSwapOp[],
+  stateRootRel: string,
+): boolean {
+  const file = mailSettingsRel(stateRootRel);
+  return (
+    ops.some((o) => o.op === "drop" && o.path === file) &&
+    !exists(join(home, file))
+  );
+}
+
 // ---- the keep rule ----
 
 /** The keep walk as a generator: it yields about every 10 ms, so finish's
@@ -292,13 +343,19 @@ function* keepWalk(inputs: MoveInSwapInputs): Generator<void, string[]> {
     codeDir: inputs.codeDir,
     backupDir: inputs.backupDir,
   });
+  const mailKept =
+    copyRoot === null &&
+    scope.stateRootRel !== null &&
+    !mailAccountMoves(inputs)
+      ? mailSettingsRel(scope.stateRootRel)
+      : null;
   const max = inputs.walkMax ?? MOVE_IN_SWAP_WALK_MAX;
   const keep = new Set<string>();
   let entries = 0;
   let last = performance.now();
   const keeps = (r: string, kind: MoveEntryKind) =>
     copyRoot === null
-      ? !moveScope(scope, r, kind).in
+      ? r === mailKept || !moveScope(scope, r, kind).in
       : copyKeepsFresh(r.slice(copyRoot.length + 1)) ||
         r === scope.codeDirRel ||
         r === scope.backupDirRel;
@@ -360,7 +417,11 @@ function planWithKeep(
   const ops: MoveInSwapOp[] = [];
   // B2: the old office's own unit leaves the stage first, so the rest of
   // its folder moves as usual.
-  const dropped = new Set(unitPaths(home, stage, inputs.oldOfficeUnit));
+  // So do its mail settings when they do not move.
+  const dropped = new Set([
+    ...unitPaths(home, stage, inputs.oldOfficeUnit),
+    ...mailLeftOut(inputs),
+  ]);
   for (const p of dropped) ops.push({ op: "drop", path: p });
   const keepUnder = (p: string) => {
     const prefix = `${p}/`;
@@ -839,6 +900,7 @@ function buildReport(
     swappedAt: now.getTime(),
     ownerRenamedTo: ownerRenamedTo(inputs, rel),
     oldOfficeUnitSetAside: unitDropped ? old.name : null,
+    ...(mailToSetUp(inputs.home, ops, rel) ? { mailToSetUp: true } : {}),
     aside: {
       entries: isRealDir(aside) ? readdirSync(aside).sort() : [],
       bytes: treeBytes(aside),

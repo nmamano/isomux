@@ -723,6 +723,8 @@ export type LeftBehindLine =
   | { kind: "computer" }
   | { kind: "push" }
   | { kind: "sshKeys" }
+  /** The old office's mail settings did not move, and there are none here. */
+  | { kind: "mail" }
   /** A unit this release does not name (an old office of an older release). */
   | { kind: "unit"; unit: string; entries: number }
   | { kind: "secrets"; count: number };
@@ -754,13 +756,14 @@ const SECRET_STORE_UNIT = "secret-store";
  *  entries, and the secrets to set again when the old office left the
  *  secret store out. */
 export function leftBehindLines(
-  report: Pick<MoveInReport, "excluded" | "secretCount">,
+  report: Pick<MoveInReport, "excluded" | "secretCount" | "mailToSetUp">,
 ): LeftBehindLine[] {
   const present = report.excluded.filter((u) => u.entries > 0);
   const has = (unit: string) => present.some((u) => u.unit === unit);
   const lines: LeftBehindLine[] = [];
   for (const o of LEFT_BEHIND_ORDER)
     if (o.kind !== null && has(o.unit)) lines.push({ kind: o.kind });
+  if (report.mailToSetUp) lines.push({ kind: "mail" });
   const named = new Set(LEFT_BEHIND_ORDER.map((o) => o.unit));
   for (const u of present)
     if (!named.has(u.unit) && u.unit !== SECRET_STORE_UNIT)

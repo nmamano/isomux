@@ -4779,6 +4779,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Pair each computer again in Integrations → Computer Use. Where the companion still runs, select Unpair this computer in its menu first.",
   "officeMove.report.leftBehind.push":
     "Turn Notifications on again on each device, in Integrations → Pager.",
+  "officeMove.report.leftBehind.mail":
+    "Set up mail again in Settings → Office → Mail.",
   "officeMove.report.leftBehind.sshKeys":
     "The SSH keys that log in to the old machine stayed there. This machine keeps its own.",
   "officeMove.report.renamed":
