@@ -114,6 +114,8 @@ interface OfficeOpts {
   session?: FakeSessionConfig;
   // The office's time at its boot. Defaults to the real time.
   bootAt?: number;
+  // How the run before ended (server/stop-mark.ts). Defaults to a crash.
+  afterCleanStop?: boolean;
 }
 
 function office(
@@ -145,6 +147,7 @@ function office(
     limitResumeClock: fakeClock(Date.now()),
     turnsInFlightFile: RECORD_FILE,
     serverStopping: () => stopping.value,
+    takeCleanStop: () => opts.afterCleanStop ?? false,
   });
   mgr.configureAgentTurnDeps();
   const sessions = (id: string) =>
@@ -749,7 +752,7 @@ describe("no background wake", () => {
       await endTurn(h2, id);
       await pastClearDelay(h2);
       expect(turnRecord(id)).toBeUndefined();
-      return { id, wokenAt };
+      return { id, wokenAt, office: h2 };
     }
 
     for (const kind of ["background", "cut turn"] as const) {
@@ -760,7 +763,43 @@ describe("no background wake", () => {
         expect(h3.sessions(id).length).toBe(0);
         expect(namesWork(await nextTurn(h3, id))).toBe(WORK.length);
       });
+
+      it(`${kind} wake, then a clean stop within the hour: one more wake; then a crash: none`, async () => {
+        const { id, wokenAt, office: h2 } = await wokenAndDownAgain(kind);
+        await stop(h2, id);
+        const h3 = await boot({ bootAt: wokenAt + 1, afterCleanStop: true });
+        await toFirstWakes(h3);
+        await waitUntil(() => h3.wakes(id) === 1, "woken again");
+        await waitUntil(() => h3.busy(id), "woken turn running");
+        expect(namesWork(h3.sent(id)[0])).toBe(WORK.length);
+        const wokenAgainAt = h3.clock.now();
+        await startWork(h3, id);
+        await endTurn(h3, id);
+        await muchLater(h3);
+        expect(h3.sent(id)).toHaveLength(1);
+
+        expectOwed(id);
+        const h4 = await boot({
+          bootAt: wokenAgainAt + RESTART_WAKE_AGAIN_MS - 1,
+        });
+        await muchLater(h4);
+        expect(h4.sessions(id).length).toBe(0);
+      });
     }
+
+    it("a clean stop, then a crash before the wake goes out: the wake goes once", async () => {
+      const { id, wokenAt, office: h2 } = await wokenAndDownAgain("background");
+      await stop(h2, id);
+      const h3 = await boot({ bootAt: wokenAt + 1, afterCleanStop: true });
+      expect(h3.sessions(id).length).toBe(0);
+
+      const h4 = await boot({ bootAt: wokenAt + 2 });
+      await toFirstWakes(h4);
+      await waitUntil(() => h4.wakes(id) === 1, "woken");
+      await endTurn(h4, id);
+      await muchLater(h4);
+      expect(h4.sent(id)).toHaveLength(1);
+    });
 
     it("a restart after that time wakes it again", async () => {
       const { id, wokenAt } = await wokenAndDownAgain("background");
@@ -773,22 +812,48 @@ describe("no background wake", () => {
 
 // The record of a woken turn says "already woken" when a restart cuts it. The
 // background list beside it must not bring a wake back, however late the boot.
-it("a woken turn that a restart cuts with work running gets no wake at all", async () => {
-  const h1 = office();
-  const id = await idleWithWork(h1);
-  const control = await idleWithWork(h1, "claude", "Control");
-  await stop(h1, id, control);
-  const h2 = await boot();
-  await toFirstWakes(h2);
-  await waitUntil(() => h2.busy(id) && h2.busy(control), "woken");
-  await startWork(h2, id);
-  await startWork(h2, control);
-  await endTurn(h2, control);
-  await pastClearDelay(h2);
-  await stop(h2, id, control);
+describe("a woken turn that a restart cuts with work running", () => {
+  // `cut`: its woken turn was cut. `control`: its woken turn had ended.
+  async function wokenTurnCut() {
+    const h1 = office();
+    const cut = await idleWithWork(h1);
+    const control = await idleWithWork(h1, "claude", "Control");
+    await stop(h1, cut, control);
+    const h2 = await boot();
+    await toFirstWakes(h2);
+    await waitUntil(() => h2.busy(cut) && h2.busy(control), "woken");
+    await startWork(h2, cut);
+    await startWork(h2, control);
+    await endTurn(h2, control);
+    await pastClearDelay(h2);
+    await stop(h2, cut, control);
+    expect(turnRecord(cut)?.restartWake).toBe(true);
+    const bootAt = h2.clock.now() + 2 * RESTART_WAKE_AGAIN_MS;
+    return { cut, control, bootAt };
+  }
 
-  const h3 = await boot({ bootAt: h2.clock.now() + 2 * RESTART_WAKE_AGAIN_MS });
-  await muchLater(h3);
-  expect(h3.wakes(control)).toBe(1);
-  expect(h3.sessions(id).length).toBe(0);
+  it("gets no wake at all", async () => {
+    const { cut, control, bootAt } = await wokenTurnCut();
+    const h3 = await boot({ bootAt });
+    await muchLater(h3);
+    expect(h3.wakes(control)).toBe(1);
+    expect(h3.sessions(cut).length).toBe(0);
+  });
+
+  it("gets one wake after a clean stop, that of a cut turn; none when a crash cuts that one", async () => {
+    const { cut, bootAt } = await wokenTurnCut();
+    const h3 = await boot({ bootAt, afterCleanStop: true });
+    await toFirstWakes(h3);
+    await waitUntil(() => h3.cutTurnWakes(cut) === 1, "woken");
+    await waitUntil(() => h3.busy(cut), "woken turn running");
+    expect(namesWork(h3.sent(cut)[0])).toBe(WORK.length);
+    await muchLater(h3);
+    expect(h3.sent(cut)).toHaveLength(1);
+    expect(h3.wakes(cut)).toBe(0);
+    expect(turnRecord(cut)?.restartWake).toBe(true);
+
+    const h4 = await boot({ bootAt: h3.clock.now() });
+    await muchLater(h4);
+    expect(h4.sessions(cut).length).toBe(0);
+  });
 });

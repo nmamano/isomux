@@ -71,6 +71,7 @@ import {
   CONTINUE_RETRY_MS,
   RESTART_BACKGROUND_WAKE_TEXT,
   RESTART_WAKE_TEXT,
+  forgetWoken,
   planBackgroundWakes,
   planRestartWakes,
   restartWakeDelayMs,
@@ -80,6 +81,7 @@ import {
 import { flushRunning, heldFor } from "./queue-flush.ts";
 import { endAttempt, openAttempt } from "./delivery-attempt.ts";
 import { serverStopping } from "./server-stop.ts";
+import { officeStopMark } from "./stop-mark.ts";
 import { limitResumeKey, TIMER_DEDUPE_TTL_MS } from "./queue-dedupe-keys.ts";
 
 // A failed save of a resume's clear is saved again after this long.
@@ -166,6 +168,7 @@ export interface HandoffAndWakeDeps {
   turnsInFlightFile: ManagerDeps["turnsInFlightFile"];
   restartWakeClock: ManagerDeps["restartWakeClock"];
   serverStopping: ManagerDeps["serverStopping"];
+  takeCleanStop: ManagerDeps["takeCleanStop"];
   // The message log's rows that wait for the resume (DeliveryTracker.check).
   checkDeliveries: (agentId: string) => void;
 }
@@ -218,6 +221,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       clearTimeout(handle as ReturnType<typeof setTimeout>),
   };
   const isServerStopping = deps.serverStopping ?? serverStopping;
+  const takeCleanStop = deps.takeCleanStop ?? officeStopMark.take;
   // Set by stopTurnRecordWrites().
   let turnRecordWritesStopped = false;
 
@@ -814,7 +818,11 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // messages gets its wake at once, so it joins the replay; the others go
   // out a few at a time.
   function restoreRestartWakes(): void {
-    const raw = loadTurnsInFlightRaw(deps.turnsInFlightFile);
+    let raw = loadTurnsInFlightRaw(deps.turnsInFlightFile);
+    if (takeCleanStop(restartWakeClock.now())) {
+      raw = forgetWoken(raw);
+      forgetWokenAt();
+    }
     const plan = planRestartWakes(raw, {
       exists: (id) => agents.has(id),
       resumable: (id) => {
@@ -856,6 +864,19 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       }
       fireRestartWakeAfter(id, restartWakeDelayMs(spread++));
     }
+  }
+
+  // After a clean stop, the wakes of the runs before are no reason to hold one
+  // back. Saved now: a crash before this boot's wakes go out does not bring
+  // the old ones back.
+  function forgetWokenAt(): void {
+    let changed = false;
+    for (const managed of agents.values()) {
+      if (managed.restartWokenAt === null) continue;
+      managed.restartWokenAt = null;
+      changed = true;
+    }
+    if (changed) persistAll();
   }
 
   // The boot plan of the background wakes. An agent it drops owes no wake any

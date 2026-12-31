@@ -87,9 +87,10 @@ derive() {
   local base=$1 out=$2 prop=$3 bugs=$4 gap=$5 dog=$6 spec=Spec kind=INVARIANT
   case $prop in
     EveryQueuedGetsTurn) spec=LiveSpec kind=PROPERTY ;;
+    GoesOnAfterStop) kind=PROPERTY ;;
     W_*) grep -q "^$prop == \[\]" "$here/Turns.tla" && kind=PROPERTY ;;
   esac
-  sed -e '/^INVARIANT/d' -e '/^PROPERTY/d' -e '/^SPECIFICATION/d' \
+  sed -e '/^INVARIANT/d' -e '/^PROPERT/d' -e '/^SPECIFICATION/d' \
     -e "s/^    Bugs = .*/    Bugs = {$bugs}/" \
     "$here/$base.cfg" >"$out"
   if [ -n "$gap" ]; then
@@ -146,6 +147,8 @@ witnesses=(
   WakeRestart:W_QueuedAtHandoff WakeRestart:W_FiredAfterPick
   WakeRestart:W_FiredAfterHold WakeRestart:W_Superseded WakeRestart:W_Ended
   WakeRestart:W_WokenOnce WakeLimit:W_AfterEngineTurn
+  WakeRestart:W_StopCutsWoken WakeRestart:W_WokenAgain
+  WakeRestart:W_CrashAfterStop
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>. The liveness mutants except
@@ -199,6 +202,8 @@ mutants=(
   'carryQueued:"carryQueued":WakeRestart:NeverLeaks'
   'keepOwed:"keepOwed":WakeRestart:NeverLeaks'
   'briefNoMark:"briefNoMark":WakeRestart:NoRestartLoop'
+  'guardOnStop:"guardOnStop":WakeRestart:GoesOnAfterStop'
+  'crashForgives:"crashForgives":WakeRestart:NoRestartLoop'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses. All

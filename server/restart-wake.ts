@@ -6,8 +6,10 @@
 // recorded agent gets one self-sent message to continue, a few at a time. The
 // record of a turn that such a wake started carries `restartWake`, and the
 // next boot does not wake it again, so a turn that crashes the server cannot
-// make a restart loop. The state machine lives in agent-manager; this module
-// holds the timing, the words and the boot plan.
+// make a restart loop. After a clean stop (stop-mark.ts) it does: the boot
+// then forgets the wakes of the runs before (forgetWoken). The state machine
+// lives in handoff-and-wake.ts; this module holds the timing, the words and
+// the boot plan.
 //
 // An agent with no turn in flight, whose background work the server's end
 // ended, gets a wake too (task 222b47f7), after those of the cut turns and at
@@ -51,11 +53,12 @@ export const RESTART_WAKE_CLEAR_DELAY_MS = 1_000;
 // owed and is tried again after this long.
 export const CONTINUE_RETRY_MS = 5_000;
 
-// No background wake when a restart wake started a turn of the agent less than
-// this long before the boot. The woken agent can start the work again that
-// took the server down, after its turn's own mark is gone. Too long costs one
-// idle agent that waits for its next message; too short is a crash loop with
-// nobody there, and a build can run for a long time before it does harm.
+// After a crash, no background wake when a restart wake started a turn of the
+// agent less than this long before the boot. The woken agent can start the
+// work again that took the server down, after its turn's own mark is gone. Too
+// long costs one idle agent that waits for its next message; too short is a
+// crash loop with nobody there, and a build can run for a long time before it
+// does harm.
 export const RESTART_WAKE_AGAIN_MS = 60 * 60_000;
 
 let clearDelayMs = RESTART_WAKE_CLEAR_DELAY_MS;
@@ -105,6 +108,23 @@ export function afterStopTurns(fn: () => void): () => void {
     turn = setImmediate(fn);
   });
   return () => clearImmediate(turn);
+}
+
+/**
+ * The records with no mark of a wake, for a boot after a clean stop. A
+ * malformed one stays as it is.
+ */
+export function forgetWoken(
+  records: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(records).map(([agentId, raw]) => {
+      if (typeof raw !== "object" || raw === null || !("restartWake" in raw))
+        return [agentId, raw];
+      const { restartWake: _, ...record } = raw;
+      return [agentId, record];
+    }),
+  );
 }
 
 export type RestartWakeDropReason =

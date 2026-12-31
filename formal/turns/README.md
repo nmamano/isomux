@@ -56,17 +56,17 @@ Each action copies one function or branch of the server:
 
 One continue: owed until its time comes, then queued, then sent. Around it: an armed automatic handoff and its brief turn, a member's picker, a queue hold, a conversation change that lands or fails, a message typed over the picker, a turn of the engine's own, and more restarts. A turn is one step long, and the queue holds only the continue.
 
-| Action              | Copies                                                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Fire`              | `fireRestartWake` with `dueRestartWake`, `fireLimitResume` with `dueLimitResume`, `continueMustWait`. A continue that must wait is a step not taken yet |
-| `Flush`, `BriefEnd` | the handoff gate of `flushQueue`, `startAutoHandoffBrief`, `runAutoHandoff`, `failAutoHandoff`                                                          |
-| `Arm`               | `evaluateAutoHandoff`, `armAutoHandoffFromEdit`                                                                                                         |
-| `MemberTurn`        | `sendMessageInner` and `executeSkill`: `recordTurnStart` and `dropLimitResume` drop an owed continue, `dropQueuedContinues` a queued one                |
-| `EngineTurn`        | `trackEngineTurn`                                                                                                                                       |
-| `HoldEnd`, `Clear`  | `releaseQueueHold`; a change that lands drops a queued continue (`carryQueue`) and an owed one (`resetContextUsage`)                                    |
-| `Restart`           | `restoreRestartWakes`, `planRestartWakes`                                                                                                               |
+| Action               | Copies                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Fire`               | `fireRestartWake` with `dueRestartWake`, `fireLimitResume` with `dueLimitResume`, `continueMustWait`. A continue that must wait is a step not taken yet |
+| `Flush`, `BriefEnd`  | the handoff gate of `flushQueue`, `startAutoHandoffBrief`, `runAutoHandoff`, `failAutoHandoff`                                                          |
+| `Arm`                | `evaluateAutoHandoff`, `armAutoHandoffFromEdit`                                                                                                         |
+| `MemberTurn`         | `sendMessageInner` and `executeSkill`: `recordTurnStart` and `dropLimitResume` drop an owed continue, `dropQueuedContinues` a queued one                |
+| `EngineTurn`         | `trackEngineTurn`                                                                                                                                       |
+| `HoldEnd`, `Clear`   | `releaseQueueHold`; a change that lands drops a queued continue (`carryQueue`) and an owed one (`resetContextUsage`)                                    |
+| `Crash`, `CleanStop` | `restoreRestartWakes`, `planRestartWakes`; after a clean stop (`stop-mark.ts`) with `forgetWoken`                                                       |
 
-A wake for background work that a restart ended (`planOwedBackgroundWakes`, `planBackgroundWakes`) enters at the same owed step and takes the same path, so it has no action of its own. Not in the model: who gets that wake, which includes the rule that a Stop leaves none owed (`noteTurnStopped`), and the hour without a second one (`RESTART_WAKE_AGAIN_MS`).
+A wake for background work that a restart ended (`planOwedBackgroundWakes`, `planBackgroundWakes`) enters at the same owed step and takes the same path, so it has no action of its own. Not in the model: who gets that wake, which includes the rule that a Stop leaves none owed (`noteTurnStopped`), the hour without a second one after a crash (`RESTART_WAKE_AGAIN_MS`), and the limit of clean stops that count within that hour (`CLEAN_STOPS_MAX`).
 
 ### The models
 
@@ -81,7 +81,7 @@ A wake for background work that a restart ended (`planOwedBackgroundWakes`, `pla
 | `MCLiveTriggers` | `MCLive` with the idle and forced arms of the watchdog off: every message reaches a turn through its own triggers, so the watchdog stays a backstop              |
 | `MCNoTell`       | `MCUnsaved` with an engine that cannot tell what it saved (`Tells` false: no receipts, or `settleInputs` answers null)                                           |
 | `MCLiveNoTell`   | `MCLiveTriggers` with that engine                                                                                                                                |
-| `WakeRestart`    | `Wake.tla` from an owed wake, with three more restarts                                                                                                           |
+| `WakeRestart`    | `Wake.tla` from an owed wake, with three crashes and two clean stops                                                                                             |
 | `WakeLimit`      | the same from an owed resume after a usage limit                                                                                                                 |
 
 ## What it proves
@@ -104,13 +104,14 @@ A wake for background work that a restart ended (`planOwedBackgroundWakes`, `pla
 
 `Wake.tla`:
 
-| Property        | Claim                                                                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `NeverSkipped`  | A continue goes only when its turn ran, a member's turn took its place, its conversation ended, or a restart cut the turn it started. |
-| `NeverLeaks`    | It never reaches another conversation than the one whose turn was cut, or the session a handoff of it opened.                         |
-| `NeverStale`    | It never comes after a later turn of a member's.                                                                                      |
-| `NoRestartLoop` | A turn that a wake started and a restart cut is not woken again, also when that turn was the handoff's brief turn.                    |
-| `Settles`       | It does not wait for ever, if a picker closes and a hold ends in the end (liveness).                                                  |
+| Property          | Claim                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `NeverSkipped`    | A continue goes only when its turn ran, a member's turn took its place, its conversation ended, or a crash cut the turn it started. |
+| `NeverLeaks`      | It never reaches another conversation than the one whose turn was cut, or the session a handoff of it opened.                       |
+| `NeverStale`      | It never comes after a later turn of a member's.                                                                                    |
+| `NoRestartLoop`   | A turn that a wake started and a crash cut is not woken again, also when that turn was the handoff's brief turn.                    |
+| `GoesOnAfterStop` | After a clean stop each cut turn goes on, also one that a wake started.                                                             |
+| `Settles`         | It does not wait for ever, if a picker closes and a hold ends in the end (liveness).                                                |
 
 A stall with an open tool call is a long tool call, not a hang (task b9e183d2): the busy arm of the watchdog acts only after a tool result, and the model stalls only there. Do not add a stall with an open call to make the busy arm act.
 
@@ -179,6 +180,8 @@ Each mutant puts a past bug back (`Bugs`). `check.sh` runs it and the named prop
 | `carryQueued`          | ced5bfd3: a conversation change carried a queued wake                                                                         | `NeverLeaks`                         |
 | `keepOwed`             | ced5bfd3: a conversation change left the wake owed                                                                            | `NeverLeaks`                         |
 | `briefNoMark`          | the record of the brief turn a wake started has no mark                                                                       | `NoRestartLoop`                      |
+| `guardOnStop`          | 60278d44: a clean stop cut a turn that a wake started, and the boot took it for a crash                                       | `GoesOnAfterStop`                    |
+| `crashForgives`        | a boot after a crash forgets the wakes of the runs before                                                                     | `NoRestartLoop`                      |
 
 The liveness mutants except `noDropEmpty` run on `MCLiveTriggers`, with the watchdog's idle and forced arms off: those arms would hide a missed trigger. `memberCutCause` runs together with `releaseEngineTurn`, as in a930bbf4: with today's release guard no release cuts a call, so the wrong notice has nothing to name.
 

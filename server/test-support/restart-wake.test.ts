@@ -156,6 +156,8 @@ function makeHarness(
     // The sink throws once, at the first entry this picks.
     sinkThrowsAt?: (entry: LogEntry) => boolean;
     session?: FakeSessionConfig;
+    // How the run before ended (server/stop-mark.ts). Defaults to a crash.
+    takeCleanStop?: () => boolean;
   } = {},
 ): Harness {
   const fake = new FakeBackend({
@@ -192,6 +194,7 @@ function makeHarness(
     restartWakeClock: clock,
     turnsInFlightFile: RECORD_FILE,
     serverStopping: () => stopping.value,
+    takeCleanStop: opts.takeCleanStop ?? (() => false),
   });
   mgr.configureAgentTurnDeps();
   activeFakes.push(fake);
@@ -329,12 +332,13 @@ async function boot(
 async function restart(
   session?: FakeSessionConfig,
   before?: (h: Harness) => void,
+  takeCleanStop?: () => boolean,
 ): Promise<Harness> {
   const loaded = loadAgents();
   for (const a of loaded.flatMap((r) => r.agents))
     if (a.agentType === "claude" && a.lastSessionId)
       seedClaudeSession(a.lastSessionId);
-  const h = makeHarness(loaded, session ? { session } : {});
+  const h = makeHarness(loaded, { session, takeCleanStop });
   before?.(h);
   await h.mgr.restoreAgents();
   return h;
@@ -499,9 +503,9 @@ describe("wake after a restart", () => {
     expect(onDisk().cut).toBeUndefined();
   });
 
-  it("a wake whose turn started but whose send never landed is not sent again", async () => {
-    // The turn starts before the send is accepted, and the queue item goes
-    // only when it is: a restart between the two finds both on disk.
+  // The turn starts before the send is accepted, and the queue item goes only
+  // when it is: a restart between the two finds both on disk.
+  async function wakeNotSent(): Promise<void> {
     const h1 = await boot(
       { cut: { since: Date.now() - 1000 } },
       [persisted("cut", "claude", "s-cut")],
@@ -517,7 +521,10 @@ describe("wake after a restart", () => {
       queue: { text: string; restartWake?: boolean }[];
     };
     expect(queued.queue.map((m) => !!m.restartWake)).toEqual([true, false]);
+  }
 
+  it("a wake whose turn started but whose send never landed is not sent again", async () => {
+    await wakeNotSent();
     const h2 = await restart();
     await waitUntil(
       () => sentTo(h2, "cut").some((t) => t.includes("member follow-up")),
@@ -526,6 +533,47 @@ describe("wake after a restart", () => {
     await h2.clock.advance(10 * HOUR);
     await settle();
     expect(wakesTo(h2, "cut")).toBe(0);
+  });
+
+  it("the same after a clean stop: the wake goes once, with the message behind it", async () => {
+    await wakeNotSent();
+    const h2 = await restart(undefined, undefined, () => true);
+    await waitUntil(
+      () => sentTo(h2, "cut").some((t) => t.includes("member follow-up")),
+      "queue replayed",
+    );
+    expect(wakesTo(h2, "cut")).toBe(1);
+    await endTurn(h2, "cut");
+    await h2.clock.advance(10 * HOUR);
+    await settle();
+    expect(wakesTo(h2, "cut")).toBe(1);
+  });
+
+  it("a clean stop, then a crash before the wake of the cut woken turn goes out: the wake goes once", async () => {
+    const h1 = await boot({ cut: { since: Date.now() - 1000 } }, [
+      persisted("cut", "claude", "s-cut"),
+    ]);
+    await toFirstWakes(h1);
+    await waitUntil(() => busy(h1, "cut"), "woken turn running");
+    expect(onDisk().cut?.restartWake).toBe(true);
+    const h2 = await restart(undefined, undefined, () => true);
+    expect(h2.fake.sessions).toHaveLength(0);
+
+    const h3 = await restart();
+    await toFirstWakes(h3);
+    await waitUntil(() => wakesTo(h3, "cut") === 1, "woken by boot 3");
+    await endTurn(h3, "cut");
+    await h3.clock.advance(10 * HOUR);
+    await settle();
+    expect(wakesTo(h3, "cut")).toBe(1);
+  });
+
+  // The question also arms the mark of this run's own stop.
+  it("a boot with nothing to wake asks once how the run before ended", async () => {
+    let asked = 0;
+    const h = makeHarness([], { takeCleanStop: () => ++asked > 0 });
+    await h.mgr.restoreAgents();
+    expect(asked).toBe(1);
   });
 
   // Task de7a5f14: the woken process dies with no restart before the engine

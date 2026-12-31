@@ -6,6 +6,7 @@ import {
   RESTART_WAKE_CLEAR_DELAY_MS,
   RESTART_WAKE_INTERVAL_MS,
   afterStopShows,
+  forgetWoken,
   planBackgroundWakes,
   planRestartWakes,
   restartWakeDelayMs,
@@ -43,6 +44,26 @@ describe("planRestartWakes", () => {
       { agentId: "notObject", reason: "malformed" },
       { agentId: "nullEntry", reason: "malformed" },
       { agentId: "woken", reason: "already woken" },
+    ]);
+  });
+
+  // A record that is no object must not stop the boot.
+  it("after forgetWoken, wakes the agent that a wake started too, and still drops what is malformed", () => {
+    const plan = planRestartWakes(
+      forgetWoken({
+        woken: { since: 2, restartWake: true },
+        cut: { since: 1 },
+        nullEntry: null,
+        notObject: "x",
+        badSince: { since: "1", restartWake: true },
+      }),
+      { exists: () => true, resumable: () => true },
+    );
+    expect(plan.wake).toEqual(["cut", "woken"]);
+    expect(plan.drop.map((d) => `${d.agentId}: ${d.reason}`).sort()).toEqual([
+      "badSince: malformed",
+      "notObject: malformed",
+      "nullEntry: malformed",
     ]);
   });
 

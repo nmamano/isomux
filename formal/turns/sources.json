@@ -103,7 +103,11 @@
     },
     {
       "path": "server/restart-wake.ts",
-      "file": "9432470f1a79e7a5ddfcfa3893cccc79153528e545474c1e63571112b9ffaa70"
+      "file": "c4cde10b1f3d8e9808ebde072abaf82b72c45ba8136a474568bebf0c4a6e03b7"
+    },
+    {
+      "path": "server/stop-mark.ts",
+      "file": "4509ef6b77dd3dfa306461bb0cf7f778feb5addeca1b3f53abea06942f7f2ac6"
     },
     {
       "path": "server/agent-restore.ts",
@@ -132,7 +136,7 @@
         "createHandoffAndWake.fireLimitResume": "db425c1a2eda5bdad1c12426e6563bcd2de9d9ecedc2121bbc01cd8ab668fb1b",
         "createHandoffAndWake.continueMustWait": "a0e4ac3b72970a24743c224fcd48ca738cc45b9fa4bf9ede5eb4aca70f2543e3",
         "createHandoffAndWake.recordTurnStart": "298d0b1eff987c3f3f0a2bf1f18fef9ef7754f18915d59e1b54d7913f0c7f3a7",
-        "createHandoffAndWake.restoreRestartWakes": "c1ec1830f99461a9c62f30c84e9d5d4c7306c542a6af5ffd132cbcf8f8ff39f1",
+        "createHandoffAndWake.restoreRestartWakes": "c18b775294c9f269dfa27683a3102f060348710a58db8dea61b9ec9df9e4eb58",
         "createHandoffAndWake.evaluateAutoHandoff": "f1c86d155e2b50ffd396dfa45a51cf31f2a9c3eb7d0301c8f30943d7826c3cb0",
         "createHandoffAndWake.armAutoHandoffFromEdit": "821a4f42fb605f7a6ed4b26019290a423fbfdef9862230dcb5bac863636fc518",
         "createHandoffAndWake.startAutoHandoffBrief": "9dc517fb382a26f1001b544018e82a78396b6660a824cf488fb247842970a041",

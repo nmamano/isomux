@@ -663,6 +663,9 @@ export interface ManagerDeps {
   // Whether the server is stopping (server/server-stop.ts). Defaults to the
   // real one; tests set it.
   serverStopping?: () => boolean;
+  // Whether the last run's end counts as a clean stop (server/stop-mark.ts),
+  // asked once at the boot. Defaults to the real one; tests set it.
+  takeCleanStop?: (now: number) => boolean;
   // The fallback switch and state (server/provider-fallback.ts). Defaults to
   // providerFallback().
   providerFallback?: ProviderFallback;
@@ -1346,6 +1349,7 @@ export function createAgentManager(deps: ManagerDeps) {
     turnsInFlightFile: deps.turnsInFlightFile,
     restartWakeClock: deps.restartWakeClock,
     serverStopping: deps.serverStopping,
+    takeCleanStop: deps.takeCleanStop,
   });
   // Session environment and the fallback to the office sign-in
   // (server/session-accounts.ts). Built as early as its deps exist.
