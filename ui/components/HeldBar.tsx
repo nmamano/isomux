@@ -5,6 +5,11 @@
 
 import type { CSSProperties, ReactNode } from "react";
 
+// It shows on an Inbox card and on a Settings card, also in a form that is
+// dimmed.
+export const HELD_GRAY =
+  "color-mix(in srgb, var(--text-muted) 28%, transparent)";
+
 const unseen = { visibility: "hidden" } as const;
 
 // One row of text. Not held, it is the children alone.
@@ -31,12 +36,29 @@ export function HeldBar({
           // Lower than the smallest row, so it never sets the height.
           height: 10,
           borderRadius: 4,
-          // It shows on an Inbox card and on a Settings card, also in a form
-          // that is dimmed.
-          background: "color-mix(in srgb, var(--text-muted) 28%, transparent)",
+          background: HELD_GRAY,
         }}
       />
     </div>
+  );
+}
+
+// A value in a line whose other words are there: they give the height.
+export function HeldValue({ width }: { width: string }) {
+  return (
+    <span
+      data-held-bar=""
+      aria-hidden="true"
+      style={{
+        display: "inline-block",
+        width,
+        maxWidth: "100%",
+        height: 10,
+        borderRadius: 4,
+        verticalAlign: "middle",
+        background: HELD_GRAY,
+      }}
+    />
   );
 }
 

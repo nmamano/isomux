@@ -2927,6 +2927,10 @@ export const zh: Catalog = {
     "服务商不再决定 {name} 能否进入。其使用链接和邮件验证码登录。",
   "asks.action.companyDisconnectYou":
     "服务商不再决定你能否进入。你使用链接和邮件验证码登录。",
+  "asks.action.companyMarkNoAccount":
+    "{name} 没有关联公司账号。其使用链接和邮件验证码登录，服务商不决定其能否进入。",
+  "asks.action.companyMarkNoAccountYou":
+    "你没有关联公司账号。你使用链接和邮件验证码登录，服务商不决定你能否进入。",
   "asks.action.companyDraft":
     "服务商有尚未使用的新信息。请先在“设置 → 办公室 → 登录”中使用或放弃新的信息。",
   "asks.action.companyDraftOff":

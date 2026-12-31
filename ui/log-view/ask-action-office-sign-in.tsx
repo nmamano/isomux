@@ -6,7 +6,12 @@
 // Selectors for tests, besides the card's own: [data-ask-group-in="<name>"] and
 // [data-ask-group-out], [data-ask-room-in="<id>"] and [data-ask-room-out] are
 // what a company-access step brings and takes; [data-ask-sign-in-note="<kind>"]
-// is a line on what the change does.
+// is a line on what the change does. [data-ask-moved="group-in"] and so on is
+// the line of the names that come or go.
+//
+// The cards keep their height when the values arrive (task cd2816ed): what the
+// step names shows whole and at once, what only the read tells takes one line,
+// cut, and a note that the read decides has its place held (HeldNote).
 
 import type { ReactNode } from "react";
 import type {
@@ -31,18 +36,25 @@ import { StopNote, stopNoteOf } from "../components/CompanyOnlySection.tsx";
 import { CompanyOnHoldNote } from "../components/CompanySignInStatus.tsx";
 import { Data } from "../components/Data.tsx";
 import { ENTERPRISE_DETAILS_URL } from "../components/EnterpriseContractSection.tsx";
-import { LoadingDots } from "../components/LoadingDots.tsx";
+import { HeldValue } from "../components/HeldBar.tsx";
 import { LEVEL_LABEL } from "../components/MemberAccessControl.tsx";
-import { companyOwnerComesIn } from "../device-settings.ts";
+import {
+  companyOwnerComesIn,
+  getCompanySignInLayout,
+  onHostedOrigin,
+} from "../device-settings.ts";
 import { memberLevelOf } from "../member-access.ts";
 import { PackAreas } from "./ask-action-members.tsx";
-import type {
-  ActionContext,
-  ActionView,
-  Row,
-  Step,
-  Value,
+import {
+  NOT_KNOWN,
+  type ActionContext,
+  type ActionView,
+  type Row,
+  type Step,
+  type Value,
 } from "./ask-action-view.ts";
+import { CutLine } from "./CutLine.tsx";
+import { HeldNote } from "./HeldNote.tsx";
 
 export type OfficeSignInStep = Step<
   | "email-sign-in"
@@ -122,18 +134,37 @@ const draftNote = (
       )
     : null;
 
+const isLoading = ({ read, readEnded }: ActionContext): boolean =>
+  read !== null && readEnded !== read;
+
+// A note that the read decides, over the place of the one that is expected.
+const heldNote = (
+  ctx: ActionContext,
+  key: string,
+  expected: ReactNode,
+  shown: ReactNode,
+) => (
+  <HeldNote
+    key={key}
+    expected={expected}
+    loading={isLoading(ctx) && !shown}
+    small={ctx.small}
+  >
+    {shown}
+  </HeldNote>
+);
+
 export function officeSignInView(
   ctx: ActionContext,
   step: OfficeSignInStep,
 ): ActionView {
-  const { muted, read, readEnded, stale } = ctx;
-  const loading = read !== null && readEnded !== read;
+  const { muted, stale } = ctx;
+  const loading = isLoading(ctx);
   // `loss`: something stops working, or somebody gets more than before.
   const note: Note = (kind, text, loss = false) => (
     <div
       key={kind}
-      // The lines of names have marks of their own.
-      data-ask-sign-in-note={kind in MOVED ? undefined : kind}
+      data-ask-sign-in-note={kind}
       style={loss ? { ...muted, color: "var(--orange-text)" } : muted}
     >
       {text}
@@ -233,7 +264,9 @@ function mailRows(
   return [
     ...row("port", "settings.mail.port", now?.port, set.port, setting),
     ...row("tls", "settings.mail.security", now?.tls, set.tls, tls),
-    ...row("from", "settings.mail.from", now?.from, set.from, setting),
+    ...row("from", "settings.mail.from", now?.from, set.from, setting).map(
+      (r) => ({ ...r, stacked: "step" as const }),
+    ),
   ];
 }
 
@@ -325,12 +358,96 @@ function moved(
   };
 }
 
+type Moved = keyof typeof MOVED;
+
+// A line of the names that come or go. `step`: the ones that the step names,
+// shown whole and at once; null when the step sets a whole list, and only the
+// read tells them. `known`: the ones of the office; null when the office has no
+// list to compare, undefined when no read gave its values.
+function movedLine(
+  ctx: ActionContext,
+  mark: Moved,
+  step: readonly string[] | null,
+  known: readonly string[] | null | undefined,
+  nameOf: (id: string) => string = (id) => id,
+): ReactNode {
+  const { isMobile, muted, rich, small, t } = ctx;
+  const sentence = (names: ReactNode) => rich(MOVED[mark], { names });
+  const named = (ids: readonly string[], marked = true): ReactNode =>
+    ids.length === 0
+      ? t("asks.action.companyNone")
+      : ids.map((id, i) => (
+          <span key={id} {...(marked ? { [`data-ask-${mark}`]: id } : {})}>
+            {i > 0 && ", "}
+            <Data>{nameOf(id)}</Data>
+          </span>
+        ));
+  return (
+    <div
+      key={mark}
+      data-ask-moved={mark}
+      style={
+        mark === "group-out" ? { ...muted, color: "var(--orange-text)" } : muted
+      }
+    >
+      {step ? (
+        // One that is there already, or gone already, leaves its place.
+        <HeldNote
+          expected={sentence(named(step, false))}
+          loading={false}
+          small={small}
+        >
+          {sentence(known === null ? NOT_KNOWN : named(known ?? step))}
+        </HeldNote>
+      ) : (
+        <CutLine isMobile={isMobile}>
+          {sentence(
+            known ? (
+              named(known)
+            ) : isLoading(ctx) ? (
+              <HeldValue width="8em" />
+            ) : (
+              NOT_KNOWN
+            ),
+          )}
+        </CutLine>
+      )}
+    </div>
+  );
+}
+// The two lines of a list, of which a step that adds or removes has only its
+// own.
+function movedLines(
+  ctx: ActionContext,
+  what: "group" | "room",
+  step: { whole: boolean; add?: string[]; remove?: string[] },
+  was: readonly string[] | null | undefined,
+  next: readonly string[] | null | undefined,
+  nameOf?: (id: string) => string,
+): ReactNode[] {
+  const known =
+    was && next ? moved(was, next) : was === undefined ? undefined : null;
+  const { whole, add, remove } = step;
+  return [
+    (whole || add) &&
+      movedLine(ctx, `${what}-in`, add ?? null, known && known.came, nameOf),
+    (whole || remove) &&
+      movedLine(
+        ctx,
+        `${what}-out`,
+        remove ?? null,
+        known && known.went,
+        nameOf,
+      ),
+  ];
+}
+
 function companyAccessView(
   ctx: ActionContext,
   { set }: Step<"company-access">,
   note: Note,
 ): ActionView {
-  const { allRooms, fetched, onOff, read, readEnded, rich, rooms, t } = ctx;
+  const { allRooms, fetched, onOff, read, rich, rooms, t } = ctx;
   const now = fetched as CompanySignInWire | undefined;
   // While new values of the provider wait, the groups of now are theirs.
   const was = now?.draft ? undefined : now?.access;
@@ -357,17 +474,13 @@ function companyAccessView(
     };
   };
   const inner = set.newMembers;
-  const loading = !now && read !== null && readEnded !== read;
-  // With no values of now, only what the step itself holds shows.
-  const own =
-    was || loading
-      ? null
-      : mergedCompanyAccess(set, {
-          allowedGroups: [],
-          ownersGroup: null,
-          autoMembers: false,
-          newMembers: { rooms: [], pack: null },
-        });
+  // What the step itself holds.
+  const own = mergedCompanyAccess(set, {
+    allowedGroups: [],
+    ownersGroup: null,
+    autoMembers: false,
+    newMembers: { rooms: [], pack: null },
+  });
   const row = (
     key: string,
     label: PlainMessageKey,
@@ -375,15 +488,17 @@ function companyAccessView(
     show: (values: CompanyAccessValues) => Value,
     // The step holds the whole value, not only what comes and goes.
     whole = true,
+    stacked = true,
   ): Row[] => {
-    if (!asked || (own && !whole)) return [];
-    const values = next ?? own;
+    if (!asked || (now?.draft && !whole)) return [];
+    const values = next ?? (whole ? own : null);
     return [
       {
         key,
         label: t(label),
         ...(was?.chosen ? { current: show(was) } : {}),
         requested: values ? show(values) : { value: "", label: "" },
+        ...(stacked ? { stacked: whole ? "step" : "read" } : {}),
       },
     ];
   };
@@ -410,6 +525,8 @@ function companyAccessView(
       "settings.companySignIn.access.auto",
       set.autoMembers !== undefined,
       ({ autoMembers }) => onOff(autoMembers),
+      true,
+      false,
     ),
     ...row(
       "newMembers.rooms",
@@ -428,87 +545,114 @@ function companyAccessView(
       ({ newMembers }) => level(newMembers.pack),
     ),
   ];
-  const named = (
-    ids: readonly string[],
-    mark: keyof typeof MOVED,
-    nameOf: (id: string) => string = (id) => id,
-  ) =>
-    ids.length > 0 &&
-    note(
-      mark,
-      rich(MOVED[mark], {
-        names: ids.map((id, i) => (
-          <span key={id} {...{ [`data-ask-${mark}`]: id }}>
-            {i > 0 && ", "}
-            <Data>{nameOf(id)}</Data>
-          </span>
-        )),
-      }),
-      mark === "group-out",
-    );
-  // With no values of now, what the step names. So nothing jumps at the read.
-  const groups = !was
-    ? { came: set.addGroups ?? [], went: set.removeGroups ?? [] }
-    : was.allowedGroups && next?.allowedGroups
-      ? moved(was.allowedGroups, next.allowedGroups)
-      : { came: [], went: [] };
-  const newRooms = !was
-    ? { came: inner?.addRooms ?? [], went: inner?.removeRooms ?? [] }
-    : next
-      ? moved(was.newMembers.rooms, next.newMembers.rooms)
-      : { came: [], went: [] };
-  const failed = !now && !loading && read !== null;
+  const failed = !now && !isLoading(ctx) && read !== null;
+  const assignment = t("settings.companySignIn.access.assignment");
+  const enterprise = rich("settings.companySignIn.access.enterpriseHint", {
+    link: (chunk) => (
+      <a
+        href={ENTERPRISE_DETAILS_URL}
+        target="_blank"
+        rel="noreferrer"
+        style={{ color: "var(--accent-text)" }}
+      >
+        {chunk}
+      </a>
+    ),
+  });
+  const ownersNote = (too: boolean) =>
+    [
+      t("asks.action.companyOwnersGroupNote"),
+      t("settings.companySignIn.access.ownersNote"),
+      too && t("asks.action.companyOwnersToo"),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  const noRooms = t("settings.companySignIn.access.noRooms");
+  // A step that takes the last room, or lets new people in while there is none.
+  // One that only changes their access has no part in it.
+  const mayHaveNoRooms =
+    !!inner &&
+    set.autoMembers !== false &&
+    !inner.addRooms &&
+    !inner.rooms?.length;
+  const values = next ?? (set.autoMembers && inner?.rooms ? own : null);
   return {
     name: t("settings.companySignIn.title"),
     rows,
     lines: [
       draftNote(now, note, t),
-      named(groups.came, "group-in"),
-      named(groups.went, "group-out"),
-      named(newRooms.came, "room-in", roomName),
-      named(newRooms.went, "room-out", roomName),
-      next?.allowedGroups === null &&
-        set.allowedGroups === null &&
-        ENTRA.test(now?.provider?.issuer ?? "") &&
-        note("assignment", t("settings.companySignIn.access.assignment"), true),
+      ...movedLines(
+        ctx,
+        "group",
+        {
+          whole: !!set.allowedGroups,
+          add: set.addGroups,
+          remove: set.removeGroups,
+        },
+        was?.allowedGroups,
+        next?.allowedGroups,
+      ),
+      ...movedLines(
+        ctx,
+        "room",
+        {
+          whole: !!inner?.rooms,
+          add: inner?.addRooms,
+          remove: inner?.removeRooms,
+        },
+        was?.newMembers.rooms,
+        next?.newMembers.rooms,
+        roomName,
+      ),
+      set.allowedGroups === null &&
+        heldNote(
+          ctx,
+          "assignment",
+          // As this device saw the provider last, in Settings.
+          getCompanySignInLayout(true).kind === "entra" && assignment,
+          next &&
+            ENTRA.test(now?.provider?.issuer ?? "") &&
+            note("assignment", assignment, true),
+        ),
       set.ownersGroup &&
-        note(
+        heldNote(
+          ctx,
           "owners-group",
-          [
-            t("asks.action.companyOwnersGroupNote"),
-            t("settings.companySignIn.access.ownersNote"),
-            (!was ||
-              (next?.allowedGroups &&
-                !next.allowedGroups.includes(set.ownersGroup))) &&
-              t("asks.action.companyOwnersToo"),
-          ]
-            .filter(Boolean)
-            .join(" "),
-          true,
+          ownersNote(true),
+          note(
+            "owners-group",
+            ownersNote(
+              !was ||
+                !!(
+                  next?.allowedGroups &&
+                  !next.allowedGroups.includes(set.ownersGroup)
+                ),
+            ),
+            true,
+          ),
         ),
       set.autoMembers === false &&
         note("auto-off", t("asks.action.companyAutoOff")),
       set.autoMembers &&
-        now?.enterpriseHint &&
-        note(
+        heldNote(
+          ctx,
           "enterprise",
-          rich("settings.companySignIn.access.enterpriseHint", {
-            link: (chunk) => (
-              <a
-                href={ENTERPRISE_DETAILS_URL}
-                target="_blank"
-                rel="noreferrer"
-                style={{ color: "var(--accent-text)" }}
-              >
-                {chunk}
-              </a>
-            ),
-          }),
+          // No Hosted office gets it. Another one does, until it has the
+          // contract.
+          !onHostedOrigin() && enterprise,
+          now?.enterpriseHint && note("enterprise", enterprise),
         ),
-      !!inner &&
-        next?.autoMembers &&
-        next.newMembers.rooms.length === 0 &&
-        note("no-rooms", t("settings.companySignIn.access.noRooms")),
+      mayHaveNoRooms &&
+        (inner.rooms || inner.removeRooms || set.autoMembers) &&
+        heldNote(
+          ctx,
+          "no-rooms",
+          // A step that takes some rooms away mostly leaves others.
+          (inner.rooms || set.autoMembers) && noRooms,
+          values?.autoMembers &&
+            values.newMembers.rooms.length === 0 &&
+            note("no-rooms", noRooms),
+        ),
       inner?.pack && <PackAreas key="pack" pack={inner.pack} ctx={ctx} />,
     ],
     marks: {},
@@ -518,27 +662,40 @@ function companyAccessView(
   };
 }
 
+// The address of an account in a sentence. A long one is cut at this width, so
+// the sentence takes no more lines than with the blank that holds its place.
+const ADDRESS_WIDTH = "16em";
+const BLANK_ADDRESS = (
+  <span style={{ display: "inline-block", width: ADDRESS_WIDTH }} />
+);
+
 function companyAccountView(
   ctx: ActionContext,
   s: Step<"company-account-remove" | "company-account-mark">,
   note: Note,
 ): ActionView {
-  const { fetched, isMobile, memberById, memberUserId, muted, onOff, rich, t } =
-    ctx;
+  const {
+    fetched,
+    isMobile,
+    memberById,
+    memberUserId,
+    muted,
+    onOff,
+    rich,
+    sessionContext,
+    t,
+  } = ctx;
   const member = memberById(s.userId);
   const now = fetched as CompanyAccountRes | undefined;
   const name = <Data>{member?.name ?? s.userId}</Data>;
   const isMe = s.userId === memberUserId;
+  const isOwner = member?.role === "owner";
   const address = now?.email ?? t("settings.companyAccount.noAddress");
-  // In the place of the line on what the change does, which takes about these
-  // many lines.
-  const lines =
-    (s.kind === "company-account-mark" ? 2 : 1) + (isMobile ? 1 : 0);
-  const dots = !now && ctx.readEnded !== ctx.read && (
-    <div key="loading" style={{ ...muted, minHeight: `${lines * 1.5}em` }}>
-      <LoadingDots />
-    </div>
-  );
+  // What most likely comes: what the session says of company sign-in, and what
+  // this device saw last of "Only company accounts" in Settings.
+  const signInOn = !!sessionContext?.companySignIn;
+  const onlyCompany = signInOn && getCompanySignInLayout(true).onlyCompany;
+  const ownerOut = t("settings.companySignIn.only.ownerOut");
   const base = {
     name: member?.name ?? s.userId,
     marks: {},
@@ -551,8 +708,16 @@ function companyAccountView(
     };
     // With "Only company accounts" on, an account or the mark is the only way in.
     const shutOut = !!now?.onlyCompany && !now.marked;
+    const noWayIn = t("settings.companySignIn.only.withoutOn");
+    const disconnect = rich(
+      isMe
+        ? "asks.action.companyDisconnectYou"
+        : "asks.action.companyDisconnect",
+      { name },
+    );
     return {
       ...base,
+      stacked: "step",
       ...(now
         ? {
             current: now.connected
@@ -567,28 +732,26 @@ function companyAccountView(
         : {}),
       requested: none,
       lines: [
-        dots,
-        shutOut &&
-          note("no-way-in", t("settings.companySignIn.only.withoutOn"), true),
-        !shutOut &&
-          now?.refused &&
-          note("paused", rich("settings.companyAccount.way.paused", { name })),
-        !shutOut &&
-          now?.available &&
-          !now.refused &&
-          note(
-            "disconnect",
-            rich(
-              isMe
-                ? "asks.action.companyDisconnectYou"
-                : "asks.action.companyDisconnect",
-              { name },
-            ),
-            true,
+        heldNote(
+          ctx,
+          "what",
+          onlyCompany ? noWayIn : signInOn && disconnect,
+          shutOut
+            ? note("no-way-in", noWayIn, true)
+            : now?.refused
+              ? note(
+                  "paused",
+                  rich("settings.companyAccount.way.paused", { name }),
+                )
+              : now?.available && note("disconnect", disconnect, true),
+        ),
+        isOwner &&
+          heldNote(
+            ctx,
+            "owner-out",
+            onlyCompany && ownerOut,
+            shutOut && note("owner-out", ownerOut, true),
           ),
-        shutOut &&
-          member?.role === "owner" &&
-          note("owner-out", t("settings.companySignIn.only.ownerOut"), true),
       ],
     };
   }
@@ -599,6 +762,13 @@ function companyAccountView(
       refused: now.marked.refused,
       onlyCompany: now.onlyCompany,
     });
+  const connected = (account: ReactNode) =>
+    rich(
+      isMe
+        ? "settings.companyAccount.allowConnectedYou"
+        : "settings.companyAccount.allowConnected",
+      { name, account },
+    );
   return {
     ...base,
     rows: [
@@ -611,41 +781,62 @@ function companyAccountView(
     ],
     lines: s.on
       ? [
-          dots,
-          now?.refused &&
-            note(
-              "refused",
-              rich("settings.companyAccount.allowRefused", { name }),
-              true,
-            ),
-          // Also with company sign-in off: the mark drops the account.
-          now?.connected &&
-            !now.refused &&
-            note(
-              "connected",
-              rich(
-                isMe
-                  ? "settings.companyAccount.allowConnectedYou"
-                  : "settings.companyAccount.allowConnected",
-                { name, account: <Data>{address}</Data> },
-              ),
-              true,
-            ),
+          heldNote(
+            ctx,
+            "what",
+            connected(BLANK_ADDRESS),
+            now?.refused
+              ? note(
+                  "refused",
+                  rich("settings.companyAccount.allowRefused", { name }),
+                  true,
+                )
+              : // Also with company sign-in off: the mark drops the account.
+                now?.connected
+                ? note(
+                    "connected",
+                    connected(
+                      <CutLine isMobile={isMobile} maxWidth={ADDRESS_WIDTH}>
+                        <Data>{address}</Data>
+                      </CutLine>,
+                    ),
+                    true,
+                  )
+                : now &&
+                  note(
+                    "no-account",
+                    rich(
+                      isMe
+                        ? "asks.action.companyMarkNoAccountYou"
+                        : "asks.action.companyMarkNoAccount",
+                      { name },
+                    ),
+                  ),
+          ),
         ]
       : [
-          dots,
-          stop && (
-            <div
-              key="stop"
-              data-company-mark-note={stop}
-              style={{ ...muted, color: "var(--orange-text)" }}
-            >
-              <StopNote note={stop} username={base.name} isMe={isMe} />
-            </div>
+          heldNote(
+            ctx,
+            "stop",
+            onlyCompany && (
+              <StopNote note="only" username={base.name} isMe={isMe} />
+            ),
+            stop && (
+              <div
+                data-company-mark-note={stop}
+                style={{ ...muted, color: "var(--orange-text)" }}
+              >
+                <StopNote note={stop} username={base.name} isMe={isMe} />
+              </div>
+            ),
           ),
-          stop === "only" &&
-            member?.role === "owner" &&
-            note("owner-out", t("settings.companySignIn.only.ownerOut"), true),
+          isOwner &&
+            heldNote(
+              ctx,
+              "owner-out",
+              onlyCompany && ownerOut,
+              stop === "only" && note("owner-out", ownerOut, true),
+            ),
         ],
   };
 }

@@ -37,7 +37,13 @@
 // (provider-remove), push turned off for one device (push-device-off) and
 // rooms put first among the member's tabs (room-order).
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { errorText } from "../error-text.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
@@ -71,10 +77,14 @@ import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import {
   actionTextStyles,
   memberById as memberOf,
+  NOT_KNOWN,
   type ActionContext,
+  type Stacked,
   type Step,
   type Value,
 } from "./ask-action-view.ts";
+import { HELD_GRAY, HeldValue } from "../components/HeldBar.tsx";
+import { CutLine } from "./CutLine.tsx";
 import { menuHeight } from "./ask-action-menu.tsx";
 import { useRouteAsk } from "./ask-action-routes.tsx";
 import type { MemberBrowserStatus } from "../../shared/browser-extension-protocol.ts";
@@ -988,25 +998,121 @@ export function AskActionBlock({
     }
   })();
 
-  // A row whose value now is still read: one dimmed block where the value
-  // now, the arrow and the value asked go (task ee88b02c). They come at once
-  // when it is read, so nothing on the card moves; a block of today's least
-  // width wraps only where a short value would.
-  const placeholder = (
-    <span
-      data-ask-action-loading=""
-      aria-hidden="true"
-      style={{
-        display: "inline-block",
-        flex: "1 0 4em",
-        maxWidth: "min(10em, 100%)",
-        height: "0.9em",
-        borderRadius: 4,
-        background: "var(--bg-surface)",
-        alignSelf: "center",
-      }}
-    />
-  );
+  // A row whose value now is still read: gray where the value now, the arrow and
+  // the value asked go (task ee88b02c). They come at once when it is read, so
+  // nothing on the card moves. A switch comes from the other side, so its words
+  // lay out unseen and wrap as they will. Another value has one block, of
+  // today's least width: it wraps only where a short value would.
+  const placeholder = (requested: Value) => {
+    const word = (text: string, look?: CSSProperties) => (
+      <span style={{ ...look, position: "relative" }}>
+        <span style={{ visibility: "hidden" }}>{text}</span>
+        <span
+          style={{
+            position: "absolute",
+            inset: "calc(50% - 0.45em) 0",
+            borderRadius: 4,
+            background: HELD_GRAY,
+          }}
+        />
+      </span>
+    );
+    // By the word: the kinds of cards name the two values each their way.
+    const to = [true, false].find((on) => onOff(on).label === requested.label);
+    return to !== undefined ? (
+      <span
+        data-ask-action-loading=""
+        aria-hidden="true"
+        style={{ display: "contents" }}
+      >
+        {word(onOff(!to).label)}
+        <span style={{ visibility: "hidden" }}>→</span>
+        {word(requested.label, { fontWeight: 600 })}
+      </span>
+    ) : (
+      <span
+        data-ask-action-loading=""
+        aria-hidden="true"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          flex: "1 0 4em",
+          maxWidth: "min(10em, 100%)",
+          // One line of the text, also where it wraps to a line of its own.
+          height: "1.5em",
+          alignSelf: "center",
+        }}
+      >
+        <span
+          style={{
+            flex: 1,
+            height: "0.9em",
+            borderRadius: 4,
+            background: HELD_GRAY,
+          }}
+        />
+      </span>
+    );
+  };
+
+  // The two lines of a stacked value (ActionView.stacked, Row.stacked).
+  const place = { flex: "1 1 0", minWidth: 0 } as const;
+  const stackedLines = (
+    stacked: Stacked,
+    label: ReactNode,
+    current: Value | undefined,
+    requested: Value | undefined,
+    // The name line's own marks.
+    marked = false,
+  ) => {
+    const cut = (value: Value | undefined, look: CSSProperties, mark = {}) =>
+      value?.label ? (
+        <CutLine isMobile={isMobile}>
+          <span {...mark} {...noTranslate()} style={look}>
+            {value.label}
+          </span>
+        </CutLine>
+      ) : view.loading ? (
+        <HeldValue width="60%" />
+      ) : (
+        <span style={look}>{NOT_KNOWN}</span>
+      );
+    const askedLook = { fontWeight: 600 };
+    const askedMark = marked ? { "data-ask-action-to": "" } : {};
+    const lineStyle = { display: "flex", columnGap: 8, alignItems: "baseline" };
+    return (
+      <>
+        <div data-ask-line="now" style={lineStyle}>
+          <span style={{ maxWidth: "60%", overflowWrap: "anywhere" }}>
+            {label}
+          </span>
+          <div style={place}>
+            {cut(
+              current,
+              { color: "var(--text-muted)" },
+              marked ? { "data-ask-action-from": "" } : {},
+            )}
+          </div>
+        </div>
+        <div data-ask-line="asked" style={lineStyle}>
+          <span aria-hidden="true">→</span>
+          <div style={place}>
+            {stacked === "read" ? (
+              cut(requested, askedLook, askedMark)
+            ) : (
+              <span
+                {...askedMark}
+                {...noTranslate()}
+                style={{ ...askedLook, overflowWrap: "anywhere" }}
+              >
+                {requested?.label}
+              </span>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  };
 
   const applyStyle = {
     marginTop: 6,
@@ -1139,55 +1245,69 @@ export function AskActionBlock({
         color: "var(--text-primary)",
       }}
     >
-      <div
-        data-ask-action-name=""
-        {...(view.menuLine ? { "data-ask-action-menu-line": "" } : {})}
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          columnGap: 8,
-          alignItems: view.menuLine ? "center" : "baseline",
-          minHeight: view.menuLine ? menuHeight(isMobile) : undefined,
-        }}
-      >
-        <span
-          {...noTranslate()}
+      {view.stacked ? (
+        <div data-ask-action-name="">
+          {stackedLines(
+            view.stacked,
+            <span {...noTranslate()} style={{ fontWeight: 600 }}>
+              {view.name}
+            </span>,
+            view.current,
+            view.requested,
+            true,
+          )}
+        </div>
+      ) : (
+        <div
+          data-ask-action-name=""
+          {...(view.menuLine ? { "data-ask-action-menu-line": "" } : {})}
           style={{
-            fontWeight: 600,
-            ...(typeof view.name === "string"
-              ? {}
-              : // One line with the menu, whose label is what gets cut.
-                {
-                  display: "flex",
-                  alignItems: "center",
-                  minWidth: 0,
-                  whiteSpace: "pre",
-                }),
+            display: "flex",
+            flexWrap: "wrap",
+            columnGap: 8,
+            alignItems: view.menuLine ? "center" : "baseline",
+            minHeight: view.menuLine ? menuHeight(isMobile) : undefined,
           }}
         >
-          {view.name}
-        </span>
-        {!view.current && view.requested && view.loading ? (
-          placeholder
-        ) : (
-          <>
-            {view.current && (
-              <span
-                data-ask-action-from=""
-                style={{ color: "var(--text-muted)" }}
-              >
-                {view.current.label}
-              </span>
-            )}
-            {view.current && <span aria-hidden="true">→</span>}
-            {view.requested && (
-              <span data-ask-action-to="" style={{ fontWeight: 600 }}>
-                {view.requested.label}
-              </span>
-            )}
-          </>
-        )}
-      </div>
+          <span
+            {...noTranslate()}
+            style={{
+              fontWeight: 600,
+              ...(typeof view.name === "string"
+                ? {}
+                : // One line with the menu, whose label is what gets cut.
+                  {
+                    display: "flex",
+                    alignItems: "center",
+                    minWidth: 0,
+                    whiteSpace: "pre",
+                  }),
+            }}
+          >
+            {view.name}
+          </span>
+          {!view.current && view.requested && view.loading ? (
+            placeholder(view.requested)
+          ) : (
+            <>
+              {view.current && (
+                <span
+                  data-ask-action-from=""
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {view.current.label}
+                </span>
+              )}
+              {view.current && <span aria-hidden="true">→</span>}
+              {view.requested && (
+                <span data-ask-action-to="" style={{ fontWeight: 600 }}>
+                  {view.requested.label}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {view.rows?.map((row) => (
         <div
           key={row.key}
@@ -1198,42 +1318,46 @@ export function AskActionBlock({
           data-ask-action-requested={row.requested.value}
           style={{ marginTop: 2 }}
         >
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              columnGap: 8,
-              alignItems: "baseline",
-            }}
-          >
-            <span>{row.label}</span>
-            {!row.current && view.loading ? (
-              placeholder
-            ) : (
-              <>
-                {row.current && !sameValue(row.current, row.requested) && (
-                  <>
-                    <span
-                      {...noTranslate()}
-                      style={{
-                        color: "var(--text-muted)",
-                        overflowWrap: "anywhere",
-                      }}
-                    >
-                      {row.current.label}
-                    </span>
-                    <span aria-hidden="true">→</span>
-                  </>
-                )}
-                <span
-                  {...noTranslate()}
-                  style={{ fontWeight: 600, overflowWrap: "anywhere" }}
-                >
-                  {row.requested.label}
-                </span>
-              </>
-            )}
-          </div>
+          {row.stacked ? (
+            stackedLines(row.stacked, row.label, row.current, row.requested)
+          ) : (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                columnGap: 8,
+                alignItems: "baseline",
+              }}
+            >
+              <span>{row.label}</span>
+              {!row.current && view.loading ? (
+                placeholder(row.requested)
+              ) : (
+                <>
+                  {row.current && !sameValue(row.current, row.requested) && (
+                    <>
+                      <span
+                        {...noTranslate()}
+                        style={{
+                          color: "var(--text-muted)",
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {row.current.label}
+                      </span>
+                      <span aria-hidden="true">→</span>
+                    </>
+                  )}
+                  <span
+                    {...noTranslate()}
+                    style={{ fontWeight: 600, overflowWrap: "anywhere" }}
+                  >
+                    {row.requested.label}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           {row.hint && (
             <div data-ask-action-hint="" style={muted}>
               {row.hint}

@@ -502,7 +502,7 @@ export function setSettingsGroupOpen(id: string, open: boolean): void {
 
 // Whether this page is on a Hosted office's address. False outside a browser
 // page (a render to a string), as on a self-hosted office.
-function onHostedOrigin(): boolean {
+export function onHostedOrigin(): boolean {
   return (
     typeof window !== "undefined" && isHostedOrigin(window.location.origin)
   );

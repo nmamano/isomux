@@ -180,7 +180,7 @@ function CheckIcon() {
   );
 }
 
-function ChevronIcon({ open, size }: { open: boolean; size: number }) {
+export function ChevronIcon({ open, size }: { open: boolean; size: number }) {
   return (
     <svg
       width={size}

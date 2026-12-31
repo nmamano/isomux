@@ -16,6 +16,10 @@ export type Step<K extends ActionStepRequest["kind"]> = Extract<
   { kind: K }
 >;
 
+// In the place of a value that is not known: nothing was chosen yet, or the read
+// did not give it.
+export const NOT_KNOWN = "—";
+
 export interface Value {
   value: string;
   label: string;
@@ -29,7 +33,15 @@ export interface Row {
   current?: Value;
   requested: Value;
   hint?: string;
+  stacked?: Stacked;
 }
+
+// The value now and the value asked for take a line each, at every width, so
+// the card keeps its height when the read brings them (task cd2816ed). The
+// value now is cut to one line. The asked value of a "step" shows whole and at
+// once: the agent wrote it, and nothing of it may hide behind the cut. One that
+// the "read" gives is cut too.
+export type Stacked = "step" | "read";
 
 // What a kind draws: the target's name, the value now (undefined when the
 // state does not hold it), the value asked for or one row per key, the lines
@@ -46,6 +58,8 @@ export interface ActionView {
   current?: Value;
   loading?: boolean;
   requested?: Value;
+  // For the name line, as in Row.
+  stacked?: Stacked;
   rows?: Row[];
   lines: ReactNode[];
   marks: Record<string, string>;

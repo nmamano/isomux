@@ -48,6 +48,7 @@ import { otherMemberLine } from "./ask-action-sign-in.tsx";
 import {
   actionTextStyles,
   memberById,
+  NOT_KNOWN,
   type ActionView,
   type Row,
   type Step,
@@ -68,9 +69,6 @@ const APP_NAMES = {
   discord: "Discord",
   telegram: "Telegram",
 } as const;
-
-// A value that depends on a pick the member has not made.
-const NOT_KNOWN = "—";
 
 // A chat a whatsapp-route step may route: its name as the bridge saw it (else
 // the row's), and its row when it has one. `phone`: the chat is the step's

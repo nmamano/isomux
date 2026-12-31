@@ -3286,6 +3286,10 @@ Cosas que puedes hacer por él:
     "Tu proveedor ya no decide si {name} puede entrar. Inicia sesión con enlaces y códigos por correo.",
   "asks.action.companyDisconnectYou":
     "Tu proveedor ya no decide si puedes entrar. Inicias sesión con enlaces y códigos por correo.",
+  "asks.action.companyMarkNoAccount":
+    "{name} no tiene ninguna cuenta de empresa conectada. Inicia sesión con enlaces y códigos por correo, y tu proveedor no decide si puede entrar.",
+  "asks.action.companyMarkNoAccountYou":
+    "No tienes ninguna cuenta de empresa conectada. Inicias sesión con enlaces y códigos por correo, y tu proveedor no decide si puedes entrar.",
   "asks.action.companyDraft":
     "El proveedor tiene valores nuevos que no están en uso. Primero úsalos o descártalos en Ajustes → Oficina → Inicio de sesión.",
   "asks.action.companyDraftOff":

@@ -3198,6 +3198,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Your provider no longer decides if {name} can come in. They sign in with links and email codes.",
   "asks.action.companyDisconnectYou":
     "Your provider no longer decides if you can come in. You sign in with links and email codes.",
+  "asks.action.companyMarkNoAccount":
+    "{name} has no company account connected. They sign in with links and email codes, and your provider does not decide if they can come in.",
+  "asks.action.companyMarkNoAccountYou":
+    "You have no company account connected. You sign in with links and email codes, and your provider does not decide if you can come in.",
   "asks.action.companyDraft":
     "The provider has new values that are not in use. First use or discard them in Settings → Office → Sign-in.",
   "asks.action.companyDraftOff":

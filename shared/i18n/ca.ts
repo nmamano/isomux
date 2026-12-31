@@ -3288,6 +3288,10 @@ Coses que pots fer per ell:
     "El teu proveïdor ja no decideix si {name} pot entrar. Inicia la sessió amb enllaços i codis per correu.",
   "asks.action.companyDisconnectYou":
     "El teu proveïdor ja no decideix si pots entrar. Inicies la sessió amb enllaços i codis per correu.",
+  "asks.action.companyMarkNoAccount":
+    "{name} no té cap compte d'empresa connectat. Inicia la sessió amb enllaços i codis per correu, i el teu proveïdor no decideix si pot entrar.",
+  "asks.action.companyMarkNoAccountYou":
+    "No tens cap compte d'empresa connectat. Inicies la sessió amb enllaços i codis per correu, i el teu proveïdor no decideix si pots entrar.",
   "asks.action.companyDraft":
     "El proveïdor té valors nous que no s'utilitzen. Primer utilitza'ls o descarta'ls a Configuració → Oficina → Inici de sessió.",
   "asks.action.companyDraftOff":

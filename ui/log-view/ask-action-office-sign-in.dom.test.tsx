@@ -15,6 +15,8 @@ const { memberAsk, mount, seeded } =
 const { NOTHING, OKTA } =
   await import("../test-support/company-card-fixture.tsx");
 const { en } = await import("../../shared/i18n/en.ts");
+const { getCompanySignInLayout, setCompanySignInLayout } =
+  await import("../device-settings.ts");
 type CompanySignInWire =
   import("../../shared/contract-shapes.ts").CompanySignInWire;
 type CompanyAccountRes =
@@ -93,6 +95,7 @@ beforeEach(() => {
   held = null;
   unreadable = false;
   answer = async () => undefined;
+  localStorage.clear();
   setApiShim(async (method, path, body) => {
     if (method === "POST") {
       expect(path).toBe(RUN);
@@ -455,6 +458,14 @@ it.each([
     ["no-way-in", "owner-out"],
   ],
   ["a mark that ends an account", mark(true), {}, {}, NOTE, ["connected"]],
+  [
+    "a mark for a member with no account",
+    mark(true),
+    {},
+    { connected: false, email: null },
+    NOTE,
+    ["no-account"],
+  ],
   // The mark drops the account also then.
   [
     "a mark with company sign-in off",
@@ -506,3 +517,541 @@ it.each([
     m.view.unmount();
   },
 );
+
+// ---- The card keeps its height when the values arrive (task cd2816ed) ----
+// happy-dom has no layout: these see which lines the card has, and what is in
+// them. The heights are measured in a browser.
+
+const letGo = async () => {
+  await act(async () => {
+    const waiting = held!;
+    held = null;
+    for (const go of waiting) go();
+  });
+};
+const showHeld = async (step: Record<string, unknown>) => {
+  held = [];
+  const m = await show(step);
+  await waitFor(() => expect(held!.length).toBeGreaterThan(0));
+  return m;
+};
+type Shown = Awaited<ReturnType<typeof show>>;
+const LINE = "[data-ask-line],[data-ask-moved]";
+const BAR = "[data-held-bar],[data-ask-action-loading]";
+const nameOfLine = (el: Element) =>
+  el.getAttribute("data-ask-moved") ??
+  [
+    el.closest("[data-ask-action-key]")?.getAttribute("data-ask-action-key") ??
+      "name",
+    el.getAttribute("data-ask-line"),
+  ].join(" ");
+const linesOf = (m: Shown) =>
+  [...m.q("[data-ask-action]")!.querySelectorAll(LINE)].map(nameOfLine);
+const barred = (m: Shown) =>
+  [...m.q("[data-ask-action]")!.querySelectorAll(LINE)]
+    .filter((el) => el.querySelector(BAR))
+    .map(nameOfLine);
+const line = (m: Shown, name: string) =>
+  [...m.q("[data-ask-action]")!.querySelectorAll<HTMLElement>(LINE)].find(
+    (el) => nameOfLine(el) === name,
+  );
+// What the member can read of a line: not the unseen copy that holds its place.
+const seenText = (el: Element | undefined) => {
+  const copy = el?.cloneNode(true) as Element | undefined;
+  for (const unseen of copy?.querySelectorAll("[data-ask-held-note]") ?? [])
+    unseen.remove();
+  return copy?.textContent ?? null;
+};
+const cutIn = (m: Shown, name: string) =>
+  line(m, name)?.querySelector("[data-ask-cut]") != null;
+const CARE = "Customer Care Europe and Middle East";
+const moves = (what: "group" | "room") => [`${what}-in`, `${what}-out`];
+const pair = (key: string) => [`${key} now`, `${key} asked`];
+type LinesCase = {
+  what: string;
+  step: Record<string, unknown>;
+  lines: string[];
+  barsIn: string[];
+};
+
+// `barsIn`: the lines whose value only the read tells.
+it.each<LinesCase>([
+  {
+    what: "a mail address",
+    step: { kind: "mail-settings", set: { from: "new@mailhost.example" } },
+    lines: pair("from"),
+    barsIn: ["from now"],
+  },
+  {
+    what: "an account that goes",
+    step: { kind: "company-account-remove", userId: "u2" },
+    lines: pair("name"),
+    barsIn: ["name now"],
+  },
+  {
+    what: "a group that comes",
+    step: access({ addGroups: ["sales"] }),
+    lines: [...pair("allowedGroups"), "group-in"],
+    barsIn: pair("allowedGroups"),
+  },
+  {
+    // One is there already, and the only one to go is gone.
+    what: "names that change nothing",
+    step: access({ addGroups: ["staff", "sales"], removeGroups: ["old"] }),
+    lines: [...pair("allowedGroups"), ...moves("group")],
+    barsIn: pair("allowedGroups"),
+  },
+  {
+    what: "a whole list, with no group that goes",
+    step: access({ allowedGroups: ["staff", "leads", "sales"] }),
+    lines: [...pair("allowedGroups"), ...moves("group")],
+    barsIn: ["allowedGroups now", ...moves("group")],
+  },
+  {
+    what: "the rooms and the access of new members, and the owners group",
+    step: access({
+      ownersGroup: "chiefs",
+      newMembers: { rooms: ["r2"], pack: null },
+    }),
+    lines: [
+      ...pair("ownersGroup"),
+      ...pair("newMembers.rooms"),
+      ...pair("newMembers.pack"),
+      ...moves("room"),
+    ],
+    barsIn: [
+      "ownersGroup now",
+      "newMembers.rooms now",
+      "newMembers.pack now",
+      ...moves("room"),
+    ],
+  },
+])(
+  "a card has the same lines before and after its values: $what",
+  async ({ step, lines, barsIn }) => {
+    const m = await showHeld(step);
+    expect({ lines: linesOf(m), barsIn: barred(m) }).toEqual({ lines, barsIn });
+    await letGo();
+    await m.loaded();
+    expect({ lines: linesOf(m), barsIn: barred(m) }).toEqual({
+      lines,
+      barsIn: [],
+    });
+    // Each line says something.
+    for (const name of lines)
+      expect({ name, text: seenText(line(m, name))!.trim() }).not.toEqual({
+        name,
+        text: "",
+      });
+    m.view.unmount();
+  },
+);
+
+// An agent must not be able to hide a name at the cut end of a line.
+it("a name of the step shows at once and is never in a cut line; a value of the office is cut", async () => {
+  const whole = await showHeld(
+    access({ allowedGroups: ["leads", CARE], ownersGroup: CARE }),
+  );
+  for (const at of ["held", "loaded"]) {
+    for (const name of ["allowedGroups asked", "ownersGroup asked"])
+      expect({
+        at,
+        name,
+        there: seenText(line(whole, name))?.includes(CARE),
+        cut: cutIn(whole, name),
+      }).toEqual({ at, name, there: true, cut: false });
+    if (at === "loaded") break;
+    await letGo();
+    await whole.loaded();
+  }
+  // What comes and goes of a whole list, only the read tells.
+  for (const name of ["allowedGroups now", ...moves("group")])
+    expect({ name, cut: cutIn(whole, name) }).toEqual({ name, cut: true });
+  whole.view.unmount();
+
+  const add = await showHeld(access({ addGroups: [CARE] }));
+  for (const at of ["held", "loaded"]) {
+    expect({
+      at,
+      marks: add.marks("data-ask-group-in"),
+      cut: cutIn(add, "group-in"),
+    }).toEqual({ at, marks: [CARE], cut: false });
+    if (at === "loaded") break;
+    await letGo();
+    await add.loaded();
+  }
+  // The list that it makes is the office's.
+  expect(seenText(line(add, "allowedGroups asked"))).toContain("staff");
+  expect(cutIn(add, "allowedGroups asked")).toBe(true);
+  add.view.unmount();
+});
+
+// "None" is an answer of the office. The card says it only of a list it read.
+const NONE = en["asks.action.companyNone"];
+it("a line says None when nothing comes or goes, and not when the office gave nothing to compare", async () => {
+  const says = (m: Shown, name: string) => {
+    const text = seenText(line(m, name));
+    return !text?.trim() ? "nothing" : text.includes(NONE) ? "none" : "text";
+  };
+  const none = await show(access({ allowedGroups: ["staff", "leads", "ops"] }));
+  await none.loaded();
+  expect([says(none, "group-in"), says(none, "group-out")]).toEqual([
+    "text",
+    "none",
+  ]);
+  none.view.unmount();
+  // From everyone to one group: many people go, and no group does.
+  company = { ...LIVE, access: { ...LIVE.access, allowedGroups: null } };
+  const narrow = await show(access({ allowedGroups: ["staff"] }));
+  await narrow.loaded();
+  expect(says(narrow, "group-out")).toBe("text");
+  narrow.view.unmount();
+  // Everyone may come in, before and after: the step adds no group to a list.
+  const same = await showHeld(
+    access({ addGroups: ["sales"], autoMembers: true }),
+  );
+  expect(same.marks("data-ask-group-in")).toEqual(["sales"]);
+  await letGo();
+  await same.loaded();
+  expect(same.marks("data-ask-group-in")).toEqual([]);
+  expect(says(same, "group-in")).toBe("text");
+  same.view.unmount();
+
+  unreadable = true;
+  const failed = await show(
+    access({ allowedGroups: ["staff"], ownersGroup: "chiefs" }),
+  );
+  await waitFor(() =>
+    expect(failed.q("[data-ask-action-blocker]") !== null).toBe(true),
+  );
+  expect(barred(failed)).toEqual([]);
+  for (const name of [
+    "allowedGroups now",
+    "ownersGroup now",
+    ...moves("group"),
+  ])
+    expect({ name, says: says(failed, name) }).toEqual({ name, says: "text" });
+  failed.view.unmount();
+});
+
+const session = (more: Record<string, unknown> = {}) =>
+  act(async () => {
+    seeded({
+      type: "session_context",
+      context: {
+        userId: "u1",
+        username: "Morgan",
+        role: "owner",
+        companySignIn: true,
+        ...more,
+      },
+    } as never);
+  });
+const HELD = "[data-ask-held-note]";
+const textOf = (m: Shown, sel: string) =>
+  [...m.q("[data-ask-action]")!.querySelectorAll(sel)]
+    .map((el) => el.textContent)
+    .join("|");
+const NOTES = `[${NOTE}],[${END}]`;
+// What this device saw last in Settings.
+const remember = (more: Record<string, unknown>) =>
+  setCompanySignInLayout({ ...getCompanySignInLayout(true), ...more });
+const autoOn = { access: { ...LIVE.access, autoMembers: true } };
+const ENTRA = {
+  provider: {
+    ...OKTA,
+    issuer: "https://login.microsoftonline.com/acme.example/v2.0",
+  },
+};
+const onlyMark = { connected: false, email: null, marked: { refused: false } };
+
+it.each([
+  ["an account that goes", removeCasey, {}, {}, {}],
+  ["the owner's own account", removeMorgan, {}, {}, {}],
+  [
+    "an account under Only company accounts",
+    removeCasey,
+    { onlyCompany: true },
+    {},
+    { onlyCompany: true },
+  ],
+  [
+    "an owner's account under Only company accounts",
+    removeMorgan,
+    { onlyCompany: true },
+    {},
+    { onlyCompany: true },
+  ],
+  [
+    "the end of a mark under Only company accounts",
+    mark(false),
+    { onlyCompany: true },
+    {},
+    { ...onlyMark, onlyCompany: true },
+  ],
+  [
+    "the end of an owner's mark under Only company accounts",
+    { kind: "company-account-mark", userId: "u1", on: false },
+    { onlyCompany: true },
+    {},
+    { ...onlyMark, onlyCompany: true },
+  ],
+  [
+    "new members, on a self-hosted office",
+    access({ autoMembers: true }),
+    {},
+    { enterpriseHint: true },
+    {},
+  ],
+  [
+    "no rooms for new members",
+    access({ newMembers: { rooms: [] } }),
+    {},
+    autoOn,
+    {},
+  ],
+  [
+    "everyone, with Entra",
+    access({ allowedGroups: null }),
+    { kind: "entra" },
+    ENTRA,
+    {},
+  ],
+] as const)(
+  "the note that the read brings has its place before: %s",
+  async (_name, step, layout, office, account) => {
+    remember(layout);
+    company = { ...LIVE, ...office } as CompanySignInWire;
+    member = { ...ACCOUNT, ...account } as CompanyAccountRes;
+    held = [];
+    const m = await show(step);
+    await session();
+    // The unseen copy is no answer of the office: no mark, and nobody reads it.
+    expect(m.q(NOTES) === null).toBe(true);
+    const copies = [...m.q("[data-ask-action]")!.querySelectorAll(HELD)];
+    expect(copies.length).toBeGreaterThan(0);
+    for (const copy of copies)
+      expect({
+        hidden: copy.closest("[aria-hidden=true]") !== null,
+        gray: copy.closest("[data-held-bar]") !== null,
+      }).toEqual({ hidden: true, gray: true });
+    const place = textOf(m, HELD);
+    await letGo();
+    await m.loaded();
+    expect(textOf(m, NOTES)).toBe(place);
+    expect(m.q(BAR) === null).toBe(true);
+    m.view.unmount();
+  },
+);
+
+// The address comes with the read, so the copy cannot be the whole note.
+it("the note on an account that a mark ends has its place before", async () => {
+  held = [];
+  const m = await show(mark(true));
+  await session();
+  expect(textOf(m, HELD)).not.toBe("");
+  expect(m.q(HELD)!.closest("[data-held-bar]") !== null).toBe(true);
+  expect(m.q(NOTES) === null).toBe(true);
+  await letGo();
+  await m.loaded();
+  expect(textOf(m, NOTES)).toContain(ACCOUNT.email!);
+  expect(m.q(BAR) === null).toBe(true);
+  m.view.unmount();
+});
+
+// A sentence, or a name, that the read takes away leaves its place.
+it("what the read takes out of a note or a line keeps its place", async () => {
+  const owners = await showHeld(access({ ownersGroup: "staff" }));
+  const before = textOf(owners, `[${NOTE}="owners-group"]`);
+  expect(before).toContain(en["asks.action.companyOwnersToo"]);
+  await letGo();
+  await owners.loaded();
+  expect(textOf(owners, `[${NOTE}="owners-group"]`)).not.toContain(
+    en["asks.action.companyOwnersToo"],
+  );
+  expect(textOf(owners, HELD)).toBe(before);
+  owners.view.unmount();
+
+  const add = await showHeld(access({ addGroups: ["staff", CARE] }));
+  expect(add.marks("data-ask-group-in")).toEqual(["staff", CARE]);
+  await letGo();
+  await add.loaded();
+  expect(add.marks("data-ask-group-in")).toEqual([CARE]);
+  const copy = line(add, "group-in")!.querySelector(HELD)!;
+  expect(copy.textContent).toContain("staff");
+  expect(copy.textContent).toContain(CARE);
+  add.view.unmount();
+});
+
+const setURL = (url: string) =>
+  (
+    globalThis as unknown as {
+      happyDOM: { setURL: (url: string) => void };
+    }
+  ).happyDOM.setURL(url);
+// An empty gap in most offices is a fault too.
+it.each([
+  ["an account, with company sign-in off", removeCasey, {}, false, false],
+  ["the end of a mark", mark(false), {}, true, false],
+  [
+    "the end of an owner's mark",
+    { kind: "company-account-mark", userId: "u1", on: false },
+    {},
+    true,
+    false,
+  ],
+  [
+    "the end of a mark, with company sign-in off",
+    mark(false),
+    { onlyCompany: true },
+    false,
+    false,
+  ],
+  ["new members on Hosted", access({ autoMembers: true }), {}, true, true],
+  [
+    "new members with rooms, on Hosted",
+    access({ autoMembers: true, newMembers: { rooms: ["r2"] } }),
+    {},
+    true,
+    true,
+  ],
+  // The sentence names Entra, and this office signs in with Okta.
+  ["everyone, with Okta", access({ allowedGroups: null }), {}, true, false],
+  [
+    "rooms for new members",
+    access({ autoMembers: false, newMembers: { rooms: ["r2"] } }),
+    {},
+    true,
+    false,
+  ],
+] as const)(
+  "no place is held for a note that will not come: %s",
+  async (_name, step, layout, companySignIn, hosted) => {
+    const home = window.location.href;
+    if (hosted) setURL("https://acme.isomux.app/");
+    try {
+      remember(layout);
+      member = { ...ACCOUNT, available: companySignIn, ...onlyMark };
+      if (step.kind === "company-account-remove")
+        member = { ...ACCOUNT, available: companySignIn };
+      held = [];
+      const m = await show(step);
+      await session({ companySignIn });
+      const early = m.marks(NOTE);
+      expect(m.q(HELD) === null).toBe(true);
+      await letGo();
+      await m.loaded();
+      expect(m.q(HELD) === null).toBe(true);
+      expect(m.marks(NOTE)).toEqual(early);
+      m.view.unmount();
+    } finally {
+      if (hosted) setURL(home);
+    }
+  },
+);
+
+it("a step that changes only the access of new members says nothing of their rooms", async () => {
+  company = {
+    ...LIVE,
+    access: {
+      ...LIVE.access,
+      autoMembers: true,
+      newMembers: { rooms: [], pack: { areas: {}, agentCeiling: "chat" } },
+    },
+  };
+  const m = await show(access({ newMembers: { pack: null } }));
+  await m.loaded();
+  expect(m.marks(NOTE)).toEqual([]);
+  m.view.unmount();
+});
+
+const TOGGLE = "[data-ask-cut-toggle]";
+it("a value that the cut hides opens with its button, and stays open when the values are read again", async () => {
+  const proto = window.HTMLElement.prototype;
+  const old = (["scrollWidth", "clientWidth"] as const).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(proto, name)] as const,
+  );
+  // As in a browser: only a cut text is wider than its place.
+  let long: string | null = CARE;
+  const width = (inner: boolean) =>
+    function (this: HTMLElement) {
+      return inner &&
+        long !== null &&
+        this.hasAttribute("data-ask-cut") &&
+        this.textContent!.includes(long)
+        ? 900
+        : 300;
+    };
+  Object.defineProperty(proto, "scrollWidth", {
+    configurable: true,
+    get: width(true),
+  });
+  Object.defineProperty(proto, "clientWidth", {
+    configurable: true,
+    get: width(false),
+  });
+  try {
+    company = {
+      ...LIVE,
+      access: {
+        ...LIVE.access,
+        allowedGroups: ["staff", CARE],
+        ownersGroup: "chiefs",
+      },
+    };
+    const m = await show(
+      access({ allowedGroups: ["staff", CARE, "ops"], ownersGroup: "leads" }),
+    );
+    await m.loaded();
+    const toggle = () =>
+      line(m, "allowedGroups now")!.querySelector<HTMLElement>(TOGGLE);
+    // Only the value that does not fit has one.
+    expect(
+      [...m.q("[data-ask-action]")!.querySelectorAll(TOGGLE)].map((b) =>
+        nameOfLine(b.closest(LINE)!),
+      ),
+    ).toEqual(["allowedGroups now"]);
+    const open = () => toggle()?.getAttribute("aria-expanded");
+    expect(open()).toBe("false");
+    expect(toggle()!.getAttribute("aria-label")).not.toBe(null);
+    await act(async () => void fireEvent.click(toggle()!));
+    expect(open()).toBe("true");
+    // The open text has its whole width, so nothing is cut now.
+    long = null;
+    answer = async () => {
+      throw new ApiError(409, "changed", "These settings changed.");
+    };
+    held = [];
+    await m.click(APPLY);
+    await waitFor(() => expect(held!.length).toBeGreaterThan(0));
+    expect(open()).toBe("true");
+    company = { ...company, access: { ...company.access, version: "v2" } };
+    await letGo();
+    await m.loaded();
+    expect(open()).toBe("true");
+    long = CARE;
+    await act(async () => void fireEvent.click(toggle()!));
+    expect(open()).toBe("false");
+    m.view.unmount();
+  } finally {
+    for (const [name, was] of old)
+      if (was) Object.defineProperty(proto, name, was);
+      else Reflect.deleteProperty(proto, name);
+  }
+});
+
+// The words of a switch are known before the read, so they give the place its
+// width in every language. The kinds of cards name the two values each their way.
+it.each([
+  [true, { kind: "email-sign-in", enabled: true }],
+  [false, { kind: "email-sign-in", enabled: false }],
+  [true, { kind: "office-settings", set: { limitResume: true } }],
+  [false, { kind: "office-settings", set: { limitResume: false } }],
+])("the place of a switch has its words, to %p: %j", async (to, step) => {
+  const m = await showHeld(step);
+  const word = (on: boolean) => en[on ? "asks.action.on" : "asks.action.off"];
+  const place = m.q("[data-ask-action-loading]")!;
+  expect(place.textContent).toBe(`${word(!to)}→${word(to)}`);
+  expect(place.getAttribute("aria-hidden")).toBe("true");
+  m.view.unmount();
+});
