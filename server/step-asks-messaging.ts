@@ -381,9 +381,7 @@ function doneLine(step: S, target: string): LogMessage {
         route: step.routeId,
       });
     case "messaging-route-delete":
-      return msg("systemEntries.stepAsk.messagingRouteDeleted", {
-        route: step.routeId,
-      });
+      return msg("systemEntries.stepAsk.messagingRouteDeleted");
     // No bot name: the server found the bot, and the agent may not have
     // named it.
     case "messaging-disconnect":

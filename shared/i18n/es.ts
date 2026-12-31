@@ -2189,7 +2189,7 @@ Cosas que puedes hacer por él:
   "integrations.telegram.routes.chat": "Chat",
   "integrations.telegram.routes.chatPrompt": "Elige un chat",
   "integrations.telegram.routes.noChats":
-    "Aún no hay ningún chat para enrutar. Escribe al bot, o añádelo a un grupo, y vuelve a hacer clic en Añadir una ruta.",
+    "Aún no hay ningún chat. Escribe al bot, o añádelo a un grupo, y vuelve a hacer clic en Añadir un chat.",
   "integrations.telegram.routes.privacyHint":
     "En un grupo, el bot solo ve comandos y respuestas a él. Para que vea todos los mensajes, desactiva su privacidad con /setprivacy en @BotFather y vuelve a añadirlo al grupo, o hazlo administrador del grupo.",
   "integrations.telegram.routes.shellWarning":
@@ -3186,7 +3186,7 @@ Cosas que puedes hacer por él:
   "asks.action.button.signInLinksRevoke": "Revocar los enlaces",
   "asks.action.button.apiTokenRevoke": "Revocar el token",
   "asks.action.button.secretDelete": "Eliminar el secreto",
-  "asks.action.button.routeDelete": "Eliminar la ruta",
+  "asks.action.button.routeDelete": "Desconectar el chat",
   "asks.action.button.pushOff": "Desactivar",
   "asks.action.button.roomGrant": "Dar acceso",
   "asks.action.button.roomRemove": "Quitar el acceso",
@@ -3231,11 +3231,11 @@ Cosas que puedes hacer por él:
   "asks.action.telegramOtherMember":
     "Solo {member} puede elegir el chat y aplicar.",
   "asks.action.routeName": "{app}: {name}",
-  "asks.action.routeGone": "Esta ruta ya no existe.",
-  "asks.action.routeUnread": "No se pudo leer esta ruta.",
+  "asks.action.routeGone": "Este chat ya no está conectado.",
+  "asks.action.routeUnread": "No se pudo cargar este chat.",
   "asks.action.routeDeleteHint": "{agent} ya no podrá leer ni escribir ahí.",
-  "asks.action.routesLost": "También elimina sus rutas: {routes}.",
-  "asks.action.routesLostUnread": "También elimina todas sus rutas.",
+  "asks.action.routesLost": "También desconecta estos chats: {routes}.",
+  "asks.action.routesLostUnread": "También desconecta todos sus chats.",
   "asks.action.providerSignIn": "Inicio de sesión",
   "asks.action.providerCloud": "Bedrock o Vertex AI",
   "asks.action.providerNext.signIn":
@@ -3258,7 +3258,7 @@ Cosas que puedes hacer por él:
   "asks.action.providerUnknown":
     "No se pudo comprobar qué usarán después tus agentes de {provider}.",
   "asks.action.providerOthers":
-    "Los agentes de otros miembros pueden perderlo.",
+    "Los agentes de otros miembros que lo usan pueden dejar de funcionar.",
   "asks.action.pushPrompt": "Elige un dispositivo",
   "asks.action.pushNoMatch": "Ninguno de tus dispositivos coincide con {name}.",
   "asks.action.pushUnread": "No se pudieron leer tus dispositivos.",
@@ -5629,7 +5629,7 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.whatsappRouted":
     "El chat de WhatsApp {chat} ahora va a {agent}.",
   "systemEntries.stepAsk.messagingRouteSet": "Ruta {route} cambiada.",
-  "systemEntries.stepAsk.messagingRouteDeleted": "Ruta {route} eliminada.",
+  "systemEntries.stepAsk.messagingRouteDeleted": "Un chat desconectado.",
   "systemEntries.stepAsk.messagingDisconnected": "{app}: desconectado.",
   "systemEntries.stepAsk.discordBotDisconnected":
     "Bot de Discord desconectado.",
@@ -5645,7 +5645,7 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.providerCloudRemovedOffice":
     "Bedrock o Vertex AI de la oficina quitado de {provider}.",
   "systemEntries.stepAsk.pushDeviceOff":
-    "Notificaciones push desactivadas en un dispositivo.",
+    "Notificaciones desactivadas en un dispositivo.",
   "systemEntries.stepAsk.roomOrderSet": "Pestañas de salas reordenadas.",
   "systemEntries.stepAsk.storageRetentionSet": "Limpieza automática cambiada.",
   "systemEntries.stepAsk.instructionsLineAdded":

@@ -2191,7 +2191,7 @@ Coses que pots fer per ell:
   "integrations.telegram.routes.chat": "Xat",
   "integrations.telegram.routes.chatPrompt": "Tria un xat",
   "integrations.telegram.routes.noChats":
-    "Encara no hi ha cap xat per enrutar. Escriu al bot, o afegeix-lo a un grup, i torna a fer clic a Afegeix una ruta.",
+    "Encara no hi ha cap xat. Escriu al bot, o afegeix-lo a un grup, i torna a fer clic a Afegeix un xat.",
   "integrations.telegram.routes.privacyHint":
     "En un grup, el bot només veu ordres i respostes a ell. Perquè vegi tots els missatges, desactiva'n la privacitat amb /setprivacy a @BotFather i torna'l a afegir al grup, o fes-lo administrador del grup.",
   "integrations.telegram.routes.shellWarning":
@@ -3188,7 +3188,7 @@ Coses que pots fer per ell:
   "asks.action.button.signInLinksRevoke": "Revoca els enllaços",
   "asks.action.button.apiTokenRevoke": "Revoca el token",
   "asks.action.button.secretDelete": "Elimina el secret",
-  "asks.action.button.routeDelete": "Elimina la ruta",
+  "asks.action.button.routeDelete": "Desconnecta el xat",
   "asks.action.button.pushOff": "Desactiva",
   "asks.action.button.roomGrant": "Dona accés",
   "asks.action.button.roomRemove": "Treu l'accés",
@@ -3230,11 +3230,11 @@ Coses que pots fer per ell:
   "asks.action.telegramOtherMember":
     "Només {member} pot triar el xat i aplicar.",
   "asks.action.routeName": "{app}: {name}",
-  "asks.action.routeGone": "Aquesta ruta ja no existeix.",
-  "asks.action.routeUnread": "No s'ha pogut llegir aquesta ruta.",
+  "asks.action.routeGone": "Aquest xat ja no està connectat.",
+  "asks.action.routeUnread": "No s'ha pogut carregar aquest xat.",
   "asks.action.routeDeleteHint": "{agent} ja no hi podrà llegir ni escriure.",
-  "asks.action.routesLost": "També n'elimina les rutes: {routes}.",
-  "asks.action.routesLostUnread": "També n'elimina totes les rutes.",
+  "asks.action.routesLost": "També desconnecta aquests xats: {routes}.",
+  "asks.action.routesLostUnread": "També en desconnecta tots els xats.",
   "asks.action.providerSignIn": "Inici de sessió",
   "asks.action.providerCloud": "Bedrock o Vertex AI",
   "asks.action.providerNext.signIn":
@@ -3256,7 +3256,8 @@ Coses que pots fer per ell:
     "Després, els teus agents de {provider} deixaran de funcionar fins que tornis a iniciar sessió.",
   "asks.action.providerUnknown":
     "No s'ha pogut comprovar què faran servir després els teus agents de {provider}.",
-  "asks.action.providerOthers": "Els agents d'altres membres ho poden perdre.",
+  "asks.action.providerOthers":
+    "Els agents d'altres membres que ho fan servir poden deixar de funcionar.",
   "asks.action.pushPrompt": "Tria un dispositiu",
   "asks.action.pushNoMatch": "Cap dels teus dispositius coincideix amb {name}.",
   "asks.action.pushUnread": "No s'han pogut llegir els teus dispositius.",
@@ -5629,7 +5630,7 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.whatsappRouted":
     "El xat de WhatsApp {chat} ara va a {agent}.",
   "systemEntries.stepAsk.messagingRouteSet": "Ruta {route} canviada.",
-  "systemEntries.stepAsk.messagingRouteDeleted": "Ruta {route} eliminada.",
+  "systemEntries.stepAsk.messagingRouteDeleted": "Un xat desconnectat.",
   "systemEntries.stepAsk.messagingDisconnected": "{app}: desconnectat.",
   "systemEntries.stepAsk.discordBotDisconnected":
     "Bot de Discord desconnectat.",
@@ -5644,7 +5645,7 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.providerCloudRemovedOffice":
     "Bedrock o Vertex AI de l'oficina tret de {provider}.",
   "systemEntries.stepAsk.pushDeviceOff":
-    "Notificacions push desactivades en un dispositiu.",
+    "Notificacions desactivades en un dispositiu.",
   "systemEntries.stepAsk.roomOrderSet": "Pestanyes de sales reordenades.",
   "systemEntries.stepAsk.storageRetentionSet": "Neteja automàtica canviada.",
   "systemEntries.stepAsk.instructionsLineAdded":

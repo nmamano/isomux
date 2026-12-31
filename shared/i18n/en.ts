@@ -2132,7 +2132,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.telegram.routes.chat": "Chat",
   "integrations.telegram.routes.chatPrompt": "Choose a chat",
   "integrations.telegram.routes.noChats":
-    "No chat to route yet. Write to the bot, or add it to a group, then click Add a route again.",
+    "No chat yet. Write to the bot, or add it to a group, then click Add a chat again.",
   "integrations.telegram.routes.privacyHint":
     "In a group, the bot sees only commands and replies to it. To let it see every message, turn off its privacy with /setprivacy in @BotFather and add it to the group again, or make it a group admin.",
   "integrations.telegram.routes.shellWarning":
@@ -3100,7 +3100,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.button.signInLinksRevoke": "Revoke links",
   "asks.action.button.apiTokenRevoke": "Revoke token",
   "asks.action.button.secretDelete": "Delete secret",
-  "asks.action.button.routeDelete": "Delete route",
+  "asks.action.button.routeDelete": "Disconnect chat",
   "asks.action.button.pushOff": "Turn off",
   "asks.action.button.roomGrant": "Give access",
   "asks.action.button.roomRemove": "Remove access",
@@ -3142,11 +3142,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.telegramOtherMember":
     "Only {member} can choose the chat and apply.",
   "asks.action.routeName": "{app}: {name}",
-  "asks.action.routeGone": "This route no longer exists.",
-  "asks.action.routeUnread": "Could not read this route.",
+  "asks.action.routeGone": "This chat is no longer connected.",
+  "asks.action.routeUnread": "Could not load this chat.",
   "asks.action.routeDeleteHint": "{agent} can no longer read or write there.",
-  "asks.action.routesLost": "Deletes its routes too: {routes}.",
-  "asks.action.routesLostUnread": "Deletes all its routes too.",
+  "asks.action.routesLost": "Also disconnects these chats: {routes}.",
+  "asks.action.routesLostUnread": "Also disconnects all its chats.",
   "asks.action.providerSignIn": "Sign-in",
   "asks.action.providerCloud": "Bedrock or Vertex AI",
   "asks.action.providerNext.signIn":
@@ -3168,7 +3168,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Your {provider} agents then stop working until you sign in again.",
   "asks.action.providerUnknown":
     "Could not check what your {provider} agents use after this.",
-  "asks.action.providerOthers": "Other members' agents can lose it.",
+  "asks.action.providerOthers":
+    "Other members' agents that use it may stop working.",
   "asks.action.pushPrompt": "Choose a device",
   "asks.action.pushNoMatch": "None of your devices matches {name}.",
   "asks.action.pushUnread": "Could not read your devices.",
@@ -5465,7 +5466,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.whatsappRouted":
     "WhatsApp chat {chat} now goes to {agent}.",
   "systemEntries.stepAsk.messagingRouteSet": "Route {route} changed.",
-  "systemEntries.stepAsk.messagingRouteDeleted": "Route {route} deleted.",
+  "systemEntries.stepAsk.messagingRouteDeleted": "One chat disconnected.",
   "systemEntries.stepAsk.messagingDisconnected": "{app} disconnected.",
   "systemEntries.stepAsk.discordBotDisconnected": "Discord bot disconnected.",
   "systemEntries.stepAsk.providerSignedOut": "Signed out of {provider}.",
@@ -5478,7 +5479,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Bedrock or Vertex AI removed for {provider}.",
   "systemEntries.stepAsk.providerCloudRemovedOffice":
     "Office Bedrock or Vertex AI removed for {provider}.",
-  "systemEntries.stepAsk.pushDeviceOff": "Push turned off for one device.",
+  "systemEntries.stepAsk.pushDeviceOff":
+    "Notifications turned off for one device.",
   "systemEntries.stepAsk.roomOrderSet": "Room tabs reordered.",
   "systemEntries.stepAsk.storageRetentionSet": "Automatic cleanup changed.",
   "systemEntries.stepAsk.instructionsLineAdded":

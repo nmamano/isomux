@@ -150,7 +150,7 @@ const disconnect = (app: unknown, botName?: unknown) => ({
 });
 
 describe("a messaging-route-delete ask", () => {
-  it("opens for a route of each app, from an agent of another manager too, with the app stored; Apply deletes that route alone, and the agent hears the route's id and not its name", async () => {
+  it("opens for a route of each app, from an agent of another manager too, with the app stored; Apply deletes that route alone, and the agent gets one line without the route's name", async () => {
     const o = await office();
     const { Morgan } = o.members;
     const asker = await o.spawn("Asker", "Casey");
@@ -170,7 +170,7 @@ describe("a messaging-route-delete ask", () => {
       await o.closesDone(asker.id, entry.id);
       const line = o.stepLines(asker.id).slice(lines);
       expect(line.length).toBe(1);
-      expect(line[0]).toContain(routeId);
+      expect(line[0]).toContain("systemEntries.stepAsk.messagingRouteDeleted");
       expect(line[0]).not.toContain("Secret");
     }
   });
