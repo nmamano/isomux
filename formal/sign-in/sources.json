@@ -96,7 +96,10 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "bf9848b25c293092c046bff51f34553d9cec116a8455cadd8cadb2be1cf70145"
+        "createUsersRoutes": "bf9848b25c293092c046bff51f34553d9cec116a8455cadd8cadb2be1cf70145",
+        "turnOffMemberRecords": "cb86b5b50088e4f471b606026575ffa08bf1a99501e42092772bdee527a72b9a",
+        "turnOffScheduleOf": "14f0db2f64fa08e704f726b27dcb45ad935622068e368f73323a3fe634d93eb7",
+        "passMemberRecordsToHeir": "99cf22b36d6893123294fd4998f203edd5d13bbf41cd114933359035a4d897aa"
       }
     },
     {
@@ -138,6 +141,75 @@
       "path": "server/routes/executor.ts",
       "symbols": {
         "authorizeAtWrite": "20e4333c9bc21131032a7966cc1e30de6b4d34bae2a45aa9ae388fd061c587e8"
+      }
+    },
+    {
+      "path": "server/pager-settings.ts",
+      "symbols": {
+        "createPagerSettingsStore": "42d717ad0bda276559d03243fe2737cecd266c9bc683cc7ba9ddb6673088ee33",
+        "endPagerAddress": "3d8422430c933166a874f4b235e09b376a01923a7cfc41e937f0e0ad107cc3e1"
+      }
+    },
+    {
+      "path": "server/web-push-store.ts",
+      "symbols": {
+        "createWebPushStore": "3a7d8722a6c296ff382655b6922ef389ed97fd87da3a88ed7b302145723b6c0f"
+      }
+    },
+    {
+      "path": "server/routes/handlers/push-devices.ts",
+      "symbols": {
+        "pushDevicesHandlers": "13042dd23e46e90b6c2db0d11ac2c90903ef50e5f6dc1f60f427a7a213423d8b"
+      }
+    },
+    {
+      "path": "server/telegram/supervisor.ts",
+      "symbols": {
+        "createTelegramSupervisor": "0f5607cd71da01753431b81ab8cabddb80d40ab5037d30790cc9a8b64af2d2cc"
+      }
+    },
+    {
+      "path": "server/telegram/store.ts",
+      "symbols": {
+        "removeBot": "5b66e78c9d6438eb311a0fa7efc68da5eae8deabd2c7817c20a741cc63e2e71b"
+      }
+    },
+    {
+      "path": "server/discord/supervisor.ts",
+      "symbols": {
+        "createDiscordSupervisor": "7a99b8e7d41f9044f56d4fb99add3db7513377128b5f7afe4f9e469ef9290ef8"
+      }
+    },
+    {
+      "path": "server/discord/store.ts",
+      "symbols": {
+        "removeDiscordMember": "d729bdbbcf3366c152f78a565bcc3d15f82258bf28ada7789f7d16d5c1d7b2f9"
+      }
+    },
+    {
+      "path": "server/whatsapp/supervisor.ts",
+      "symbols": {
+        "createWhatsAppSupervisor": "8092c663766ad3afe7ba9b373334337f638dd07d189bdcd991be508279a58adb"
+      }
+    },
+    {
+      "path": "server/whatsapp/store.ts",
+      "symbols": {
+        "removeLinkFiles": "0bb2353c8ec83b12ad39d1a2de1a392ed428cb17d55de83822b15f854386c392",
+        "removeMemberDir": "89750831f465912a7da5c9ab2dc1f57c578a9cdd4a483ee38003c6d93550b350",
+        "removeSession": "cb49721dab6d921475978d4963e82e1713a9869427964cc29f24840d5ba23923",
+        "listMemberDirs": "0882524f9c0671abad0f91793dcc171c3b5d5fe31f4bc85887d28f215bd582be"
+      }
+    },
+    {
+      "path": "server/cronjob-manager.ts",
+      "symbols": {
+        "createCronjobManager.turnOffCronjob": "a5ffe9cad94f71d3c4eec22113b9c4297c6481a7bd7189f7b8791ef71a9b9ff1",
+        "createCronjobManager.stopJobRuns": "a4e8c592799f03013e6c649f9cb531f8dffd6c439ae0e43fa267b75b14ef0ef3",
+        "createCronjobManager.endJobRuns": "55ca02d08ebf802ed59ddac4a208d3d391fdfba13b457979257685c893881cae",
+        "createCronjobManager.endRun": "07416681433ffa0913d7a6093b04499c9a6bf2c569f6c1fb40343429208a44c4",
+        "createCronjobManager.releaseSession": "e17c64f2fb9bfed7e3a4224292abd18ffeead32b1f5ef76c41863c380eed1647",
+        "createCronjobManager.setCronjobOwner": "b526a2c5b68360e36829b8a98a211b4ca0e6f8f6db4f24151522cbe0e6eb9d04"
       }
     }
   ]

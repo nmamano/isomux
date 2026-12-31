@@ -1,6 +1,6 @@
 # The sign-in model in Tamarin and TLA+
 
-The sign-in model shows how an Isomux office signs people and devices in: sign-in links, email sign-in with its code, the confirm link, sessions, member delete and restore, admin revoke, agents, the offered office tab, and the pairing codes of the browser extension and the computer companion. Tamarin checks the claims that need an attacker who reads, replays and forges every message on the network: no takeover of a session or a device, and what an admin revoke ends. TLC checks the claims that restate the server's checks, on TLA+ copies of the same rules. The rules copy the server's checks; each rule's comment names the function or route it copies. A small spec of its own, `MadeByOwner.tla`, checks what an owner made before they lost the role or were signed out: links for other members and an office move. Another, `RestoredSessions.tla`, checks that no session from before a member removal works after a restore.
+The sign-in model shows how an Isomux office signs people and devices in: sign-in links, email sign-in with its code, the confirm link, sessions, member delete and restore, admin revoke, agents, the offered office tab, and the pairing codes of the browser extension and the computer companion. Tamarin checks the claims that need an attacker who reads, replays and forges every message on the network: no takeover of a session or a device, and what an admin revoke ends. TLC checks the claims that restate the server's checks, on TLA+ copies of the same rules. The rules copy the server's checks; each rule's comment names the function or route it copies. A small spec of its own, `MadeByOwner.tla`, checks what an owner made before they lost the role or were signed out: links for other members and an office move. Another, `RestoredSessions.tla`, checks that no session from before a member removal works after a restore. A third, `AfterSignOut.tla`, checks that an admin revoke ends the member's notification devices, page webhook and chat bridges, and that a removal ends their schedule run in flight.
 
 A lemma stays in Tamarin only when its claim needs the attacker's message deduction (a `K()` fact) or a proof for any number of sessions, or when a kept lemma needs it (a witness that its premise can happen). The comment line `// Tamarin:` above each lemma gives that reason.
 
@@ -34,7 +34,7 @@ Both theories use the same action labels, listed at the top of each file.
 - **Server state.** A persistent fact for what the code keeps, a linear `Row` for a link row (an accept spends it). A pairing code is persistent, and the `code_unspent` restriction makes it single use. The code's checks are guard actions (`Live`, `Held`, `Current`, `CodeHeld`, ...) with a restriction each. No rule consumes and re-creates a state fact: Tamarin cannot close that loop.
 - **Time.** There is no clock. `Expire` and `ExpireCode` are steps that can happen at any time, and `Extend` brings an expired owner link back (`extendRefusal`).
 - **Members.** Delete is two steps, in the code's order, each one a separate mutex section: `DeleteUser` (the paired devices and their codes, then the record, in one synchronous block) and `Evict` (sessions, then links). `Restore` brings the member back with the same id. Nothing compares versions of a member: what a delete does not remove still works after a restore.
-- **Admin revoke** is one step, `Revoke`, as `revokeSignIns` runs it in one mutex section: the sessions, the unused links, and the paired devices with their pending codes. The server also ends the unused links that the member made for others and the office move that they began (`MadeByOwner.tla`), which only takes traces away here. It also removes the sign-in email, which the model leaves out: core counts a mailbox sign-in as an escape. The model has no notification devices, page webhook or chat bridges, which the server ends in the same section: they sign nobody in.
+- **Admin revoke** is one step, `Revoke`, as `revokeSignIns` runs it in one mutex section: the sessions, the unused links, and the paired devices with their pending codes. The server also ends the unused links that the member made for others and the office move that they began (`MadeByOwner.tla`), which only takes traces away here. It also removes the sign-in email, which the model leaves out: core counts a mailbox sign-in as an escape. The notification devices, the page webhook and the chat bridges, which the server ends in the same section, are in `AfterSignOut.tla`: they sign nobody in.
 - **Requests.** A request acts with the session it came with, and the rule that acts checks the session there (`UseSession`). A request can finish after an admin revoke or a delete that started once it was authorized; the link and code mints check the caller's session again at the mint (`mintInvite`, `callerLive`), so the check at the act is the code's. Each acting rule has a browser form (the member's human) and an attacker form (a session it knows).
 - **Channels.** A link reaches the member's human out of band, and mail reaches the mailbox of its address. `LeakLink`, `LeakCookie`, `LeakCode` and `CompromiseMailbox` give each one to the attacker. The session cookie is HttpOnly: only `LeakCookie` gives it out.
 - **Browsers.** A browser signed in as a member holds that member's session. It accepts a link only of that member (the conflict page). A confirm link in a browser signed in as its member confirms the address and makes no session.
@@ -54,7 +54,7 @@ Each one keeps every attack of the code:
 
 ## The TLA+ specs
 
-This section is about the first two specs. [MadeByOwner](#what-an-owner-made) and [RestoredSessions](#sessions-across-a-restore) are about the others.
+This section is about the first two specs. [MadeByOwner](#what-an-owner-made), [RestoredSessions](#sessions-across-a-restore) and [AfterSignOut](#what-a-sign-out-and-a-removal-end) are about the others.
 
 `SignInCore.tla` copies the rules of core.spthy, `SignInEmail.tla` those of email.spthy, without the attacker's knowledge: anyone can use any link, code, session or credential at any time (an accept with no browser, a redeem with no device, the mailbox sign-in). That only adds traces. The rules that only give the attacker something (the leaks, a mailbox or agent compromise, the disk reads, the offered tab) are left out.
 
@@ -92,6 +92,18 @@ A mutant leaves out one guard of the server (`Bugs`). `check.sh` also runs each 
 
 The mutants (`Bugs`) and the `W_*` witnesses work as in `MadeByOwner.tla`.
 
+### What a sign-out and a removal end
+
+`AfterSignOut.tla` has one member and two events. The emergency sign-out (`POST /admin/revoke`) ends three kinds of connection (`Ways`): where the member's pages go (`push`), their bots (`bot`) and their WhatsApp link (`wa`). The removal part has only a schedule and its run. The state space is finite, with three connections and no step bound.
+
+- **A connect is two steps**, the authorization and the write after a wait (the app's answer, a download), so a sign-out can come between them.
+- **Each write of a sign-out can fail**, and a restart can come at any step. The answer reports what was not saved, and the claims do not hold for that part.
+- **The WhatsApp child ends after the sign-out**: it logs out, and then its folder goes. The member can sign in and link again before that.
+- **A removal ends the runs twice**: when the schedules turn off, and when they pass to the heir. An owner can start a run in between.
+- **One kind at a time.** `push` stands for the device store or the page webhook, `bot` for Telegram or Discord.
+
+The mutants (`Bugs`) and the `W_*` witnesses work as in `MadeByOwner.tla`. The mutants `end`, `inFlight` and `report` run for each way alone.
+
 ## What it proves
 
 The numbers are the lemma numbers in the theories; a TLA+ claim keeps the name of its lemma in its comment. Claims 1-4, 10 and 11 restate a guard almost one for one: they show that every path checks it, not that the guard is right. The content is in 5 and 6/7 (TLA+), where several checks combine, and in 8, 9 and 12 (Tamarin).
@@ -116,6 +128,8 @@ The numbers are the lemma numbers in the theories; a TLA+ claim keeps the name o
 `RestoredSessions.tla` has one claim (TLA+): a session from before a member removal signs nobody in after the restore, also after a restart (`OldSessionsDead`).
 
 `MadeByOwner.tla` has claims of its own (TLA+): what an owner made before a delete, a demotion or an admin revoke opens nothing after it (`LinksEnded`, `MoveEnded`), and no such event takes a link that another owner or the admin socket made (`OthersStay`).
+
+`AfterSignOut.tla` has three claims (TLA+). A connection from before an admin revoke, or one that was being made while it ran, carries nothing after it (`WaysEnded`). The end of the old WhatsApp link takes no link made after the revoke (`NewStays`). No call with the token of the member's schedule run works after their removal (`RunEnded`).
 
 Smaller lemmas: `agent_mints_for_manager` (TLA+, core) and `attacker_spawned_agent_is_compromised` (Tamarin, core).
 
@@ -150,7 +164,7 @@ To find a trace again after a rule change: run `tamarin-prover interactive forma
 
 - **API tokens.** A token has no `device:manage`, but it has `agent:manage`: it can spawn an agent, and that agent mints pairing codes. The model counts a stolen token as a compromised agent.
 - **Company sign-in** (`formal/company-sign-in`), a way in of its own. In the steps of this model it refuses links and wall mails, which only takes traces away, and a revoke also disconnects the member's company account.
-- **Failed writes** (but `MadeByOwner.tla` has them for the links and the move, and `RestoredSessions.tla` for the sessions). Paths where a write to the state files fails and the code rolls back.
+- **Failed writes** (but `MadeByOwner.tla` has them for the links and the move, `RestoredSessions.tla` for the sessions, and `AfterSignOut.tla` for the sign-out, not for the removal). Paths where a write to the state files fails and the code rolls back.
 - **The peek.** The accept page reads a link outside the auth mutex (`peekInvite`) to choose what to show. The model has only the check that `acceptInvite` does inside the mutex, as one step.
 - **Owners made later.** Owners exist from the start (`CreateMember(o, 'owner')`); there is no promotion (`MadeByOwner.tla` has one).
 - **A browser that changes member.** A browser whose session ended and that then signs in as another member is a new browser in the model, except for the email code, which signs in the browser that asked (`SignInEmail.tla` `AcceptCode`). A browser keeps its pending cookie after a code accept, which only adds traces.
@@ -171,3 +185,11 @@ To find a trace again after a rule change: run `tamarin-prover interactive forma
 - An office that is locked for the move or moved: none of the three events runs there.
 - A request of the paired new office that is under way at the event. The server stops the copy that runs (`endPull`).
 - An extension by O of another owner's link. It makes the link O's, so an event of O ends it. O learns nothing by it: the answer has no token. `extendInvite` checks O's role, not their session.
+
+`AfterSignOut.tla` also leaves out:
+
+- Agents, API tokens, webhooks and schedules at an admin revoke: they stay.
+- A command run and a message to an agent: they hold no run token. How the process of a command ends is not in the module.
+- Company sign-in's pause (`formal/company-sign-in`).
+- The child of a WhatsApp link that is not complete: such a link is a connect that waits.
+- The content of a message.

@@ -167,12 +167,13 @@ logs=$tla_cache/logs
 
 # The module of a cfg: SignInEmail*.cfg checks SignInEmail.tla,
 # MadeByOwner.cfg MadeByOwner.tla, RestoredSessions.cfg RestoredSessions.tla,
-# every other cfg SignInCore.tla.
+# AfterSignOut.cfg AfterSignOut.tla, every other cfg SignInCore.tla.
 module_of() {
   case "$1" in
     SignInEmail*) echo SignInEmail ;;
     MadeByOwner*) echo MadeByOwner ;;
     RestoredSessions*) echo RestoredSessions ;;
+    AfterSignOut*) echo AfterSignOut ;;
     *) echo SignInCore ;;
   esac
 }
@@ -232,23 +233,22 @@ check_model() {
   fi
 }
 
-# derive <base> <out> <property> <bugs> <watch> [<events> <parts>]: a cfg that
-# checks only <property>, with Bugs and Watch set. <bugs> is a TLA+ set body
-# ('"a","b"'); <watch> is the witness tags, space-separated. <events> and
-# <parts> set those constants of MadeByOwner. A claim that the base cfg lists
-# as a PROPERTY stays one.
+# derive <base> <out> <property> <bugs> <watch> [<constant>=<body>...]: a cfg
+# that checks only <property>, with Bugs and Watch set. <bugs> is a TLA+ set
+# body ('"a","b"'); <watch> is the witness tags, space-separated. Each
+# <constant>=<body> sets one more set constant of the base cfg. A claim that
+# the base cfg lists as a PROPERTY stays one.
 derive() {
-  local set="" tag n=0 kind=INVARIANT
+  local set="" tag n=0 kind=INVARIANT constant
   for tag in $5; do n=$((n + 1)); set="${set:+$set, }\"$n#$tag\""; done
   grep -qE "^PROPERTY (.* )?$3( |\$)" "$here/$1.cfg" && kind=PROPERTY
   sed -e '/^INVARIANT/d' -e '/^PROPERTY/d' \
     -e "s/^    Bugs = .*/    Bugs = {$4}/" \
     -e "s/^    Watch = .*/    Watch = {$set}/" \
     "$here/$1.cfg" >"$2"
-  if [ $# -gt 5 ]; then
-    sed -i.bak -e "s/^    Events = .*/    Events = {$6}/" \
-      -e "s/^    Parts = .*/    Parts = {$7}/" "$2"
-  fi
+  for constant in "${@:6}"; do
+    sed -i.bak "s/^    ${constant%%=*} = .*/    ${constant%%=*} = {${constant#*=}}/" "$2"
+  done
   printf '%s %s\n' "$kind" "$3" >>"$2"
 }
 
@@ -268,7 +268,8 @@ expect() {
 }
 
 # The TLC models that hold every property (README "The TLA+ specs").
-models=(SignInLinks SignInDevices SignInEmail MadeByOwner RestoredSessions)
+models=(SignInLinks SignInDevices SignInEmail MadeByOwner RestoredSessions
+  AfterSignOut)
 
 # <label>|<base cfg>|<tags>: a run of that model meets the tags in order
 # (the witness W; grep MarkAny and Mark( in the .tla for the tags). A
@@ -377,21 +378,35 @@ mutants=(
   'ends:"ends":RestoredSessions:OldSessionsDead'
   'always:"always":RestoredSessions:OldSessionsDead'
   'refuses:"refuses":RestoredSessions:OldSessionsDead'
+  # In AfterSignOut too. The second end of the runs hides offToo alone. The
+  # guards that each way has are in way_mutants.
+  'filesFirst:"filesFirst":AfterSignOut:WaysEnded'
+  'cleanupGen:"cleanupGen":AfterSignOut:NewStays'
+  'endRun:"endRun":AfterSignOut:RunEnded'
+  'endAtPass:"endAtPass":AfterSignOut:RunEnded'
+  'offToo:"offToo","endAtPass":AfterSignOut:RunEnded'
 )
 
-# The witnesses of MadeByOwner and RestoredSessions: states that the shipped
-# model must reach, each an invariant W_* that TLC must report as violated.
+# AfterSignOut with one guard left out, for each way alone: the sign-out ends
+# the way, a connect from before it does not land, a failed write is reported.
+way_mutants=(end inFlight report)
+
+# The witnesses of MadeByOwner, RestoredSessions and AfterSignOut: states that
+# the shipped model must reach, each an invariant W_* that TLC must report as
+# violated.
 owner_witnesses=(W_OtherAfterEvent W_StaleRow W_StaleMove W_NewLinkAfterReturn
   W_NewMoveAfterReturn W_RestoreBeforeTail)
 restored_witnesses=(W_BackInMemory W_NoMark W_Refused W_NewSession
   W_RestoreFirst)
+sign_out_witnesses=(W_NewConnection W_StaleConnect W_LinkWhileEnding
+  W_FailedWrite W_RunAtClose)
 
 # MadeByOwner with every guard left out: each event alone, for the links and
 # for the move, must reach the violation.
 no_guards='"dropLinks","endMove","makerRule","moveRule","mintSession","mintRole","codeAgain","report","promoteEnds","restoreDrops","removeThrows","extendMaker"'
 
 run_tlc_all() {
-  local entry base w label bugs prop event part
+  local entry base w label bugs prop event part way
   for name in "${models[@]}"; do check_model "$name"; done
   for entry in "${witnesses[@]}"; do
     IFS='|' read -r label base w <<<"$entry"
@@ -408,6 +423,18 @@ run_tlc_all() {
     derive "$base" "$scratch/tlc/$base-$w.cfg" "$w" "" ""
     expect "$base-$w" "$base" "$scratch/tlc/$base-$w.cfg" "$w"
   done
+  base=AfterSignOut
+  for w in "${sign_out_witnesses[@]}"; do
+    derive "$base" "$scratch/tlc/$base-$w.cfg" "$w" "" ""
+    expect "$base-$w" "$base" "$scratch/tlc/$base-$w.cfg" "$w"
+  done
+  for bugs in "${way_mutants[@]}"; do
+    for way in push bot wa; do
+      label=$base-$bugs-$way
+      derive "$base" "$scratch/tlc/$label.cfg" WaysEnded "\"$bugs\"" "" "Ways=\"$way\""
+      expect "$label" "$base" "$scratch/tlc/$label.cfg" WaysEnded
+    done
+  done
   base=MadeByOwner
   for w in "${owner_witnesses[@]}"; do
     derive "$base" "$scratch/tlc/$base-$w.cfg" "$w" "" ""
@@ -418,7 +445,7 @@ run_tlc_all() {
       prop=LinksEnded
       [ "$part" = move ] && prop=MoveEnded
       label=$base-noGuards-$event-$part
-      derive "$base" "$scratch/tlc/$label.cfg" "$prop" "$no_guards" "" "\"$event\"" "\"$part\""
+      derive "$base" "$scratch/tlc/$label.cfg" "$prop" "$no_guards" "" "Events=\"$event\"" "Parts=\"$part\""
       expect "$label" "$base" "$scratch/tlc/$label.cfg" "$prop"
     done
   done
