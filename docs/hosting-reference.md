@@ -47,7 +47,7 @@ sudo isomux-harden-ssh
 
 That command applies the SSH hardening and re-runs the check. A pass is a snapshot of the moment it runs - giving root a new key later reopens the hole - so run the command again whenever root's key list changes.
 
-Each Isomux update re-runs a read-only check of the firewall and the SSH boundary on an installer-managed VPS, and prints a warning when either no longer holds. The same check, on demand, is `sudo isomux-verify-hardening --check`; it changes nothing.
+Each Isomux update re-runs a check of the firewall and the SSH boundary on an installer-managed VPS, and prints a warning when either no longer holds. The same check, on demand, is `sudo isomux-verify-hardening --check`; it changes no settings.
 
 ## Parameters
 

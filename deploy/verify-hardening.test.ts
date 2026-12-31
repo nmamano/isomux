@@ -2,15 +2,20 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-const SCRIPT = new URL("./verify-hardening.sh", import.meta.url).pathname;
+const SRC = readFileSync(
+  new URL("./verify-hardening.sh", import.meta.url),
+  "utf8",
+);
 const roots: string[] = [];
 
 function fixture(options: {
@@ -18,11 +23,24 @@ function fixture(options: {
   sshd?: string;
   hardenExit?: number;
   mode?: string;
+  /** No sshd run folder: nobody has connected over SSH since the boot. */
+  noRunDir?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "isomux-verify-hardening-"));
   roots.push(root);
   const bin = join(root, "bin");
-  Bun.spawnSync(["mkdir", "-p", bin]);
+  mkdirSync(bin);
+  // The copy under test, with sshd's run folder moved into the temp tree. A
+  // folder that is already there has a mode of its own, to show it is kept.
+  const runDir = join(root, "run-sshd");
+  if (!options.noRunDir) {
+    mkdirSync(runDir);
+    chmodSync(runDir, 0o711);
+  }
+  const script = join(root, "verify-hardening.sh");
+  const moved = SRC.replace("SSHD_RUN_DIR=/run/sshd", `SSHD_RUN_DIR=${runDir}`);
+  expect(moved).toContain(`SSHD_RUN_DIR=${runDir}`);
+  writeFileSync(script, moved);
   const calls = join(root, "calls");
   if (options.ufw !== undefined) {
     writeFileSync(
@@ -42,6 +60,8 @@ cat "$UFW_OUTPUT"
       `#!/usr/bin/env bash
 printf 'sshd %s\n' "$*" >> "$CALLS"
 [[ $* == '-T' ]] || exit 92
+# As the real one does, before it reads any configuration.
+[[ -d $RUN_DIR ]] || { echo "Missing privilege separation directory: $RUN_DIR" >&2; exit 255; }
 cat "$SSHD_OUTPUT"
 `,
     );
@@ -58,20 +78,35 @@ exit ${options.hardenExit ?? 0}
 `,
   );
   chmodSync(harden, 0o755);
-  const result = Bun.spawnSync(["bash", SCRIPT, options.mode ?? "--check"], {
-    env: {
-      ...process.env,
-      PATH: `${bin}:/usr/bin:/bin`,
-      CALLS: calls,
-      UFW_OUTPUT: join(root, "ufw-output"),
-      SSHD_OUTPUT: join(root, "sshd-output"),
-      HARDEN_TOOL: harden,
+  // A tight umask: the mode of a folder the script makes must not follow it.
+  const result = Bun.spawnSync(
+    [
+      "bash",
+      "-c",
+      'umask 077; exec bash "$@"',
+      "_",
+      script,
+      options.mode ?? "--check",
+    ],
+    {
+      env: {
+        ...process.env,
+        PATH: `${bin}:/usr/bin:/bin`,
+        CALLS: calls,
+        RUN_DIR: runDir,
+        UFW_OUTPUT: join(root, "ufw-output"),
+        SSHD_OUTPUT: join(root, "sshd-output"),
+        HARDEN_TOOL: harden,
+      },
     },
-  });
+  );
   return {
     code: result.exitCode,
     out: `${result.stdout.toString()}${result.stderr.toString()}`,
     calls: existsSync(calls) ? readFileSync(calls, "utf8") : "",
+    runDirMode: existsSync(runDir)
+      ? (statSync(runDir).mode & 0o7777).toString(8)
+      : null,
   };
 }
 
@@ -94,10 +129,11 @@ To                         Action      From
 
 describe("isomux-verify-hardening", () => {
   it("is quiet and not applicable when ufw is absent", () => {
-    const result = fixture({ sshd: "port 2222\n" });
+    const result = fixture({ sshd: "port 2222\n", noRunDir: true });
     expect(result.code).toBe(10);
     expect(result.out).toBe("");
     expect(result.calls).toBe("");
+    expect(result.runDirMode).toBeNull();
   });
 
   it("checks the live sshd port and delegates the SSH boundary", () => {
@@ -106,6 +142,33 @@ describe("isomux-verify-hardening", () => {
     expect(result.calls).toContain("ufw status verbose");
     expect(result.calls).toContain("sshd -T");
     expect(result.calls).toContain("harden --check");
+    expect(result.runDirMode).toBe("711");
+  });
+
+  // Ubuntu 24.04 starts sshd at the first connection, and systemd makes the
+  // run folder then. Before that, sshd reports nothing (task 76b00158).
+  it.each(["--check", "--check-firewall"])(
+    "%s passes when nobody has connected over SSH since the boot",
+    (mode) => {
+      const result = fixture({
+        ufw: GOOD_UFW,
+        sshd: "port 2222\n",
+        noRunDir: true,
+        mode,
+      });
+      expect({ code: result.code, out: result.out }).toEqual({
+        code: 0,
+        out: expect.stringContaining("passed"),
+      });
+      // What systemd gives it (RuntimeDirectoryMode of ssh.service).
+      expect(result.runDirMode).toBe("755");
+    },
+  );
+
+  it("makes no sshd run folder on a box with no sshd", () => {
+    const result = fixture({ ufw: GOOD_UFW, noRunDir: true });
+    expect(result.code).toBe(0);
+    expect(result.runDirMode).toBeNull();
   });
 
   it("reports an inactive firewall without changing it", () => {

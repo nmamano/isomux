@@ -520,8 +520,13 @@ installer() {
   # The image layers keep the order of the build that made them: this run's
   # order goes into the box before the installer's own apt runs.
   step apt-mirrors docker exec "$name" isomux-smoke-apt-mirrors "$apt_order"
-  # The guide's admin is connected over SSH when the installer runs.
-  step ssh docker exec "$name" systemctl start ssh.service
+  # Hosted runs the installer over SSH, so sshd runs there. The other paths
+  # keep the state of a server that nobody has connected to since its boot (a
+  # web console, first-boot user data): sshd is not started, and /run/sshd does
+  # not exist.
+  if [[ $path == hosted ]]; then
+    step ssh docker exec "$name" systemctl start ssh.service
+  fi
   serve_revision_step
   # A root-owned repository served over git://, so that root and the service
   # account can both fetch it.

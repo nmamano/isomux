@@ -3214,7 +3214,8 @@ ISOMUX_RESCUE_ROOT_SH
 install_hardening_verifier() {
   write_file "$VERIFY_HARDENING_TOOL" 755 <<'ISOMUX_VERIFY_HARDENING_SH'
 #!/usr/bin/env bash
-# isomux-verify-hardening - read-only checks for an isomux VPS.
+# isomux-verify-hardening - checks for an isomux VPS. They change no settings;
+# the one thing they can make is the empty folder in ensure_sshd_run_dir.
 #
 # The installer runs this after it configures the firewall. The updater runs it
 # only on a box whose Caddyfile still carries the installer marker. Operators
@@ -3228,6 +3229,7 @@ install_hardening_verifier() {
 set -Eeuo pipefail
 
 HARDEN_TOOL=${HARDEN_TOOL:-/usr/local/sbin/isomux-harden-ssh}
+SSHD_RUN_DIR=/run/sshd
 TAG=isomux-verify-hardening
 
 log() { printf '[%s] %s\n' "$TAG" "$*"; }
@@ -3237,10 +3239,22 @@ usage() {
 Usage: isomux-verify-hardening --check
 
 Checks the active firewall against the ports the installer expects, then runs
-the SSH privilege check. It changes nothing.
+the SSH privilege check. It changes no settings. If /run/sshd is missing, it
+makes that empty folder, because sshd does not answer without it.
 
 Exit status: 0 passed, 1 failed, 2 could not tell, 10 no ufw installation.
 EOF
+}
+
+# sshd -T and sshd -t fail while this folder is missing. It is the
+# RuntimeDirectory of ssh.service, and Ubuntu 24.04 starts that service at the
+# first connection, so a box with no SSH connection since the boot does not
+# have it. Made as systemd makes it: sshd refuses another owner or a folder
+# that others can write to. A failure here shows up as sshd's own.
+ensure_sshd_run_dir() {
+  if command -v sshd >/dev/null && [[ ! -d $SSHD_RUN_DIR ]]; then
+    install -d -m 755 "$SSHD_RUN_DIR" 2>/dev/null || true
+  fi
 }
 
 firewall_check() {
@@ -3260,6 +3274,7 @@ firewall_check() {
   ports=$'80\n443'
   if command -v sshd >/dev/null; then
     local ssh_ports
+    ensure_sshd_run_dir
     ssh_ports=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }') || true
     if [[ -z $ssh_ports ]]; then
       shortfall+="; sshd would not report its listening port"
@@ -3444,7 +3459,7 @@ install_harden_tool() {
 # Usage (as root):
 #   isomux-harden-ssh            apply, then check
 #   isomux-harden-ssh --apply    apply only
-#   isomux-harden-ssh --check    check only, change nothing
+#   isomux-harden-ssh --check    check only, change no settings
 #   isomux-harden-ssh --help
 #
 # Exit status:
@@ -3459,6 +3474,7 @@ set -Eeuo pipefail
 SERVICE_USER=isomux
 SERVICE_HOME=/home/isomux
 SSHD_CONFIG_D=/etc/ssh/sshd_config.d
+SSHD_RUN_DIR=/run/sshd
 # sshd keeps the FIRST value it reads for a keyword and reads the drop-in
 # directory in name order, so the hardening file has to sort ahead of whatever
 # the provider image shipped. Contabo's cloud-init writes a 50-cloud-init.conf
@@ -3486,7 +3502,10 @@ Usage: isomux-harden-ssh [--apply | --check]
   (no option)  apply key-only SSH auth, then check that the $SERVICE_USER
                account cannot log in as root
   --apply      apply only
-  --check      check only, change nothing
+  --check      check only, change no settings
+
+Each run makes the empty folder /run/sshd if it is missing, because sshd does
+not answer without it.
 
 Exit status: 0 passed, 1 failed, 2 could not tell, 3 usage error.
 EOF
@@ -3502,6 +3521,17 @@ as_service_user() {
   runuser -u "$SERVICE_USER" -- env -i \
     "HOME=$SERVICE_HOME" "USER=$SERVICE_USER" "LOGNAME=$SERVICE_USER" \
     "PATH=/usr/local/bin:/usr/bin:/bin" "TERM=dumb" "LC_ALL=C" "$@"
+}
+
+# sshd -T and sshd -t fail while this folder is missing. It is the
+# RuntimeDirectory of ssh.service, and Ubuntu 24.04 starts that service at the
+# first connection, so a box with no SSH connection since the boot does not
+# have it. Made as systemd makes it: sshd refuses another owner or a folder
+# that others can write to. A failure here shows up as sshd's own.
+ensure_sshd_run_dir() {
+  if command -v sshd >/dev/null && [[ ! -d $SSHD_RUN_DIR ]]; then
+    install -d -m 755 "$SSHD_RUN_DIR" 2>/dev/null || true
+  fi
 }
 
 # One effective sshd setting, read from sshd's own resolved config.
@@ -4351,6 +4381,7 @@ main() {
       ;;
   esac
   [[ $EUID -eq 0 ]] || die "must run as root (try: sudo isomux-harden-ssh)"
+  ensure_sshd_run_dir
   local rc=0
   if [[ $mode != check ]]; then
     apply_hardening || rc=$?

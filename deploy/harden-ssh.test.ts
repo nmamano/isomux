@@ -29,6 +29,8 @@ import {
   mkdirSync,
   rmSync,
   chmodSync,
+  statSync,
+  symlinkSync,
 } from "fs";
 import { tmpdir } from "os";
 import { basename, join } from "path";
@@ -41,6 +43,9 @@ let stubs = "";
 let testable = "";
 let configDir = "";
 let authorizedKeys = "";
+// sshd's run folder, for the script copy and the sshd stub: one shared folder
+// that exists, or a case's own path in STUB_RUN_DIR.
+let runDir = "";
 
 /** Write an executable stub that shadows a real binary during the test. */
 function stub(name: string, body: string) {
@@ -55,11 +60,14 @@ beforeAll(() => {
   mkdirSync(stubs);
 
   // The copy under test, minus the root guard (which is pinned separately),
-  // with the two absolute paths the apply path writes to and reads from, and
-  // the home directories the key scan reads, moved into the temp tree.
+  // with the two absolute paths the apply path writes to and reads from, the
+  // home directories the key scan reads, and sshd's run folder, moved into the
+  // temp tree.
   testable = join(dir, "harden-ssh.sh");
   configDir = join(dir, "sshd_config.d");
   authorizedKeys = join(dir, "authorized_keys");
+  mkdirSync(join(dir, "run-sshd"));
+  runDir = `\${STUB_RUN_DIR:-${dir}/run-sshd}`;
   writeFileSync(authorizedKeys, "ssh-ed25519 AAAAstub operator@laptop\n");
   const stripped = SRC.replace(
     /^\s*\[\[ \$EUID -eq 0 \]\] \|\| die .*$/m,
@@ -69,6 +77,8 @@ beforeAll(() => {
       "SSHD_CONFIG_D=/etc/ssh/sshd_config.d",
       `SSHD_CONFIG_D=${configDir}`,
     )
+    // A function, so that the "$" in the value is not a replace pattern.
+    .replace("SSHD_RUN_DIR=/run/sshd", () => `SSHD_RUN_DIR=${runDir}`)
     .replace(
       "AUTHORIZED_KEYS_FILES=(/root/.ssh/authorized_keys /home/*/.ssh/authorized_keys)",
       `AUTHORIZED_KEYS_FILES=(${authorizedKeys})`,
@@ -79,6 +89,7 @@ beforeAll(() => {
     );
   expect(stripped).not.toContain("$EUID -eq 0");
   expect(stripped).toContain(`SSHD_CONFIG_D=${configDir}`);
+  expect(stripped).toContain(`SSHD_RUN_DIR=${runDir}`);
   expect(stripped).toContain(`AUTHORIZED_KEYS_FILES=(${authorizedKeys})`);
   expect(stripped).toContain(`for dir in ${dir}/root/.ssh`);
   writeFileSync(testable, stripped);
@@ -130,10 +141,12 @@ exit "\${STUB_SSH_RC:-0}"`,
   // pair the apply path leans on. The three policy lines default to a box where
   // the hardening wins; "omit" drops a line entirely, for the missing-value
   // case. STUB_BOX_ROOTLOGIN is the box's own PermitRootLogin, which our
-  // drop-in overrides only when it carries the line.
+  // drop-in overrides only when it carries the line. Without its run folder,
+  // sshd stops before it reads any configuration, for both options.
   stub(
     "sshd",
-    `case "\${1:-}" in
+    `[[ -d "${runDir}" ]] || { echo "Missing privilege separation directory: ${runDir}" >&2; exit 255; }
+case "\${1:-}" in
   -T)
     [[ -z "\${STUB_SSHD_T_RC:-}" ]] || exit "$STUB_SSHD_T_RC"
     [[ -z "\${STUB_SSHD_T_EMPTY:-}" ]] || exit 0
@@ -696,6 +709,56 @@ describe.concurrent("harden-ssh.sh --check", () => {
     expect(output).toContain("no way in was found");
     expect(output).toContain("locked-key");
     rmSync(serviceHome, { recursive: true, force: true });
+  });
+});
+
+// Ubuntu 24.04 starts sshd at the first connection, and systemd makes sshd's
+// run folder then. Until that, every sshd call fails (task 76b00158).
+describe("harden-ssh.sh when nobody has connected over SSH since the boot", () => {
+  const mode = (path: string) => (statSync(path).mode & 0o7777).toString(8);
+
+  it("--apply hardens the box", async () => {
+    rmSync(configDir, { recursive: true, force: true });
+    const missing = join(dir, "run-apply");
+    const { code, output } = await apply({ STUB_RUN_DIR: missing });
+    expect({ code, output }).toEqual({ code: 0, output: expect.any(String) });
+    expect(existsSync(dropin())).toBe(true);
+    expect(mode(missing)).toBe("755");
+  });
+
+  it("--check reads where sshd listens", async () => {
+    const missing = join(dir, "run-check");
+    const { code, output } = await check({
+      STUB_RUN_DIR: missing,
+      STUB_SSH_TRANSCRIPT: DENIED,
+      STUB_SSH_RC: "255",
+    });
+    expect({ code, output }).toEqual({ code: 0, output: expect.any(String) });
+  });
+
+  it("a run folder that cannot be made is UNKNOWN, not a FAIL", async () => {
+    // Exit 1 says that the account can reach root. A failed command that ends
+    // the script under set -e would say exactly that.
+    const file = join(dir, "not-a-folder");
+    writeFileSync(file, "");
+    const { code, output } = await check({
+      STUB_RUN_DIR: join(file, "sshd"),
+      STUB_SSH_TRANSCRIPT: DENIED,
+      STUB_SSH_RC: "255",
+    });
+    expect({ code, output }).toEqual({ code: 2, output: expect.any(String) });
+  });
+
+  it("makes no run folder on a box with no sshd", async () => {
+    const bin = join(dir, "bin-no-sshd");
+    mkdirSync(bin);
+    for (const tool of ["bash", "install"]) {
+      symlinkSync(Bun.which(tool)!, join(bin, tool));
+    }
+    const missing = join(dir, "run-no-sshd");
+    const { code } = await apply({ PATH: bin, STUB_RUN_DIR: missing });
+    expect(code).toBe(0);
+    expect(existsSync(missing)).toBe(false);
   });
 });
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# isomux-verify-hardening - read-only checks for an isomux VPS.
+# isomux-verify-hardening - checks for an isomux VPS. They change no settings;
+# the one thing they can make is the empty folder in ensure_sshd_run_dir.
 #
 # The installer runs this after it configures the firewall. The updater runs it
 # only on a box whose Caddyfile still carries the installer marker. Operators
@@ -13,6 +14,7 @@
 set -Eeuo pipefail
 
 HARDEN_TOOL=${HARDEN_TOOL:-/usr/local/sbin/isomux-harden-ssh}
+SSHD_RUN_DIR=/run/sshd
 TAG=isomux-verify-hardening
 
 log() { printf '[%s] %s\n' "$TAG" "$*"; }
@@ -22,10 +24,22 @@ usage() {
 Usage: isomux-verify-hardening --check
 
 Checks the active firewall against the ports the installer expects, then runs
-the SSH privilege check. It changes nothing.
+the SSH privilege check. It changes no settings. If /run/sshd is missing, it
+makes that empty folder, because sshd does not answer without it.
 
 Exit status: 0 passed, 1 failed, 2 could not tell, 10 no ufw installation.
 EOF
+}
+
+# sshd -T and sshd -t fail while this folder is missing. It is the
+# RuntimeDirectory of ssh.service, and Ubuntu 24.04 starts that service at the
+# first connection, so a box with no SSH connection since the boot does not
+# have it. Made as systemd makes it: sshd refuses another owner or a folder
+# that others can write to. A failure here shows up as sshd's own.
+ensure_sshd_run_dir() {
+  if command -v sshd >/dev/null && [[ ! -d $SSHD_RUN_DIR ]]; then
+    install -d -m 755 "$SSHD_RUN_DIR" 2>/dev/null || true
+  fi
 }
 
 firewall_check() {
@@ -45,6 +59,7 @@ firewall_check() {
   ports=$'80\n443'
   if command -v sshd >/dev/null; then
     local ssh_ports
+    ensure_sshd_run_dir
     ssh_ports=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }') || true
     if [[ -z $ssh_ports ]]; then
       shortfall+="; sshd would not report its listening port"
