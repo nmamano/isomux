@@ -20,6 +20,7 @@ import {
   memberHostRefusal,
   memberMoveHost,
   setMemberConnectedHook,
+  tellMemberConnected,
 } from "./member-hosts.ts";
 import type { ScheduleHold } from "./cronjob-host-hold.ts";
 import {
@@ -860,7 +861,12 @@ function endCall(userId: string, osUserName: string | null): void {
   } finally {
     goingOn.delete(userId);
     if (osUserName !== null) busyOsUsers.delete(osUserName);
-    deps.appsPutBack(userId);
+    try {
+      deps.appsPutBack(userId);
+    } finally {
+      // Last, on apps that are back. A listener's error is logged, not thrown.
+      tellMemberConnected(userId);
+    }
   }
 }
 

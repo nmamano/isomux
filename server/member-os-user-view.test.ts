@@ -382,6 +382,7 @@ describe("the state", () => {
       try {
         for (const moving of [true, false]) {
           resetMemberHosts();
+          heard.length = 0;
           recordMemberOsUser(made.user.id, osUser, { moving });
           expect(await connectMemberHost(made.user.id)).toBe(true);
           expect({ moving, heard: heard.length }).toEqual({

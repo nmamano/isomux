@@ -757,7 +757,8 @@ export async function bootApps({
   step("onMemberConnected(reconcileMemberApps)", () => {
     stopMemberAppReconcile?.();
     passMemberApps = (userId) => reconcileMemberApps(userId, appSecrets);
-    const connects = onMemberConnected(passMemberApps);
+    // The passes above did the apps of the members who are connected now.
+    const connects = onMemberConnected(passMemberApps, { laterOnly: true });
     const returns = onMemberRunnerBack((userId) => {
       // As at a connect: the 60 s wait after a call that failed ends, and the
       // start errors held for the member's apps go with it.

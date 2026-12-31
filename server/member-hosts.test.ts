@@ -31,21 +31,26 @@ import {
 import { RunnerAgentHost } from "./agent-runner/client.ts";
 import { startRunner } from "./agent-runner/runner.ts";
 import {
+  clearMemberMoving,
   connectMemberHost,
   connectMemberHosts,
   createNotReadyHost,
   hostFor,
+  markMemberMoving,
   MEMBER_HOST_NOT_READY,
+  memberHostConnected,
   memberHostRefusal,
   memberRunnerSocketPath,
   memberCodeTreeChecks,
   memberTrustedChecks,
   NOT_READY_PATH,
+  onMemberConnected,
   readPrimaryGroup,
   resetMemberHosts,
   setMemberHostDeps,
   setMemberConnectedHook,
   setMemberRunnerRoot,
+  tellMemberConnected,
   writeMemberCaBundles,
   type MemberCheckInput,
   type MemberHostDeps,
@@ -1175,6 +1180,151 @@ describe("connectMemberHost", () => {
     });
     expect(await connectMemberHost("u-alice")).toBe(false);
     expect(hostFor("u-alice")).not.toBeInstanceOf(RunnerAgentHost);
+  });
+});
+
+// Task 3bb87129. The boot connects the members before the server adds its
+// listeners, so a listener also hears of the members connected already.
+describe("a listener of the member connects", () => {
+  const ends: (() => void)[] = [];
+  afterEach(() => {
+    for (const end of ends.splice(0)) end();
+  });
+
+  function stand(over: Partial<MemberHostDeps> = {}): void {
+    setMemberHostDeps({
+      readPeerUid: () => UID,
+      lookupUser: () => ({ uid: UID, gid: 4242, groups: [4242] }),
+      checks: () => [],
+      ...TEST_RUNTIME_DEPS,
+      connectRunner: async (_socket, opts) => ({
+        host: {
+          ...localAgentHost,
+          kind: "runner",
+          member: opts.userId,
+          agentRoot: () => join(dir, opts.userId),
+        } as AgentHost,
+        runtimeHash: TEST_RUNTIME_HASH,
+        exit: async () => {},
+        watchAnswers: unwatched,
+      }),
+      tieProxyUid: async () => true,
+      caBundle: () => null,
+      retryMs: 60_000,
+      ...over,
+    });
+  }
+  const osUserOf = (id: string) => ({ name: `isomux-${id}`, uid: UID });
+  async function connect(...ids: string[]): Promise<void> {
+    for (const id of ids) {
+      recordMemberOsUser(id, osUserOf(id));
+      expect(await connectMemberHost(id)).toBe(true);
+    }
+  }
+  function listen(opts?: { laterOnly?: true }): string[] {
+    const heard: string[] = [];
+    ends.push(onMemberConnected((id) => void heard.push(id), opts));
+    return heard;
+  }
+
+  it("hears once of each member connected already, also when it throws, and once of each later connect until it ends", async () => {
+    stand();
+    await connect("u-alice", "u-bob");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const heard: string[] = [];
+      const end = onMemberConnected((id) => {
+        heard.push(id);
+        throw new Error("a listener broke");
+      });
+      ends.push(end);
+      expect([...heard].sort()).toEqual(["u-alice", "u-bob"]);
+      heard.length = 0;
+      await connect("u-bob");
+      expect(heard).toEqual(["u-bob"]);
+      end();
+      await connect("u-alice");
+      expect(heard).toEqual(["u-bob"]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("with laterOnly hears of the next connects only", async () => {
+    stand();
+    await connect("u-alice");
+    const heard = listen({ laterOnly: true });
+    expect(heard).toEqual([]);
+    await connect("u-alice");
+    expect(heard).toEqual(["u-alice"]);
+  });
+
+  // The connect is between the member's host and its listeners: it writes the
+  // CA bundle that the office made meanwhile.
+  it("hears once of a connect that it was added in the middle of", async () => {
+    let bundle: string | null = null;
+    let heard: string[] | null = null;
+    stand({
+      tieProxyUid: async () => {
+        bundle = "PEM";
+        return true;
+      },
+      caBundle: () => bundle,
+      writeCaBundle: async () => {
+        // The enabling condition: her host is there, and nobody heard yet.
+        expect(memberHostConnected("u-alice")).toBe(true);
+        heard = listen();
+      },
+    });
+    await connect("u-alice");
+    expect(heard as string[] | null).toEqual(["u-alice"]);
+  });
+
+  it("hears once of a connect when another listener of that connect added it", async () => {
+    stand();
+    let heard: string[] | null = null;
+    ends.push(onMemberConnected(() => void (heard ??= listen())));
+    await connect("u-alice");
+    expect(heard as string[] | null).toEqual(["u-alice"]);
+  });
+
+  // Every verb of the root command ends with the call, also one that moved
+  // nothing (server/member-user-admin.ts).
+  it("hears of a connect while her files move at the end of the move, once", async () => {
+    stand();
+    const heard = listen();
+    markMemberMoving("u-alice");
+    await connect("u-alice");
+    tellMemberConnected("u-alice");
+    expect(heard).toEqual([]);
+    clearMemberMoving("u-alice");
+    tellMemberConnected("u-alice");
+    expect(heard).toEqual(["u-alice"]);
+    tellMemberConnected("u-alice");
+    expect(heard).toEqual(["u-alice"]);
+  });
+
+  // As at a connect: nothing of the member's starts then.
+  it.each([
+    ["her files move", () => markMemberMoving("u-alice")],
+    [
+      "the move of her files did not finish",
+      () =>
+        recordMemberOsUser("u-alice", osUserOf("u-alice"), { moving: true }),
+    ],
+    [
+      "her record names another OS user",
+      () => recordMemberOsUser("u-alice", osUserOf("u-other")),
+    ],
+  ])("does not hear of a connected member when %s", async (_n, change) => {
+    stand();
+    await connect("u-alice", "u-bob");
+    change();
+    // Bob shows that the listener was told of the others.
+    expect(listen()).toEqual(["u-bob"]);
+    clearMemberMoving("u-alice");
+    recordMemberOsUser("u-alice", osUserOf("u-alice"));
+    expect([...listen()].sort()).toEqual(["u-alice", "u-bob"]);
   });
 });
 

@@ -16,6 +16,8 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { markedEnv } from "../agent-host.ts";
+import { PROCESS_MARKER_ENV } from "../process-guard.ts";
 import {
   AgentMovingError,
   memberSwitchRunning,
@@ -1105,5 +1107,30 @@ describe("a manager change on one host", () => {
     const freed = w.goOn(w.alice.id);
     w.appsLeft();
     expect((await freed).body).toMatchObject({ ok: true });
+  }, 30_000);
+});
+
+// Task 3bb87129. The member connects while their files move, when the
+// listeners of the member connects hear nothing, and no connect follows.
+describe("a member whose own OS user was switched on", () => {
+  it("gets the chat line of a stop that their runner reports, once, with no restart of the office", async () => {
+    const w = await world("on");
+    const lines = () =>
+      w.am.getAgentLogs(w.id).filter((e) => e.kind === "error").length;
+    expect(lines()).toBe(0);
+    const switched = w.switchOver();
+    w.appsLeft();
+    expect((await switched).body).toMatchObject({ ok: true, ready: true });
+    expect(w.recordKind()).toBe("isolated");
+    const noEnv: Record<string, string | undefined> = {};
+    iso!.member.tellStop({
+      stopId: "stop-1",
+      marker: markedEnv(noEnv, w.id)[PROCESS_MARKER_ENV]!,
+      processes: 1_234,
+      threads: 5_678,
+      reason: "processes",
+      scope: "command",
+    });
+    expect(lines()).toBe(1);
   }, 30_000);
 });

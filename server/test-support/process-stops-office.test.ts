@@ -18,6 +18,7 @@ import {
   type AgentHost,
 } from "../agent-host.ts";
 import { openCodeSessionStarted } from "../backends/opencode/supervisor.ts";
+import { connectMemberHost } from "../member-hosts.ts";
 import { getUserByName } from "../users.ts";
 import {
   parseProcessMarker,
@@ -285,6 +286,22 @@ describe("who hears of a stop", () => {
     iso.member.tellStop(stopOf(hers));
     expect(guardLines(others)).toEqual([]);
     expect(guardLines(hers)).toHaveLength(1);
+  });
+
+  // Task 3bb87129: the office's boot connects each member's runner before the
+  // server starts.
+  it("is told, once, also when the member's runner connected before the server started", async () => {
+    await srv.seedMember("Alice");
+    const alice = getUserByName("Alice")!.id;
+    iso = await isolateMember(alice);
+    srv = await srv.restart();
+    const hers = await agent("Alice's", "Alice");
+    iso.member.tellStop(memoryStopOf(hers));
+    expect(guardLines(hers)).toHaveLength(1);
+    // A new connect replaces the watch: the next stop is told once too.
+    expect(await connectMemberHost(alice)).toBe(true);
+    iso.member.tellStop(memoryStopOf(hers));
+    expect(guardLines(hers)).toHaveLength(2);
   });
 
   it.each([

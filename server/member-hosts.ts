@@ -78,6 +78,9 @@ interface Connected {
   // Whether its runner answers now, from the runner's guard connection
   // (MemberRunner.watchAnswers). `since`: performance.now() when it was gone.
   runner: { kind: "answers" } | { kind: "lost"; since: number };
+  // The connect listeners heard of this connect. A listener that is added
+  // before that hears of it with them, not at once.
+  told: boolean;
   unwatch: () => void;
 }
 
@@ -98,6 +101,7 @@ function setConnected(
   const next: Connected = {
     ...entry,
     runner: { kind: "answers" },
+    told: false,
     unwatch: () => {},
   };
   connected.set(userId, next);
@@ -141,15 +145,62 @@ const MOVED_IN_REASON =
 const UNFINISHED_REASON =
   "the move of the member's files did not finish; run the turn-on command again";
 let connectedHook: ((userId: string) => void) | null = null;
-// Called after each connect of a member who is not moving: the office's
-// own work for a connected member, such as their skill lists and folders.
+// The office's own work for a connected member, such as their skill lists and
+// folders: called once for each connect (tellMemberConnected).
 const connectedListeners = new Set<(userId: string) => void>();
 
-// Adds a listener; the result removes it.
+// The member's connected host when the office's work for them may run: for
+// their current record, with no move of their files that runs or did not
+// finish.
+function connectedForWork(userId: string): Connected | undefined {
+  const state = memberOsUserState(userId);
+  return memberHostConnected(userId) &&
+    !moving.has(userId) &&
+    state.kind === "isolated" &&
+    !state.unfinished
+    ? connected.get(userId)
+    : undefined;
+}
+
+// Tells the listeners of the member's connect, when they did not hear of it
+// and the office's work for the member may run. Called at the connect, and at
+// the end of a move of their files (member-user-admin.ts), whose connect came
+// while they moved.
+export function tellMemberConnected(userId: string): void {
+  const entry = connectedForWork(userId);
+  if (!entry || entry.told) return;
+  entry.told = true;
+  // A copy: a listener that is added in here is told at once.
+  for (const listener of [...connectedListeners])
+    tellConnected(listener, userId);
+}
+
+function tellConnected(
+  listener: (userId: string) => void,
+  userId: string,
+): void {
+  try {
+    listener(userId);
+  } catch (error) {
+    console.error(
+      `[member-hosts] ${userId}: a connect listener failed: ${(error as Error).message}`,
+    );
+  }
+}
+
+// Adds a listener; the result removes it. It is called at once for each
+// member who is connected already, since the boot connects the members before
+// it makes most listeners, and then once for each connect. A connect while the
+// member's files move counts at the end of the move. `laterOnly`: only for each
+// connect from now on, for a caller with its own pass at the boot.
 export function onMemberConnected(
   listener: (userId: string) => void,
+  opts: { laterOnly?: true } = {},
 ): () => void {
   connectedListeners.add(listener);
+  if (!opts.laterOnly)
+    for (const userId of [...connected.keys()])
+      if (connectedForWork(userId)?.told) tellConnected(listener, userId);
   return () => connectedListeners.delete(listener);
 }
 
@@ -298,9 +349,9 @@ const runnerBackListeners = new Set<(userId: string) => void>();
 // answers again, also after a short gap; the result removes it. It is also
 // called while the member's files move or their move is not finished: a listener
 // checks that itself. A new connect does not call it, and onMemberConnected is
-// silent for such a member: a connect in place of a lost runner tells neither.
-// Work that waited then runs at the end of the move (appsPutBack,
-// server/member-app-move.ts).
+// silent for such a member: a connect in place of a lost runner tells neither
+// then. Work that waited runs at the end of the move (appsPutBack,
+// server/member-app-move.ts, and tellMemberConnected).
 export function onMemberRunnerBack(
   listener: (userId: string) => void,
 ): () => void {
@@ -1018,15 +1069,7 @@ async function connectNow(userId: string): Promise<boolean> {
   console.log(`[member-hosts] ${userId} runs as ${osUser.name}`);
   // A move that did not finish: as during a move, nothing of the member's
   // starts until enable runs again.
-  if (!moving.has(userId) && !now.unfinished)
-    for (const listener of connectedListeners)
-      try {
-        listener(userId);
-      } catch (error) {
-        console.error(
-          `[member-hosts] ${userId}: a connect listener failed: ${(error as Error).message}`,
-        );
-      }
+  tellMemberConnected(userId);
   if (!moving.has(userId) && connectedHook) {
     try {
       connectedHook(userId);

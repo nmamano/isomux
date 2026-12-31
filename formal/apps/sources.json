@@ -32,7 +32,7 @@
         "refuseAppThatMayNotRun": "338c85709767d7d03351931185cccb741b3f6cc0419d646010a6b2c62a682d60",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
         "updateAppOwner": "0d4dff320f3ad5396661cf525f28762e6ac559d91ea54c3f2b033450d8976dbe",
-        "bootApps": "a42bec2beb51d81b810e82ce6f28d7af3f1abe577139b7a2d69caa528aa7caca",
+        "bootApps": "fb1a56c8380bc18233e0e671c2b1a6dc49e9d2bacd4383fbefb5e1ab48dc226c",
         "reconcileMemberApps": "49ebbc1c6c71410a0afdeb943fd922ede8dc42bb8ed0afaacf99b0feacc966f7",
         "putBackAppsOf": "5ed161f5bdf13b3c05eea2a2c253b8c00700b9e1d566cb005daee74876bccd3e"
       }
@@ -177,14 +177,14 @@
     {
       "path": "server/member-hosts.ts",
       "symbols": {
-        "setConnected": "61b504ae56e09a550c2ee5202e109e6ba302c36bd7056a2e7df454d2d6c33808",
+        "setConnected": "04257cd9425bb55f81d6d0df34c29a8c35c975993d83dcd5fba3b6a87ce9aebc",
         "connectMemberHost": "8630304a24fd407e40adfbc15ec5423c5023c3cf6637c84e836ea161a5c42106"
       }
     },
     {
       "path": "server/member-user-admin.ts",
       "symbols": {
-        "endCall": "79fb72754e61b3cd7ede4eaa7eb18325b4d6460169bda608556e31087a548695"
+        "endCall": "c4d51716dd103562ce94617fcce7a3b8be5f8e3660ceaba24d5f668851b07f0d"
       }
     },
     {
