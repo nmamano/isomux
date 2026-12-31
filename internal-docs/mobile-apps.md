@@ -76,7 +76,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Files to attach and to save: built. The QR scanner: built, on the app's own page (`mobile/web/scan.ts`), one for both phones. The demo: built, the one of isomux.com as pages of the app (`mobile/build.ts`).
 4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) `share` comes with task 7. An office without the channel has dark bars on Android. After a sign-in, neither Back nor the swipe leads to the sign-in page again.
 5. Notifications: open (section 3).
-6. "Open in the Isomux app": the app's side (built); `isomux.com/open`, its two files under `/.well-known` and the button on the invite page, when a store has the app. Company sign-in: both halves (built); the page `isomux.com/app/signed-in`, and in Apple's file `webcredentials` beside `applinks`, else the iPhone's sheet closes with no word. The real sheets are to be tried on real phones.
+6. "Open in the Isomux app": the app's side (built); `isomux.com/open`, its two files under `/.well-known` and the button on the invite page, when a store has the app. Company sign-in: both halves and the page `isomux.com/app/signed-in` (built); in Apple's file `webcredentials` beside `applinks`, else the iPhone's sheet closes with no word. The real sheets are to be tried on real phones.
 7. Share to an agent ("Sharing" in section 7): the page, Android, iPhone.
 8. (Built: consent, Report, the iPhone's privacy manifest.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review.
 

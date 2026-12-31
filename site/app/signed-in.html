@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The phone apps take this address back from a company sign-in, so a person
+         sees this page only when the phone did not hand it over. The part after #
+         holds the office and its sign-in answer: remove it first. This page loads
+         nothing, links nowhere and has no analytics. -->
+    <script>
+      history.replaceState(null, "", location.pathname);
+    </script>
+    <title>Isomux sign-in</title>
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        font:
+          17px/1.5 system-ui,
+          sans-serif;
+        margin: 20vh auto 0;
+        max-width: 22rem;
+        padding: 0 24px;
+        text-align: center;
+      }
+      h1 {
+        font-size: 1.4rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Go back to the Isomux app</h1>
+    <p>If you are not signed in there, sign in again.</p>
+  </body>
+</html>
