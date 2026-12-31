@@ -538,7 +538,7 @@ wait_for_package_manager() {
     if package_manager_locked; then
       free=0
       if ((waited >= APT_LOCK_TIMEOUT_SECONDS)); then
-        FAILURE_HINT="Ubuntu's package manager was still busy after $limit minutes, in use by $(package_lock_holders). When that has finished, run the same command again; it skips what is already done."
+        FAILURE_HINT="Ubuntu's package manager was still busy after $limit minutes, in use by $(package_lock_holders). Run the same command again: it waits up to $limit more minutes and skips what is already done."
         return 100
       fi
     elif [[ -n $FIRST_BOOT_SETTLED ]] ||
