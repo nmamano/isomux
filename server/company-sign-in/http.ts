@@ -4,6 +4,7 @@
 // Connect and Test (rules.ts).
 
 import { GOOGLE_ISSUER } from "../../shared/company-sign-in.ts";
+import { isIsomuxApp } from "../../shared/in-app-view.ts";
 import { randomBytes } from "crypto";
 import {
   acceptCompanyAccount,
@@ -75,6 +76,15 @@ const MAX_EXCHANGES_AT_ONCE = 20;
 const MAX_CALLBACKS_PER_CLIENT_MINUTE = 300;
 const MINUTE_MS = 60_000;
 
+// A sign-in of our phone app. Its web view holds the pending cookie, and the
+// person is at the provider in the phone's own sign-in sheet. So the provider
+// brings the answer to the sheet, and the office sends it on to the app, which
+// opens the callback again in the web view (internal-docs/mobile-apps.md).
+const APP_STATE = "app.";
+const APP_ANSWER_PAGE = "https://isomux.com/app/signed-in";
+
+const fromApp = (req: Request) => isIsomuxApp(req.headers.get("user-agent"));
+
 // Where Connect and Test end: the office opens the settings pane there.
 export const COMPANY_ACCOUNT_PAGE = "/?settings=company-account";
 export const COMPANY_SETTINGS_PAGE = "/?settings=company-sign-in";
@@ -133,6 +143,8 @@ const hashOf = (provider: CompanyProvider | null) =>
 export async function startCompanySignIn(input: {
   purpose: CallbackPurpose;
   returnPath: string;
+  // The request comes from our phone app.
+  app: boolean;
   consent?: boolean;
 }): Promise<
   | { ok: true; url: string; setCookie: string }
@@ -145,7 +157,7 @@ export async function startCompanySignIn(input: {
   if (!provider || !redirectUri) return { ok: false, reason: "not_set_up" };
   const random = () => randomBytes(32).toString("base64url");
   const pending: PendingSignIn = {
-    state: random(),
+    state: (input.app ? APP_STATE : "") + random(),
     nonce: random(),
     codeVerifier: random(),
     providerHash: providerHash(provider),
@@ -184,6 +196,7 @@ function failurePage(pages: CompanyPages, { reason }: ProviderFailure) {
 }
 
 export async function handleCompanyStart(
+  req: Request,
   url: URL,
   pages: CompanyPages,
 ): Promise<Response> {
@@ -191,6 +204,7 @@ export async function handleCompanyStart(
   const started = await startCompanySignIn({
     purpose: { kind: "sign-in" },
     returnPath: safeReturnPath(url.searchParams.get("next")),
+    app: fromApp(req),
   });
   if (started.ok) return seeOther(started.url, started.setCookie);
   if (started.reason === "not_set_up") return pages.page("changed");
@@ -222,11 +236,37 @@ export async function handleCompanyCallback(
   pages: CompanyPages,
 ): Promise<Response> {
   if (!admitClient(where)) return pages.page("busy");
+  if (url.searchParams.get("state")?.startsWith(APP_STATE) && !fromApp(req)) {
+    const page = answerForApp(url);
+    // Leaves the cookie alone: anyone can write a link that comes here.
+    if (page) return page;
+  }
   const end = await callback(req, url, pages);
   if (!(end instanceof Response)) return seeOther(end.url, end.setCookie);
   // Each pending sign-in ends here, also a refused one.
   end.headers.append("Set-Cookie", pendingClearCookie());
   return end;
+}
+
+// Asks and changes nothing. The office names itself, by its Public URL: the app
+// takes the answer only for the office where the person began, else a hostile
+// office could collect a code of this one.
+function answerForApp(url: URL): Response | null {
+  const redirectUri = companyRedirectUri();
+  if (!redirectUri) return null;
+  const answer = new URLSearchParams({
+    office: new URL(redirectUri).origin,
+    answer: url.search.slice(1),
+  });
+  return new Response(null, {
+    status: 303,
+    headers: {
+      // Behind the "#", so that our site does not get it.
+      Location: `${APP_ANSWER_PAGE}#${answer}`,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
 }
 
 // The live session of the browser. Read again after each wait.
@@ -339,6 +379,7 @@ async function withoutToken(back: Back): Promise<Response | Started> {
   const again = await startCompanySignIn({
     purpose,
     returnPath,
+    app: fromApp(back.req),
     consent: true,
   });
   return again.ok ? again : pages.page("changed");

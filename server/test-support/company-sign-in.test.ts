@@ -6,6 +6,7 @@
 //     the provider calls verified; else nobody, and nobody is made;
 //   - a callback counts only in the browser that started it, once, for ten
 //     minutes, for the provider it started with; a refused one calls nobody;
+//   - an answer for the phone app goes on to the app only, and changes nothing;
 //   - no session gives way to another person's;
 //   - the browser ends on a page of this office, whatever `next` says;
 //   - a connected member has no other way in, and a failed write, a damaged
@@ -63,17 +64,20 @@ import {
   ENTRA,
   GOOGLE,
   OKTA,
+  ORIGIN,
   SECRET,
   TENANT,
   account,
   adminSession,
   api,
   code,
+  confirmOffer,
   connect,
   goLive,
   idOf,
   liveOffice,
   newProvider,
+  offered,
   officePath,
   resetCompanyFixture,
   settings,
@@ -480,16 +484,124 @@ describe("company sign-in: the callback", () => {
       null,
     ]);
 
-    const junk = () =>
-      new Browser(srv).get("/auth/company/callback?code=a&state=b");
+    // An answer that goes on to the phone app counts too.
+    const junk = (state = "b") =>
+      new Browser(srv).get(`/auth/company/callback?code=a&state=${state}`);
     const statuses = new Set<number>();
     // This minute already has 23: the owner's test, Anna's Connect, these 21.
-    for (let i = 0; i < 300 - 23; i++) statuses.add((await junk()).status);
+    for (let i = 0; i < 300 - 23; i++)
+      statuses.add((await junk(i % 2 ? "b" : "app.b")).status);
     expect(statuses.has(429)).toBe(false);
     expect((await junk()).status).toBe(429);
+    expect((await junk("app.b")).status).toBe(429);
     setSystemTime(new Date(Date.now() + MIN + 1000));
     expect((await junk()).status).not.toBe(429);
   }, 20_000);
+});
+
+// The app's web view has the cookies, and the person is at the provider in the phone's
+// sign-in sheet, which is a browser with none of them.
+describe("company sign-in: the phone app", () => {
+  class PhoneApp extends Browser {
+    override request(path: string, init: RequestInit = {}): Promise<Response> {
+      const headers = new Headers(init.headers);
+      headers.set(
+        "User-Agent",
+        "Mozilla/5.0 (Linux; Android 16) IsomuxApp/1.0",
+      );
+      return super.request(path, { ...init, headers });
+    }
+  }
+  // What the app gets when a browser opens the provider's way back.
+  async function answerFor(b: Browser, back: string, host = {}) {
+    const res = await b.get(back, host);
+    const [page, answer] = (res.headers.get("location") ?? "").split("#");
+    return {
+      status: res.status,
+      page,
+      answer: Object.fromEntries(new URLSearchParams(answer)),
+      cookies: res.headers.getSetCookie(),
+    };
+  }
+  // The app opens the answer in its web view.
+  async function throughSheet(srv: TestServer, app: Browser, back: string) {
+    const { answer } = await answerFor(new Browser(srv), back);
+    expect(answer.office).toBe(ORIGIN);
+    return app.get(`/auth/company/callback?${answer.answer}`);
+  }
+
+  it("signs in, connects and tests through the sheet", async () => {
+    const { srv, owner, p } = await liveOffice();
+    const anna = (await srv.seedMember("Anna")).rawSessionId;
+    p.person = person("anna");
+    const url = async (app: Browser, path: string) =>
+      ((await (await app.post(path)).json()) as { url: string }).url;
+
+    const connecting = new PhoneApp(srv, anna);
+    const connectAt = await url(
+      connecting,
+      "/api/users/Anna/company-account/connect",
+    );
+    await throughSheet(srv, connecting, connecting.back(p, connectAt));
+    const offer = await offered(srv, anna, "Anna");
+    expect(await confirmOffer(srv, anna, "Anna", offer?.id)).toEqual([
+      204,
+      undefined,
+    ]);
+
+    const app = new PhoneApp(srv);
+    const end = await throughSheet(srv, app, await app.start(p, "/agents"));
+    expect(officePath(end.headers.get("location"))).toBe("/agents");
+    expect(app.user()).toBe("Anna");
+
+    const before = (await settings(srv, owner)).test?.at;
+    setSystemTime(new Date(Date.now() + MIN));
+    const testing = new PhoneApp(srv, owner.rawSessionId);
+    const testAt = await url(testing, "/api/company-sign-in/test");
+    await throughSheet(srv, testing, testing.back(p, testAt));
+    const { test } = await settings(srv, owner);
+    expect(test?.ok).toBe(true);
+    expect(test?.at).not.toBe(before);
+  });
+
+  it("goes through the sheet again when Google must ask for consent", async () => {
+    const p = newProvider(GOOGLE);
+    const { srv, owner } = await liveOffice(p);
+    await pendingMember(srv, owner, "Anna", ANNA);
+    p.person = person("anna", { email_verified: true, hd: "acme.example" });
+    p.faults = { refreshTokenOnlyWithConsent: true };
+    const app = new PhoneApp(srv);
+    const first = await throughSheet(srv, app, await app.start(p));
+    const again = first.headers.get("location");
+    expect(new URL(again!).searchParams.get("prompt")).toBe("consent");
+    await throughSheet(srv, app, app.back(p, again));
+    expect(app.user()).toBe("Anna");
+  });
+
+  // Anyone can write a link that begins as an answer for the app does.
+  it("sends an answer on as it came, and leaves the browser's own sign-in alone", async () => {
+    const { srv, p } = await withAnna();
+    const b = new Browser(srv);
+    const own = await b.start(p);
+    for (const query of [
+      "code=4%2F0Ab_c-d%2Be&state=app.x&iss=https%3A%2F%2Facme.okta.com",
+      "error=access_denied&error_description=No%20%26%20never%3D%23+1&state=app.x",
+    ])
+      expect(
+        await answerFor(b, `/auth/company/callback?${query}`, {
+          Host: "evil.example",
+          "X-Forwarded-Host": "evil.example",
+        }),
+      ).toEqual({
+        status: 303,
+        page: "https://isomux.com/app/signed-in",
+        answer: { office: ORIGIN, answer: query },
+        cookies: [],
+      });
+    expect(p.requests).toEqual([]);
+    await b.get(own);
+    expect(b.user()).toBe("Anna");
+  });
 });
 
 describe("a member with a company account", () => {

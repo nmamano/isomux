@@ -1442,7 +1442,7 @@ export async function tryHandleAuthRoute(
   // the provider. While the feature is hidden, both fall through to the wall.
   if (companySignInReady() && req.method === "GET") {
     if (url.pathname === "/auth/company")
-      return handleCompanyStart(url, companyPages(req, officeName));
+      return handleCompanyStart(req, url, companyPages(req, officeName));
     if (url.pathname === "/auth/company/callback")
       return handleCompanyCallback(
         req,

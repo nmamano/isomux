@@ -51,6 +51,7 @@ The TypeScript files are written so that [tla-ts](https://github.com/aidenybai/t
 ## Assumptions
 
 - The provider's session in a person's browser is that person's. An attacker who signs a browser in at the provider as themselves gets the office of that browser signed in as them.
+- In the phone app, the web view and the sign-in sheet count as one browser. A code that comes back in the sheet goes only to the app, and the app gives it only to the office where the sign-in began.
 - The library checks the signature, the nonce, PKCE and the issuer. The cookie's seal holds.
 - A person reads the page before they click Connect: it names the account and the member of the session.
 - Every route and timer asks `mayUse` at each use, and again in the step that writes a new way in. The models check what the answer is; the tests of the server check that it is asked.

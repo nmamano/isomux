@@ -84,6 +84,7 @@ import {
 import { enterpriseHint } from "../../company-sign-in/seats.ts";
 import { startWithEmptyRecords } from "../../company-sign-in/start-empty.ts";
 import { companySignInReady } from "../../../shared/company-sign-in.ts";
+import { isIsomuxApp } from "../../../shared/in-app-view.ts";
 import {
   HOLD_AFTER_MS,
   decideConnect,
@@ -343,6 +344,7 @@ export function companySignInHandlers(
     const started = await startCompanySignIn({
       purpose: { kind, session },
       returnPath,
+      app: isIsomuxApp(ctx.req.headers.get("user-agent")),
     });
     if (started.ok)
       return {
