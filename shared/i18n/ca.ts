@@ -6547,7 +6547,7 @@ Coses que pots fer per ell:
   "mobile.file.saved": "S'ha desat a Baixades.",
   "mobile.file.failed": "No s'ha pogut desar aquest fitxer.",
   "mobile.company.address":
-    "Només pots iniciar la sessió amb un compte d'empresa a {address}.",
+    "L'inici de sessió amb compte d'empresa només funciona a {address}. Toca Afegeix una oficina a la teva llista d'oficines, introdueix aquesta adreça i inicia-hi la sessió.",
   "mobile.addOffice": "Afegeix una oficina",
   "mobile.remove": "Treu",
   "mobile.removeAsk": "Vols treure aquesta oficina?",

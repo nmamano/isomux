@@ -34,7 +34,9 @@ final class SignsInWithTheCompany: OfficeTest {
     tap("Sign in")
     let line = words("mobile.company.address").replacingOccurrences(of: "{address}", with: office)
     XCTAssertTrue(
-      app.alerts.staticTexts[line].firstMatch.waitForExistence(timeout: 60),
+      // Not staticTexts[line]: XCTest takes no name over 128 characters there.
+      app.alerts.staticTexts.matching(NSPredicate(format: "label == %@", line)).firstMatch
+        .waitForExistence(timeout: 60),
       "the app does not say the other address")
     screenshot("13-other-address")
     app.alerts.buttons[words("mobile.report.close")].firstMatch.tap()

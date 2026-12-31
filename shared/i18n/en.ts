@@ -6369,7 +6369,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.file.saved": "Saved to Downloads.",
   "mobile.file.failed": "This file could not be saved.",
   "mobile.company.address":
-    "You can sign in with a company account only at {address}.",
+    "Company sign-in works only at {address}. Tap Add an office in your list of offices, enter that address, and sign in there.",
   "mobile.addOffice": "Add an office",
   "mobile.remove": "Remove",
   "mobile.removeAsk": "Remove this office?",

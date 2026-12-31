@@ -5825,7 +5825,8 @@ export const zh: Catalog = {
   "mobile.file.saving": "正在保存到“下载”…",
   "mobile.file.saved": "已保存到“下载”。",
   "mobile.file.failed": "无法保存此文件。",
-  "mobile.company.address": "只能在 {address} 使用公司账号登录。",
+  "mobile.company.address":
+    "只能在 {address} 使用公司账号登录。请在办公室列表中点按“添加办公室”，输入该地址，然后在那里登录。",
   "mobile.addOffice": "添加办公室",
   "mobile.remove": "移除",
   "mobile.removeAsk": "要移除这个办公室吗？",
