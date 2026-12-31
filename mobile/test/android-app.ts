@@ -348,6 +348,43 @@ export async function shareFiles(names: string[]): Promise<void> {
   throw new Error(`no Isomux in the share sheet: ${await nativeScreen()}`);
 }
 
+// A file in the phone's Downloads. "" when it is not there. Playwright counts letters,
+// not bytes, and would cut the end of a command with an "é".
+export async function downloaded(name: string): Promise<string> {
+  const ascii = [...Buffer.from(name)]
+    .map((byte) =>
+      byte < 128 ? String.fromCharCode(byte) : `\\${byte.toString(8)}`,
+    )
+    .join("");
+  return String(
+    await device.shell(
+      `cat "/sdcard/Download/$(printf '${ascii}')" 2>/dev/null`,
+    ),
+  );
+}
+
+// The switch "Download Manager" in Android's list of apps.
+export const letDownload = (on: boolean) =>
+  device.shell(
+    `pm ${on ? "enable" : "disable-user"} --user 0 com.android.providers.downloads`,
+  );
+
+// Taps a file in the phone's picker, which starts with the recent ones.
+export async function pickFile(name: string): Promise<void> {
+  for (let tries = 0; tries < 10; tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    if (await tapNode(await nativeScreen(), (value) => value("text") === name))
+      return;
+  }
+  const opened = await tapNode(
+    await nativeScreen(),
+    (value) => value("content-desc") === "Show roots",
+  );
+  if (!opened) throw new Error(`no picker: ${await nativeScreen()}`);
+  await tapNative("Downloads");
+  await tapNative(name);
+}
+
 // The app's service: what Android lets it use while the app is out of sight.
 export async function service(): Promise<"none" | "microphone" | "other"> {
   const services = String(

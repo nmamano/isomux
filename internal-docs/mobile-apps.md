@@ -36,6 +36,7 @@ Wall Game carries its pages because it has one server and one version. We have n
 - **Dictation in the app** needs a voice key of the office. The browser's own recognizer is not offered: on the iPhone its sound goes to Apple, and it needs one more question of iOS. Until the member picks Google or OpenAI, the mic button opens Integrations > Voice.
 - **Report** is on the list of offices. The person writes to us about AI content, and only that text goes out.
 - **"Remove"** also signs the person out on this phone, for a phone that is given on: the app deletes the cookies of the office's host. Cookies know no port, so they stay while another office of the list has the same host. iOS writes the deletion to disk a little later, so the next opening of that host deletes them again.
+- **A file that the person saves** goes to Downloads on Android, loaded by Android itself with the sign-in of the office. On the iPhone it goes to the share sheet, which has "Save to Files" and, for a picture, "Save Image". To attach one, the person gets the phone's own picker.
 - **Outside links** open in the phone's default browser. Today's Safari or Chrome question is not needed in the app.
 
 ## 3. Notifications
@@ -72,7 +73,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 
 1. (Built.) The first app: starts on both phones, takes an address, opens an office, signs in by email code or pasted link. Tested against a scratch office. It needs no start picture: on a real iPhone the first screen was there 0.3 to 0.7 s after the start (four starts, 2026-12-29).
 2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; a call whose connection drops while the phone is locked (Wi-Fi to mobile data) comes back only at the unlock, so let it come back by itself; behind the lock, the call does not notice a voice session that hears nothing, because the page looks for sound only once a second; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
-3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Still to do: QR scanner, demo inside, files up and down on Android.
+3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Files to attach and to save: built. Still to do: QR scanner, demo inside.
 4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) `share` comes with task 7. An office without the channel has dark bars on Android. Still to do: in the first visit after a sign-in, Back (on the iPhone the swipe from the edge) loads the sign-in page again and ends a call with no question.
 5. Notifications: open (section 3).
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
@@ -96,6 +97,7 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | `{type:"call", on:true, text}`, `{type:"call", on:false}` | Whether the call has the microphone: "off" also when it stops and waits for Continue. Android starts and ends the microphone service; `text` stands in its notification ("Call with Ana's agent"). A new load, the end of the page's process and leaving the office end it too. Both phones ask the person before they leave an office with a call. |
 | `{type:"share-read", id, file, offset}` | Answers one `share-part`. |
 | `{type:"share-end", id}` | Forgets the shared files. |
+| `{type:"save", name, mime, text}` | Android puts a file that the page made into Downloads. The iPhone has no "save" in its `takes`: it loads the page's own `blob:` link, with its name. |
 
 | From the shell | What it says |
 | --- | --- |

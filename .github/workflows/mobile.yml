@@ -75,7 +75,7 @@ jobs:
           bun mobile/test/office.ts > office.log 2>&1 &
           timeout 120 sh -c 'until grep -q ^ready office.log; do sleep 1; done'
           # The office and its door, at the same address on the phone.
-          for port in 4170 4171 4174 4175 4176 4177 4178 4179; do
+          for port in 4170 4171 4174 4175 4176 4177 4178 4179 4180; do
             "$adb" reverse "tcp:$port" "tcp:$port"
           done
           "$adb" install mobile/android/app/build/outputs/apk/debug/app-debug.apk

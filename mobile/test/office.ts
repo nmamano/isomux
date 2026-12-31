@@ -17,6 +17,8 @@
 //                     "running-suspended" (asleep) or "none" (ended)
 //   GET /iphone/look[/<light|dark>]   sets it; the look that the iPhone has
 //   GET /iphone/photo   puts a photo in the iPhone's own format into its Photos
+//   GET /iphone/saved   the files that the app holds for the share sheet, with what
+//                     is in them, or "nothing"
 //   GET /to-share   a page for another app: its buttons share a text, a link, files
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
@@ -37,13 +39,18 @@
 // Then come the relay of the test build, and two offices whose pages ask the app
 // for notifications. The page of the second one does not know "open".
 //
-// The last one is an office whose page takes what the person shared. The door's
+// The next one is an office whose page takes what the person shared. The door's
 // /share/<open|locked|silent> says how it answers from then on: as a locked office
 // does, or with a page that says nothing to the app.
+//
+// The page of the last one saves files and attaches some. Its server gives the
+// files only to the browser that has the page's cookie.
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -287,6 +294,20 @@ async function iphone(question: string): Promise<string | undefined> {
     if ((await made.exited) !== 0) throw new Error("no photo");
     await simctl("addmedia", "booted", photo);
     return "added";
+  }
+  if (question === "saved") {
+    const data = ["get_app_container", "booted", "com.isomux.app", "data"];
+    const folder = join(await simctl(...data), "tmp/downloads");
+    const files = existsSync(folder)
+      ? readdirSync(folder, { recursive: true, withFileTypes: true })
+      : [];
+    const held = files
+      .filter((file) => file.isFile())
+      .map(({ parentPath, name }) => {
+        const text = readFileSync(join(parentPath, name), "utf8");
+        return `${name.normalize()}: ${text}`;
+      });
+    return held.join("\n") || "nothing";
   }
   const [, look] = question.split("/");
   if (look) await simctl("ui", "booted", "appearance", look);
@@ -752,6 +773,73 @@ Bun.serve({
       shareOffice === "silent" ? "<p>silent</p>" : SHARE_PAGE,
       { headers },
     );
+  },
+});
+// "Save" is what the office's page does with a file that it made
+// (ui/log-view/chat-export.ts).
+const FILES_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Files</title>
+<p><a download href="/report">Download</a></p>
+<p><a href="/report">Open</a></p>
+<p><a download href="/gone">Gone</a></p>
+<button>Save</button>
+<input type="file" multiple aria-label="Attach">
+<div></div>
+<script>
+  const say = (text) => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    document.querySelector("div").append(line);
+  };
+  const tell = (message) => window.isomuxApp.postMessage(JSON.stringify(message));
+  let takes = [];
+  window.isomuxApp.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.type === "hello") takes = message.takes;
+    say("heard " + message.type);
+  };
+  document.querySelector("button").onclick = () => {
+    const [name, mime, text] = ["Chät 1.html", "text/html", "<p>Grüße, 报告</p>"];
+    if (takes.includes("save")) return tell({ type: "save", name, mime, text });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: mime }));
+    link.download = name;
+    link.click();
+  };
+  const input = document.querySelector("input");
+  input.oncancel = () => say("attached nothing");
+  input.onchange = async () => {
+    for (const file of input.files) say("attached " + file.name + ": " + (await file.text()));
+  };
+  tell({ type: "hello", signedIn: true, takes: ["call-end"] });
+</script>`;
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 10,
+  fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Files office" });
+    if (pathname === "/")
+      return new Response(FILES_PAGE, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Set-Cookie": "files=ana; Path=/; HttpOnly",
+        },
+      });
+    if (!req.headers.get("cookie")?.includes("files=ana"))
+      return new Response("Sign in first", { status: 401 });
+    if (pathname !== "/report")
+      return new Response("Not here", { status: 404 });
+    // As the office itself names a file (server/mime-types.ts).
+    return new Response("The report of Ana", {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition":
+          "attachment; filename=\"r_port.txt\"; filename*=UTF-8''r%C3%A9port.txt",
+      },
+    });
   },
 });
 console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

@@ -16,10 +16,12 @@ import {
   closeApp,
   closeNotifications,
   disconnect,
+  downloaded,
   everySound,
   goBack,
   goHome,
   inFront,
+  letDownload,
   lockScreen,
   makeFiles,
   nativeScreen,
@@ -28,6 +30,7 @@ import {
   notifications,
   openNotifications,
   openNotificationSettings,
+  pickFile,
   picture,
   runningApp,
   screenshot,
@@ -53,6 +56,7 @@ const CALL_OFFICE = "http://localhost:4175";
 const PUSH_OFFICE = "http://localhost:4177";
 const OLDER_OFFICE = "http://localhost:4178";
 const SHARE_OFFICE = "http://localhost:4179";
+const FILES_OFFICE = "http://localhost:4180";
 // Nothing listens there.
 const NOBODY = "http://localhost:4172";
 
@@ -1077,6 +1081,62 @@ async function takesWhatOtherAppsShare() {
   await tapNative(close);
 }
 
+// ----- files -----
+
+// What the person saves goes to Downloads, and they attach from the phone's picker.
+async function savesAndAttachesFiles() {
+  await clearApp();
+  const page = await openOffice(await startApp(), FILES_OFFICE, {
+    consent: true,
+    name: "Files office",
+    origin: FILES_OFFICE,
+  });
+  await hears(page, "heard hello");
+  const holds = (name: string, text: string) =>
+    until(
+      `${name} in Downloads`,
+      async () => (await downloaded(name)) === text,
+    );
+  const link = (name: string) =>
+    page.getByRole("link", { name, exact: true }).click({ noWaitAfter: true });
+
+  // Android loads this one itself, with the page's sign-in.
+  await link("Download");
+  await holds("réport.txt", "The report of Ana");
+  await shot("8-saved");
+  // The page makes the other one.
+  await pushes(page, "Save");
+  await holds("Chät 1.html", "<p>Grüße, 报告</p>");
+
+  // With no file, the page still can ask again.
+  const attach = async () => {
+    await page.getByLabel("Attach").click({ noWaitAfter: true });
+    await until("the picker", async () => (await inFront()) === null);
+  };
+  await attach();
+  await wait(2_000);
+  await goBack();
+  await hears(page, "attached nothing");
+  await attach();
+  await shot("8-picker");
+  await pickFile("réport.txt");
+  await hears(page, "attached réport.txt: The report of Ana");
+
+  // The person switched Android's downloads off: that must not end the app.
+  await letDownload(false);
+  try {
+    await link("Download");
+    await wait(3_000);
+    await shot("8-no-downloads");
+    assert.equal(await inFront(), ".OfficeActivity");
+    // All of it in one page: none of the files took its place.
+    assert.equal(await page.getByText("heard hello").count(), 1);
+    await hears(page, "attached nothing");
+  } finally {
+    await letDownload(true);
+  }
+}
+
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
@@ -1088,6 +1148,7 @@ for (const scenario of [
   turnsNotificationsOn,
   showsNotifications,
   takesWhatOtherAppsShare,
+  savesAndAttachesFiles,
 ]) {
   try {
     await scenario();

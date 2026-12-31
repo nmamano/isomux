@@ -46,17 +46,23 @@ export function post(message: {
   window.isomuxApp?.postMessage(JSON.stringify(message));
 }
 
+// Whether the app around the page understands the type. False in a browser, and
+// until the app's hello.
+export function shellTakesNow(type: string): boolean {
+  return shellTakes.includes(type);
+}
+
 function sayHello(): void {
   post({ type: "hello", signedIn: true, takes: ["call-end", "share"] });
 }
 
 function sendTheme(): void {
-  if (theme !== null && shellTakes.includes("theme"))
+  if (theme !== null && shellTakesNow("theme"))
     post({ type: "theme", color: theme });
 }
 
 function sendCall(): void {
-  if (!shellTakes.includes("call")) return;
+  if (!shellTakesNow("call")) return;
   if (call === null) post({ type: "call", on: false });
   else post({ type: "call", on: true, text: call });
 }

@@ -20,6 +20,7 @@
 		150A000000000000000000B1 /* OfficeViewPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A000000000000000000F1 /* OfficeViewPlugin.swift */; };
 		150A000100000000000000B1 /* OfficeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A000100000000000000F1 /* OfficeViewController.swift */; };
 		150A000200000000000000B1 /* VoiceConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A000200000000000000F1 /* VoiceConsent.swift */; };
+		150A003900000000000000B1 /* Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A003900000000000000F1 /* Downloads.swift */; };
 		150A000300000000000000B1 /* AppChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A000300000000000000F1 /* AppChannel.swift */; };
 		150A001000000000000000B1 /* OfficeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A001000000000000000F1 /* OfficeStore.swift */; };
 		150A003100000000000000B1 /* Share.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A003100000000000000F1 /* Share.swift */; };
@@ -73,6 +74,7 @@
 		150A000000000000000000F1 /* OfficeViewPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeViewPlugin.swift; sourceTree = "<group>"; };
 		150A000100000000000000F1 /* OfficeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeViewController.swift; sourceTree = "<group>"; };
 		150A000200000000000000F1 /* VoiceConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceConsent.swift; sourceTree = "<group>"; };
+		150A003900000000000000F1 /* Downloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Downloads.swift; sourceTree = "<group>"; };
 		150A000300000000000000F1 /* AppChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChannel.swift; sourceTree = "<group>"; };
 		150A001000000000000000F1 /* OfficeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeStore.swift; sourceTree = "<group>"; };
 		150A001500000000000000F1 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
@@ -134,6 +136,7 @@
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
 				150A000100000000000000F1 /* OfficeViewController.swift */,
 				150A000200000000000000F1 /* VoiceConsent.swift */,
+				150A003900000000000000F1 /* Downloads.swift */,
 				150A000300000000000000F1 /* AppChannel.swift */,
 				150A000000000000000000F1 /* OfficeViewPlugin.swift */,
 				150A001500000000000000F1 /* App.entitlements */,
@@ -292,6 +295,7 @@
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				150A000100000000000000B1 /* OfficeViewController.swift in Sources */,
 				150A000200000000000000B1 /* VoiceConsent.swift in Sources */,
+				150A003900000000000000B1 /* Downloads.swift in Sources */,
 				150A000300000000000000B1 /* AppChannel.swift in Sources */,
 				150A000000000000000000B1 /* OfficeViewPlugin.swift in Sources */,
 				150A001000000000000000B1 /* OfficeStore.swift in Sources */,

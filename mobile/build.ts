@@ -31,7 +31,7 @@ for (const file of ["index.html", "style.css", "mark.svg"])
 const LANGUAGES = Object.keys(CATALOGS) as SupportedLanguageCode[];
 const MOST_FILES = 20;
 
-function shareTexts(code: SupportedLanguageCode) {
+function bothPhones(code: SupportedLanguageCode) {
   const { t } = translatorFor(code);
   return {
     share_copying: t("mobile.share.copying"),
@@ -39,6 +39,7 @@ function shareTexts(code: SupportedLanguageCode) {
     share_failed: t("mobile.share.failed"),
     share_many: t("mobile.share.many", { count: MOST_FILES }),
     share_too_old: t("mobile.share.tooOld"),
+    file_failed: t("mobile.file.failed"),
     close: t("mobile.report.close"),
   };
 }
@@ -74,14 +75,16 @@ function writeApple(
 }
 
 writeApple("Share/Share.xcstrings", (code) => ({
-  ...shareTexts(code),
+  ...bothPhones(code),
   share_open: CATALOGS[code]["mobile.share.openApp"],
 }));
 
 for (const code of LANGUAGES) {
   const texts = {
-    ...shareTexts(code),
+    ...bothPhones(code),
     cancel: CATALOGS[code]["mobile.cancel"],
+    file_saving: CATALOGS[code]["mobile.file.saving"],
+    file_saved: CATALOGS[code]["mobile.file.saved"],
   };
   const folder = join(
     import.meta.dir,

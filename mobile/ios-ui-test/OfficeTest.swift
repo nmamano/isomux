@@ -19,7 +19,7 @@ class OfficeTest: PhoneTest {
     button.tap()
   }
 
-  /// The page of the older office, or of a push office, is there and takes a tap.
+  /// The office's page is there and takes a tap.
   func settles() {
     let button = app.webViews.buttons["State"].firstMatch
     XCTAssertTrue(button.waitForExistence(timeout: 90), "no page of the office")

@@ -3,15 +3,21 @@
 // at the office. LogView.chat-copy.dom.test.tsx pins the snapshot of the real
 // chat; this file pins the page rules on entries built by hand.
 
-import { expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { buildChatHtml, chatExportFileName, collectExportCss } =
+const { buildChatHtml, chatExportFileName, collectExportCss, downloadHtml } =
   await import("./chat-export.ts");
+const { openAppChannel } = await import("../app-channel.ts");
+const { appShell } = await import("../test-support/app-shell.ts");
 const { activeContentIn, officeUrlsIn, parseExport } =
   await import("../test-support/export-html.ts");
+
+afterEach(() => {
+  delete window.isomuxApp;
+});
 
 const OFFICE = location.origin;
 
@@ -254,4 +260,33 @@ it("names the file after the agent and the day", () => {
   );
   // A name with no letter a file name can keep.
   expect(chatExportFileName("工人", at)).toBe("chat-2026-11-01.html");
+});
+
+it("gives the file to a phone app that saves files, and to the browser in any other place", () => {
+  const links: string[] = [];
+  const click = spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+    function (this: HTMLAnchorElement) {
+      links.push(`${this.download} ${this.protocol}`);
+    },
+  );
+  const page = "<p>Grüße</p>";
+  downloadHtml("chat.html", page);
+  // An app that does not know "save", such as the one on the iPhone.
+  let shell = appShell(["share"]);
+  openAppChannel();
+  downloadHtml("chat.html", page);
+  expect(links).toEqual(["chat.html blob:", "chat.html blob:"]);
+  expect(shell.messages.map(({ type }) => type)).not.toContain("save");
+
+  shell = appShell(["save"]);
+  openAppChannel();
+  downloadHtml("chat.html", page);
+  expect(shell.messages.at(-1)).toEqual({
+    type: "save",
+    name: "chat.html",
+    mime: "text/html",
+    text: page,
+  });
+  expect(links).toHaveLength(2);
+  click.mockRestore();
 });

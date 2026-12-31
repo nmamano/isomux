@@ -1,7 +1,6 @@
 package com.isomux.app;
 
 import android.content.Intent;
-import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -114,7 +113,7 @@ public class ShareActivity extends AppCompatActivity {
     }
 
     private Share.Item copy(Uri from, int place) throws IOException {
-        if (!"content".equals(from.getScheme()) || isOurs(from)) throw new IOException("not a file of another app");
+        if (!"content".equals(from.getScheme()) || Outside.isOurs(this, from)) throw new IOException("not a file of another app");
         String name = "";
         long size = 0;
         try (Cursor about = getContentResolver().query(from, null, null, null, null)) {
@@ -145,19 +144,6 @@ public class ShareActivity extends AppCompatActivity {
         }
         if (copied > Share.MOST_BYTES) to.delete();
         return new Share.Item(name, type, copied);
-    }
-
-    /** Another app must not make us attach what only we can read. */
-    private boolean isOurs(Uri file) {
-        String authority = file.getAuthority();
-        if (authority == null) return true;
-        // "0@name" is the same provider, of a user of the phone.
-        ProviderInfo provider = getPackageManager().resolveContentProvider(
-            authority.substring(authority.lastIndexOf('@') + 1),
-            0
-        );
-        // None: one that Android does not show us. It shows us our own.
-        return provider != null && getPackageName().equals(provider.packageName);
     }
 
     private void askOffice(Share share) {

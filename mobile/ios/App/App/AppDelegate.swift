@@ -3,6 +3,7 @@ import Capacitor
 
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        Downloads.clean()
         Share.sweep()
         // The share sheet's screen cannot open the app: the person does.
         NotificationCenter.default.addObserver(

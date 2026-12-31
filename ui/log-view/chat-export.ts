@@ -2,6 +2,7 @@
 // sees it, as one page with its CSS and no script or office link.
 
 import { flushSync } from "react-dom";
+import { post, shellTakesNow } from "../app-channel.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 
@@ -261,6 +262,11 @@ export async function fetchImageAsDataUrl(src: string): Promise<string | null> {
 }
 
 export function downloadHtml(fileName: string, html: string): void {
+  // Android's web view loses the name, and cannot load a blob: URL itself.
+  if (shellTakesNow("save")) {
+    post({ type: "save", name: fileName, mime: "text/html", text: html });
+    return;
+  }
   const url = URL.createObjectURL(
     new Blob([html], { type: "text/html;charset=utf-8" }),
   );

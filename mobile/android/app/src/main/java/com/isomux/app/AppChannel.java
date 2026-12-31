@@ -42,6 +42,9 @@ final class AppChannel {
 
         void onShareEnd(String id);
 
+        /** The person saves a file that the page made. */
+        void onSave(String name, String type, String text);
+
         /** A page that does not take "open" goes there with a new load. */
         void onOpen(String path);
     }
@@ -60,7 +63,7 @@ final class AppChannel {
         }
     }
 
-    private static final List<String> TAKES = List.of("theme", "call", "notifications", "recording", "share");
+    private static final List<String> TAKES = List.of("theme", "call", "notifications", "recording", "share", "save");
     private static final int MOST_TEXT = 200;
     private static final int MOST_KEY = 200;
     /** A page that says nothing for this long has no channel. */
@@ -130,6 +133,7 @@ final class AppChannel {
             case "recording" -> shell.onRecording(message.optBoolean("on"));
             case "share-read" -> shell.onShareRead(message.optString("id"), message.optInt("file", -1), message.optLong("offset", -1));
             case "share-end" -> shell.onShareEnd(message.optString("id"));
+            case "save" -> shell.onSave(message.optString("name"), message.optString("mime"), message.optString("text"));
             case "notifications" -> readNotifications(message.optString("want"), message.optString("key"));
             default -> {
                 // A newer office knows more.

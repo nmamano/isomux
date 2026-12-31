@@ -17,6 +17,7 @@ import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -116,6 +117,7 @@ public class OfficeActivity extends AppCompatActivity {
     /** The words of our own question for notifications, by OfficeNotifications.WORDS. */
     static final String NOTIFICATIONS = "notifications";
     private OfficeNotifications notifications;
+    private OfficeFiles files;
     private final Runnable onTap = this::takeTap;
     private final Runnable onNewAddress = () -> channel.greet();
     /** Its own clock: show() empties the other one. */
@@ -193,6 +195,11 @@ public class OfficeActivity extends AppCompatActivity {
                 }
 
                 @Override
+                public void onSave(String name, String type, String text) {
+                    files.save(name, type, text);
+                }
+
+                @Override
                 public void onOpen(String path) {
                     // The office's address stands before it, so it leads to no other place.
                     String start = page(getIntent().getStringExtra(ORIGIN));
@@ -200,6 +207,7 @@ public class OfficeActivity extends AppCompatActivity {
                 }
             }
         );
+        files = new OfficeFiles(this, origin);
         permission = new NotificationPermission(this);
         notifications = new OfficeNotifications(
             this,
@@ -330,6 +338,7 @@ public class OfficeActivity extends AppCompatActivity {
         );
         view.setWebViewClient(new OfficeClient());
         view.setWebChromeClient(new OfficeChrome());
+        view.setDownloadListener((address, agent, disposition, type, size) -> files.download(address, agent, disposition, type));
     }
 
     private void fail() {
@@ -431,6 +440,12 @@ public class OfficeActivity extends AppCompatActivity {
     }
 
     private class OfficeChrome extends WebChromeClient {
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> page, FileChooserParams wanted) {
+            files.choose(page, wanted);
+            return true;
+        }
 
         /** For the office's own page only, never a page of another site inside it. */
         @Override

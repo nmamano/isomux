@@ -6335,6 +6335,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This office needs an Isomux update before you can share with it.",
   "mobile.share.waits": "What you shared goes to the office that you open.",
   "mobile.share.openApp": "Open Isomux to choose the agent.",
+  // A file that the person saves from an office.
+  "mobile.file.saving": "Saving to Downloads…",
+  "mobile.file.saved": "Saved to Downloads.",
+  "mobile.file.failed": "This file could not be saved.",
   "mobile.addOffice": "Add an office",
   "mobile.remove": "Remove",
   "mobile.removeAsk": "Remove this office?",

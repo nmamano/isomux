@@ -70,6 +70,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// The page of a locked office has no script, so it says no hello.
   private var isLocked = false
   private var isLight = false
+  private let downloads = Downloads()
 
   /// offices: the word on the button.
   /// written: the origin as a page writes it.
@@ -114,6 +115,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
   private func listen() {
     let office = origin
+    downloads.show = { [weak self] in self?.show(over: $0) }
     channel.onCall = { [weak self] in self?.call(isOn: $0) }
     channel.onHello = { [weak self] in
       Share.restart()
@@ -250,6 +252,11 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
+    if action.shouldPerformDownload, let url = action.request.url,
+      Origin(url) == origin || url.scheme == "blob"
+    {
+      return decisionHandler(.download)
+    }
     // A frame inside the page, or a new window (createWebViewWith).
     guard action.targetFrame?.isMainFrame == true, let url = action.request.url
     else { return decisionHandler(.allow) }
@@ -297,8 +304,28 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return failIfNothingShows()
       }
     }
+    // The main frame would show a picture in place of the office.
+    if response.isForMainFrame, let url = response.response.url, Origin(url) == origin,
+      !response.canShowMIMEType || isAttachment(response.response)
+    {
+      return decisionHandler(.download)
+    }
     decisionHandler(response.canShowMIMEType ? .allow : .cancel)
   }
+
+  private func isAttachment(_ response: URLResponse) -> Bool {
+    let answer = response as? HTTPURLResponse
+    return answer?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased()
+      .hasPrefix("attachment") == true
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) { downloads.take(download) }
+
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) { downloads.take(download) }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     isBlank = false
@@ -368,6 +395,16 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       })
     leaveDialog = question
     top.present(question, animated: true)
+  }
+
+  private func show(over screen: UIViewController) {
+    guard stage != .ended else { return }
+    // An iPad wants a place for the share sheet.
+    screen.popoverPresentationController?.sourceView = view
+    screen.popoverPresentationController?.sourceRect = CGRect(
+      x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+    screen.popoverPresentationController?.permittedArrowDirections = []
+    top.present(screen, animated: true)
   }
 
   /// A file picker can stand over the office.
