@@ -21,6 +21,7 @@
     "server/**/*.test.ts",
     "server/**/*.test.tsx",
     "shared/**/*.test.ts",
-    "site-host/**/*.test.ts"
+    "site-host/**/*.test.ts",
+    "wake-server/**/*.test.ts"
   ]
 }

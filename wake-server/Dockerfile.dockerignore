@@ -1,0 +1,7 @@
+# The build context of wake-server/Dockerfile: only the files it copies.
+*
+!wake-server/server.ts
+!wake-server/wake.ts
+!wake-server/address.ts
+!wake-server/limits.ts
+!wake-server/apple.ts

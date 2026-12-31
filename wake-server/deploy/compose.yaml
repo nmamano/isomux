@@ -1,0 +1,40 @@
+# The wake-up server on its machine (wake-server/README.md):
+#   docker compose -p isomux-wake -f /opt/isomux-wake/compose.yaml --env-file /opt/isomux-wake/release.env up -d --wait
+# release.env: ISOMUX_WAKE_IMAGE=ghcr.io/nmamano/isomux-wake@sha256:<digest>, ISOMUX_WAKE_UID
+# and ISOMUX_WAKE_GID (the group that may read the keys), and the two ports on 127.0.0.1:
+# ISOMUX_WAKE_PORT for the proxy, ISOMUX_WAKE_STATUS_PORT for the check on the machine.
+name: isomux-wake
+
+services:
+  wake:
+    image: ${ISOMUX_WAKE_IMAGE:?set in release.env}
+    user: "${ISOMUX_WAKE_UID:?set in release.env}:${ISOMUX_WAKE_GID:?set in release.env}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # Docker waits longer after each quick exit, up to a minute. Apple takes a new
+    # sign-in every 20 minutes, and the server makes its first a minute after the start.
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ISOMUX_WAKE_PORT:?set in release.env}:3000"
+      - "127.0.0.1:${ISOMUX_WAKE_STATUS_PORT:?set in release.env}:3001"
+    volumes:
+      - type: bind
+        source: /etc/isomux-wake
+        target: /keys
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [wake]
+    cpus: 0.25
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 64
+    logging:
+      driver: local
+      options:
+        max-size: 1m
+        max-file: "3"
+
+networks:
+  wake: {}

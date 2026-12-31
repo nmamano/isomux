@@ -1,0 +1,62 @@
+name: Wake image
+
+# Builds the image of the wake-up server for iPhone notifications (wake-server/)
+# when it changes on main, and pushes it to ghcr.io/nmamano/isomux-wake as
+# sha-<commit>. Nothing deploys it by itself: wake-server/README.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wake-server/**"
+      - ".github/workflows/wake-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wake-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/nmamano/isomux-wake
+
+jobs:
+  image:
+    if: github.repository == 'nmamano/isomux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Test
+        run: bun install --frozen-lockfile && bun test ./wake-server
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            -f wake-server/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=$COMMIT" \
+            -t "$IMAGE:sha-$COMMIT" --push .
+          docker buildx imagetools inspect "$IMAGE:sha-$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io
