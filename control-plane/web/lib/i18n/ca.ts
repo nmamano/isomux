@@ -273,7 +273,7 @@ export const ca: Catalog = {
   "office.attention.downEmail":
     "Escriu ara a <mail>{address}</mail> i t'ajudarem.",
   "office.attention.downNoAccess":
-    "No podem veure l'interior del teu servidor. Escriu ara a <mail>{address}</mail> i t'ajudarem.",
+    "No podem veure l'interior del teu servidor, així que escriu ara a <mail>{address}</mail> i t'ajudarem.",
   "office.attention.wait":
     "Ara no has de fer res. Si aquest missatge encara hi és després d'aquesta hora, escriu a <mail>{address}</mail>.",
   "office.attention.overdue":

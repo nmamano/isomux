@@ -222,7 +222,7 @@ export const zh: Catalog = {
   "office.attention.downEmail":
     "请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
   "office.attention.downNoAccess":
-    "我们无法查看你的服务器内部。请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
+    "我们无法查看你的服务器内部，所以请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
   "office.attention.wait":
     "现在无需采取任何操作。如果在该时间之后仍显示此消息，请发送邮件至 <mail>{address}</mail>。",
   "office.attention.overdue":

@@ -277,7 +277,7 @@ export const en = {
   "office.attention.downEmail":
     "Email <mail>{address}</mail> now and we will help you.",
   "office.attention.downNoAccess":
-    "We can't look inside your server. Email <mail>{address}</mail> now and we will help you.",
+    "We can't look inside your server, so email <mail>{address}</mail> now and we will help you.",
   "office.attention.wait":
     "You do not need to do anything now. If this message is still here after that time, email <mail>{address}</mail>.",
   "office.attention.overdue":
