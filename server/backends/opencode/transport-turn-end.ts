@@ -137,11 +137,21 @@ export async function endTurn(
   }
   // The key or another model fixes this turn. No auth_needed: the agent stays
   // in error, and a seeded agent can move to another free model.
-  if (failure === "model_unlisted_without_key") {
+  if (
+    failure === "model_unlisted_without_key" ||
+    failure === "model_unlisted_with_key" ||
+    failure === "model_unroutable"
+  ) {
     settle({
       kind: "turn_completed",
       status: "failed",
-      error: openCodeModelUnlistedFailure(model),
+      error:
+        failure === "model_unroutable"
+          ? openCodeModelUnavailableFailure(model, true)
+          : openCodeModelUnlistedFailure(
+              model,
+              failure === "model_unlisted_with_key",
+            ),
       pickModel: true,
       unlistedModel: model,
       modelUnavailable: true,

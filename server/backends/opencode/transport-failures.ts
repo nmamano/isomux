@@ -80,9 +80,18 @@ export function openCodeModelGoneFailure(model: string): string {
   return `OpenCode no longer lists model \`${model}\`.`;
 }
 
-// For a model that openCodeKeyMissingFor holds for.
-export function openCodeModelUnlistedFailure(model: string): LogText {
-  return msg("systemEntries.openCodeModelUnlisted", { model });
+// For a model that openCodePaidModelsHidden holds for, by whether the server
+// has a key.
+export function openCodeModelUnlistedFailure(
+  model: string,
+  hasKey: boolean,
+): LogText {
+  return hasKey
+    ? msg("systemEntries.openCodeModelUnlistedWithKey", {
+        model,
+        provider: splitModel(model)[0],
+      })
+    : msg("systemEntries.openCodeModelUnlisted", { model });
 }
 
 export const OPENCODE_EFFORT_CATALOG_UNAVAILABLE =
@@ -258,11 +267,12 @@ function planLimitReset(
 // The providers OPENCODE_API_KEY signs in to: OpenCode Zen and OpenCode Go.
 export const OPENCODE_KEY_PROVIDERS = new Set(["opencode", "opencode-go"]);
 
-// Whether `listed`, a list without `model`, comes from a server without the
-// key: it has no paid model of a provider that the key serves. 2.6.6 then
-// lists only the free models, so the list cannot say that `model` is gone.
-// The list also shows a key that is not in the env (opencode.json).
-export function openCodeKeyMissingFor(
+// Whether `listed`, a list without `model`, has no paid model of its provider,
+// for a provider that the key serves. OpenCode hides them all from a server
+// without the key (2.6.6), and with a key that cannot pay (reported in GitHub
+// PR #136, not measured), so the list cannot say that `model` is gone. The
+// list also shows a key that is not in the env (opencode.json).
+export function openCodePaidModelsHidden(
   model: string,
   listed: readonly { id: string; isFree?: boolean }[],
 ): boolean {

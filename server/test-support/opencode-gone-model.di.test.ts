@@ -225,11 +225,12 @@ describe("the page for the agent that faces visitors", () => {
   });
 });
 
-// Task 462b9891 (GitHub #130): the transport names a model that OpenCode did
-// not list without its key, and cannot say if it is paid or gone. Only the
+// Tasks 462b9891 and 54416fed (GitHub #130): the transport names a model that
+// OpenCode did not list, without its key or with a key that cannot pay, and
+// cannot say if it is paid or gone. Only the
 // agent's record says that the model was free: the office seeded the agent on
 // it. The agent faces visitors here, so a mark would also page.
-describe("a model OpenCode did not list without its key", () => {
+describe("a model OpenCode did not list, paid or gone", () => {
   const UNLISTED = {
     pickModel: true,
     modelUnavailable: true,

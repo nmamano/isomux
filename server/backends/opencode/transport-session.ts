@@ -16,6 +16,7 @@ import { openCodeLogPath } from "./profile-paths.ts";
 import { OPENCODE_ADOPTION_HEALTH_TIMEOUT_MS } from "./server-health.ts";
 import { DEFAULT_EFFORT, type EffortLevel } from "../../../shared/types.ts";
 import {
+  currentCatalog,
   keptCatalog,
   OPENCODE_EVENT_STREAM_DEADLINE_MS,
   pauseFor,
@@ -166,6 +167,15 @@ export class OpenCodeSession {
       this.cwd,
       this.deadlineScheduler,
     );
+  }
+
+  // The list of now, which the kept one can be older than.
+  currentCatalog(): Promise<DiscoveredOpenCodeModel[]> {
+    if (!this.lease)
+      return Promise.reject(
+        new Error("OpenCode transport is not initialized."),
+      );
+    return currentCatalog(this.lease, this.cwd, this.deadlineScheduler);
   }
 
   // The variant for the chosen effort on the server that receives the

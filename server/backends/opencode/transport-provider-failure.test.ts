@@ -8,12 +8,7 @@ import {
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
 } from "./transport-failures.ts";
-import {
-  fixtureTurn,
-  modelRow,
-  type FakeOptions,
-  type FakeTurn,
-} from "./fake-opencode-v2.ts";
+import { fixtureTurn, modelRow, type FakeTurn } from "./fake-opencode-v2.ts";
 import { providerRefusal } from "../provider-text.ts";
 import {
   editedTurn,
@@ -257,29 +252,45 @@ describe("OpenCode 2 failures (T10)", () => {
     expect(reads).toBe(2);
   });
 
-  // Task 462b9891 (GitHub #130), measured on 2.6.6: without OPENCODE_API_KEY
-  // the "opencode" provider is still "enabled" and lists only its free
-  // models, so an unlisted model is a paid one that needs the key, or a free
-  // one that OpenCode removed. Nothing in OpenCode's answers tells which.
-  describe("a model that OpenCode's own provider does not list", () => {
+  // Tasks 462b9891 and 54416fed (GitHub #130, PR #136). OpenCode's own
+  // providers can hide their paid models: from a server without
+  // OPENCODE_API_KEY (measured on 2.6.6), and, as PR #136 reports, with a key
+  // that has no balance or plan left. An unlisted model is then a hidden paid
+  // one, or a free one that OpenCode removed, and nothing in OpenCode's
+  // answers tells which. With a key the list can change while the server runs
+  // (measured on 2.6.6 with a fake Console), so each row gives the list of the
+  // server's start and the list after the failed prompt.
+  describe("a model that OpenCode's own provider cannot route", () => {
     const free = (provider: string, id: string) =>
       modelRow(provider, id, {
         cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
       });
-    const freeOnly = () => [free("opencode", "free-model")];
+    const WANTED = "opencode/wanted";
+    const wanted = modelRow("opencode", "wanted");
+    const wantedFree = free("opencode", "wanted");
+    const zenFree = free("opencode", "free-model");
+    const zenPaid = modelRow("opencode", "paid-model");
+    const goPaid = modelRow("opencode-go", "paid-model");
+    const KEY = ["OPENCODE_API_KEY"];
 
-    async function noRoute(options: {
+    interface Case {
+      name: string;
       model?: string;
-      models?: () => unknown[];
-      launchVariables?: readonly string[];
-      status?: FakeOptions["status"];
-    }) {
-      const model = options.model ?? "opencode/unlisted-model";
+      // The list of the server's start, and the list from then on when it
+      // changed. An empty list is a load that fails.
+      start: unknown[];
+      now?: unknown[];
+      launchVariables?: string[];
+    }
+
+    async function noRoute({ start, now, launchVariables, ...at }: Case) {
+      const model = at.model ?? WANTED;
+      const provider = model.split("/")[0];
+      let reads = 0;
       const h = setup({
         fake: {
-          models: options.models ?? freeOnly,
-          providers: () => [{ id: model.split("/")[0], activation: "enabled" }],
-          status: options.status,
+          models: () => (reads++ === 0 ? start : (now ?? start)),
+          providers: () => [{ id: provider, activation: "enabled" }],
           turns: [
             failingTurn({
               type: "provider.no-route",
@@ -287,68 +298,157 @@ describe("OpenCode 2 failures (T10)", () => {
             }),
           ],
         },
-        lease: { launchVariables: [...(options.launchVariables ?? [])] },
+        lease: { launchVariables: launchVariables ?? [] },
         transport: { model },
       });
       const { events, end } = await h.turn();
+      const error = english(end!.error!);
+      expect(end).toMatchObject({
+        status: "failed",
+        pickModel: true,
+        modelUnavailable: true,
+      });
+      expect(error).toContain(`\`${model}\``);
+      // A sign-in end would stop a seeded agent's move to a free model.
+      expect(events.filter((e) => e.kind === "auth_needed")).toHaveLength(0);
       return {
-        end: end!,
-        error: english(end!.error!),
-        signIns: events.filter((e) => e.kind === "auth_needed").length,
+        gone: end!.goneModel,
+        unlisted: end!.unlistedModel,
+        saysGone: error === openCodeModelGoneFailure(model),
+        namesKey: error.includes("OPENCODE_API_KEY"),
+        // Only the line about the key's own balance or plan names it.
+        namesProvider: error.includes(`\`${provider}\``),
       };
     }
 
-    for (const [label, options] of [
-      ["the list has only free models", {}],
-      // The list says nothing, so it cannot say that the model is gone.
-      ["the list does not load", { status: { catalog: 500 } }],
-    ] as const) {
-      it(`names the missing key and offers the picker, with no gone model, when ${label}`, async () => {
-        const { end, error, signIns } = await noRoute(options);
-        expect(end).toMatchObject({
-          status: "failed",
-          pickModel: true,
-          modelUnavailable: true,
-          unlistedModel: "opencode/unlisted-model",
-        });
-        expect(end.goneModel).toBeUndefined();
-        expect(error).toContain("opencode/unlisted-model");
-        expect(error).toContain("OPENCODE_API_KEY");
-        // A sign-in end would stop a seeded agent's move to a free model.
-        expect(signIns).toBe(0);
-      });
-    }
+    const goneEnd = (model: string) => ({
+      gone: model,
+      unlisted: undefined,
+      saysGone: true,
+      namesKey: false,
+      namesProvider: false,
+    });
+    const unlistedEnd = (model: string) => ({
+      gone: undefined,
+      unlisted: model,
+      saysGone: false,
+    });
 
-    for (const [label, options] of [
-      ["the server has the key", { launchVariables: ["OPENCODE_API_KEY"] }],
-      [
-        // A key in opencode.json or a sign-in, which the env does not show.
-        "the list has a paid model of the provider",
-        { models: () => [...freeOnly(), modelRow("opencode", "paid-model")] },
-      ],
-      [
-        "the list that the server loaded at its start still has the model",
-        { models: () => [...freeOnly(), free("opencode", "unlisted-model")] },
-      ],
-      [
-        "the key does not serve the provider",
-        { model: "gate/unlisted-model", models: () => [free("gate", "free")] },
-      ],
-    ] as const) {
-      it(`still calls the model gone when ${label}`, async () => {
-        const { end, error } = await noRoute(options);
-        const model =
-          "model" in options ? options.model : "opencode/unlisted-model";
-        expect(end).toMatchObject({
-          status: "failed",
-          pickModel: true,
-          modelUnavailable: true,
-          goneModel: model,
-        });
-        expect(end.unlistedModel).toBeUndefined();
-        expect(error).not.toContain("OPENCODE_API_KEY");
+    const goneCases: Case[] = [
+      {
+        name: "another paid model of its provider is still listed",
+        start: [zenFree, zenPaid, wanted],
+        now: [zenFree, zenPaid],
+        launchVariables: KEY,
+      },
+      {
+        // A sign-in or a key in opencode.json, which the env does not show.
+        name: "a server without the variable lists a paid model of its provider",
+        start: [zenFree, zenPaid],
+      },
+      {
+        name: "it was free at the server's start",
+        start: [zenFree, wantedFree],
+        now: [zenFree],
+        launchVariables: KEY,
+      },
+      {
+        name: "it is free and still listed",
+        start: [zenFree, wantedFree],
+      },
+      {
+        name: "it is free and only the current list has it",
+        start: [zenFree],
+        now: [zenFree, wantedFree],
+        launchVariables: KEY,
+      },
+      {
+        name: "the key does not serve its provider",
+        model: "gate/wanted",
+        start: [free("gate", "free-model")],
+      },
+    ];
+    for (const row of goneCases)
+      it(`calls the model gone when ${row.name}`, async () => {
+        expect(await noRoute(row)).toEqual(goneEnd(row.model ?? WANTED));
       });
-    }
+
+    const withoutKeyCases: Case[] = [
+      { name: "the list has only free models", start: [zenFree] },
+      // The list says nothing, so it cannot say that the model is gone.
+      { name: "the list does not load", start: [] },
+    ];
+    for (const row of withoutKeyCases)
+      it(`names the missing key, with no gone model, when ${row.name}`, async () => {
+        expect(await noRoute(row)).toEqual({
+          ...unlistedEnd(WANTED),
+          namesKey: true,
+          namesProvider: false,
+        });
+      });
+
+    // The list hides the paid models of one provider: the other one can still
+    // have its own.
+    const withKeyCases: Case[] = [
+      {
+        name: "the paid models went while the server ran",
+        start: [zenFree, zenPaid, wanted],
+        now: [zenFree],
+      },
+      { name: "the server started without them", start: [zenFree] },
+      {
+        name: "OpenCode Go still lists its own",
+        start: [zenFree, goPaid],
+      },
+      {
+        name: "OpenCode Go lists none and Zen does",
+        model: "opencode-go/wanted",
+        start: [zenFree, zenPaid],
+      },
+    ];
+    for (const row of withKeyCases)
+      it(`says what the key does not list, with no gone model, when ${row.name}`, async () => {
+        expect(await noRoute({ ...row, launchVariables: KEY })).toEqual({
+          ...unlistedEnd(row.model ?? WANTED),
+          namesKey: true,
+          namesProvider: true,
+        });
+      });
+
+    const unknownCases: Case[] = [
+      {
+        name: "the current list does not load",
+        start: [zenFree, zenPaid, wanted],
+        now: [],
+        launchVariables: KEY,
+      },
+      {
+        name: "the current list has no model of OpenCode's own providers",
+        start: [zenFree, zenPaid, wanted],
+        now: [modelRow("gate", "paid-model")],
+        launchVariables: KEY,
+      },
+      {
+        name: "the current list has the model as a paid one",
+        start: [zenFree],
+        now: [zenFree, zenPaid, wanted],
+        launchVariables: KEY,
+      },
+      {
+        // Paid models at the start show a sign-in to OpenCode.
+        name: "the paid models went on a server without the variable",
+        start: [zenFree, zenPaid, wanted],
+        now: [zenFree],
+      },
+    ];
+    for (const row of unknownCases)
+      it(`blames neither the key nor OpenCode's list when ${row.name}`, async () => {
+        expect(await noRoute(row)).toEqual({
+          ...unlistedEnd(WANTED),
+          namesKey: false,
+          namesProvider: false,
+        });
+      });
   });
 
   // Task 10a09ec8: the sign-in line and its OPENCODE_API_KEY guidance only

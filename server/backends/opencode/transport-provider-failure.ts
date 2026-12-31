@@ -13,8 +13,8 @@ import { asRecord, listData } from "./records.ts";
 import {
   OPENCODE_AUTH_FAILURE,
   OPENCODE_KEY_PROVIDERS,
-  openCodeKeyMissingFor,
   openCodeModelUnavailableFailure,
+  openCodePaidModelsHidden,
   splitModel,
 } from "./transport-failures.ts";
 import type {
@@ -31,8 +31,10 @@ export interface ProviderAccess {
   stopped: () => boolean;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   pause: (ms: number, signal?: AbortSignal) => Promise<void>;
-  // The model list, within the catalog's wait.
+  // The kept model list and the server's list of now, each within the
+  // catalog's wait.
   catalog: () => Promise<DiscoveredOpenCodeModel[]>;
+  currentCatalog: () => Promise<DiscoveredOpenCodeModel[]>;
 }
 
 export interface SignInFailure {
@@ -67,7 +69,7 @@ export async function classifyProviderFailure(
       if (providers.length > 0) {
         const provider = splitModel(at.model)[0];
         // A connected provider without the model: OpenCode no longer has
-        // it, or lists only free models (unlistedModelFailure).
+        // it, or hides it (unlistedModelFailure).
         // 2.2.5 says "enabled" for a provider set up in config and "auto"
         // for one found from an env key or a sign-in; a provider with no
         // key has no row (probed 2026-11-24). "disabled" and unknown
@@ -90,25 +92,42 @@ export async function classifyProviderFailure(
   }
 }
 
-// A model that a connected provider cannot route. Without OPENCODE_API_KEY,
-// OpenCode's own providers list only their free models, and nothing in its
-// answers tells a paid model from a free one that is gone.
+// A model that a connected provider cannot route. OpenCode's own providers
+// can hide their paid models (openCodePaidModelsHidden), also while the server
+// runs, so the kept list still has what the server had at its start.
 async function unlistedModelFailure(
   at: ProviderAccess,
   provider: string,
-): Promise<"model_gone" | "model_unlisted_without_key"> {
-  if (
-    !OPENCODE_KEY_PROVIDERS.has(provider) ||
-    at.lease?.hasLaunchVariable("OPENCODE_API_KEY") === true
-  )
+): Promise<
+  | "model_gone"
+  | "model_unlisted_without_key"
+  | "model_unlisted_with_key"
+  | "model_unroutable"
+> {
+  if (!OPENCODE_KEY_PROVIDERS.has(provider)) return "model_gone";
+  // A list that does not load says nothing about the model.
+  const [kept, current] = await Promise.all([
+    at.catalog().catch(() => []),
+    at.currentCatalog().catch(() => []),
+  ]);
+  const isWanted = (row: DiscoveredOpenCodeModel) => row.id === at.model;
+  // No key brings a free model back.
+  if ([...kept, ...current].some((row) => isWanted(row) && row.isFree))
     return "model_gone";
-  // A catalog that does not load says nothing about the model.
-  const models = await at.catalog().catch(() => []);
-  // The catalog of the server's start still has a model that went since.
-  return !models.some((model) => model.id === at.model) &&
-    openCodeKeyMissingFor(at.model, models)
-    ? "model_unlisted_without_key"
-    : "model_gone";
+  // It came back after the prompt, for example after a top-up.
+  if (current.some(isWanted)) return "model_unroutable";
+  if (!openCodePaidModelsHidden(at.model, current)) return "model_gone";
+  if (at.lease?.hasLaunchVariable("OPENCODE_API_KEY") !== true)
+    // Paid models at the start: the server has access that its env does not
+    // show, such as a sign-in.
+    return openCodePaidModelsHidden(at.model, kept)
+      ? "model_unlisted_without_key"
+      : "model_unroutable";
+  return current.some((row) =>
+    OPENCODE_KEY_PROVIDERS.has(splitModel(row.id)[0]),
+  )
+    ? "model_unlisted_with_key"
+    : "model_unroutable";
 }
 
 // The sign-in line and its OPENCODE_API_KEY guidance only when that key

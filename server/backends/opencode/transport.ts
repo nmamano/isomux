@@ -1189,6 +1189,8 @@ export class OpenCodeTransport {
       request: (path, init) => this.session.request(path, init),
       pause: (ms, signal) => this.session.pause(ms, signal),
       catalog: () => this.session.withinCatalogWait(this.session.catalog()),
+      currentCatalog: () =>
+        this.session.withinCatalogWait(this.session.currentCatalog()),
     };
   }
 

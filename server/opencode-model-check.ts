@@ -1,7 +1,7 @@
 // The check of each OpenCode agent's model against the model list OpenCode
 // reports (the list the model picker reads), at boot and once a day (task
 // 73951c9f). It only flags: a member chose the model, so nothing switches it.
-import { openCodeKeyMissingFor } from "./backends/opencode/transport-failures.ts";
+import { openCodePaidModelsHidden } from "./backends/opencode/transport-failures.ts";
 
 export interface OpenCodeModelCheckAgent {
   id: string;
@@ -18,8 +18,8 @@ interface ListedModel {
 }
 
 // "unknown": the listing cannot say that the model is gone. It failed, it has
-// no model of the agent's provider (the provider is not connected now), or it
-// comes from a server without the OpenCode key, which lists only free models,
+// no model of the agent's provider (the provider is not connected now), or
+// OpenCode hides the provider's paid models (no key, or one that cannot pay)
 // and the agent's model is not known to be free.
 export type OpenCodeModelStatus = "listed" | "gone" | "unknown";
 
@@ -29,9 +29,9 @@ export const OPENCODE_MODEL_LISTING_LIMIT_MS = 3 * 60_000;
 
 // The listing holds only connected providers' models, so a model is gone only
 // when the listing has a model of its provider and not this id, and could
-// list it (openCodeKeyMissingFor). A listing comes from the OpenCode server
-// of the agent's environment, which keeps the list it loaded at start: the
-// check reports what that server's turns meet. One listing at a time, so a
+// list it (openCodePaidModelsHidden). A listing comes from the OpenCode server
+// of the agent's environment: the list kept since that server's start, so the
+// check can miss a later change. One listing at a time, so a
 // boot check does not start every environment's OpenCode server at once.
 export async function checkOpenCodeModels(
   agents: readonly OpenCodeModelCheckAgent[],
@@ -91,7 +91,7 @@ function modelStatus(
   if (slash <= 0) return "unknown";
   const prefix = model.slice(0, slash + 1);
   if (!listed.some((row) => row.id.startsWith(prefix))) return "unknown";
-  return !knownFree && openCodeKeyMissingFor(model, listed)
+  return !knownFree && openCodePaidModelsHidden(model, listed)
     ? "unknown"
     : "gone";
 }

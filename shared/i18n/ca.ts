@@ -5651,6 +5651,8 @@ Coses que pots fer per ell:
     "OpenCode també pot enviar això quan un servidor fa servir massa el seu nivell gratuït. Un model de pagament o OpenCode Go ho evita.",
   "systemEntries.openCodeModelUnlisted":
     "OpenCode no mostra el model `{model}` a la seva llista. Sense `OPENCODE_API_KEY` només mostra models gratuïts. Per a un model de pagament, afegeix la clau a la pàgina Integracions (pestanya Variables). Si el model era gratuït, OpenCode l'ha retirat: tria'n un altre.",
+  "systemEntries.openCodeModelUnlistedWithKey":
+    "OpenCode no mostra el model `{model}` a la seva llista. Amb aquesta `OPENCODE_API_KEY` no mostra cap model de pagament de `{provider}`: potser la clau ja no té saldo o pla. Revisa-la a la pàgina Integracions (pestanya Proveïdors de models) o tria un altre model. Si el model era gratuït, OpenCode l'ha retirat.",
   "systemEntries.openCodeProviderRetry":
     'El proveïdor `{provider}` ha informat: "{message}"; reintent {attempt} de {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":

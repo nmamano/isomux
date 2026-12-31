@@ -96,37 +96,38 @@ describe("checkOpenCodeModels", () => {
     });
   });
 
-  // Task 462b9891 (GitHub #130): without OPENCODE_API_KEY OpenCode lists only
-  // the free models of its own providers, so that list says nothing about a
-  // paid model. The list, not the env, shows the key: it comes from the server
-  // that runs, which can be older than a saved key.
-  it("does not call a model gone from a list that OpenCode gave without its key", async () => {
+  // Tasks 462b9891 and 54416fed (GitHub #130): without OPENCODE_API_KEY, or
+  // with a key that cannot pay, OpenCode lists only the free models of its own
+  // providers, so that list says nothing about a paid model. The check goes by
+  // the list, not by the env: the list comes from the server that runs, which
+  // can be older than a saved key.
+  it("does not call a model gone from a list that has only free models of OpenCode's own provider", async () => {
     const free = (id: string) => ({ id, isFree: true });
     const result = await checkOpenCodeModels(
       [
-        agent("no-key", "opencode/unlisted", "keyless"),
+        agent("free-only", "opencode/unlisted", "free"),
         // The office seeded this agent on a free model, so it is gone.
         {
-          ...agent("known-free", "opencode/unlisted", "keyless"),
+          ...agent("known-free", "opencode/unlisted", "free"),
           knownFree: true,
         },
         // The key does not serve this provider: its free models are a list.
-        agent("other-provider", "gate/unlisted", "keyless"),
-        agent("key", "opencode/unlisted", "keyed"),
+        agent("other-provider", "gate/unlisted", "free"),
+        agent("paid-listed", "opencode/unlisted", "paid"),
       ],
       async (userId) => [
         free("opencode/free"),
         free("gate/free"),
-        // A paid model of another provider is no sign of the key.
+        // A paid model of another provider does not count.
         { id: "other/paid" },
-        ...(userId === "keyed" ? [{ id: "opencode/paid" }] : []),
+        ...(userId === "paid" ? [{ id: "opencode/paid" }] : []),
       ],
     );
     expect(Object.fromEntries(result)).toEqual({
-      "no-key": "unknown",
+      "free-only": "unknown",
       "known-free": "gone",
       "other-provider": "gone",
-      key: "gone",
+      "paid-listed": "gone",
     });
   });
 });

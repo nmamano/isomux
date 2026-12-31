@@ -4891,7 +4891,7 @@ export function createAgentManager(deps: ManagerDeps) {
                 );
               }
               if (ev.goneModel) setGoneModel(agentId, ev.goneModel);
-              // Not listed without the key: gone when the model was free.
+              // Paid and hidden, or gone: gone when the model was free.
               else if (
                 ev.unlistedModel &&
                 managed?.info.officeFreeModel === ev.unlistedModel &&

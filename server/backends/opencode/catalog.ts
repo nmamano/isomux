@@ -86,10 +86,12 @@ function openCodeModelIsFree(rawCost: unknown): boolean {
 }
 
 // One catalog per OpenCode server process and directory (/api/model takes
-// the folder, and a project config can add models). A running server does
-// not reload its model registry, and every change to the model list replaces
-// the server (internal-docs/opencode-oc1-scope.md), so the server key is the
-// invalidation. Callers share one load; only a success is kept.
+// the folder, and a project config can add models). Every change that Isomux
+// makes to the model list replaces the server, so the server key is the
+// invalidation. Callers share one load; only a success is kept. With a key,
+// OpenCode can change its list while the server runs
+// (internal-docs/opencode-oc1-scope.md): the kept one is then older than
+// currentCatalog.
 const keptCatalogs = new WeakMap<
   OpenCodeSupervisor,
   {
@@ -113,7 +115,7 @@ export function keptCatalog(
   const byCwd = kept.byCwd;
   const existing = byCwd.get(cwd);
   if (existing) return existing;
-  const load = loadCatalog(lease, cwd, scheduler);
+  const load = currentCatalog(lease, cwd, scheduler);
   byCwd.set(cwd, load);
   load.catch(() => {
     if (byCwd.get(cwd) === load) byCwd.delete(cwd);
@@ -121,6 +123,8 @@ export function keptCatalog(
   return load;
 }
 
+// The list of now, read from the server; the kept one stays as it is.
+//
 // OpenCode 2.4.4 answers GET /api/model before a folder's plugins are
 // active (upstream #63814): first no model, then the models of the plugins
 // that loaded first (the built-in free ones), and the full list only when
@@ -132,7 +136,7 @@ export function keptCatalog(
 // in does not wait. A 503 ("service_starting" just after a start) is asked
 // again. Both waits end at the wait a turn gives the catalog, each with its
 // own error.
-async function loadCatalog(
+export async function currentCatalog(
   lease: OpenCodeLease,
   cwd: string,
   scheduler: OpenCodeDeadlineScheduler,

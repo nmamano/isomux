@@ -664,23 +664,41 @@ produce the reviewed authentication recovery. A connected provider with a
 retired model id is a gone model, not an authentication failure: the chat line
 says OpenCode no longer lists it and offers the model picker, and settings
 shows the stored id as unavailable until the user picks a connected model.
-Without `OPENCODE_API_KEY`, `opencode` lists only its free models (2.6.6), so
-an unlisted model of it is paid or gone, and OpenCode does not say which. It
-is a gone model only when the server process has the key, the kept catalog
-lists the model or a paid model of the provider, or the office seeded the
-agent on it as a free model. Otherwise the chat line names the key and the
-model picker, with no gone-model mark. It sends no `auth_needed`: the agent
-stays in error, so the Inbox shows it, and a seeded agent can move to another
-free model (task 462b9891).
+
+OpenCode can hide the paid models of `opencode` and `opencode-go`: without
+`OPENCODE_API_KEY` it lists only free ones (2.6.6), and GitHub PR #136 reports
+the same for a key that cannot pay. An unlisted model is then paid or gone, and
+OpenCode does not say which. With a key the list can also change while the
+server runs: OpenCode reads its Console's config at the start, every 5 to 6
+minutes and after a 401 or 403 (`core/src/plugin/provider/opencode.ts`), and
+builds its list again. Measured on 2.6.6 with a fake Console that disabled the
+paid models: the same process went from 89 models to 9. So a failed turn reads
+the current list next to the kept catalog. The model is gone only when one of
+the two has it as a free model, when the current list has another paid model of
+its provider, or when the office seeded the agent on it as a free model.
+Otherwise there is no gone-model mark, and the chat line offers the model
+picker and says what the lists show:
+
+- The server has no key: add it.
+- The key lists no paid model of the provider: it may have no balance or plan
+  left.
+- Neither is shown (the current list did not load or has the model again, or a
+  server without the key had paid models): only that OpenCode cannot use the
+  model.
+
+It sends no `auth_needed`: the agent stays in error, so the Inbox shows it, and
+a seeded agent can move to another free model (tasks 462b9891 and 54416fed).
+
 A listed model the provider refuses with "Model is unavailable" quotes the
 provider and offers the picker too; the agent is not flagged as gone.
 
 At boot (after two minutes) and once a day, the server lists each OpenCode
 agent's models as the picker does, one manager and folder at a time, and flags
 an agent whose provider is listed without its model (`AgentInfo.goneModel`, in
-memory only; a model change clears it). For `opencode` models, a list from a
-server without the key flags only an agent the office seeded on a free model.
+memory only; a model change clears it). A list with no paid model of `opencode`
+or `opencode-go` flags only an agent the office seeded on a free model of it.
 The check reads that from the list, since the env can be newer than the server.
+It uses the kept catalog, so it can miss a later change of the list.
 A failed turn on a gone model flags it too. The header shows a mark that opens
 the agent settings. A new gone model on the lobby agent, which faces visitors,
 pages its manager. Nothing switches the model (task 73951c9f). A server the
@@ -942,8 +960,8 @@ JSONL.
 S2 pulls one narrow provider-discovery check forward from S5. When OC1 reports
 the observed no-credential `UnknownError` / selected-model-not-found shape, the
 transport queries the server's sanitized `connected` provider IDs on that error
-path only. A connected provider with a missing model is a gone model, or, on
-a server without the OpenCode key, one that may need it.
+path only. A connected provider with a missing model is a gone model, or a
+paid one that OpenCode hides from a server with no key or one that cannot pay.
 This prevents the current `opencode/fake` tracer model, deprecated models, and
 mistyped models from producing false login cards.
 
