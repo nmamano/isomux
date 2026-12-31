@@ -32,8 +32,14 @@ one program that ignored SIGTERM held an office still for 32 minutes.
   - `ExecStopPost` turns the memory controller off for the two groups. With it
     on, one process that outlived the stop (stuck in disk I/O) makes systemd
     refuse each later start with `219/CGROUP`.
-  - The agent runner of a member with their own OS user is outside this unit
-    and has no cap. The guard's rule for the whole machine works there.
+- **A member's agent runner** (their own OS user) is outside this unit. Each
+  runner's unit gets the limit of `agents`, as a drop-in on the template unit,
+  wherever the office's system unit has the tool's cap. It is not divided by
+  the number of members: on a small machine that would end honest jobs while
+  memory is free. Together, runners and office can pass the machine's memory;
+  then the guard's line for the whole machine and earlyoom act. No split: the
+  runner sits in the same group as its agents (measured below). In a container
+  there is no drop-in, and the runner's guard reads the container's own limit.
 - **The memory guard** (`server/memory-guard.ts`), in the office and in each
   agent runner, acts before that and says in the chat what it ended.
 - **earlyoom** at `-m 5,5`, the last line: always SIGKILL. With a lower second
@@ -53,6 +59,31 @@ the whole machine is 10%, earlyoom's 5%.
 Measured on the 8 GiB row, with 24 simulated agents and a repeated cold build:
 the old brake and this cap lose no process. No brake with the old
 `MemoryMax` (RAM - 1 GiB) lost 3 of the 24 to earlyoom at `-m 10,5`.
+
+A member's runner on the 8 GiB row, limit 4703 MiB, 8 GiB of swap, with real
+engines on a stand-in model (task 33f3ada5):
+
+- A program that takes all memory, 11 runs: it ended each time at 4.59 GiB by
+  the guard, before earlyoom, with at least 2.3 GiB of the machine available.
+  The office's slowest answer was 1.2 s. The slowest turn of the member's other
+  agent, with one small command, was 1.2 to 11 s (middle turn 0.4 to 1.2 s).
+  The same with the office's own agents, 3 runs: 1.7 to 4.1 s.
+- Three jobs that together keep using 1.2 or 1.4 times the limit, 3 runs: the
+  other agent's slowest turn was 7 to 17 s (middle turn 0.6 to 0.7 s). The
+  guard ended nothing, but the jobs went through their memory at most once in
+  40 s, and two of the nine reached their own 60 s timeout, with 2.4 GiB of the
+  machine available. The runner itself answered within 2.2 s (middle 2.5 ms),
+  so a group of its own would not remove the wait.
+- The same at 1.4 times with the office's own agents, which have the same
+  limit, 3 runs: slowest turn 6.9 to 21 s (middle turn 0.7 to 0.9 s), and
+  three of the nine jobs reached the timeout.
+- The same with no limit on the member's runner, 1 run each: slowest turn 2.3
+  and 4.9 s, and the jobs went through their memory 75 to 157 times. At 1.4
+  times the guard ended one of the three jobs, with 687 MiB of the machine
+  available at the lowest.
+- The limit set while the runner held 6.2 GiB: nothing ended, the same pid.
+  `systemctl daemon-reload` took 15 s, because systemd itself waits for the
+  swap, and other `systemctl` calls waited with it. The office answered.
 
 ## STATUS 2026-08-20: the launch gate
 

@@ -29,7 +29,10 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { MACHINE_NOW } from "../server/memory-guard.ts";
-import { OFFICE_GROUPS_ENV } from "../server/office-groups.ts";
+import {
+  OFFICE_GROUPS_ENV,
+  splitOfficeGroups,
+} from "../server/office-groups.ts";
 
 const SCRIPT = new URL("./oom-protect.sh", import.meta.url).pathname;
 const SRC = readFileSync(SCRIPT, "utf8");
@@ -723,12 +726,14 @@ source ${testable}
 MEMINFO_PATH=${meminfo}
 OFFICE_MEMORY_DROPIN=${dropin}
 OFFICE_USER_MEMORY_DROPIN=${join(root, "user-20-memory.conf")}
+RUNNER_MEMORY_DROPIN=${join(root, "runner-20-memory.conf")}
 CGROUP_ROOT=${cgroupRoot}
 PROC_ROOT=${procRoot}
 DRY_RUN=${opts.dryRun ? "1" : '""'}
 systemctl() {
   if [[ $1 == daemon-reload ]]; then echo daemon-reload; return 0; fi
-  if [[ $1 == show ]]; then ${opts.running ? `echo ${cgroup}` : "return 1"}; return 0; fi
+  if [[ "$*" == "show isomux.service "* ]]; then ${opts.running ? `echo ${cgroup}` : "return 1"}; return 0; fi
+  if [[ $1 == show ]]; then return 0; fi
   return 1
 }
 id() { echo "unexpected id call"; return 1; }
@@ -924,12 +929,14 @@ source ${testable}
 MEMINFO_PATH=${meminfo}
 OFFICE_MEMORY_DROPIN=${systemDropin}
 OFFICE_USER_MEMORY_DROPIN=${userDropin}
+RUNNER_MEMORY_DROPIN=${join(root, "runner", "20-memory.conf")}
 CGROUP_ROOT=${cgroupRoot}
 PROC_ROOT=${procRoot}
 DRY_RUN=${opts.dryRun ? "1" : '""'}
 systemctl() {
   if [[ $1 == daemon-reload ]]; then echo daemon-reload; return 0; fi
-  if [[ $1 == show ]]; then ${opts.systemOffice ? `echo ${SYSTEM_CGROUP}` : "return 1"}; return 0; fi
+  if [[ "$*" == "show isomux.service "* ]]; then ${opts.systemOffice ? `echo ${SYSTEM_CGROUP}` : "return 1"}; return 0; fi
+  if [[ $1 == show ]]; then return 0; fi
   return 1
 }
 id() {
@@ -1517,6 +1524,10 @@ describe("--fit-box: a resized box at boot", () => {
   const UID = 1001;
   const USER_CGROUP = `/user.slice/user-${UID}.slice/user@${UID}.service/app.slice/isomux.service`;
 
+  // systemd escapes the hyphens of the template's name in its slice.
+  const runnerCgroup = (name: string) =>
+    `/system.slice/system-isomux\\x2dmember\\x2drunner.slice/isomux-member-runner@${name}.service`;
+
   let fitable = "";
   let noGrowpartBin = "";
 
@@ -1547,12 +1558,21 @@ describe("--fit-box: a resized box at boot", () => {
     memMib: number;
     systemDropin?: string;
     userDropin?: string;
+    /** The drop-in of the template unit of the members' runners. */
+    runnerDropin?: string;
+    /** The loaded instances of that unit, in the order systemd names them. */
+    runners?: {
+      name: string;
+      /** "takes" and "ignores": what its cgroup does at a reload. */
+      state: "takes" | "ignores" | "stopped" | "restarting";
+    }[];
     /** A system-unit office runs; its cgroup holds these byte values. */
     systemOffice?: boolean;
     /** A user-level office runs as uid 1001 (pid 4242). */
     userOffice?: boolean;
-    /** Whether a manager reload writes the drop-in into the cgroup. */
-    reload?: "applies" | "ignored";
+    /** Whether a manager reload writes the office's drop-in into its cgroup.
+     * "fails": the system manager refuses the reload. */
+    reload?: "applies" | "ignored" | "fails";
     hosted?: boolean;
     /** The root mount, as findmnt reports it. Defaults to /dev/sda1 ext4. */
     root?: {
@@ -1566,7 +1586,7 @@ describe("--fit-box: a resized box at boot", () => {
     /** The script's own writer (write_file) fails, as on a full or
      * read-only /etc. A directory mode cannot model it: write_file runs
      * install -d, which restores the mode of a directory its caller owns. */
-    failWrite?: boolean;
+    failWrite?: "all" | "office";
     /** What runs. Default: main --fit-box, as at a boot. */
     command?: string;
   }
@@ -1595,6 +1615,11 @@ describe("--fit-box: a resized box at boot", () => {
     const userDir = join(root, "user", "isomux.service.d");
     const systemDropin = join(systemDir, "20-memory.conf");
     const userDropin = join(userDir, "20-memory.conf");
+    const runnerDropin = join(root, "runner.d", "20-memory.conf");
+    if (box.runnerDropin !== undefined) {
+      mkdirSync(join(root, "runner.d"));
+      writeFileSync(runnerDropin, box.runnerDropin);
+    }
     mkdirSync(systemDir, { recursive: true });
     mkdirSync(userDir, { recursive: true });
     if (box.systemDropin !== undefined)
@@ -1616,6 +1641,25 @@ describe("--fit-box: a resized box at boot", () => {
       writeCgroup(USER_CGROUP);
       fakeProc(procRoot, 4242, { cgroup: `0::${USER_CGROUP}`, ppid: 1 });
     }
+    const runners = box.runners ?? [];
+    for (const { name, state } of runners) {
+      if (state !== "takes" && state !== "ignores") continue;
+      const d = join(cgroupRoot, runnerCgroup(name));
+      mkdirSync(d, { recursive: true });
+      for (const file of ["memory.max", "memory.high", "memory.swap.max"])
+        writeFileSync(join(d, file), "max\n");
+    }
+    // As systemctl prints it: a blank line between the units, and an empty
+    // value for a unit that does not run.
+    const shownRunners = join(root, "shown-runners");
+    writeFileSync(
+      shownRunners,
+      runners
+        .map(({ name, state }) =>
+          state === "stopped" ? "\n" : `${runnerCgroup(name)}\n`,
+        )
+        .join("\n"),
+    );
     const enrollment = join(root, "renewal", "enrollment.json");
     if (box.hosted) {
       mkdirSync(join(root, "renewal"));
@@ -1662,8 +1706,21 @@ apply_dropin() {
       "systemctl",
       `case $1 in
   daemon-reload)
-    ${applies && box.systemOffice ? `apply_dropin "${systemDropin}" "${join(cgroupRoot, SYSTEM_CGROUP)}"` : ":"} ;;
-  show) echo "${box.systemOffice ? SYSTEM_CGROUP : ""}" ;;
+    ${box.reload === "fails" ? "exit 1" : ":"}
+    ${applies && box.systemOffice ? `apply_dropin "${systemDropin}" "${join(cgroupRoot, SYSTEM_CGROUP)}"` : ":"}
+${runners
+  .filter(({ state }) => state === "takes")
+  .map(
+    ({ name }) =>
+      `    apply_dropin "${runnerDropin}" '${join(cgroupRoot, runnerCgroup(name))}'\n`,
+  )
+  .join("")}    ;;
+  show)
+    case $2 in
+      isomux.service) echo "${box.systemOffice ? SYSTEM_CGROUP : ""}" ;;
+      'isomux-member-runner@*.service') cat "${shownRunners}" ;;
+      *) echo "unexpected systemctl $*" ;;
+    esac ;;
 esac
 exit 0`,
     );
@@ -1759,6 +1816,7 @@ source ${fitable}
 MEMINFO_PATH=${meminfo}
 OFFICE_MEMORY_DROPIN=${systemDropin}
 OFFICE_USER_MEMORY_DROPIN=${userDropin}
+RUNNER_MEMORY_DROPIN=${runnerDropin}
 CGROUP_ROOT=${cgroupRoot}
 PROC_ROOT=${procRoot}
 HOSTED_ENROLLMENT=${enrollment}
@@ -1767,7 +1825,15 @@ export FAKE_LIB=${lib}
 PATH=${path}
 hash -r
 if command -v growpart >/dev/null; then echo "PROBE growpart=present"; else echo "PROBE growpart=absent"; fi
-${box.failWrite ? "write_file() { cat >/dev/null; return 1; }" : ""}
+${
+  box.failWrite
+    ? `eval "real_$(declare -f write_file)"
+write_file() {
+  if [[ ${box.failWrite} == all || $1 == "$OFFICE_MEMORY_DROPIN" ]]; then cat >/dev/null; return 1; fi
+  real_write_file "$@"
+}`
+    : ""
+}
 ${box.command ?? "main --fit-box"}
 `;
     const proc = Bun.spawn(["bash", "-c", script], {
@@ -1802,6 +1868,16 @@ ${box.command ?? "main --fit-box"}
       ),
       systemDropin: read(systemDropin),
       userDropin: read(userDropin),
+      runnerDropin: read(runnerDropin),
+      runnerDropinPath: runnerDropin,
+      runnerMax: runners.map(({ name }) => cg(runnerCgroup(name))),
+      // What the tool logged on the caps, not on the disk.
+      tagged: out
+        .split("\n")
+        .filter(
+          (l) =>
+            l.startsWith("[isomux-oom-protect]") && !l.includes("root disk"),
+        ),
       systemCgroupMax: cg(SYSTEM_CGROUP),
       userCgroupMax: cg(USER_CGROUP),
       systemCgroupHigh: cg(SYSTEM_CGROUP, "memory.high"),
@@ -1825,11 +1901,15 @@ ${box.command ?? "main --fit-box"}
   }
 
   /** What an install writes on a box with this RAM: the converged text. */
-  async function installText(memMib: number): Promise<string> {
+  async function installText(
+    memMib: number,
+    whose: "office" | "runner" = "office",
+  ): Promise<string> {
     const root = mkdtempSync(join(dir, "fit-install-"));
     const meminfo = join(root, "meminfo");
     writeFileSync(meminfo, `MemTotal:       ${memMib * 1024} kB\n`);
     const file = join(root, "20-memory.conf");
+    const runnerFile = join(root, "runner.conf");
     const procRoot = join(root, "proc");
     mkdirSync(procRoot);
     const proc = Bun.spawnSync([
@@ -1839,6 +1919,7 @@ ${box.command ?? "main --fit-box"}
 MEMINFO_PATH=${meminfo}
 OFFICE_MEMORY_DROPIN=${file}
 OFFICE_USER_MEMORY_DROPIN=${join(root, "user.conf")}
+RUNNER_MEMORY_DROPIN=${runnerFile}
 CGROUP_ROOT=${join(root, "cgroup")}
 PROC_ROOT=${procRoot}
 DRY_RUN=""
@@ -1846,7 +1927,12 @@ systemctl() { return 0; }
 configure_office_memory_cap`,
     ]);
     expect(proc.exitCode).toBe(0);
-    return readFileSync(file, "utf8");
+    const written = whose === "office" ? file : runnerFile;
+    expect({ whose, written: existsSync(written) }).toEqual({
+      whose,
+      written: true,
+    });
+    return readFileSync(written, "utf8");
   }
 
   // ---- the memory cap ----------------------------------------------------
@@ -1873,17 +1959,20 @@ configure_office_memory_cap`,
     expect(first.systemDropin).toBe(await installText(POWER_MIB));
   });
 
-  it("leaves a drop-in that already fits alone: no write, no reload", async () => {
+  it("leaves drop-ins that already fit alone: no write, no reload, no output", async () => {
     const fitted = await installText(POWER_MIB);
     const r = await fitBox({
       memMib: POWER_MIB,
       systemDropin: fitted,
       userDropin: fitted,
+      runnerDropin: await installText(POWER_MIB, "runner"),
+      runners: [{ name: "alice", state: "takes" }],
+      // A write that is tried fails the run.
+      failWrite: "all",
     });
     expect(r.exit).toBe(0);
     expect(r.reloads).toEqual([]);
-    expect(r.systemDropin).toBe(fitted);
-    expect(r.userDropin).toBe(fitted);
+    expect(r.tagged).toEqual([]);
   });
 
   it("rewrites an older wording of its own drop-in, even with today's values", async () => {
@@ -1900,16 +1989,22 @@ configure_office_memory_cap`,
     expect(r.reloads).toContain("systemctl daemon-reload");
   });
 
+  // main, where the steps that are not of the cap only say they ran.
+  const capSteps = (flags: string) =>
+    [
+      ...["install_earlyoom", "configure_earlyoom", "configure_kill_order"],
+      ...["install_fit_box_unit", "configure_swappiness", "configure_swap"],
+    ]
+      .map((step) => `${step}() { echo "STEP ${step}"; }`)
+      .join("\n") + `\nmain ${flags}`;
+  const INSTALL = capSteps("");
+  const UPDATE = capSteps("--update-converge");
+  const BOOT = "main --fit-box";
+
   // Boxes that have the brake lose it with the update that brings this, not
-  // at their next boot. The steps that are not of the cap only say they ran.
+  // at their next boot.
   describe("an update", () => {
-    const command =
-      [
-        ...["install_earlyoom", "configure_earlyoom", "configure_kill_order"],
-        ...["install_fit_box_unit", "configure_swappiness", "configure_swap"],
-      ]
-        .map((step) => `${step}() { echo "STEP ${step}"; }`)
-        .join("\n") + "\nmain --update-converge";
+    const command = UPDATE;
     const box = { memMib: 7941, command };
 
     it("takes the brake from a running office, system or user level", async () => {
@@ -1989,7 +2084,7 @@ configure_office_memory_cap`,
     const r = await fitBox({
       memMib: POWER_MIB,
       systemDropin: ENTRY_DROPIN,
-      failWrite: true,
+      failWrite: "all",
     });
     expect(r.systemDropin).toBe(ENTRY_DROPIN);
     expect(r.exit).toBe(1);
@@ -2041,6 +2136,256 @@ configure_office_memory_cap`,
       ),
     ).toHaveLength(1);
     expect(ignored.exit).toBe(1);
+  });
+
+  // Task 33f3ada5. The agents of a member with their own OS user run in an
+  // instance of isomux-member-runner@.service, outside the office's unit.
+  describe("the runners of members", () => {
+    const OPERATORS = "[Service]\nMemoryMax=3000M\n";
+    const ALICE = { name: "alice", state: "takes" } as const;
+    const settings = (text: string | null) =>
+      (text ?? "").split("\n").filter((l) => /^[^#]/.test(l));
+
+    it("names the drop-in of the template unit: every member's runner has it", async () => {
+      expect(
+        existsSync(
+          new URL("./isomux-member-runner@.service", import.meta.url).pathname,
+        ),
+      ).toBe(true);
+      const { out } = await run("/nowhere", 'echo "$RUNNER_MEMORY_DROPIN"');
+      expect(out.trim()).toBe(
+        "/etc/systemd/system/isomux-member-runner@.service.d/20-memory.conf",
+      );
+    });
+
+    /** What the office gives its agents of this limit of its unit. */
+    function agentsMaxMib(unitMib: number): number {
+      let agentsMax = "";
+      const groups = splitOfficeGroups({
+        env: { [OFFICE_GROUPS_ENV]: "1" },
+        target: { dir: "/unit", keep: [] },
+        files: {
+          mkdir() {},
+          read: (path) =>
+            path.endsWith("/memory.max") ? `${unitMib * 2 ** 20}\n` : "",
+          write(path, text) {
+            if (path === "/unit/agents/memory.max") agentsMax = text;
+          },
+          readLater: () => Promise.reject(new Error("not at the start")),
+          writeLater: () => Promise.reject(new Error("not at the start")),
+        },
+      });
+      expect(groups).not.toBeNull();
+      return Math.floor(Number(agentsMax) / 2 ** 20);
+    }
+
+    // 9036 MiB and less: 20% stays for the server. Above it, 1.5 GiB.
+    it.each([4096, 7941, 9000, 9100, 24000, 65536])(
+      "get the limit of the office's agents on a box with %p MiB",
+      async (memMib) => {
+        const r = await fitBox({ memMib, command: INSTALL, runners: [ALICE] });
+        expect(r.exit).toBe(0);
+        const office = parseDropin(r.systemDropin).values.MemoryMax;
+        const max = agentsMaxMib(parseInt(office));
+        expect(parseDropin(r.runnerDropin).marked).toBe(true);
+        // No other setting: a runner splits nothing.
+        expect(settings(r.runnerDropin)).toEqual([
+          "[Service]",
+          `MemoryMax=${max}M`,
+          "MemoryHigh=infinity",
+          "MemorySwapMax=6144M",
+        ]);
+        expect(r.runnerMax).toEqual([`${max * 2 ** 20}`]);
+      },
+    );
+
+    // The office's own drop-in fits already, so only this one is written.
+    it.each([
+      ["an update", UPDATE],
+      ["a boot", BOOT],
+    ])(
+      "get it from %s on a box that has the office's cap already",
+      async (_name, command) => {
+        const office = await installText(7941);
+        const r = await fitBox({
+          ...{ memMib: 7941, command, systemDropin: office },
+          systemOffice: true,
+          runners: [ALICE, { name: "bob", state: "takes" }],
+        });
+        expect(r.exit).toBe(0);
+        expect(r.runnerDropin).toBe(await installText(7941, "runner"));
+        // It reached both without a restart.
+        const max = `${4703 * 2 ** 20}`;
+        expect(r.runnerMax).toEqual([max, max]);
+        expect(r.reloads).toEqual(["systemctl daemon-reload"]);
+        expect(r.systemDropin).toBe(office);
+      },
+    );
+
+    it("follow the RAM of a resized box, with one reload for all", async () => {
+      const r = await fitBox({
+        memMib: POWER_MIB,
+        systemDropin: await installText(7941),
+        runnerDropin: await installText(7941, "runner"),
+        systemOffice: true,
+        runners: [ALICE],
+      });
+      expect(r.exit).toBe(0);
+      expect(r.runnerDropin).toBe(await installText(POWER_MIB, "runner"));
+      expect(r.systemCgroupMax).toBe(`${19529 * 2 ** 20}`);
+      expect(r.runnerMax).toEqual([`${17993 * 2 ** 20}`]);
+      expect(r.reloads).toEqual(["systemctl daemon-reload"]);
+    });
+
+    // Each file is judged by its own marker.
+    it("follow the RAM also where the office's cap is the operator's own", async () => {
+      const r = await fitBox({
+        memMib: POWER_MIB,
+        systemDropin: OPERATORS,
+        runnerDropin: await installText(7941, "runner"),
+        runners: [ALICE],
+      });
+      expect(r.exit).toBe(0);
+      expect(r.runnerMax).toEqual([`${17993 * 2 ** 20}`]);
+      expect(r.systemDropin).toBe(OPERATORS);
+    });
+
+    it.each([
+      ["an install", INSTALL],
+      ["an update", UPDATE],
+      ["a boot", BOOT],
+    ])("keep an operator's own drop-in at %s", async (_name, command) => {
+      const r = await fitBox({
+        ...{ memMib: POWER_MIB, command, runnerDropin: OPERATORS },
+        systemDropin: ENTRY_DROPIN,
+        runners: [{ name: "alice", state: "ignores" }],
+      });
+      expect(r.runnerDropin).toBe(OPERATORS);
+      // The run got past it, and did not call the operator's value a failure.
+      expect(parseDropin(r.systemDropin).values).toEqual(POWER_VALUES);
+      expect(r.out).not.toContain("warning:");
+      expect(r.exit).toBe(0);
+    });
+
+    // An update or a boot adds no cap where the office has none of ours.
+    it.each<[string, Partial<Box>]>([
+      ["no cap", {}],
+      ["the operator's own cap", { systemDropin: OPERATORS }],
+      ["a cap as a user unit only", { userDropin: ENTRY_DROPIN }],
+    ])("get none on a box whose office has %s", async (_name, office) => {
+      for (const command of [UPDATE, BOOT]) {
+        const r = await fitBox({
+          ...{ memMib: POWER_MIB, command, runners: [ALICE], ...office },
+        });
+        expect(r.exit).toBe(0);
+        expect(r.runnerDropin).toBeNull();
+        expect(r.runnerMax).toEqual(["max"]);
+      }
+    });
+
+    it("get none below 4 GiB, and keep what they have", async () => {
+      const mine = await installText(7941, "runner");
+      for (const command of [INSTALL, UPDATE, BOOT]) {
+        const box = { memMib: 2048, command, systemDropin: ENTRY_DROPIN };
+        const none = await fitBox(box);
+        const had = await fitBox({ ...box, runnerDropin: mine });
+        expect([none.exit, had.exit]).toEqual([0, 0]);
+        expect(none.runnerDropin).toBeNull();
+        expect(had.runnerDropin).toBe(mine);
+        expect([...none.reloads, ...had.reloads]).toEqual([]);
+      }
+    });
+
+    // A fresh box has no drop-in of the office that a dry run could look at.
+    it.each<[string, string, Partial<Box>]>([
+      ["an install", capSteps("--dry-run"), {}],
+      ["a boot", `${BOOT} --dry-run`, { systemDropin: "installed" }],
+    ])("are part of a dry run of %s", async (_name, command, office) => {
+      const r = await fitBox({
+        ...{ memMib: 7941, command, runners: [ALICE], ...office },
+        ...(office.systemDropin && { systemDropin: await installText(7941) }),
+      });
+      expect(r.exit).toBe(0);
+      expect(r.out).toContain(r.runnerDropinPath);
+      expect(r.out).toContain("MemoryMax=4703M");
+      expect(r.runnerDropin).toBeNull();
+      expect(r.reloads).toEqual([]);
+      expect(r.runnerMax).toEqual(["max"]);
+      // Nothing was applied, so nothing is reported as missing.
+      expect(r.out).not.toContain("warning:");
+    });
+
+    // bob first: neither the end of the loop nor its last status may hide him.
+    it.each([
+      ["an install", INSTALL, 0],
+      ["an update", UPDATE, 0],
+      ["a boot", BOOT, 1],
+    ])(
+      "are read back one by one: at %s, one that did not take the limit",
+      async (_name, command, exit) => {
+        const r = await fitBox({
+          ...{ memMib: 7941, command },
+          systemDropin: await installText(7941),
+          runners: [{ name: "bob", state: "ignores" }, ALICE],
+        });
+        expect(r.runnerMax).toEqual(["max", `${4703 * 2 ** 20}`]);
+        const warned = r.tagged.filter((l) => l.includes("warning:"));
+        expect(warned).toHaveLength(1);
+        expect(warned[0]).toContain("bob");
+        const told = r.tagged.filter(
+          (l) => !l.includes("warning:") && l.includes("alice"),
+        );
+        expect(told).toHaveLength(1);
+        expect(told[0]).toContain("MemoryMax=4703M");
+        if (command !== BOOT)
+          expect(r.out).toContain("STEP configure_kill_order");
+        expect(r.exit).toBe(exit);
+      },
+    );
+
+    it("are no failure while they are stopped or between two starts", async () => {
+      const r = await fitBox({
+        memMib: 7941,
+        systemDropin: await installText(7941),
+        runners: [
+          { name: "carol", state: "stopped" },
+          { name: "dave", state: "restarting" },
+          ALICE,
+        ],
+      });
+      expect(r.exit).toBe(0);
+      expect(r.runnerMax).toEqual([null, null, `${4703 * 2 ** 20}`]);
+      expect(r.out).not.toContain("warning:");
+      expect(r.out).not.toMatch(/carol|dave/);
+    });
+
+    // Under `|| fit_rc=1` bash ignores set -e: each step has its own check.
+    it.each<[string, Partial<Box>]>([
+      ["the drop-in cannot be written", { failWrite: "all" }],
+      ["the reload fails", { reload: "fails" }],
+    ])("fail the boot unit when %s", async (_name, broken) => {
+      const r = await fitBox({
+        memMib: 7941,
+        systemDropin: await installText(7941),
+        ...broken,
+      });
+      expect(r.tagged.some((l) => l.includes("warning:"))).toBe(true);
+      expect(r.exit).toBe(1);
+    });
+
+    it.each<[string, Partial<Box>]>([
+      ["take", { reload: "ignored" }],
+      ["get", { failWrite: "office" }],
+    ])("do not hide that the office did not %s its cap", async (_n, broken) => {
+      const r = await fitBox({
+        memMib: POWER_MIB,
+        systemDropin: ENTRY_DROPIN,
+        ...{ systemOffice: true, runners: [ALICE], ...broken },
+      });
+      expect(r.systemCgroupMax).toBe(`${6917 * 2 ** 20}`);
+      expect(r.runnerMax).toEqual([`${17993 * 2 ** 20}`]);
+      expect(r.exit).toBe(1);
+    });
   });
 
   // ---- the root disk -----------------------------------------------------

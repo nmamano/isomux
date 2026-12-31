@@ -4480,8 +4480,8 @@ configure_oom_protection() {
 #   isomux-oom-protect             apply
 #   isomux-oom-protect --dry-run   print what it would do, change nothing
 #   isomux-oom-protect --restamp   re-apply a user-level office's kill order
-#   isomux-oom-protect --fit-box   fit the office memory cap and the root disk
-#                                  to this box's current RAM and disk
+#   isomux-oom-protect --fit-box   fit the memory caps and the root disk to
+#                                  this box's current RAM and disk
 #   isomux-oom-protect --help
 
 set -Eeuo pipefail
@@ -4500,11 +4500,17 @@ OFFICE_MEMORY_DROPIN=/etc/systemd/system/isomux.service.d/20-memory.conf
 # The same cap for an office that runs as a user unit (systemctl --user). The
 # admin directory every user manager reads, so nothing is written into a home.
 OFFICE_USER_MEMORY_DROPIN=/etc/systemd/user/isomux.service.d/20-memory.conf
+# The cap of each member's agent runner. The drop-in is the template unit's, so
+# it holds for the runners that are up and for those of later members.
+RUNNER_MEMORY_DROPIN=/etc/systemd/system/isomux-member-runner@.service.d/20-memory.conf
 MEMINFO_PATH=/proc/meminfo
 CGROUP_ROOT=/sys/fs/cgroup
 OFFICE_MEMORY_MIN_MIB=4096
 OFFICE_MEMORY_RESERVE_MIB=1024
 OFFICE_SWAP_MAX_MIB=6144
+# What the office's cap leaves for the server at most (SERVER_MOST_BYTES in
+# server/office-groups.ts).
+OFFICE_SERVER_MOST_MIB=1536
 # For the unit's drop-in, so with systemd's $$ and %%. It runs in the unit's
 # .control group, as the office's user. ExecStartPre would come too late:
 # systemd starts it in the unit's own folder.
@@ -4597,12 +4603,13 @@ Usage: isomux-oom-protect [--dry-run] [--restamp] [--fit-box] [--update-converge
   --restamp    only re-apply the kill order to a running user-level office,
                and stay quiet when it is already right. This is what the
                $RESTAMP_UNIT timer runs every $RESTAMP_INTERVAL.
-  --fit-box    fit the office memory cap this tool wrote to this box's RAM,
-               and on a Hosted box grow the root partition to fill the disk.
+  --fit-box    fit the memory caps this tool wrote to this box's RAM, and on
+               a Hosted box grow the root partition to fill the disk.
                This is what the $FIT_BOX_UNIT unit runs at each boot.
   --update-converge
-               repair the installed memory policy, an office memory cap this
-               tool wrote included, without creating swap or adding a cap
+               repair the installed memory policy, the memory caps this tool
+               wrote included, without creating swap or capping an office that
+               has no cap
   --dry-run    print what would change, change nothing
 EOF
 }
@@ -4721,9 +4728,16 @@ EOF
 # and the user unit of docs/hosting/blocks/service.md. On a hosted box the user
 # drop-in is inert, since the isomux account has no user unit of that name. It
 # is written even when no office runs, so a box set up before its office
-# starts still gets the cap. Only isomux.service is capped, never the whole
-# user@.service: that slice also holds the office's apps, which the system
-# shape leaves outside the cap too.
+# starts still gets the cap. Of a user manager only isomux.service is capped,
+# never the whole user@.service: that slice also holds the office's apps, which
+# the system shape leaves outside the cap too.
+#
+# The agents of a member with their own OS user run outside the office's unit,
+# in an isomux-member-runner@ unit. Each of those gets what the office gives its
+# own agents (server/office-groups.ts). The caps are not divided by the number
+# of members: that would end honest work while the box has free memory. When
+# several units use much at once, the guard's lines for the whole machine and
+# earlyoom act.
 #
 # A drop-in applies to a running unit when its manager reloads, without a
 # restart (measured on systemd 255 for a user unit, 2026-10-21). This reloads
@@ -4747,6 +4761,10 @@ configure_office_memory_cap() {
 
   office_memory_dropin_text "$memory_max_mib" | write_file "$OFFICE_MEMORY_DROPIN" 644
   office_memory_dropin_text "$memory_max_mib" | write_file "$OFFICE_USER_MEMORY_DROPIN" 644
+  local runner_changed=""
+  if runner_memory_dropin_due "$memory_max_mib" may-create && write_runner_memory_dropin "$memory_max_mib"; then
+    runner_changed=1
+  fi
   run systemctl daemon-reload
 
   local cgroup user_pid running=""
@@ -4764,6 +4782,7 @@ configure_office_memory_cap() {
     confirm_office_memory_cap "office" "$cgroup" "$memory_max_mib" || true
   fi
   [[ -n $running ]] || log "office memory cap written; it takes effect when the office starts"
+  [[ -z $runner_changed ]] || confirm_runner_memory_caps "$memory_max_mib" || true
 }
 
 # Reload the user manager that runs the office at this pid, as its user, so the
@@ -4841,11 +4860,68 @@ office_memory_dropin_text() {
     "$OFFICE_UNSPLIT_LINE"
 }
 
+# What the office gives its agents of a unit with this cap: all but 20%, or all
+# but OFFICE_SERVER_MOST_MIB when that is more.
+agents_memory_max_mib() {
+  local most=$(($1 * 4 / 5)) rest=$(($1 - OFFICE_SERVER_MOST_MIB))
+  printf '%s\n' $((rest > most ? rest : most))
+}
+
+# The text of the runners' memory drop-in for the given cap of the office. No
+# split: at its cap a runner still answers for the member's other agents.
+runner_memory_dropin_text() {
+  printf '%s\n' \
+    "# Written by isomux-oom-protect from this box's RAM at the time the tool ran." \
+    "# The limit of the office's own agents, for each member's agent runner." \
+    "[Service]" \
+    "MemoryMax=$(agents_memory_max_mib "$1")M" \
+    "MemoryHigh=infinity" \
+    "MemorySwapMax=${OFFICE_SWAP_MAX_MIB}M"
+}
+
+# Whether the runners' drop-in has to be written. One without the marker is the
+# operator's. A missing one is due only with may-create as the second argument.
+runner_memory_dropin_due() {
+  local memory_max_mib=$1 create=${2:-}
+  if [[ ! -e $RUNNER_MEMORY_DROPIN ]]; then
+    [[ $create == may-create ]]
+    return
+  fi
+  grep -qs '^# Written by isomux-oom-protect' "$RUNNER_MEMORY_DROPIN" || return 1
+  ! runner_memory_dropin_text "$memory_max_mib" | cmp -s - "$RUNNER_MEMORY_DROPIN"
+}
+
+write_runner_memory_dropin() {
+  if ! runner_memory_dropin_text "$1" | write_file "$RUNNER_MEMORY_DROPIN" 644; then
+    warn "could not write $RUNNER_MEMORY_DROPIN; the agent runners of members keep the memory cap they have"
+    return 1
+  fi
+}
+
+# Read the cap back from each running runner. Returns 1 when one lacks it.
+confirm_runner_memory_caps() {
+  local max cgroup name rc=0
+  [[ -z $DRY_RUN ]] || return 0
+  max=$(agents_memory_max_mib "$1")
+  # One line for each loaded instance, empty for a stopped one. The paths hold
+  # backslashes.
+  while IFS= read -r cgroup; do
+    [[ -n $cgroup && -d $CGROUP_ROOT$cgroup ]] || continue
+    name=${cgroup##*/isomux-member-runner@}
+    confirm_office_memory_cap "agent runner of OS user ${name%.service}:" "$cgroup" "$max" || rc=1
+  done < <(systemctl show 'isomux-member-runner@*.service' --property=ControlGroup --value 2>/dev/null)
+  return "$rc"
+}
+
 # Bring each office memory drop-in THIS tool wrote (it carries the marker) to
 # the text an install on this RAM writes. The comparison is the whole text,
 # byte for byte, so a drop-in in an older wording is also brought to today's.
 # A drop-in without the marker is the operator's, and a box without one was
 # installed uncapped: both are left as they are, as an update leaves them.
+#
+# The runners' drop-in is fitted in the same way. It is also added when it is
+# missing and the office's system unit has this tool's cap: offices from before
+# it existed get it so.
 fit_office_memory_cap() {
   local mem_total_kib mem_total_mib memory_max_mib
   mem_total_kib=$(awk '$1 == "MemTotal:" { print $2; exit }' "$MEMINFO_PATH" 2>/dev/null || true)
@@ -4856,7 +4932,7 @@ fit_office_memory_cap() {
   mem_total_mib=$((mem_total_kib / 1024))
   memory_max_mib=$(((mem_total_mib - OFFICE_MEMORY_RESERVE_MIB) * 85 / 100))
 
-  local rc=0 file system_changed="" user_changed=""
+  local rc=0 file system_changed="" user_changed="" runner_changed="" create=""
   for file in "$OFFICE_MEMORY_DROPIN" "$OFFICE_USER_MEMORY_DROPIN"; do
     [[ -f $file ]] || continue
     grep -qs '^# Written by isomux-oom-protect' "$file" || continue
@@ -4873,12 +4949,22 @@ fit_office_memory_cap() {
     log "office memory cap in $file fitted to this box's RAM: MemoryMax=${memory_max_mib}M"
     if [[ $file == "$OFFICE_MEMORY_DROPIN" ]]; then system_changed=1; else user_changed=1; fi
   done
-  [[ -n $system_changed || -n $user_changed ]] || return "$rc"
+  if ((mem_total_mib >= OFFICE_MEMORY_MIN_MIB)); then
+    grep -qs '^# Written by isomux-oom-protect' "$OFFICE_MEMORY_DROPIN" && create=may-create
+    if runner_memory_dropin_due "$memory_max_mib" "$create"; then
+      if write_runner_memory_dropin "$memory_max_mib"; then runner_changed=1; else rc=1; fi
+    fi
+  fi
+  [[ -n $system_changed || -n $user_changed || -n $runner_changed ]] || return "$rc"
 
   if ! run systemctl daemon-reload; then
-    warn "could not reload systemd; the new office memory cap applies after the next reboot"
+    warn "could not reload systemd; the new memory caps apply after the next reboot"
     return 1
   fi
+  if [[ -n $runner_changed ]]; then
+    confirm_runner_memory_caps "$memory_max_mib" || rc=1
+  fi
+  [[ -n $system_changed || -n $user_changed ]] || return "$rc"
   local user_pid cgroup running=""
   if [[ -n $user_changed ]]; then
     user_pid=$(find_user_isomux_pid) || user_pid=""
@@ -4968,7 +5054,7 @@ install_fit_box_unit() {
   write_file "/etc/systemd/system/$FIT_BOX_UNIT.service" 644 <<EOF || return 1
 # Written by isomux-oom-protect.
 [Unit]
-Description=Fit the Isomux office memory cap and root disk to this box
+Description=Fit the Isomux memory caps and root disk to this box
 After=local-fs.target
 # Before any user manager too: user@.service runs after
 # systemd-user-sessions.service, and a manager that loads the user drop-in
@@ -5566,8 +5652,9 @@ main() {
   [[ -z $have_earlyoom ]] || configure_earlyoom
   # The office memory cap is an install-time decision. An update never adds
   # a cap to a box installed without one (Nil, 2026-09-03); one this tool wrote
-  # gets today's values. A cap the kernel did not take has warned already, and
-  # must not keep the box from the steps below.
+  # gets today's values, and the members' runners follow it. A cap the kernel
+  # did not take has warned already, and must not keep the box from the steps
+  # below.
   if [[ -n $UPDATE_CONVERGE ]]; then
     fit_office_memory_cap || true
   else

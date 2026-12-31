@@ -3,7 +3,7 @@
 // only. It runs in the process guard's tick (process-guard-host.ts): in the
 // office, and in each agent runner.
 //
-// The kernel (MemoryMax of the office's unit) and earlyoom
+// The kernel (MemoryMax of the office's unit and of each runner's) and earlyoom
 // (deploy/oom-protect.sh) stand behind it, and say nothing in a chat.
 
 import { randomBytes } from "crypto";
