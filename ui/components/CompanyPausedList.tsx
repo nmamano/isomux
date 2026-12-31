@@ -44,7 +44,7 @@ export function CompanyPausedList({
   after,
   wait = false,
   held = NO_LINES,
-  onCount,
+  onLines,
 }: {
   isMobile: boolean;
   // The place expects a list, so it shows that one is on its way.
@@ -58,8 +58,8 @@ export function CompanyPausedList({
   // The lines that the place has until the list is here: whether each has the
   // button for a member (AskMemberWire.companyLines).
   held?: readonly boolean[];
-  // How many it has now.
-  onCount?: (count: number) => void;
+  // The lines that it has now, as in `held`.
+  onLines?: (lines: boolean[]) => void;
 }) {
   const { t } = useI18n();
   const { users } = useAppState();
@@ -86,10 +86,9 @@ export function CompanyPausedList({
       current = false;
     };
   }, [users, after, wait]);
-  const count = members?.length;
   useEffect(() => {
-    if (count !== undefined) onCount?.(count);
-  }, [count, onCount]);
+    if (members) onLines?.(members.map(({ refused }) => refused));
+  }, [members, onLines]);
 
   async function remove(username: string) {
     setRemoving(username);

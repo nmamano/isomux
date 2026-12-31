@@ -5,7 +5,10 @@ import {
   accountUsageOrder,
   accountUsageRowShape,
 } from "../shared/account-usage.ts";
-import { companySignInReady } from "../shared/company-sign-in.ts";
+import {
+  companySignInReady,
+  waitingLineHasButton,
+} from "../shared/company-sign-in.ts";
 import type { ClientCommand } from "../shared/types.ts";
 import { LOBBY_ROOM_ID } from "../shared/types.ts";
 import { shimEmit } from "./ws.ts";
@@ -92,8 +95,8 @@ export function seedDemoHeldLayouts(): void {
     ensureSeeded();
     setCompanySignInLayout(
       companySignInLayoutOf(demoCompanySettings(), {
-        people: demoCompanyWaiting().people.length,
-        paused: 0,
+        people: demoCompanyWaiting().people.map(waitingLineHasButton),
+        paused: [],
       }),
     );
   }

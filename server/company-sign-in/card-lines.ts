@@ -2,7 +2,10 @@
 // card holds their place while it reads the list: the wire of the ask
 // (AskMemberWire.companyLines), and a card sent again when it changed.
 
-import { COMPANY_LINES_MAX } from "../../shared/company-sign-in.ts";
+import {
+  COMPANY_LINES_MAX,
+  waitingLineHasButton,
+} from "../../shared/company-sign-in.ts";
 import type { AskEntry } from "../../shared/types.ts";
 import { companyAccountsUnreadable } from "./accounts.ts";
 import {
@@ -21,9 +24,7 @@ export function companyCardLines(card: CompanyListCard): boolean[] | undefined {
   if (card === "waiting")
     return waitingPeople()
       ?.slice(0, COMPANY_LINES_MAX)
-      .map(
-        ({ wire }) => wire.member !== null && (wire.connect || wire.restore),
-      );
+      .map(({ wire }) => waitingLineHasButton(wire));
   if (companyAccountsUnreadable()) return undefined;
   return pausedMembers()
     .slice(0, COMPANY_LINES_MAX)

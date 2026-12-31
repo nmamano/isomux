@@ -21,6 +21,18 @@ export function _testSetCompanySignInReady(ready: boolean | null): void {
   override = ready;
 }
 
-// The most lines that a list card of the owners holds while it reads: they
-// fill the scrolling list.
+// The most lines that a list of the owners (an Inbox card, or in Settings)
+// holds while it reads: they fill the scrolling list.
 export const COMPANY_LINES_MAX = 10;
+
+// Whether the line of a person who waits has a button for a member (Connect,
+// Restore).
+export const waitingLineHasButton = ({
+  member,
+  connect,
+  restore,
+}: {
+  member: string | null;
+  connect: boolean;
+  restore: boolean;
+}): boolean => member !== null && (connect || restore);

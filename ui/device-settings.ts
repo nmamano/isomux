@@ -26,6 +26,7 @@ import {
 } from "./company-provider.ts";
 import { isLoopbackUrl } from "./webhook-helpers.ts";
 import { isHostedOrigin } from "../shared/public-origin.ts";
+import { COMPANY_LINES_MAX } from "../shared/company-sign-in.ts";
 import {
   clampSidebarWidth,
   parseChatSidebarPages,
@@ -736,7 +737,7 @@ export function setUsageLayout(layout: UsageLayout): void {
 }
 
 // Settings → Office → Sign-in → Company sign-in: which parts the card showed,
-// and how many lines its lists had. Counts only, no names.
+// and the lines of its lists. No names.
 export type CompanySignInLayout = {
   // The form shows, and not the closed card with Set up.
   setUp: boolean;
@@ -759,12 +760,19 @@ export type CompanySignInLayout = {
   advice: boolean;
   without: number;
   marked: number;
-  // The two lists that load after the settings.
-  people: number;
-  paused: number;
+  // The two lists that load after the settings, at most COMPANY_LINES_MAX lines:
+  // whether each has the button for a member, as such a line is higher on a
+  // phone.
+  people: readonly boolean[];
+  paused: readonly boolean[];
 };
 
 const KEY_COMPANY_SIGN_IN_LAYOUT = "isomux-company-sign-in-layout";
+
+const isCompanyLines = (v: unknown): v is boolean[] =>
+  Array.isArray(v) &&
+  v.length <= COMPANY_LINES_MAX &&
+  v.every((line) => typeof line === "boolean");
 
 // Whether an owner can sign in without the provider. One in the first list has
 // no way in while "Only company accounts" is on.
@@ -814,8 +822,8 @@ export function companySignInLayoutOf(
     advice: enabled && !companyOwnerComesIn(state),
     without: enabled ? count(state.withoutAccount.length) : 0,
     marked: enabled ? count(state.marked.length) : 0,
-    people: count(people),
-    paused: count(paused),
+    people: people.slice(0, COMPANY_LINES_MAX),
+    paused: paused.slice(0, COMPANY_LINES_MAX),
   };
 }
 
@@ -838,8 +846,8 @@ export function getCompanySignInLayout(enabled: boolean): CompanySignInLayout {
     advice: enabled,
     without: 0,
     marked: 0,
-    people: 0,
-    paused: 0,
+    people: [],
+    paused: [],
   });
 }
 
@@ -862,8 +870,8 @@ function readCompanySignInLayout(
     typeof advice === "boolean" &&
     isRowCount(without) &&
     isRowCount(marked) &&
-    isRowCount(people) &&
-    isRowCount(paused)
+    isCompanyLines(people) &&
+    isCompanyLines(paused)
     ? {
         setUp,
         enabled,

@@ -14,7 +14,10 @@
 // [data-company-waiting-more]: the list is full.
 
 import { useEffect, useRef, useState } from "react";
-import { COMPANY_LINES_MAX } from "../../shared/company-sign-in.ts";
+import {
+  COMPANY_LINES_MAX,
+  waitingLineHasButton,
+} from "../../shared/company-sign-in.ts";
 import type {
   CompanyWaitingPersonWire,
   CompanyWaitingReq,
@@ -54,7 +57,7 @@ export function CompanyWaitingList({
   after,
   wait = false,
   held = NO_LINES,
-  onCount,
+  onLines,
 }: {
   isMobile: boolean;
   // The place expects a list, so it shows that one is on its way.
@@ -68,8 +71,8 @@ export function CompanyWaitingList({
   // The lines that the place has until the list is here: whether each has the
   // button for a member (AskMemberWire.companyLines).
   held?: readonly boolean[];
-  // How many it has now.
-  onCount?: (count: number) => void;
+  // The lines that it has now, as in `held`.
+  onLines?: (lines: boolean[]) => void;
 }) {
   const { t } = useI18n();
   const { users } = useAppState();
@@ -98,10 +101,9 @@ export function CompanyWaitingList({
         if (mine === asked.current) setList((now) => now ?? NOBODY);
       });
   }, [users, after, again, wait]);
-  const count = list?.people.length;
   useEffect(() => {
-    if (count !== undefined) onCount?.(count);
-  }, [count, onCount]);
+    if (list) onLines?.(list.people.map(waitingLineHasButton));
+  }, [list, onLines]);
 
   async function send(
     { id, why, member }: CompanyWaitingPersonWire,

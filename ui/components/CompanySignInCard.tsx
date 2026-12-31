@@ -745,8 +745,8 @@ export function CompanySignInCard({
             titled
             wait={!state}
             after={state}
-            held={heldLines(held.people)}
-            onCount={setPeople}
+            held={held.people}
+            onLines={setPeople}
           />
         </fieldset>
       )}
@@ -758,16 +758,13 @@ export function CompanySignInCard({
           titled
           wait={!state}
           after={state}
-          held={heldLines(held.paused)}
-          onCount={setPaused}
+          held={held.paused}
+          onLines={setPaused}
         />
       )}
     </div>
   );
 }
-
-// This device keeps how many lines there were: most have the button.
-const heldLines = (count: number) => Array.from({ length: count }, () => true);
 
 // What the last test in this browser session found.
 function TestResult({

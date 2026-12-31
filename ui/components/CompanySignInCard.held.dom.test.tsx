@@ -33,6 +33,7 @@ setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
+const { COMPANY_LINES_MAX } = await import("../../shared/company-sign-in.ts");
 const { ApiError, setApiShim } = await import("../api.ts");
 const { CompanySignInCard } = await import("./CompanySignInCard.tsx");
 const { onLanguage, stateWithSelfUser } =
@@ -68,6 +69,23 @@ const waits = (name: string): CompanyWaitingPersonWire => ({
   restore: false,
   newName: "",
 });
+// The lines without a button for a member: a new person, and a member who can
+// no longer be connected.
+const fresh = (name: string): CompanyWaitingPersonWire => ({
+  ...waits(name),
+  why: "new",
+  member: null,
+  connect: false,
+});
+const gone = (name: string): CompanyWaitingPersonWire => ({
+  ...waits(name),
+  why: "removed",
+  connect: false,
+});
+const restorable = (name: string): CompanyWaitingPersonWire => ({
+  ...gone(name),
+  restore: true,
+});
 const refused = (username: string): CompanyPausedMemberWire => ({
   username,
   owner: false,
@@ -77,6 +95,11 @@ const refused = (username: string): CompanyPausedMemberWire => ({
   detail: null,
   waits: { schedules: 0, webhooks: 0, scheduledMessages: 0 },
 });
+const onHold = (username: string): CompanyPausedMemberWire => ({
+  ...refused(username),
+  refused: false,
+  cause: "not_checked",
+});
 
 interface Office {
   settings: CompanySignInWire;
@@ -85,12 +108,12 @@ interface Office {
 }
 const officeOf = (
   settings: Partial<CompanySignInWire> = {},
-  people: string[] = [],
-  paused: string[] = [],
+  people: (string | CompanyWaitingPersonWire)[] = [],
+  paused: (string | CompanyPausedMemberWire)[] = [],
 ): Office => ({
   settings: { ...NOTHING, ...settings },
-  people: people.map(waits),
-  paused: paused.map(refused),
+  people: people.map((one) => (typeof one === "string" ? waits(one) : one)),
+  paused: paused.map((one) => (typeof one === "string" ? refused(one) : one)),
 });
 
 // One visit of the card. `gates`: what a read waits for before its answer.
@@ -204,8 +227,8 @@ const OFFICES: Record<string, () => Office> = {
         ],
         marked: [{ username: "Cleo", owner: false, refused: false }],
       },
-      ["Dora"],
-      ["Finn", "Gus"],
+      [fresh("Hugo"), "Dora", gone("Kim"), restorable("Lena")],
+      [onHold("Finn"), "Gus", onHold("Jo")],
     ),
   "another provider, an owners group among the allowed ones": () =>
     officeOf({
@@ -276,7 +299,15 @@ describe("the next visit", () => {
     let view = await visit(full());
     await leave(view);
     const kept = JSON.stringify({ ...window.localStorage });
-    for (const name of ["Anna", "Cleo", "Dora", "Finn", "staff", "bosses"])
+    for (const name of [
+      "Anna",
+      "Cleo",
+      "Dora",
+      "Hugo",
+      "Finn",
+      "staff",
+      "bosses",
+    ])
       expect([name, kept.includes(name)]).toEqual([name, false]);
 
     view = await heldVisit(full());
@@ -350,6 +381,32 @@ describe("the next visit", () => {
     await leave(view);
     view = await heldVisit(officeOf(on));
     expect(there(view, "only")).toBe(true);
+    expect(shape(view)).toBe(last);
+    await leave(view);
+  });
+
+  it("follows lists that have other lines and as many as before", async () => {
+    const office = officeOf(
+      { ...on, enabled: false, live: false },
+      ["Dora", fresh("Hugo")],
+      ["Finn", onHold("Jo")],
+    );
+    let view = await visit(office);
+    // Both lists load again after the switch.
+    office.people = [fresh("Hugo"), waits("Kim")];
+    office.paused = [onHold("Finn"), refused("Jo")];
+    await click(enable(view));
+    const buttons = (name: string) =>
+      [...find(view, name)!.querySelectorAll(":scope > li")].map(
+        (line) => line.querySelectorAll("button").length,
+      );
+    expect([buttons("waiting"), buttons("paused")]).toEqual([
+      [2, 3],
+      [0, 1],
+    ]);
+    const last = shape(view);
+    await leave(view);
+    view = await heldVisit(office);
     expect(shape(view)).toBe(last);
     await leave(view);
   });
@@ -433,6 +490,8 @@ describe("a first visit on this device", () => {
 
   it("is what a broken or an older shape gives, and a very long list is cut and kept", () => {
     const first = getCompanySignInLayout(true);
+    const lines = (length: number, every: number) =>
+      Array.from({ length }, (_, i) => i % every === 0);
     setCompanySignInLayout(
       companySignInLayoutOf(
         {
@@ -443,23 +502,29 @@ describe("a first visit on this device", () => {
             allowedGroups: Array.from({ length: 1200 }, (_, i) => `g${i}`),
           },
         },
-        { people: 1200, paused: 2 },
+        { people: lines(1200, 3), paused: lines(1200, 4) },
       ),
     );
     const kept = getCompanySignInLayout(false);
-    expect(kept).toMatchObject({
-      enabled: true,
-      groups: 1000,
-      people: 1000,
-      paused: 2,
-    });
+    expect(kept).toMatchObject({ enabled: true, groups: 1000 });
+    expect(kept.people).toEqual(lines(COMPANY_LINES_MAX, 3));
+    expect(kept.paused).toEqual(lines(COMPANY_LINES_MAX, 4));
 
     const [key] = Object.keys({ ...window.localStorage }).filter((k) =>
       k.includes("company-sign-in"),
     );
-    // What each field cannot be; undefined drops it.
+    // What each field cannot be; undefined drops it. A list was a count before.
+    const noLines = [
+      2,
+      [1],
+      [true, null],
+      Array(COMPANY_LINES_MAX + 1).fill(true),
+    ];
     for (const field of Object.keys(kept))
-      for (const wrong of [undefined, "x", -1, 1.5, 1001, {}]) {
+      for (const wrong of [
+        ...[undefined, "x", -1, 1.5, 1001, {}],
+        ...(field === "people" || field === "paused" ? noLines : []),
+      ]) {
         window.localStorage.setItem(
           key,
           JSON.stringify({ ...kept, [field]: wrong }),
