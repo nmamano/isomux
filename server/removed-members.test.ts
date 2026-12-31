@@ -215,9 +215,14 @@ describe("retention", () => {
       removed(young, { removedAt: now - REMOVED_MEMBER_RETENTION_MS + 1 }),
       CONNECTIONS,
     );
-    expect(purgeExpiredRemovedMembers(now).sort()).toEqual(
-      [old.id, edge.id].sort(),
-    );
+    // A crash after the drop leaves no other trace of the purge.
+    const stillThere: string[] = [];
+    expect(
+      purgeExpiredRemovedMembers(now, (id) => {
+        if (getRemovedMember(id)) stillThere.push(id);
+      }).sort(),
+    ).toEqual([old.id, edge.id].sort());
+    expect(stillThere.sort()).toEqual([old.id, edge.id].sort());
     expect(listRemovedMembers().map((m) => m.user.id)).toEqual([young.id]);
     for (const id of [old.id, edge.id])
       expect(existsSync(dirOf(id))).toBe(false);

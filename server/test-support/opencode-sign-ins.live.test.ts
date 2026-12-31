@@ -1,6 +1,7 @@
 // The backup's clean of OpenCode databases against the pinned OpenCode (task
 // f0bebb2b): where a real server keeps the sign-ins, and that it runs on a
-// cleaned database. Runs with ISOMUX_TEST_OPENCODE=1.
+// cleaned database. Then a removed member's sign-out, which cleans the
+// database in place. Runs with ISOMUX_TEST_OPENCODE=1.
 import { afterEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
@@ -13,6 +14,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { moveOpenCodeSession } from "../backends/opencode/session-transfer.ts";
 import { OpenCodeSupervisor } from "../backends/opencode/supervisor.ts";
 import {
   cleanOpenCodeDatabase,
@@ -150,31 +153,39 @@ const sessions = async (call: Call) =>
     }
   ).data.map((session) => session.id);
 
+// A server with two sign-ins and one conversation, stopped. The two ways in:
+// the import of an older profile's file, and a sign-in.
+async function signInAndTalk(
+  made: Pick<ReturnType<typeof profile>, "data" | "supervisor">,
+): Promise<string> {
+  writeFileSync(
+    join(made.data, "auth.json"),
+    JSON.stringify({ imported: { type: "api", key: plantedKey("import") } }),
+  );
+  const id = await withServer(made.supervisor, async (call) => {
+    const deadline = Date.now() + 20_000;
+    let status = 0;
+    while (status !== 204 && Date.now() < deadline) {
+      // 404 until the server has read the catalog.
+      status = (
+        await call("POST", "/api/integration/gate/connect/key", {
+          key: plantedKey("connect"),
+        })
+      ).status;
+      if (status !== 204) await Bun.sleep(100);
+    }
+    expect([status, await signIns(call)]).toEqual([204, 2]);
+    const session = await call("POST", "/api/session", {});
+    return ((await session.json()) as { data: { id: string } }).data.id;
+  });
+  await made.supervisor.shutdown();
+  return id;
+}
+
 (LIVE ? describe : describe.skip)("the pinned OpenCode", () => {
   it("keeps its sign-ins only where the clean removes them, and runs on the cleaned database with its conversations", async () => {
     const first = profile();
-    // The two ways in: the import of an older profile's file, and a sign-in.
-    writeFileSync(
-      join(first.data, "auth.json"),
-      JSON.stringify({ imported: { type: "api", key: plantedKey("import") } }),
-    );
-    const id = await withServer(first.supervisor, async (call) => {
-      const deadline = Date.now() + 20_000;
-      let status = 0;
-      while (status !== 204 && Date.now() < deadline) {
-        // 404 until the server has read the catalog.
-        status = (
-          await call("POST", "/api/integration/gate/connect/key", {
-            key: plantedKey("connect"),
-          })
-        ).status;
-        if (status !== 204) await Bun.sleep(100);
-      }
-      expect([status, await signIns(call)]).toEqual([204, 2]);
-      const made = await call("POST", "/api/session", {});
-      return ((await made.json()) as { data: { id: string } }).data.id;
-    });
-    await first.supervisor.shutdown();
+    const id = await signInAndTalk(first);
 
     const databases = readdirSync(first.data).filter((name) =>
       isOpenCodeDatabase(`opencode/profiles/p1/data/opencode/${name}`),
@@ -218,5 +229,44 @@ const sessions = async (call: Call) =>
         await signIns(call),
       ]),
     ).toEqual([[id], 0]);
+  }, 120_000);
+
+  it("after a removed member's sign-out has no sign-in and still exports the conversation to the heir's profile", async () => {
+    const removed = profile();
+    const id = await signInAndTalk(removed);
+    expect(plantedFiles(removed.profileDir).length).toBeGreaterThan(0);
+
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        fileURLToPath(
+          new URL("../opencode-sign-out-child.ts", import.meta.url),
+        ),
+        removed.profileDir,
+      ],
+      { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+    );
+    expect([
+      await new Response(child.stderr).text(),
+      await child.exited,
+    ]).toEqual(["", 0]);
+    expect(plantedFiles(removed.profileDir)).toEqual([]);
+
+    const heir = profile();
+    expect(
+      await moveOpenCodeSession({
+        sessionId: id,
+        fromProfileDir: removed.profileDir,
+        target: heir.supervisor,
+        targetEnvironmentKey: "heir",
+      }),
+    ).toBe("moved");
+    for (const supervisor of [heir.supervisor, removed.supervisor])
+      expect(
+        await withServer(supervisor, async (call) => [
+          await sessions(call),
+          await signIns(call),
+        ]),
+      ).toEqual([[id], 0]);
   }, 120_000);
 });

@@ -10,6 +10,11 @@ import {
   removePersonalProviderHomes,
   sweepPersonalProviderHomes,
 } from "./provider-homes.ts";
+import {
+  beginOpenCodeProfilePurge,
+  finishOpenCodeProfilePurges,
+  purgeOpenCodeProfiles,
+} from "./opencode-removed-profiles.ts";
 import { hasMemberOsUser } from "./member-os-users.ts";
 import { purgeMemberAgentSpace } from "./member-move-out.ts";
 import { removeManagedUserEnv } from "./user-env.ts";
@@ -45,10 +50,17 @@ export function createRemovedMembers({
     });
   }
 
+  // Before the archive goes, which is the only other trace of the member.
+  function recordProfilePurgeOf(userId: string): void {
+    if (!getUserById(userId)) beginOpenCodeProfilePurge(userId);
+  }
+
   // A removed member is deleted for good (Delete now, or 30 days passed): the
   // archive, any live connection file a restore cut short left, and their
-  // provider homes with their conversations (task 548d607b).
+  // provider homes and OpenCode profiles with their conversations (tasks
+  // 548d607b, b82f202c).
   function purgeRemovedMember(userId: string): void {
+    recordProfilePurgeOf(userId);
     dropRemovedMember(userId);
     if (getUserById(userId)) return;
     removeMessageLog(userId);
@@ -61,6 +73,8 @@ export function createRemovedMembers({
     // Their copy in their own OS user's agent space goes through their runner.
     if (hasMemberOsUser(userId))
       void purgeMemberAgentSpace(userId, hostFor(userId));
+    // After it: this one ends the profile key that it reads.
+    void purgeOpenCodeProfiles(userId);
     // Their agents' uploads and screenshots in their share.
     const share = memberShareOf(userId);
     if (share)
@@ -76,17 +90,26 @@ export function createRemovedMembers({
   // Boot and the minute sweep: the members removed 30 days ago or more go.
   // How many went.
   function purgeExpiredMembers(): number {
-    const purged = purgeExpiredRemovedMembers(Date.now());
+    const purged = purgeExpiredRemovedMembers(Date.now(), recordProfilePurgeOf);
     for (const id of purged) purgeRemovedMember(id);
     if (purged.length > 0) emitRemovedMembers();
     return purged.length;
   }
+
+  // The live and the removed members.
+  const knownMemberIds = (): string[] => [
+    ...listUsers().map((user) => user.id),
+    ...listRemovedMembers().map((member) => member.user.id),
+  ];
 
   // Boot: the live record wins (an unfinished removal or a finished restore),
   // then the expired members go. Never blocks the boot.
   function settleRemovedMembers(): void {
     try {
       reconcileRemovedMembers(listUsers().map((user) => user.id));
+      // Before the expired members go: their own purge starts there. With no
+      // owner, users.json can be an unreadable one, which loads as empty.
+      if (hasOwner()) void finishOpenCodeProfilePurges(knownMemberIds());
       purgeExpiredMembers();
     } catch (err) {
       console.error("[users] removed members were not settled:", err);
@@ -96,11 +119,7 @@ export function createRemovedMembers({
     // lists no owner: an unreadable one loads as empty. An unreadable
     // removed-members.json throws, and nothing goes.
     try {
-      if (hasOwner())
-        sweepPersonalProviderHomes([
-          ...listUsers().map((user) => user.id),
-          ...listRemovedMembers().map((member) => member.user.id),
-        ]);
+      if (hasOwner()) sweepPersonalProviderHomes(knownMemberIds());
     } catch (err) {
       console.error("[users] old provider homes were not swept:", err);
     }

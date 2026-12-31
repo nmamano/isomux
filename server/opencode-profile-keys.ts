@@ -31,6 +31,15 @@ export interface ProfileKeyState {
   // Owner ("" = unowned) -> environment key.
   pins: Record<string, string>;
   pendingMoves: ProfileKeyMove[];
+  // The deletes of a removed member's profiles that are not done. Absent in
+  // a file from an earlier version.
+  purges?: ProfilePurge[];
+}
+
+// The profiles of a removed member, by the key they had.
+export interface ProfilePurge {
+  userId: string;
+  key: string;
 }
 
 export interface ProfileKeyMigrationInput {
@@ -62,6 +71,7 @@ export function readProfileKeyState(): ProfileKeyState | null {
   return {
     pins: state?.pins && typeof state.pins === "object" ? state.pins : {},
     pendingMoves: Array.isArray(state?.pendingMoves) ? state.pendingMoves : [],
+    ...(Array.isArray(state?.purges) ? { purges: state.purges } : {}),
   };
 }
 
@@ -78,14 +88,16 @@ function ownerSlot(userId: string | null | undefined): string {
 }
 
 // The key of an owner with no pin.
-function ownKey(userId: string | null | undefined): string {
+export function ownProfileKey(userId: string | null | undefined): string {
   return userId ? `member:${userId}` : "unowned";
 }
 
 // The owner's pinned key, else member:<userId> (unowned for no member).
 // Reads only; never writes.
 export function profileKeyForOwner(userId: string | null | undefined): string {
-  return readProfileKeyState()?.pins[ownerSlot(userId)] ?? ownKey(userId);
+  return (
+    readProfileKeyState()?.pins[ownerSlot(userId)] ?? ownProfileKey(userId)
+  );
 }
 
 // The keep rule, with no I/O. An owner whose legacy profile exists keeps it.
@@ -122,7 +134,7 @@ export function planProfileKeyMigration(
           agentId: agent.agentId,
           sessionId: agent.lastSessionId!,
           fromKey: legacy,
-          toKey: ownKey(owner.userId),
+          toKey: ownProfileKey(owner.userId),
           userId: owner.userId,
         });
     }
@@ -147,7 +159,7 @@ export function completeProfileKeyMove(move: ProfileKeyMove): void {
   const state = readProfileKeyState();
   if (!state) return;
   writeProfileKeyState({
-    pins: state.pins,
+    ...state,
     pendingMoves: state.pendingMoves.filter(
       (pending) =>
         pending.agentId !== move.agentId ||
@@ -156,4 +168,69 @@ export function completeProfileKeyMove(move: ProfileKeyMove): void {
         pending.toKey !== move.toKey,
     ),
   });
+}
+
+// Records that this member's profiles are being deleted, with their key. Null
+// when there is no state file: none is made here, since the migration plans
+// only while it is absent.
+export function recordProfilePurge(userId: string): ProfilePurge | null {
+  const state = readProfileKeyState();
+  if (!state) return null;
+  const known = state.purges?.find((purge) => purge.userId === userId);
+  if (known) return known;
+  const purge = { userId, key: state.pins[userId] ?? ownProfileKey(userId) };
+  writeProfileKeyState({
+    ...state,
+    purges: [...(state.purges ?? []), purge],
+  });
+  return purge;
+}
+
+// The recorded purges.
+export function profilePurges(): ProfilePurge[] {
+  return readProfileKeyState()?.purges ?? [];
+}
+
+// Drops the member's own pending moves: one that runs at boot would make
+// their profile again.
+export function dropPendingMovesOf(userId: string): void {
+  const state = readProfileKeyState();
+  const others = state?.pendingMoves.filter((move) => move.userId !== userId);
+  if (state && others && others.length < state.pendingMoves.length)
+    writeProfileKeyState({ ...state, pendingMoves: others });
+}
+
+// The member's purge is done: its record and their pin go. `keepPin`: only
+// the record goes (the member was not deleted).
+export function endProfilePurge(
+  userId: string,
+  { keepPin = false }: { keepPin?: boolean } = {},
+): void {
+  const state = readProfileKeyState();
+  if (!state) return;
+  const pins = { ...state.pins };
+  if (!keepPin) delete pins[userId];
+  writeProfileKeyState({
+    ...state,
+    pins,
+    purges: state.purges?.filter((purge) => purge.userId !== userId),
+  });
+}
+
+// What else names the key: the pin of another owner, or a pending move of
+// another owner.
+export function otherUsesOfKey(
+  key: string,
+  userId: string,
+): { pin: boolean; pendingMove: boolean } {
+  const state = readProfileKeyState();
+  return {
+    pin: Object.entries(state?.pins ?? {}).some(
+      ([owner, pinned]) => owner !== userId && pinned === key,
+    ),
+    pendingMove: (state?.pendingMoves ?? []).some(
+      (move) =>
+        move.userId !== userId && (move.fromKey === key || move.toKey === key),
+    ),
+  };
 }

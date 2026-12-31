@@ -176,12 +176,18 @@ export function dropRemovedMember(userId: string): boolean {
 }
 
 // Drops each member removed REMOVED_MEMBER_RETENTION_MS or longer before
-// `now`. Returns their ids.
-export function purgeExpiredRemovedMembers(now: number): string[] {
+// `now`. Returns their ids. `beforeDrop` runs before each one goes.
+export function purgeExpiredRemovedMembers(
+  now: number,
+  beforeDrop?: (userId: string) => void,
+): string[] {
   const expired = listRemovedMembers()
     .filter((m) => now - m.removedAt >= REMOVED_MEMBER_RETENTION_MS)
     .map((m) => m.user.id);
-  for (const id of expired) dropRemovedMember(id);
+  for (const id of expired) {
+    beforeDrop?.(id);
+    dropRemovedMember(id);
+  }
   return expired;
 }
 

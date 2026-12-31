@@ -178,6 +178,8 @@ export interface UsersRoutesDeps
   mcpSources: ReturnType<typeof createMcpServerSources>;
   providerAccounts: Pick<ProviderAccountManager, "signOutRemovedMember">;
   purgeRemovedMember: (userId: string) => void;
+  // Never rejects (server/opencode-removed-profiles.ts).
+  signOutOpenCodeProfiles: (userId: string) => Promise<void>;
   pushPresenceListToEachWs: () => void;
   secretsChanged: () => Promise<void>;
   transferAgentManager: (
@@ -435,6 +437,7 @@ export function createUsersRoutes(
     mcpSources,
     providerAccounts,
     purgeRemovedMember,
+    signOutOpenCodeProfiles,
     pushPresenceListToEachWs,
     secretsChanged,
     snapshotAppVisibility,
@@ -1418,6 +1421,9 @@ export function createUsersRoutes(
         agentManager.releaseClaudeRoot(
           personalProviderHome(target.id, "claude"),
         );
+        // Their OpenCode servers and sign-ins. A failure is logged and does
+        // not keep the member.
+        await signOutOpenCodeProfiles(target.id);
         // No mint lands for the member any more: they are closed (task
         // 1c27b906).
         await revokeApiTokensOfUser(target.id);

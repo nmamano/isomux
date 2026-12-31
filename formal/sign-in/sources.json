@@ -96,7 +96,7 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "bf9848b25c293092c046bff51f34553d9cec116a8455cadd8cadb2be1cf70145",
+        "createUsersRoutes": "3cf8c06543613af1cbfdd931f3904be5a203b2202684fb6aa887dd4666d0bcbb",
         "turnOffMemberRecords": "cb86b5b50088e4f471b606026575ffa08bf1a99501e42092772bdee527a72b9a",
         "turnOffScheduleOf": "14f0db2f64fa08e704f726b27dcb45ad935622068e368f73323a3fe634d93eb7",
         "passMemberRecordsToHeir": "99cf22b36d6893123294fd4998f203edd5d13bbf41cd114933359035a4d897aa"

@@ -83,6 +83,11 @@ export function memberClosed(userId: string | null | undefined): boolean {
   return userId != null && states.has(userId);
 }
 
+// The closed members.
+export function closedMembers(): string[] {
+  return [...states.keys()];
+}
+
 // Throws MemberClosedError for a closed member.
 export function assertMemberOpen(userId: string | null | undefined): void {
   if (memberClosed(userId)) throw new MemberClosedError();

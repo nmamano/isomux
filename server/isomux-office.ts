@@ -834,6 +834,7 @@ import {
 import { mayListTokenInboxes } from "./policy/inbox.ts";
 import { noticeApiTokenRefusal } from "./api-token-refusal-notice.ts";
 import { createRemovedMembers } from "./office-removed-members.ts";
+import { signOutOpenCodeProfiles } from "./opencode-removed-profiles.ts";
 import type { ReadFolderDisk } from "./disk-space-warning.ts";
 import { backupSpaceNotice } from "./backup-space-page.ts";
 import {
@@ -5421,6 +5422,7 @@ function buildExecutorDeps(
       mcpSources,
       providerAccounts: providerAccountManager,
       purgeRemovedMember,
+      signOutOpenCodeProfiles: (userId) => signOutOpenCodeProfiles(userId),
       pushPresenceListToEachWs,
       secretsChanged,
       snapshotAppVisibility,

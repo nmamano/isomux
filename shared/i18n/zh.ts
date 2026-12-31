@@ -679,7 +679,7 @@ export const zh: Catalog = {
   "settings.profile.deleteHint": "删除此成员",
   "settings.profile.deleteFailed": "删除失败",
   "settings.profile.deleteNote":
-    "对方会在“已移除的成员”中保留 30 天。其密钥的值、API 密钥以及 Claude 与 Codex 登录现在就会删除；这不会在服务提供方处撤销任何内容。",
+    "对方会在“已移除的成员”中保留 30 天。其密钥的值、API 密钥以及 Claude、Codex 与 OpenCode 登录现在就会删除；这不会在服务提供方处撤销任何内容。",
   "settings.profile.roomListFailed": "无法确认房间列表；未保存「显示」设置。",
   "settings.office.title": "办公室设置",
   "settings.office.viewOnly":

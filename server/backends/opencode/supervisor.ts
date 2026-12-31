@@ -16,7 +16,11 @@ import {
 } from "../../member-hosts.ts";
 import { OPENCODE_HELPER_PATH } from "../../engine-binaries.ts";
 import { AgentMovingError, switchingMembers } from "../../agent-host-work.ts";
-import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
+import { closedMembers, MemberClosedError } from "../../member-removal.ts";
+import {
+  otherUsesOfKey,
+  profileKeyForOwner,
+} from "../../opencode-profile-keys.ts";
 import { errCode, errMessage } from "../../../shared/errors.ts";
 import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
@@ -1593,6 +1597,18 @@ function profileHostSwitching(environmentKey: string): boolean {
   });
 }
 
+// True when the key's member is being removed or is gone: a request that
+// waited since before the removal starts no server for them.
+function profileOwnerClosed(environmentKey: string): boolean {
+  return closedMembers().some((userId) => {
+    const key = profileKeyForOwner(userId);
+    return (
+      (environmentKey === key || environmentKey.startsWith(`${key}\0`)) &&
+      !otherUsesOfKey(key, userId).pin
+    );
+  });
+}
+
 // The supervisors that supervisorOf took out of the map, until their servers
 // ended. Never rejects.
 const leavingSupervisors = new Set<Promise<void>>();
@@ -1615,7 +1631,11 @@ function supervisorOf(environmentKey: string): OpenCodeSupervisor | undefined {
   if (onHostNow(environmentKey, supervisor.hostMember) && sameFolder) {
     if (!supervisor.isClosed) return supervisor;
     // It waits for its stop (stopOpenCodeServers, or the office's).
-    if (profileHostSwitching(environmentKey) || serverStopping())
+    if (
+      profileHostSwitching(environmentKey) ||
+      serverStopping() ||
+      profileOwnerClosed(environmentKey)
+    )
       return undefined;
     supervisor.reopen();
     return supervisor;
@@ -1710,7 +1730,8 @@ export async function reloadOpenCodeServer(
 
 // Throws AgentMovingError while the member's OS user is switched and no
 // server runs for them, and for an env of another host than theirs now.
-// Throws OpenCodeSupervisorClosedError while the office stops and none is open.
+// Throws OpenCodeSupervisorClosedError while the office stops and none is open,
+// and MemberClosedError for a removed member with none open.
 // `mcpServers` undefined keeps the list the profile's supervisor has: callers
 // that do not start an agent session (a model list, a transcript read) must
 // not drop the servers.
@@ -1741,6 +1762,7 @@ export function openCodeSupervisorForEnvironment(
     // The one that runs serves until the switch stops it (the stop of a turn
     // needs it); a new one could outlive the switch on the host before.
     if (profileHostSwitching(environmentKey)) throw new AgentMovingError();
+    if (profileOwnerClosed(environmentKey)) throw new MemberClosedError();
     supervisor = new OpenCodeSupervisor({
       profileDir,
       launchEnv,

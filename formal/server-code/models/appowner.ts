@@ -217,6 +217,7 @@ const { removal } = createRemoval({
   telegramSupervisor: { disconnect: quiet },
   removeMemberSkillFolders: quiet,
   providerAccounts: { signOutRemovedMember: later },
+  signOutOpenCodeProfiles: later,
   personalProviderHome: quiet,
   revokeApiTokensOfUser: later,
   dropCompanyToken: quiet,

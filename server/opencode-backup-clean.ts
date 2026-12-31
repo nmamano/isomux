@@ -107,7 +107,9 @@ function stepLimitMs(source: string): number {
   return 60_000 + Math.ceil(bytes / (10 * 1024 * 1024)) * 1000;
 }
 
-async function runStep(argv: string[], limitMs: number): Promise<void> {
+/** Runs a child to its end. Rejects with its stderr when it fails, and kills
+ *  it at the limit. */
+export async function runStep(argv: string[], limitMs: number): Promise<void> {
   const child = Bun.spawn(argv, {
     stdin: "ignore",
     stdout: "ignore",
