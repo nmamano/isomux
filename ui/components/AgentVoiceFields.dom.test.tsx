@@ -1,11 +1,12 @@
-// An agent's own voice in Looks (task 0aa92b5d): one pick for Google and one
-// for OpenAI, "" for none, each with a button that plays a sample with the
+// An agent's own voice in Looks (task 0aa92b5d): one pick, for the service that
+// reads aloud for the viewer (Google for one on the browser's voices, because
+// calls use it), "" for none, with a button that plays a sample with the
 // viewer's own key. What the office does with a pick is
 // server/test-support/routes-agents-voice.test.ts; who hears it is
 // ui/voice-call/active-call.dom.test.tsx.
 //
 // DOM contract: select[data-agent-voice="<provider>"] and
-// button[data-voice-sample="<provider>"].
+// button[data-voice-sample="<provider>"], at most one of each.
 
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile, stubGlobal } from "../test-support/dom.ts";
@@ -20,9 +21,12 @@ const { onLanguage, selfUserRecord, stateWithSelfUser } =
 const { partRow, saveButton, settingsAt } =
   await import("../test-support/settings-item.tsx");
 const { setApiShim } = await import("../api.ts");
-const { DEFAULT_VOICE_NAMES } = await import("../../shared/voice.ts");
+const { DEFAULT_VOICE_NAMES, VOICE_NAMES } =
+  await import("../../shared/voice.ts");
 
 type AgentVoiceNames = import("../../shared/voice.ts").AgentVoiceNames;
+type VoiceChoice = import("../../shared/voice.ts").VoiceChoice;
+type VoiceName = import("../../shared/voice.ts").VoiceName;
 type VoiceProvider = import("../../shared/voice.ts").VoiceProvider;
 type UserRecord = import("../../shared/types.ts").UserRecord;
 
@@ -82,7 +86,11 @@ const settle = () =>
     for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
   });
 
-function state(voiceNames?: AgentVoiceNames, me: Partial<UserRecord> = {}) {
+function state(
+  voiceNames?: AgentVoiceNames,
+  me: Partial<UserRecord> = {},
+  officeVoice?: VoiceChoice,
+) {
   const self = { ...selfUserRecord("en"), ...me };
   const { sessionContext } = stateWithSelfUser("en");
   return {
@@ -96,7 +104,7 @@ function state(voiceNames?: AgentVoiceNames, me: Partial<UserRecord> = {}) {
     ],
     users: new Map([[self.name.toLowerCase(), self]]),
     hasReceivedInitialState: true,
-    sessionContext: { ...sessionContext!, role: self.role },
+    sessionContext: { ...sessionContext!, role: self.role, officeVoice },
   };
 }
 
@@ -104,19 +112,24 @@ async function openLooks(
   voiceNames?: AgentVoiceNames,
   me: Partial<UserRecord> = {},
 ) {
-  const element = (names?: AgentVoiceNames) =>
+  const element = (names = voiceNames, self = me, officeVoice?: VoiceChoice) =>
     onLanguage(
       "en",
       settingsAt({ kind: "agent", agentId: "a1", part: "looks" }),
-      state(names, me),
+      state(names, self, officeVoice),
     );
-  const view = render(element(voiceNames));
+  const view = render(element());
   await settle();
   return {
     root: view.container,
-    // The office tells the page the agent's voices now.
-    told: async (names: AgentVoiceNames) => {
-      view.rerender(element(names));
+    // The office tells the page the agent's voices now, or what the viewer and
+    // the office picked.
+    told: async (
+      names: AgentVoiceNames,
+      self?: Partial<UserRecord>,
+      officeVoice?: VoiceChoice,
+    ) => {
+      view.rerender(element(names, self, officeVoice));
       await settle();
     },
     unmount: () => view.unmount(),
@@ -130,10 +143,11 @@ function picker(root: HTMLElement, provider: VoiceProvider) {
   if (!select) throw new Error(`no ${provider} pick`);
   return select;
 }
-const picks = (root: HTMLElement) => [
-  picker(root, "google").value,
-  picker(root, "openai").value,
-];
+// Each pick on the page, by its service.
+const picks = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLSelectElement>("select[data-agent-voice]")].map(
+    (select) => [select.dataset.agentVoice, select.value],
+  );
 async function pick(root: HTMLElement, provider: VoiceProvider, value: string) {
   fireEvent.change(picker(root, provider), { target: { value } });
   await settle();
@@ -150,20 +164,88 @@ async function press(button: HTMLElement | null) {
 const looksDirty = (root: HTMLElement) =>
   partRow(root, "looks")!.hasAttribute("data-settings-part-dirty");
 
-it("shows the agent's own names; a pick marks Looks until it is taken back, and a save sends only what changed", async () => {
+it("one pick, for the service that reads aloud for the viewer; its first choice names the voice the viewer hears from an agent without one", async () => {
+  const every = Object.values(VOICE_NAMES).flat();
+  // The agent has a name for each service, so the first choice is not in use.
+  const own: AgentVoiceNames = { openai: "sage", google: "Puck" };
+  const rows: [
+    Partial<UserRecord>,
+    VoiceChoice | undefined,
+    VoiceProvider,
+    VoiceName,
+  ][] = [
+    [{}, undefined, "google", DEFAULT_VOICE_NAMES.google],
+    [
+      { voiceOutput: "browser", voiceName: "Leda" },
+      { voiceOutput: "openai", voiceName: "cedar" },
+      "google",
+      "Leda",
+    ],
+    [
+      { voiceOutput: "google", voiceName: "Leda" },
+      { voiceName: "Kore" },
+      "google",
+      "Leda",
+    ],
+    [{}, { voiceOutput: "openai", voiceName: "cedar" }, "openai", "cedar"],
+    // A name of the other service does not count.
+    [
+      { voiceOutput: "google", voiceName: "cedar" },
+      { voiceOutput: "openai", voiceName: "Kore" },
+      "google",
+      "Kore",
+    ],
+    [
+      { voiceOutput: "openai", voiceName: "Leda" },
+      undefined,
+      "openai",
+      DEFAULT_VOICE_NAMES.openai,
+    ],
+  ];
+  const { root, told, unmount } = await openLooks(own);
+  for (const [me, office, provider, heard] of rows) {
+    await told(own, me, office);
+    expect({ me, office, picks: picks(root) }).toEqual({
+      me,
+      office,
+      picks: [[provider, own[provider]]],
+    });
+    const select = picker(root, provider);
+    const first = select.options[0].textContent;
+    expect({
+      me,
+      office,
+      heard: every.filter((name) => first.includes(name)),
+      choices: [...select.options].map((option) => option.value),
+    }).toEqual({
+      me,
+      office,
+      heard: [heard],
+      // The voice that the viewer hears too: an agent can keep it for all.
+      choices: ["", ...VOICE_NAMES[provider]],
+    });
+    // The part's title is its name for a screen reader.
+    const title = document.getElementById(
+      select.getAttribute("aria-labelledby") ?? "",
+    );
+    expect(title?.tagName).toBe("LEGEND");
+  }
+  unmount();
+});
+
+it("a pick marks Looks until it is taken back, and a save sends only the service on the page, not the agent's name for the other one", async () => {
   // The names in another order than the page's own.
-  const { root, unmount } = await openLooks({
-    openai: "cedar",
-    google: "Puck",
-  });
-  expect(picks(root)).toEqual(["Puck", "cedar"]);
+  const { root, unmount } = await openLooks(
+    { openai: "cedar", google: "Puck" },
+    { voiceOutput: "openai" },
+  );
   expect(looksDirty(root)).toBe(false);
-  await pick(root, "google", "Leda");
+  await pick(root, "openai", "sage");
   expect(looksDirty(root)).toBe(true);
-  await pick(root, "google", "Puck");
+  await pick(root, "openai", "cedar");
   expect(looksDirty(root)).toBe(false);
   await pick(root, "openai", "");
-  expect(picks(root)).toEqual(["Puck", ""]);
+  expect(picks(root)).toEqual([["openai", ""]]);
   expect(looksDirty(root)).toBe(true);
   await press(saveButton(root));
   expect(writes.map((w) => w.body)).toEqual([{ voiceNames: { openai: null } }]);
@@ -174,7 +256,7 @@ it("shows the agent's own names; a pick marks Looks until it is taken back, and 
 // The form was open when another member picked: this save did not see it.
 it("a save leaves alone the provider that another member picked meanwhile, and the next save starts from this one", async () => {
   const { root, told, unmount } = await openLooks();
-  expect(picks(root)).toEqual(["", ""]);
+  expect(picks(root)).toEqual([["google", ""]]);
   await told({ openai: "cedar" });
   await pick(root, "google", "Puck");
   await press(saveButton(root));
@@ -199,7 +281,7 @@ it("a new agent gets its voice with the edit after the spawn", async () => {
         defaultCwd="~"
         spawnAgentType="claude"
       />,
-      { ...state(), agents: [] },
+      { ...state(undefined, { voiceOutput: "openai" }), agents: [] },
     ),
   );
   await settle();
@@ -217,7 +299,7 @@ it("a new agent gets its voice with the edit after the spawn", async () => {
 });
 
 it("a sample plays the pick, saved or not, or else the voice this viewer hears; a new pick or a second press ends it", async () => {
-  const { root, unmount } = await openLooks(
+  const { root, told, unmount } = await openLooks(
     { google: "Puck" },
     { voiceOutput: "browser", voiceName: "Leda" },
   );
@@ -236,9 +318,11 @@ it("a sample plays the pick, saved or not, or else the voice this viewer hears; 
   await pick(root, "google", "");
   await press(sampleButton(root, "google"));
   expect(asked()).toEqual([3, "google", "Leda", false]);
-  // The viewer has no OpenAI name. One sample plays at a time.
+  // The viewer moves to OpenAI on another device, and has no name of it.
+  await told({ google: "Puck" }, { voiceOutput: "openai", voiceName: "Leda" });
+  expect(asked()).toEqual([3, "google", "Leda", true]);
+  expect(sampleButton(root, "google")).toBeNull();
   await press(sampleButton(root, "openai"));
-  expect(samples[2].signal.aborted).toBe(true);
   expect(asked()).toEqual([4, "openai", DEFAULT_VOICE_NAMES.openai, false]);
   expect(writes).toEqual([]);
   unmount();
@@ -261,7 +345,7 @@ it("a sample that fails says so, and offers no change of the viewer's own settin
 
 it("a viewer whose pack does not give voice at write can pick a voice, and gets no sample that the office would refuse", async () => {
   for (const [voice, shown] of [
-    ["write", 2],
+    ["write", 1],
     ["read", 0],
     [undefined, 0],
   ] as const) {
@@ -276,7 +360,7 @@ it("a viewer whose pack does not give voice at write can pick a voice, and gets 
       voice,
       picks: root.querySelectorAll("select[data-agent-voice]").length,
       samples: root.querySelectorAll("button[data-voice-sample]").length,
-    }).toEqual({ voice, picks: 2, samples: shown });
+    }).toEqual({ voice, picks: 1, samples: shown });
     unmount();
   }
 });
