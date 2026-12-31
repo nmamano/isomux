@@ -324,8 +324,8 @@ Stop and archive also disable the unit, so a reboot does not start the app, and
 start and restart enable it again (`keepAppOff` and `prepareAppStart` in
 `server/office-apps.ts`). A stop that Isomux makes itself, for a lock, a move or
 an isolation switch, is not a person's stop: an app that ran comes back. A lock
-disables the units, and the unlock enables them again, except for an app that a
-person stopped or archived.
+or a move of the office disables the units, and the next normal start of the
+office enables them again, except for an app that a person stopped or archived.
 
 After a reboot of the server, an app that needs the network at its start can
 reach the start limit before the network works. So an office that starts within

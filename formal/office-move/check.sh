@@ -3,7 +3,7 @@
 #
 #   formal/office-move/check.sh                every check below
 #   formal/office-move/check.sh <group|label>... only these. Groups: quick,
-#                                              holds, rules, today, witnesses
+#                                              holds, rules, witnesses
 #
 # Each check runs TLC on OfficeMove.tla with a set of rules left out (Off) and
 # its bounds. A check that expects a property to break passes only when TLC
@@ -15,8 +15,6 @@
 # each), TLC_HEAP (2g each), TLC_CACHE (~/.cache/isomux-tla), TLC_DISK_MB
 # (6000: a run whose state files pass it is stopped and fails), TLC_KEEP (1
 # keeps every log). The log of each failed run stays in $TLC_CACHE/logs.
-# TODAY replaces the set of rules that the code does not have yet, for the
-# "after" of a fix (README).
 set -euo pipefail
 
 TLA_VERSION=1.7.4
@@ -97,14 +95,13 @@ one() {
 }
 
 wanted=" $* "
-known=" quick holds rules today witnesses "
+known=" quick holds rules witnesses "
 started=0
 q() {
   local group=holds
   case "$1" in
     off-*) group=rules ;;
     quick-*) group=quick ;;
-    today-*) group=today ;;
     w-*) group=witnesses ;;
   esac
   known="$known$1 "
@@ -174,11 +171,6 @@ for p in CancelHolds SwapWhole; do
   q "off-backDropsSwap-$p-writes-holds" holds '{"backDropsSwap"}' "$p" "$W"
   q "off-cancelSwapFirst-$p-writes" $p '{"cancelSwapFirst"}' "$p" "$W"
 done
-
-# The code as it is: the rules that it does not have yet (README, Known gaps).
-TODAY=${TODAY:-'{"appsOff"}'}
-q today-OneLive OneLive "$TODAY" OneLive "$S"
-q today-holds holds "$TODAY" "WayBack FewSteps FinishLands Agree CopyWhole NoHalfHome RecordWins LockHolds NoWorkingCode LockEndsCopy SwapWhole CancelHolds StageAtRest KnownState" "$S"
 
 # Each witness must be reachable.
 w() { q "w-${1#W_}" "$1" '{}' "$1" "${2:-$S}"; }

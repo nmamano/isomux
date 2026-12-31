@@ -93,7 +93,11 @@ import {
 } from "./locked-member-apps.ts";
 import { restartAppsAfterLock, type LockdownApps } from "./lockdown.ts";
 import { APP_MOVING, appMoving } from "./agent-host-work.ts";
-import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
+import {
+  lockdownApps as lockdownAppsOver,
+  moveLockApps,
+} from "./lockdown-apps.ts";
+import type { AppSupervisorRouter } from "./app-supervisor-router.ts";
 import { defaultAppSupervisor } from "./app-supervisor-default.ts";
 import {
   appSupervisor,
@@ -278,10 +282,11 @@ export function startAppsAfterLock(
         ...apps,
         // An enable that failed waits for the next boot, and a person can stop
         // or archive the app before it.
+        // ensureEnabled also reaches a member's app, which a move disabled.
         enable: (name) => {
           const app = appRegistry.get(name);
-          if (app?.shouldRun !== false && app?.archived !== true)
-            apps.enable?.(name);
+          if (app && app.shouldRun !== false && app.archived !== true)
+            appSupervisor.ensureEnabled(app);
         },
       },
       (name) => {
@@ -1306,36 +1311,51 @@ function ensureAppToken(name: string): void {
 }
 
 // The apps of a locked office: the office's own through its supervisor, an
-// isolated member's through their runner (locked-member-apps.ts).
-let lockedApps: LockdownApps | null = null;
+// isolated member's through their runner (locked-member-apps.ts). One
+// supervisor for all callers: it remembers a runner that did not answer.
+let lockedSupervisor: AppSupervisorRouter | null = null;
+function lockedOfficeSupervisor(): AppSupervisorRouter {
+  lockedSupervisor ??= lockedAppSupervisor({
+    office: defaultAppSupervisor(process.platform),
+    owners: (names) => {
+      const wanted = new Set(names);
+      return new Map(
+        appRegistry
+          .list()
+          .filter((app) => wanted.has(app.name))
+          .map((app) => [app.name, app.userId]),
+      );
+    },
+    anyIsolated: anyMemberOsUser,
+    memberState: memberOsUserState,
+    socketPath: memberRunnerSocketPath,
+  });
+  return lockedSupervisor;
+}
 export function lockedOfficeApps(): LockdownApps {
-  lockedApps ??= lockdownApps(
-    lockedAppSupervisor({
-      office: defaultAppSupervisor(process.platform),
-      owners: (names) => {
-        const wanted = new Set(names);
-        return new Map(
-          appRegistry
-            .list()
-            .filter((app) => wanted.has(app.name))
-            .map((app) => [app.name, app.userId]),
-        );
-      },
-      anyIsolated: anyMemberOsUser,
-      memberState: memberOsUserState,
-      socketPath: memberRunnerSocketPath,
-    }),
-  );
-  return lockedApps;
+  return lockdownApps(lockedOfficeSupervisor());
+}
+
+const isMemberApp = (name: string): boolean =>
+  hasMemberOsUser(appRegistry.get(name)?.userId);
+
+// The apps as a move stops and disables them, in the running office and in
+// the MOVE-locked one.
+export function runningMoveApps(): LockdownApps {
+  return moveLockApps(appSupervisor, appRegistry, isMemberApp);
+}
+export function lockedMoveApps(): LockdownApps {
+  return moveLockApps(lockedOfficeSupervisor(), appRegistry, isMemberApp);
 }
 
 // A member's runner that did not answer at the locked boot is asked again
-// until their apps are stopped.
-export function keepStoppingLockedMemberApps(): void {
+// until their apps are stopped, and at a move also disabled.
+export function keepStoppingLockedMemberApps(move = false): void {
   if (!anyMemberOsUser()) return;
   keepStoppingMemberApps({
-    apps: lockedOfficeApps(),
-    isMemberApp: (name) => hasMemberOsUser(appRegistry.get(name)?.userId),
+    apps: move ? lockedMoveApps() : lockedOfficeApps(),
+    isMemberApp,
+    alsoDisable: move,
   });
 }
 

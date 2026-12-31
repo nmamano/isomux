@@ -2,13 +2,13 @@
 
 `OfficeMove.tla` models the move of an office to another machine: the old office, the new office and the requests between them. A crash can come between any two steps, an answer can be lost or replaced by a proxy's error, a request can arrive late, and a write of the new office can fail. A lock, an unlock and a hand restore can come at any time. TLC checks that the two offices never run at the same time, that the owner always gets one of them running again, and that only a whole copy goes live.
 
-It found faults in the code. The spec models each fix as a rule, and every property holds with all rules in. The rules that the code does not have yet are in Known gaps.
+It found faults in the code. The spec models each fix as a rule, and every property holds with all rules in. The code has all of them.
 
 ## Run it
 
 ```
 formal/office-move/check.sh               # every check
-formal/office-move/check.sh quick today   # some groups, or labels of check.sh
+formal/office-move/check.sh quick rules   # some groups, or labels of check.sh
 ```
 
 It needs Java 11 or newer and fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla`. The environment variables are at the top of the script. CI does not run it. `conformance.test.ts` runs in the normal test suite: it compares the states, the phases, the answers and the order of the writes in the spec's conformance block with what the code does. `server/office-move-in-faults.test.ts` tests the rules of the new office for failed writes, unclear answers and swap.json on the code.
@@ -18,7 +18,6 @@ It needs Java 11 or newer and fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 - `quick`: small bounds, a few seconds each, for a first look after a change of the spec.
 - `holds`: every rule in. Every property holds.
 - `rules`: one rule left out (two, where one hides the other), and the property that needs it.
-- `today`: the code as it is, without the rules in Known gaps. Each gap shows; `today-holds` lists what the code keeps.
 - `witnesses`: steps that must be reachable.
 
 ## Properties
@@ -36,13 +35,9 @@ It needs Java 11 or newer and fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## Known gaps
 
-| Rule that the code does not have yet                           | What breaks without it | Task     |
-| -------------------------------------------------------------- | ---------------------- | -------- |
-| `appsOff`: the apps of the old machine stay off after a reboot | `OneLive`              | e10bd17f |
-
 File modes are not in the model: `server/office-move-swap.test.ts` tests a folder with no write permission.
 
-A fix, before and after: before, the `today-<property>` check of its rule breaks. After, the spec has the rule as built, the rule leaves `TODAY` in `check.sh` and the table above, and that check holds, or breaks only on another rule still in `TODAY`. Run `holds` and `rules` again when the spec changed.
+A new fault becomes a rule: with the rule out (`rules`), its property breaks, and with it in, every property holds. Until the code has the rule, name it here with its task.
 
 ## The leftover swap.json
 

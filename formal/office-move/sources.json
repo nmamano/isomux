@@ -32,13 +32,21 @@
       "symbols": {
         "done": "724ecfbdfad205631854dfaf51cb45bc9b9dc2208a8bd5485b4d42d9904ad2e3",
         "cancel": "054a60b255fdfa15f041f84cd6914d23642f7dca3585e7a382612119362a6fa7",
-        "startMoveLockedOffice": "588792c8476d68600cccb10b85057c5be84f69c1d9ac8a6a4500ee311dba7713"
+        "startMoveLockedOffice": "9fc4a9207355ee3f730b3c61d0f772274b03163063f6526402fc83921a89c4d4"
       }
     },
     {
       "path": "server/locked-office.ts",
       "symbols": {
         "applyLockEffects": "12ffc64e1c7130116b299d498860cf1358e6140ea37afa80916b4826f070bc3c"
+      }
+    },
+    {
+      "path": "server/lockdown.ts",
+      "symbols": {
+        "disableAppsForLock": "bcab77df74d7d0314b1f109c16c2d16b72ed8bec622cd0ab262eff92d1af8f32",
+        "stopAppsForMove": "990eda3128553340dbeaf83aeb990497d23fb4e9c6b1e4e3cad3d5cdf7133c7c",
+        "restartAppsAfterLock": "a8eeb34561ddb826e5ae73d5ff25fc832cc276da022ef6207c11bc2622f18e20"
       }
     },
     {

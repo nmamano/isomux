@@ -3,8 +3,9 @@
 //
 // Shared by the server (server/locked-office.ts, the boot gate in
 // server/isomux-office.ts) and the host command (scripts/rescue.ts), so it
-// imports nothing heavy and reads no module-level state: every function takes
-// the state root.
+// imports nothing heavy and every function takes the state root. Its one
+// import with a state root of its own is the atomic write
+// (persistence/base.ts), which uses only the path it gets.
 //
 // Two markers lock an office; either one is enough:
 // - <state root>/LOCKDOWN, written by the host command or the lockdown route.
@@ -24,6 +25,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 /** The state-root marker's file name. */
 export const LOCK_MARKER_FILE = "LOCKDOWN";
@@ -41,8 +43,8 @@ export const LOCKDOWN_APPS_FILE = "apps-stopped-by-lock.json";
  *  start when it is, or at a later normal boot. A file of its own, so a new
  *  lock's record is never mixed with them. */
 export const LOCKDOWN_WAITING_APPS_FILE = "apps-stopped-by-lock-waiting.json";
-/** The apps whose unit a lock disabled, which the first normal boot enables
- *  again (task 367596bc). */
+/** The apps whose unit a lock or a move disables, written before it does so.
+ *  The first normal boot enables them again (task 367596bc). */
 export const LOCKDOWN_DISABLED_APPS_FILE = "apps-disabled-by-lock.json";
 /** The prefix of the directory a lock moves the credential files into. */
 export const LOCKDOWN_DIR_PREFIX = "lockdown-";
@@ -240,10 +242,15 @@ export interface LockdownApps {
 }
 
 /** At every lock: disables the unit of every registered app that is enabled,
- *  so a reboot does not start it while the office stays locked or stopped,
- *  and adds the ones it disabled to LOCKDOWN_DISABLED_APPS_FILE. Returns
- *  them, and the ones it could not disable. A host without enabledApps has
- *  nothing to disable. */
+ *  so a reboot does not start it while the office stays locked or stopped.
+ *  Returns the ones it disabled, and the ones it could not disable. A host
+ *  without enabledApps has nothing to disable.
+ *
+ *  Their names go into LOCKDOWN_DISABLED_APPS_FILE first: a unit that is off
+ *  with no record stays off for good. A name that did not disable stays too,
+ *  because a disable that throws can have worked. A record that cannot be
+ *  written throws after the disables: with `lockdown --stop`, only a disabled
+ *  unit keeps an app off. */
 export function disableAppsForLock(
   stateRoot: string,
   apps: LockdownApps,
@@ -260,6 +267,17 @@ export function disableAppsForLock(
     );
     return { disabled: [], failed: registered };
   }
+  // A later lock adds to the record: the first lock's names still need their
+  // enable at the unlock.
+  const record = join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE);
+  let unwritten: { err: unknown } | null = null;
+  try {
+    const before = readNames(record);
+    const names = new Set([...before, ...enabled]);
+    if (names.size > before.length) writeNames(record, [...names]);
+  } catch (err) {
+    unwritten = { err };
+  }
   const disabled: string[] = [];
   const failed: string[] = [];
   for (const name of enabled) {
@@ -271,14 +289,12 @@ export function disableAppsForLock(
       failed.push(name);
     }
   }
-  if (disabled.length > 0) {
-    // A later lock adds to the record: the first lock's names still need
-    // their enable at the unlock.
-    const record = join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE);
-    const names = new Set([...readNames(record), ...disabled]);
-    writeFileSync(record, `${JSON.stringify([...names])}\n`, { mode: 0o600 });
-  }
+  if (unwritten) throw unwritten.err;
   return { disabled, failed };
+}
+
+function writeNames(record: string, names: readonly string[]): void {
+  atomicWriteFileSync(record, `${JSON.stringify(names)}\n`, 0o600);
 }
 
 // The names in a record file; none when it is missing or does not read.
@@ -294,9 +310,9 @@ function readNames(record: string): string[] {
   return [];
 }
 
-/** At a locked boot: stops every registered app that runs, and records the
- *  ones it stopped in LOCKDOWN_APPS_FILE unless that file already exists
- *  (the first locked boot's record wins). Returns the names it stopped. */
+/** At a lock and at a locked boot: stops every registered app that runs, and
+ *  records the ones it stopped in LOCKDOWN_APPS_FILE unless that file already
+ *  exists (the first record wins). Returns the names it stopped. */
 export function stopAppsForLock(
   stateRoot: string,
   apps: LockdownApps,
@@ -327,9 +343,31 @@ export function stopAppsForLockWithFailures(
   return { stopped, failed };
 }
 
+/** At the move lock and at every MOVE-locked boot: stops the apps
+ *  (stopAppsForLock) and disables their units (disableAppsForLock), so a
+ *  reboot of the old machine does not start them. A failed half is logged and
+ *  does not skip the other one. */
+export function stopAppsForMove(stateRoot: string, apps: LockdownApps): void {
+  try {
+    const stopped = stopAppsForLock(stateRoot, apps);
+    if (stopped.length > 0)
+      console.log(`[move] stopped apps: ${stopped.join(", ")}`);
+  } catch (err) {
+    console.error("[move] could not stop the apps:", err);
+  }
+  try {
+    const { disabled } = disableAppsForLock(stateRoot, apps);
+    if (disabled.length > 0)
+      console.log(`[move] disabled apps: ${disabled.join(", ")}`);
+  } catch (err) {
+    console.error("[move] could not disable the apps:", err);
+  }
+}
+
 /** At the first normal boot after a lock: enables each app in
  *  LOCKDOWN_DISABLED_APPS_FILE that is still registered (one that does not
- *  enable stays in its record for the next boot), then starts each app in
+ *  enable, or whose owner's host is not `reachable` yet, stays in its record
+ *  for a later call), then starts each app in
  *  LOCKDOWN_APPS_FILE and LOCKDOWN_WAITING_APPS_FILE that is still
  *  registered and `mayRun` allows, and removes LOCKDOWN_APPS_FILE. An app
  *  whose owner's host is not `reachable` yet, or that `mayRun` cannot judge
@@ -364,6 +402,10 @@ export function restartAppsAfterLock(
     const notEnabled: string[] = [];
     for (const name of readNames(disabledRecord)) {
       if (!registered.has(name)) continue;
+      if (!reachable(name)) {
+        notEnabled.push(name);
+        continue;
+      }
       try {
         apps.enable?.(name);
       } catch (err) {
@@ -371,10 +413,7 @@ export function restartAppsAfterLock(
         notEnabled.push(name);
       }
     }
-    if (notEnabled.length > 0)
-      writeFileSync(disabledRecord, `${JSON.stringify(notEnabled)}\n`, {
-        mode: 0o600,
-      });
+    if (notEnabled.length > 0) writeNames(disabledRecord, notEnabled);
     else rmSync(disabledRecord, { force: true });
   }
   if (!existsSync(record) && !existsSync(waiting)) return [];

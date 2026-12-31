@@ -350,12 +350,11 @@ export function createAppSupervisorRouter(
     return !owner || deps.target(owner).kind === "office";
   };
   // The lock's enabled bit (lockdown.ts disableAppsForLock), only where the
-  // office's supervisor has it. A lock never disables an isolated member's
+  // office's supervisor has it. A lockdown never disables an isolated member's
   // units: every locked boot stops her apps through her runner
-  // (locked-member-apps.ts), and a unit left disabled by an enable that
-  // fails at the unlock would never start again. So her apps are never
-  // listed as enabled, and enable and disable do nothing for them
-  // (ensureEnabled and ensureDisabled reach them).
+  // (locked-member-apps.ts). So her apps are never listed as enabled, and
+  // enable and disable do nothing for them (ensureEnabled and ensureDisabled
+  // reach them; a move disables them so, moveLockApps in lockdown-apps.ts).
   const office = deps.office;
   const enabledBit =
     office.enabledApps && office.enable && office.disable

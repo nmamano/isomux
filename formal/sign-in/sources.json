@@ -122,7 +122,7 @@
       "path": "server/office-move-wiring.ts",
       "symbols": {
         "cancelOfficeMoveOf": "ae5b2adb222bafe108bd40ca566947c1da48afef562f37cf9ccb1149da056658",
-        "buildOfficeMoveFrontDoor": "8781e42544329c2ea3bfa82b1751b4bc59003cf7ea4a9c201e8944ff64f11cca"
+        "buildOfficeMoveFrontDoor": "6ab71292782dbda5394ba7bb9c4c7719f5585aa2d67d2011908ad4cd5f0d57af"
       }
     },
     {

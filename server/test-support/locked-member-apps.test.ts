@@ -8,11 +8,13 @@
 //   pass every 60 s stops it once her runner answers, then the passes end;
 // - those later stops are not recorded;
 // - a member who came with an office move and was never set up here has nothing
-//   to stop (task 4b58a914).
+//   to stop (task 4b58a914);
+// - a move also disables her unit through her runner, at the lock or when her
+//   runner answers later (task e10bd17f).
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { freezeAppHostDomain } from "../app-domain.ts";
 import {
   AppSupervisorError,
@@ -26,12 +28,18 @@ import {
 } from "../locked-member-apps.ts";
 import {
   LOCKDOWN_APPS_FILE,
+  LOCKDOWN_DISABLED_APPS_FILE,
   stopAppsForLock,
   stopAppsForLockWithFailures,
+  stopAppsForMove,
   type LockdownApps,
 } from "../lockdown.ts";
 import { MEMBER_AGENT_DIR } from "../agent-host.ts";
-import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
+import { moveLockApps } from "../lockdown-apps.ts";
+import {
+  addEnabledBit,
+  createFakeAppSupervisor,
+} from "./fake-app-supervisor.ts";
 import {
   createFakeMemberRunner,
   type FakeMemberRunner,
@@ -69,6 +77,7 @@ afterEach(() => {
 function setup(over: { movedIn?: { home: string } } = {}) {
   const apps = [record("hers", ALICE), record("board", null)];
   const office = createFakeAppSupervisor();
+  const enabled = addEnabledBit(office);
   office.install(apps[1]!);
   const runner = createFakeMemberRunner({
     uid: UID,
@@ -90,6 +99,9 @@ function setup(over: { movedIn?: { home: string } } = {}) {
     mode: 0o644,
   });
   runner.units.set(unit, "active");
+  const wants = join(unitDir, "default.target.wants", unit);
+  runner.fs.set(dirname(wants), { kind: "dir" });
+  runner.fs.set(wants, { kind: "file", text: unit, mode: 0o777 });
   let up = true;
   const clock = { t: 1_000_000 };
   const transport = { calls: 0 };
@@ -131,6 +143,17 @@ function setup(over: { movedIn?: { home: string } } = {}) {
     unit,
     supervisor,
     lockApps,
+    moveApps: () =>
+      moveLockApps(
+        supervisor,
+        {
+          list: () => apps,
+          get: (name) => apps.find((a) => a.name === name) ?? null,
+        },
+        (name) => name === "hers",
+      ),
+    // What a reboot of the machine starts.
+    enabled: () => [...enabled, ...(runner.fs.has(wants) ? ["hers"] : [])],
     stateRoot,
     clock,
     transport,
@@ -143,8 +166,8 @@ function setup(over: { movedIn?: { home: string } } = {}) {
 const stops = (runner: FakeMemberRunner) =>
   runner.requests.filter((r) => r.op === "spawn" && r.argv[2] === "stop")
     .length;
-const recorded = (stateRoot: string) => {
-  const path = join(stateRoot, LOCKDOWN_APPS_FILE);
+const recorded = (stateRoot: string, file = LOCKDOWN_APPS_FILE) => {
+  const path = join(stateRoot, file);
   return existsSync(path)
     ? (JSON.parse(readFileSync(path, "utf8")) as string[]).sort()
     : null;
@@ -300,5 +323,71 @@ describe("a runner that answers later", () => {
       log: () => {},
     });
     expect(scheduled).toBe(false);
+  });
+});
+
+describe("a move", () => {
+  // MUTANTS: the lock's own apps, which leave her unit out (dies on enabled);
+  // enabledApps without her names (dies on the record: no unlock enables her).
+  it("stops and disables her app through her runner, and records it with the office's", () => {
+    const s = setup();
+    // The enabling condition.
+    expect(s.enabled()).toEqual(["board", "hers"]);
+    stopAppsForMove(s.stateRoot, s.moveApps());
+    expect([
+      s.runner.units.get(s.unit),
+      s.enabled(),
+      recorded(s.stateRoot),
+      recorded(s.stateRoot, LOCKDOWN_DISABLED_APPS_FILE),
+    ]).toEqual(["inactive", [], ["board", "hers"], ["board", "hers"]]);
+  });
+
+  // Her runner starts after the office at a boot of the machine. MUTANTS: a
+  // silent runner ends the disables (dies on the first enabled); the pass
+  // only stops (dies on the last); a stopped app whose disable failed is
+  // forgotten (dies on cleared).
+  it("disables the office's app when her runner is silent, and hers once it answers, trying again after a disable that fails", () => {
+    const s = setup();
+    s.setUp(false);
+    const apps = s.moveApps();
+    stopAppsForMove(s.stateRoot, apps);
+    expect([
+      s.enabled(),
+      recorded(s.stateRoot, LOCKDOWN_DISABLED_APPS_FILE),
+      s.transport.calls,
+    ]).toEqual([["hers"], ["board", "hers"], 1]);
+    let tick: (() => void) | null = null;
+    let cleared = false;
+    let failures = 1;
+    keepStoppingMemberApps({
+      apps: {
+        ...apps,
+        disable: (name) => {
+          if (failures-- > 0) throw new Error("no bus");
+          apps.disable!(name);
+        },
+      },
+      isMemberApp: (name) => name === "hers",
+      alsoDisable: true,
+      setInterval: (fn) => {
+        tick = fn;
+        return 1;
+      },
+      clearInterval: () => {
+        cleared = true;
+      },
+      log: () => {},
+    });
+    s.setUp(true);
+    s.clock.t += 60_000;
+    tick!();
+    expect([s.runner.units.get(s.unit), s.enabled(), cleared]).toEqual([
+      "inactive",
+      ["hers"],
+      false,
+    ]);
+    s.clock.t += 60_000;
+    tick!();
+    expect([s.enabled(), cleared]).toEqual([[], true]);
   });
 });

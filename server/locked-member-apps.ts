@@ -18,7 +18,8 @@
 // (it starts after the office at a box boot) is asked again every
 // RETRY_MS until each member app is stopped. These stops never go into the
 // lock's apps record: the app may have been started by the box boot, not
-// by its owner.
+// by its owner. At a move, it also disables each app's unit, so the next box
+// boot does not start it.
 
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -164,6 +165,9 @@ export interface KeepStoppingDeps {
   apps: LockdownApps;
   // The member apps (owner has an OS user).
   isMemberApp: (name: string) => boolean;
+  // Also disable each app's unit (a move). An app is asked again until its
+  // disable worked once.
+  alsoDisable?: boolean;
   everyMs?: number;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (handle: unknown) => void;
@@ -171,7 +175,8 @@ export interface KeepStoppingDeps {
 }
 
 // Runs one pass now, then one every `everyMs` while a member app is not
-// known to be stopped. Returns the function that ends the passes.
+// known to be stopped (and disabled, with alsoDisable). Returns the function
+// that ends the passes.
 export function keepStoppingMemberApps(deps: KeepStoppingDeps): () => void {
   const log = deps.log ?? ((line: string) => console.log(line));
   const every = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms));
@@ -179,8 +184,9 @@ export function keepStoppingMemberApps(deps: KeepStoppingDeps): () => void {
     deps.clearInterval ??
     ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));
   const waitLogged = new Set<string>();
+  const disabled = new Set<string>();
   let handle: unknown = null;
-  // One pass: true when every member app is known to be stopped.
+  // One pass: true when no member app is left to stop or disable.
   const pass = (): boolean => {
     let left = 0;
     for (const name of deps.apps.list()) {
@@ -191,9 +197,14 @@ export function keepStoppingMemberApps(deps: KeepStoppingDeps): () => void {
       } catch {
         active = true;
       }
-      if (!active) continue;
+      const disable = deps.alsoDisable === true && !disabled.has(name);
+      if (!active && !disable) continue;
       try {
-        deps.apps.stop(name);
+        if (active) deps.apps.stop(name);
+        if (disable) {
+          deps.apps.disable?.(name);
+          disabled.add(name);
+        }
         if (waitLogged.delete(name))
           log(`[lockdown] stopped the app ${name} through its owner's runner`);
       } catch {

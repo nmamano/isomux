@@ -33,7 +33,7 @@ import {
   type AppOwnerTarget,
 } from "../app-supervisor-router.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
-import { lockdownApps } from "../lockdown-apps.ts";
+import { lockdownApps, moveLockApps } from "../lockdown-apps.ts";
 import {
   disableAppsForLock,
   LOCKDOWN_DISABLED_APPS_FILE,
@@ -922,5 +922,16 @@ describe("the lock's enabled bit through the router", () => {
       "enabledApps" in s.router,
       disableAppsForLock(stateRoot, s.lockApps()),
     ]).toEqual([false, { disabled: [], failed: [] }]);
+    // The same for a move: her app alone does not give the container one.
+    const move = moveLockApps(
+      s.router,
+      { list: () => [record()], get: () => record() },
+      () => true,
+    );
+    expect([move.list(), "enabledApps" in move, "disable" in move]).toEqual([
+      ["hello"],
+      false,
+      false,
+    ]);
   });
 });

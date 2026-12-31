@@ -20,7 +20,7 @@ import { translatorFor } from "../shared/i18n/translate.ts";
 import {
   LOCKED_HEADER,
   LOCKED_READY_BODY,
-  stopAppsForLock,
+  stopAppsForMove,
   type LockdownApps,
 } from "./lockdown.ts";
 import {
@@ -749,18 +749,12 @@ function escapeHtml(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/** Applies the move effects again (apps stopped, the recorded units stopped
- *  and disabled again: a safety net), and binds the listener. */
+/** Applies the move effects again (the apps and the recorded units stopped and
+ *  disabled again: a safety net), and binds the listener. */
 export async function startMoveLockedOffice(
   opts: MoveLockedOfficeOpts,
 ): Promise<MoveLockedOfficeHandle> {
-  try {
-    const stopped = stopAppsForLock(opts.stateRoot, opts.apps);
-    if (stopped.length > 0)
-      console.log(`[move] stopped apps: ${stopped.join(", ")}`);
-  } catch (err) {
-    console.error("[move] could not stop the apps:", err);
-  }
+  stopAppsForMove(opts.stateRoot, opts.apps);
   try {
     const units = readUnitsRecord(opts.stateRoot);
     // The record stays as the lock wrote it: it says how to restore.

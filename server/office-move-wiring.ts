@@ -105,19 +105,15 @@ import { collectMoveOutsideFolders } from "./office-move-outside.ts";
 import type { MoveOutsideFolders } from "../shared/office-move.ts";
 import { listRemovedMembers } from "./removed-members.ts";
 import { PORT } from "./office-front-door.ts";
-import { stopAppsForLock } from "./lockdown.ts";
+import { stopAppsForMove } from "./lockdown.ts";
 import { existsSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { sweepMovedHomes } from "./office-move-members-in.ts";
-import {
-  agentManager,
-  cronjobManager,
-  appSupervisor,
-} from "./office-managers.ts";
+import { agentManager, cronjobManager } from "./office-managers.ts";
 import { WELCOME_AGENT_NAMES } from "./office-onboarding.ts";
 import {
-  lockedOfficeApps,
+  lockedMoveApps,
   keepStoppingLockedMemberApps,
-  lockdownApps,
+  runningMoveApps,
 } from "./office-apps.ts";
 
 export interface MoveSeams {
@@ -491,8 +487,7 @@ function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
       seams.requestStop ??
       ((units) =>
         requestStopForMove({
-          stopApps: () =>
-            stopAppsForLock(STATE_ROOT, lockdownApps(appSupervisor)),
+          stopApps: () => stopAppsForMove(STATE_ROOT, runningMoveApps()),
           stopUnits: () => stopRecordedUnits(runUnits, units),
         })),
     allow: (source) => allowMoveRedeemRequest(source.client, Date.now()),
@@ -512,7 +507,7 @@ function moveMemberOsUsers(): MovePreflightResult["memberOsUsers"] {
 /** The first normal boot after a move ended without moving (task 78733adf):
  *  a cancel by code, or a lockdown that won and was unlocked. Audits the
  *  cancel and puts the agent-made units back. The apps come back through the
- *  lock's apps record (restartAppsAfterLock). */
+ *  lock's records (restartAppsAfterLock). */
 export function finishMoveAtBoot(): void {
   const seams = officeMoveSeams;
   const cancelled = readMoveCancelled(STATE_ROOT);
@@ -671,13 +666,13 @@ export async function startMoveLockedOfficeFromBoot(): Promise<void> {
     }),
     port: PORT,
     ...(loopback ? { hostname: "127.0.0.1" } : {}),
-    apps: lockedOfficeApps(),
+    apps: lockedMoveApps(),
     runUnits: (argv) => createSystemdHost().run(argv),
     // Restart=always starts the office again, now in a normal boot.
     requestStop: restartOfficeProcess,
     now,
   });
-  keepStoppingLockedMemberApps();
+  keepStoppingLockedMemberApps(true);
   stopMemberUnitsAgain(now());
 }
 

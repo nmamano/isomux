@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,10 +21,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
 import {
+  LOCKDOWN_APPS_FILE,
+  LOCKDOWN_DISABLED_APPS_FILE,
   LOCK_MARKER_FILE,
   LOCKED_HEADER,
   LOCKED_READY_BODY,
   lockMarkerBody,
+  restartAppsAfterLock,
   type LockdownApps,
 } from "./lockdown.ts";
 import { Database } from "bun:sqlite";
@@ -58,7 +62,7 @@ import {
 import { createMovePull } from "./move-pull-boot.ts";
 import type { HomeFilesInput } from "./member-home-send.ts";
 import type { MemberHomeSource, MoveMember } from "./office-move-members.ts";
-import { createMoveScope } from "./office-move-scope.ts";
+import { createMoveScope, moveScope } from "./office-move-scope.ts";
 import { snapshotOfficeDatabase } from "./sqlite-snapshot.ts";
 import { exclusiveTestPort } from "./test-support/test-port.ts";
 
@@ -336,6 +340,92 @@ describe("the MOVE-locked server's boot", () => {
       200,
       LOCKED_READY_BODY,
     ]);
+  });
+});
+
+// A machine whose systemd starts the enabled units at a reboot.
+function machine(enabled: string[], names = ["board", "idle"]) {
+  const bit = new Set(enabled);
+  let running = new Set<string>();
+  const apps: LockdownApps = {
+    list: () => names,
+    isActive: (name) => running.has(name),
+    stop: (name) => void running.delete(name),
+    start: (name) => void running.add(name),
+    enabledApps: (asked) => asked.filter((name) => bit.has(name)),
+    enable: (name) => void bit.add(name),
+    disable: (name) => void bit.delete(name),
+  };
+  return {
+    apps,
+    reboot: () => void (running = new Set(bit)),
+    now: () => ({ running: [...running].sort(), enabled: [...bit].sort() }),
+  };
+}
+
+// Task e10bd17f. A write of an app after the lock is not in the copy.
+describe("the apps of the old machine after a reboot", () => {
+  // The record of the stopped apps names what ran at the first boot. "idle"
+  // is a unit that a person stopped, so it is not enabled.
+  // MUTANTS: the boot only stops the apps (dies on each reboot); the record
+  // of the units is not in the scope of the move (dies on travels).
+  it("stay off while it is locked; after a cancel, and on the new machine, they run and start at a reboot again", async () => {
+    const root = stateRoot();
+    lockedMove(root);
+    const old = machine(["board"]);
+    const boot = async () => {
+      const locked = await startMoveLockedOffice({
+        stateRoot: root,
+        port: exclusiveTestPort(),
+        hostname: "127.0.0.1",
+        apps: old.apps,
+        runUnits: () => ({ code: 0, stdout: "", stderr: "" }),
+        requestStop: () => {},
+        now: () => T0,
+      });
+      await locked.stop();
+    };
+    old.reboot();
+    // The enabling condition: a reboot starts what is enabled.
+    expect(old.now().running).toEqual(["board"]);
+    await boot();
+    const reboots = [];
+    for (let n = 0; n < 2; n++) {
+      old.reboot();
+      reboots.push(old.now().running);
+      await boot();
+    }
+    expect(reboots).toEqual([[], []]);
+
+    // The copy: the state goes with the move, the units of a new machine are
+    // not enabled.
+    const records = [LOCKDOWN_APPS_FILE, LOCKDOWN_DISABLED_APPS_FILE];
+    const scope = createMoveScope({
+      home: join(root, ".."),
+      stateRoot: root,
+      codeDir: null,
+      backupDir: null,
+    });
+    const travels = records.filter(
+      (name) => moveScope(scope, `.isomux/${name}`, "file").in,
+    );
+    expect(travels).toEqual(records);
+    const copy = join(dir, "copy");
+    mkdirSync(copy);
+    for (const name of travels)
+      copyFileSync(join(root, name), join(copy, name));
+    for (const [state, host] of [
+      [root, old],
+      [copy, machine([])],
+    ] as const) {
+      restartAppsAfterLock(state, host.apps, () => true);
+      const started = host.now();
+      host.reboot();
+      expect([started, host.now()]).toEqual([
+        { running: ["board"], enabled: ["board"] },
+        { running: ["board"], enabled: ["board"] },
+      ]);
+    }
   });
 });
 

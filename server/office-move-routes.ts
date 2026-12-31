@@ -647,7 +647,7 @@ function refusalMessage(error: MoveRedeemRefusal): string {
 }
 
 /** The move stop step: the previous final step, the office's leftover
- *  processes, then stopAppsForLock and stopUnitsForMove. Never the
+ *  processes, then stopAppsForMove and stopUnitsForMove. Never the
  *  credential quarantine. Each step logs its own failure and does not skip
  *  the next. */
 export function moveStopStep(deps: {

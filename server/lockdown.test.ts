@@ -32,6 +32,7 @@ import {
   removeStateMarker,
   restartAppsAfterLock,
   stopAppsForLock,
+  stopAppsForMove,
   writeStateMarker,
   type LockdownApps,
 } from "./lockdown.ts";
@@ -508,25 +509,57 @@ describe("the app units a lock disables", () => {
     ]);
   });
 
-  test("a unit that does not disable is named as failed and kept out of the record; the others are still disabled", () => {
+  // A power cut between a disable and its record would leave the unit off for
+  // good, and a disable that throws can still have worked. MUTANTS: the record
+  // written after the disables (dies on atFirstDisable); a failed name left
+  // out of the record (dies on record).
+  test("the record holds every name before the first disable, and keeps one that does not disable; the others are still disabled", () => {
     const { stateRoot } = bed();
     const fake = fakeApps(["board", "idle"], [], ["board", "idle"]);
+    const atEachDisable: string[][] = [];
     const apps: LockdownApps = {
       ...fake.apps,
       disable: (name) => {
+        atEachDisable.push(
+          existsSync(join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE))
+            ? readRecord(stateRoot, LOCKDOWN_DISABLED_APPS_FILE)
+            : [],
+        );
         if (name === "board") throw new Error("Access denied");
         fake.apps.disable?.(name);
       },
     };
     const result = disableAppsForLock(stateRoot, apps);
     expect({
+      atFirstDisable: atEachDisable[0],
       result,
       stillEnabled: [...fake.enabled],
       record: readRecord(stateRoot, LOCKDOWN_DISABLED_APPS_FILE),
     }).toEqual({
+      atFirstDisable: ["board", "idle"],
       result: { disabled: ["idle"], failed: ["board"] },
       stillEnabled: ["board"],
-      record: ["idle"],
+      record: ["board", "idle"],
+    });
+  });
+
+  // After `lockdown --stop` no locked office stops the apps again, so a full
+  // disk must not leave their units enabled. MUTANTS: the write's error ends
+  // the disable (dies on stillEnabled); it is swallowed (dies on threw: the
+  // host command would not say that a record is missing).
+  test("a record that cannot be written still disables every unit, and then throws", () => {
+    const { stateRoot } = bed();
+    mkdirSync(join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE));
+    const fake = fakeApps(["board", "idle"], [], ["board", "idle"]);
+    let threw = false;
+    try {
+      disableAppsForLock(stateRoot, fake.apps);
+    } catch {
+      threw = true;
+    }
+    expect({ threw, stillEnabled: [...fake.enabled] }).toEqual({
+      threw: true,
+      stillEnabled: [],
     });
   });
 
@@ -626,6 +659,37 @@ describe("the app units a lock disables", () => {
     });
   });
 
+  // MUTANTS: the enable is tried anyway (dies on the calls); the name is
+  // dropped (dies on the record, and her app stays off for good).
+  test("a unit whose owner's host is not reachable waits in the record, and a later call enables it", () => {
+    const { stateRoot } = bed();
+    disableAppsForLock(
+      stateRoot,
+      fakeApps(["board", "hers"], [], ["board", "hers"]).apps,
+    );
+    const boot = fakeApps(["board", "hers"], [], []);
+    restartAppsAfterLock(
+      stateRoot,
+      boot.apps,
+      () => true,
+      (n) => n !== "hers",
+    );
+    const waits = readRecord(stateRoot, LOCKDOWN_DISABLED_APPS_FILE);
+    const bootCalls = [...boot.calls];
+    restartAppsAfterLock(stateRoot, boot.apps, () => true);
+    expect({
+      bootCalls,
+      waits,
+      calls: boot.calls,
+      record: existsSync(join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE)),
+    }).toEqual({
+      bootCalls: ["enable board"],
+      waits: ["hers"],
+      calls: ["enable board", "enable hers"],
+      record: false,
+    });
+  });
+
   test("a record of disabled units with no record of stopped apps (the unlock of an older release dropped it) is still enabled and dropped", () => {
     const { stateRoot } = bed();
     disableAppsForLock(stateRoot, fakeApps(["idle"], [], ["idle"]).apps);
@@ -638,6 +702,30 @@ describe("the app units a lock disables", () => {
       calls: normal.calls,
       record: existsSync(join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE)),
     }).toEqual({ calls: ["enable idle"], record: false });
+  });
+});
+
+// Task e10bd17f. MUTANTS: one try around both halves (dies on the first
+// case); no catch around the disable half (the second case throws).
+describe("the apps at a move", () => {
+  test("the units are disabled when the stop of the apps fails", () => {
+    const { stateRoot } = bed();
+    const fake = fakeApps(["board"], ["board"], ["board"]);
+    stopAppsForMove(stateRoot, {
+      ...fake.apps,
+      isActive: () => {
+        throw new Error("Failed to connect to bus");
+      },
+    });
+    expect([...fake.enabled]).toEqual([]);
+  });
+
+  test("a disable half that fails does not throw, and the apps are stopped", () => {
+    const { stateRoot } = bed();
+    mkdirSync(join(stateRoot, LOCKDOWN_DISABLED_APPS_FILE));
+    const fake = fakeApps(["board"], ["board"], ["board"]);
+    stopAppsForMove(stateRoot, fake.apps);
+    expect([[...fake.running], [...fake.enabled]]).toEqual([[], []]);
   });
 });
 

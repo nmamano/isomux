@@ -13,6 +13,7 @@ export const keepStoppingMemberApps = (_deps: unknown) => {};
 export const lockedAppSupervisor = (_deps: unknown): any => null;
 export const restartAppsAfterLock = (..._args: unknown[]): string[] => [];
 export const lockdownApps = (..._args: unknown[]): any => null;
+export const moveLockApps = (..._args: unknown[]): any => null;
 export const defaultAppSupervisor = (_platform: unknown): any => null;
 export const reconcileAppLaunchers = (_deps: unknown): any => ({
   written: [],

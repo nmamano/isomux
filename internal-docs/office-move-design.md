@@ -55,7 +55,9 @@ Expiry drops `code` and `paired` only (an audit row `office.moveExpired`), at th
 1. write `move-member-units.json` (slice 5c-1), `move-units.json` and the state `move` (a failure answers 500, and nothing changed);
 2. lock the process and close every socket (as the lockdown route does);
 3. audit `office.lockForMove`, answer 202;
-4. stop: stop or disable the units of each member with their own OS user, through their runner; end the office's leftover processes, stop the apps (the lock's apps record, members' apps included), disable or stop the units.
+4. stop: stop or disable the units of each member with their own OS user, through their runner; end the office's leftover processes, stop the apps and disable their units (`stopAppsForMove`, the lock's two records, members' apps included), disable or stop the other units.
+
+A reboot of the old machine starts what is enabled before the office runs, so the apps' units are disabled, and each MOVE-locked boot does it again, also in `moved`. A write of an app after the lock is not in the copy. A member's runner can start after the office: it is asked again every 60 s until her apps are stopped and disabled. The first normal boot enables the recorded units, on the old machine after a cancel or on the new one; a member's at her runner's connect.
 
 There is no credential quarantine and no `LOCKDOWN` marker: the sign-ins move with the office. The service manager starts the process again. The boot gate (`moveBootMode`) sees the state `move` and starts the MOVE-locked server (`server/move-locked-office.ts`), which loads no auth state, like the locked office. It serves `/readyz` (locked), `GET /api/move/status` and the move page with its cancel form, which takes the move code.
 
@@ -69,7 +71,7 @@ The office lock does not stop units that agents or members made, for example a t
 
 ## Cancel and lockdown
 
-- Cancel by code (move page or JSON): writes `move-cancelled.json`, then deletes `office-move.json`, then restarts. At boot a cancel record wins over a state file that a crash left. The normal boot audits `office.cancelMove`, restarts the apps and restores the units.
+- Cancel by code (move page or JSON): writes `move-cancelled.json`, then deletes `office-move.json`, then restarts. At boot a cancel record wins over a state file that a crash left. The normal boot audits `office.cancelMove`, enables and starts the apps again and restores the units.
 - A security lockdown wins on both offices. On the old one, in `code`, `paired` and `move`, every lock effect deletes `office-move.json` (code, key and session). The units record stays for the unlock's normal boot.
 - In `moved`, a lockdown empties the key and the session hash and keeps the rest, so the unlock boots the MOVED page and the office does not run on two machines. The code's hash stays: the cancel by code needs it. `rescue unlock` says that the office moved, and where to.
 - On the new office (`server/office-move-in-lock.ts`), the lock effects delete `office-move-in.json` (session and key; not in `moved`). Without swap.json the move ends, and the copy goes last, also the copies outside the home. In `finishing`, the old office may be MOVED already: its cancel by code opens it, and it has all its data. With swap.json the old office is MOVED, so the copy waits, and its sign-ins (`QUARANTINED_FILES`) go to `aside/.from-stage`: they are never live after the unlock. `rescue unlock` does this again before it removes the marker, and a failure keeps the lock.
@@ -213,7 +215,7 @@ The kept `sessions.json` keeps the owner who finished signed in on the moved off
 
 - The app units came with the old office's home and name its machine: every app's launcher and unit is written again, before the token, address and secrets passes.
 - `systemctl --user daemon-reload`, then the units restore from `move-units.json` (as after a cancel); the result goes in the report. A crash between the restore and the report's write leaves the report with no units restored: the restore deleted its record.
-- The apps the lock stopped start (`apps-stopped-by-lock.json` came with the copy), and the restart wake wakes the turns the lock cut (`turns-in-flight.json` came with the copy; the lock stops through SIGTERM, which keeps it).
+- The apps the lock stopped start and their units are enabled (`apps-stopped-by-lock.json` and `apps-disabled-by-lock.json` came with the copy), and the restart wake wakes the turns the lock cut (`turns-in-flight.json` came with the copy; the lock stops through SIGTERM, which keeps it).
 - `office.moveInSwapped` is audited once.
 
 ### The report

@@ -750,7 +750,8 @@ describe("lockdown: the lock's effects at the host", () => {
       code: 0,
       ...done,
       apps: { ...done.apps, idle: { active: false, enabled: true } },
-      disabled: ["board"],
+      // A disable that throws can still have worked, so its name stays.
+      disabled: ["board", "idle"],
       named: true,
       verbs: [],
     });

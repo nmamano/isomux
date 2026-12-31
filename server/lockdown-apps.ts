@@ -2,6 +2,8 @@
 // (task 367596bc). The office passes its own; the host command
 // (scripts/rescue.ts) builds both from the state root it was given.
 
+import type { AppRecord } from "../shared/types.ts";
+import type { AppSupervisorRouter } from "./app-supervisor-router.ts";
 import type { AppSupervisor } from "./app-supervisor.ts";
 import type { LockdownApps } from "./lockdown.ts";
 
@@ -23,4 +25,28 @@ export function lockdownApps(
     apps.disable = (name) => supervisor.disable?.(name);
   }
   return apps;
+}
+
+/** lockdownApps for a move, which also disables the units of members with
+ *  their own OS user (`isMemberApp`), through their runner. enabledApps names
+ *  their apps with no read: the disable reads first. */
+export function moveLockApps(
+  router: AppSupervisorRouter,
+  registry: { list(): AppRecord[]; get(name: string): AppRecord | null },
+  isMemberApp: (name: string) => boolean,
+): LockdownApps {
+  const apps = lockdownApps(router, registry);
+  if (!apps.enabledApps || !apps.disable) return apps;
+  return {
+    ...apps,
+    enabledApps: (names) => [
+      ...(apps.enabledApps?.(names) ?? []),
+      ...names.filter(isMemberApp),
+    ],
+    disable: (name) => {
+      const app = isMemberApp(name) ? registry.get(name) : null;
+      if (app) router.ensureDisabled(app);
+      else apps.disable?.(name);
+    },
+  };
 }

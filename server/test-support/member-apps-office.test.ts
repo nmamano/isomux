@@ -41,10 +41,17 @@ import { appRegistry } from "../app-registry.ts";
 import { appSecretsDir, appSecretsPath } from "../app-secrets.ts";
 import { appTokens } from "../app-tokens.ts";
 import { STATE_ROOT } from "../config.ts";
-import { LOCKDOWN_WAITING_APPS_FILE } from "../lockdown.ts";
+import {
+  LOCKDOWN_DISABLED_APPS_FILE,
+  LOCKDOWN_WAITING_APPS_FILE,
+  stopAppsForMove,
+} from "../lockdown.ts";
+import { moveLockApps } from "../lockdown-apps.ts";
+import { appSupervisor } from "../office-managers.ts";
 import { APP_STILL_STOPPING, AppSupervisorError } from "../app-supervisor.ts";
 import { connectMemberHost, forgetMemberHost } from "../member-hosts.ts";
 import {
+  hasMemberOsUser,
   memberOsUsersPath,
   memberOsUserState,
   reloadMemberOsUsers,
@@ -601,6 +608,67 @@ describe("at her runner's connect", () => {
       supervisor.calls.slice(before).filter((c) => c === "start:alice-wait"),
       existsSync(waiting),
     ]).toEqual([["start:alice-wait"], false]);
+  });
+
+  // Task e10bd17f. MUTANTS: the unlock's enable through the router's own bit,
+  // which skips a member's app (dies on the last enabled); no run intent in
+  // the enable (dies there too, on alice-off: the lock names her apps with no
+  // read); the name dropped at a boot without her runner (dies on waits).
+  it("enables her app that a move disabled, once her runner is there, and not the one she stopped", async () => {
+    const o = await office();
+    for (const name of ["alice-on", "alice-off"]) {
+      const reg = await o.call("POST", "/api/apps", {
+        name,
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: "~",
+      });
+      expect(reg.status).toBe(201);
+    }
+    const supervisor = o.hers.supervisor!;
+    const enabled = addEnabledBit(supervisor);
+    for (const name of ["alice-on", "alice-off"]) enabled.add(name);
+    expect((await o.call("POST", "/api/apps/alice-off/stop")).status).toBe(200);
+    // An office on systemd: the router reads the bit when it is made.
+    addEnabledBit(o.srv.appSupervisor);
+    server = await o.srv.restart();
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    const now = () => [
+      [...enabled],
+      ["alice-on", "alice-off"].map(
+        (name) => supervisor.states([name]).get(name)?.state,
+      ),
+    ];
+    // The enabling condition.
+    expect(now()).toEqual([["alice-on"], ["running", "stopped"]]);
+
+    stopAppsForMove(
+      STATE_ROOT,
+      moveLockApps(appSupervisor, appRegistry, (name) =>
+        hasMemberOsUser(appRegistry.get(name)?.userId),
+      ),
+    );
+    expect(now()).toEqual([[], ["stopped", "stopped"]]);
+
+    // The normal boot after a cancel, before her runner connects.
+    const record = join(STATE_ROOT, LOCKDOWN_DISABLED_APPS_FILE);
+    forgetMemberHost(o.alice);
+    server = await server.restart();
+    expect(appSupervisor.ownerReady(o.alice)).toBe(false);
+    const waits = existsSync(record)
+      ? (JSON.parse(readFileSync(record, "utf8")) as string[])
+      : [];
+    expect([waits.includes("alice-on"), now()]).toEqual([
+      true,
+      [[], ["stopped", "stopped"]],
+    ]);
+
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect([now(), existsSync(record)]).toEqual([
+      [["alice-on"], ["running", "stopped"]],
+      false,
+    ]);
   });
 
   // R2-F1: a runner that connects between the lockdown route's lock and the
