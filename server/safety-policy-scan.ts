@@ -650,6 +650,23 @@ const START_WORDS = [
   "time",
 ];
 
+// Reserved words that end a command such as if or while.
+const CLOSING_WORDS = ["fi", "done", "esac", "}"];
+
+/** What the last word or group was, for the word after it: the end of a ]],
+ *  a ( ), a (( )) or a closing word ("closed"), the word for or select, its
+ *  NAME, or the (( )) of a for ("head"). */
+type AfterWord = "closed" | "for" | "name" | "head";
+
+// The reserved words bash reads with no separator before them, by what
+// comes before. Not after a redirection.
+const CONTINUING_WORDS: Record<AfterWord, string[]> = {
+  closed: ["then", "do", "else", "elif", ...CLOSING_WORDS],
+  for: [],
+  name: ["do"],
+  head: ["do", "{"],
+};
+
 /**
  * Where a command list stands for bash's case command (task d6c358b2): fed
  * the words and operators of one $( ), <( ) or ( ) body in order, it tells
@@ -658,10 +675,11 @@ const START_WORDS = [
  * ; & | && || |& ;; ;& ;;& a newline or (, after a reserved word that is
  * itself at a start (if then else elif while until do ! { time, and time's
  * options), after the pattern ) of an arm, after NAME() and function NAME,
- * and after coproc and its NAME. Not after an assignment, a redirection or
- * inside [[ ]], and never a quoted or escaped word (null). A word read as a
- * keyword where bash reads none would pair the quotes after it the other
- * way, so the rule stays exact.
+ * and after coproc and its NAME. After ]], a group, a closing word or the
+ * head of a for, only the words of CONTINUING_WORDS count (task a40c9aa2).
+ * Not after an assignment, a redirection or inside [[ ]], and never a quoted
+ * or escaped word (null). A word read as a keyword where bash reads none
+ * would pair the quotes after it the other way, so the rule stays exact.
  */
 export class CaseScan {
   private start = true;
@@ -681,6 +699,13 @@ export class CaseScan {
   private regex = false;
   // The last word was a [[ that starts a test.
   private opened = false;
+  private after: AfterWord | null = null;
+
+  /** Whether bash reads a plain word here as a reserved word with no
+   *  separator before it. */
+  continues(text: string): boolean {
+    return this.after !== null && CONTINUING_WORDS[this.after].includes(text);
+  }
 
   /** A word: its text when it is plain (no quote, escape or expansion). */
   word(text: string | null): void {
@@ -691,7 +716,7 @@ export class CaseScan {
       return;
     }
     if (this.test) {
-      if (text === "]]") this.test = false;
+      if (text === "]]") this.testRead();
       this.regex = text === "=~";
       return;
     }
@@ -712,8 +737,9 @@ export class CaseScan {
       this.patternStart = false;
       return;
     }
-    const start = this.start;
+    const start = this.start || (text !== null && this.continues(text));
     this.start = false;
+    this.after = this.after === "for" ? "name" : null;
     if (this.functionName) {
       this.functionName = false;
       this.start = true;
@@ -736,6 +762,8 @@ export class CaseScan {
     if (text === "case") this.cases.push("subject");
     else if (text === "esac" && top === "arm") this.closeCase();
     else if (text === "[[") this.test = this.opened = true;
+    else if (CLOSING_WORDS.includes(text)) this.after = "closed";
+    else if (text === "for" || text === "select") this.after = "for";
     else if (text === "function") this.functionName = true;
     else if (text === "coproc") {
       this.coproc = true;
@@ -750,6 +778,7 @@ export class CaseScan {
   /** An operator: ; & | && || |& ;; ;& ;;& or a newline. */
   operator(op: string): void {
     this.named = false;
+    this.after = null;
     this.target = false;
     this.time = false;
     this.coproc = false;
@@ -767,6 +796,7 @@ export class CaseScan {
   /** A redirection operator: the next word is its target. */
   redirect(): void {
     this.named = false;
+    this.after = null;
     this.start = false;
     this.target = true;
   }
@@ -780,6 +810,7 @@ export class CaseScan {
    *  after its ]]. Or, with ended false, it reads none there. */
   testRead(ended = true): void {
     this.test = !ended;
+    this.after = ended ? "closed" : null;
   }
 
   /** Whether the next word is at a command start, so may be an assignment. */
@@ -807,12 +838,14 @@ export class CaseScan {
   /** The ( ) of a definition: its body is at a command start. */
   definition(): void {
     this.named = false;
+    this.after = null;
     this.start = true;
   }
 
   /** A ( ) subshell or (( )) at this point: what follows is not a start. */
   group(): void {
     this.named = false;
+    this.after = this.after === "for" ? "head" : "closed";
     this.start = false;
     this.time = false;
     this.coproc = false;
@@ -822,6 +855,7 @@ export class CaseScan {
   patternClose(): boolean {
     if (this.cases.at(-1) !== "pattern" || this.test) return false;
     this.cases[this.cases.length - 1] = "arm";
+    this.after = null;
     this.patternStart = false;
     this.start = true;
     return true;
@@ -830,14 +864,14 @@ export class CaseScan {
   private closeCase(): void {
     this.cases.pop();
     this.start = false;
+    this.after = "closed";
   }
 
   private isKeyword(text: string): boolean {
     return (
       START_WORDS.includes(text) ||
-      ["case", "esac", "function", "coproc", "[[", "fi", "done", "}"].includes(
-        text,
-      )
+      CLOSING_WORDS.includes(text) ||
+      ["case", "for", "select", "function", "coproc", "[["].includes(text)
     );
   }
 }

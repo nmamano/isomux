@@ -310,6 +310,9 @@ type WriteShell = AgentShell & {
   /** The whole line, and whether it names a protected folder, once asked. */
   line: string;
   namesProtected?: boolean;
+  /** Whether a cd of the whole line names one, once asked
+   *  (movesToProtected). */
+  movesToProtected?: boolean;
   /** Set for a line that takes a refusal away (lineMayWrite): whether a
    *  payload past PAYLOAD_DEPTH was not read. */
   unread?: { past: boolean };
@@ -427,7 +430,8 @@ function shellWriteFlow(
     variables.set("PWD", { ...UNKNOWN_PWD, lineSet: !pwdIsFolder });
   // The folders in which each command that gives a name a value with $PWD in
   // it may run.
-  const pwdFolders = new Map<ShellSyntax, Set<string>>();
+  const pwdFolders = new Map<ShellSyntax, Set<string | null>>();
+  const arrays = arrayElements(syntax);
   let decision: PolicyDecision | null = null;
   // The last systemd refusal, and the same one with another target line.
   let systemdDenial: {
@@ -1301,7 +1305,16 @@ function shellWriteFlow(
     }
     const [folder] = directories;
     const readable = directories.size === 1 ? readFolderOf(folder) : null;
-    if (namesFolder && readable !== null && written.words.some(givesValue)) {
+    // null: a folder the check does not know, where the line may be in a
+    // protected one (task a40c9aa2). On any other line the name keeps the
+    // folder the line starts in: most lines that move so
+    // (cd "$(git rev-parse ...)") write nothing protected.
+    if (
+      namesFolder &&
+      (written.words.some(givesValue) || arrays.has(written)) &&
+      (readable !== null ||
+        (shell.movesToProtected ??= movesToProtected(shell.line)))
+    ) {
       const folders = pwdFolders.get(written) ?? new Set();
       pwdFolders.set(written, folders.add(readable));
     }
@@ -1464,17 +1477,24 @@ function shellWriteFlow(
       ? withVariable(values, "PWD", { ...variables.get("PWD")!, lineSet: true })
       : values;
 
-  // The values for a line that runs in these folders: where the check knows
-  // them all, $PWD is each of them.
-  const inFolders = (values: Variables, folders: DirectorySet): Variables => {
+  // The values for each read of a line that runs in these folders: where the
+  // check knows them all, $PWD is each of them. Else the line is read twice,
+  // as a line that moves is: with the folder $PWD was, which the read rules
+  // take, and with an unknown one.
+  const inFolders = (values: Variables, folders: DirectorySet): Variables[] => {
+    if (!pwdIsFolder) return [values];
     const texts = [...folders].filter((one) => typeof one === "string");
-    return pwdIsFolder && texts.length === folders.size
-      ? withVariable(values, "PWD", {
-          values: texts.map((text) => ({ text, raws: [] })),
-          state: false,
-          unresolvable: false,
-        })
-      : values;
+    if (texts.length < folders.size)
+      return values.get("PWD")?.unknown
+        ? [values]
+        : [values, withVariable(values, "PWD", UNKNOWN_PWD)];
+    return [
+      withVariable(values, "PWD", {
+        values: texts.map((text) => ({ text, raws: [] })),
+        state: false,
+        unresolvable: false,
+      }),
+    ];
   };
 
   // The writes of one command: its write targets, its find runs and the
@@ -1814,25 +1834,32 @@ function shellWriteFlow(
               );
             });
           const values = sameShell ? variables : childVariables(variables);
-          const nested = shellWriteFlow(
-            payload.text,
-            initialCwd,
-            shell,
-            depth + 1,
-            runIn,
-            cdSearch,
-            ownFolder ? inFolders(values, runIn) : elsewhere(values),
-            runBudget,
-            Boolean(payload.whole),
-            shellLinePositional(
-              candidate,
-              payload,
-              words,
-              exactLevel && !runDepth,
-            ),
-            undefined,
+          const positional = shellLinePositional(
+            candidate,
             payload,
+            words,
+            exactLevel && !runDepth,
           );
+          const read = (given: Variables) =>
+            shellWriteFlow(
+              payload.text,
+              initialCwd,
+              shell,
+              depth + 1,
+              runIn,
+              cdSearch,
+              given,
+              runBudget,
+              Boolean(payload.whole),
+              positional,
+              undefined,
+              payload,
+            );
+          const [first, second] = ownFolder
+            ? inFolders(values, runIn)
+            : [elsewhere(values)];
+          let nested = read(first);
+          if (!nested.decision && second) nested = read(second);
           if (nested.decision)
             decision = outerFix(
               nested.decision,
@@ -2565,7 +2592,9 @@ function shellWriteFlow(
   // The names were read with $PWD as the folders the line starts in. Where
   // the line gives one a value from it elsewhere, read the line once more,
   // with $PWD as the folders of each such command. pwdAt stops a third read.
-  const seeded = new Set(seed.get("PWD")?.values.map((value) => value.text));
+  const seeded = new Set<string | null>(
+    seed.get("PWD")?.values.map((value) => value.text),
+  );
   if (
     !decision &&
     !pwdAt &&
@@ -2650,7 +2679,50 @@ const UNKNOWN_PWD: Variable = {
   unknown: true,
 };
 
-type PwdFolders = ReadonlySet<string> | undefined;
+type PwdFolders = ReadonlySet<string | null> | undefined;
+
+/**
+ * True when a cd or pushd of the line, also in a loop, a function, a
+ * subshell or a line it runs, names a protected folder: as written, or in a
+ * value the line gives. A positional parameter may be any argument of a
+ * call of a function of the line, or of set.
+ */
+function movesToProtected(line: string): boolean {
+  if (!namesProtectedFolder(line)) return false;
+  const commands = collectCommands(line);
+  const names = ({ args }: EffectiveCommand) =>
+    args.some((word) => namesProtectedFolder(word.raw ?? word.text));
+  const moves = commands.filter(({ name }) => ["cd", "pushd"].includes(name));
+  return (
+    moves.some(names) ||
+    (moves.some(({ args }) =>
+      args.some((word) => /\$\{?[0-9@*]/.test(word.text)),
+    ) &&
+      commands.some(
+        (command) =>
+          (command.name === "set" ||
+            (command.written !== undefined && lineFunction(command.written))) &&
+          names(command),
+      ))
+  );
+}
+
+/** The elements of each NAME=( ... ) of the line: the command after its (. */
+function arrayElements(syntax: ShellSyntax[]): Set<ShellSyntax> {
+  const found = new Set<ShellSyntax>();
+  const visit = (nodes: ShellSyntax[]) =>
+    nodes.forEach((node, k) => {
+      if (!("words" in node)) return;
+      node.substitutions.forEach(visit);
+      const next = nodes[k + 1];
+      if (!next || !("operator" in next) || next.operator !== "(") return;
+      const name = node.words.at(-1)?.text;
+      if (name && ASSIGNMENT.exec(name)?.[0] === name && nodes[k + 2])
+        found.add(nodes[k + 2]);
+    });
+  visit(syntax);
+  return found;
+}
 
 /** Each command of the line, in one order for each parse of it. */
 function commandNodes(syntax: ShellSyntax[]): ShellSyntax[] {

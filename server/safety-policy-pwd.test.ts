@@ -386,3 +386,108 @@ describe("the hint for an unknown word of bwrap", () => {
     );
   });
 });
+
+// A name that takes $PWD where the check does not know the folder (task
+// a40c9aa2). It is unknown where a cd or pushd of the line names a protected
+// folder. A line that names none there keeps the folder it starts in: most
+// of them (cd "$(git rev-parse ...)") write nothing protected.
+describe("a name with the value of $PWD in a folder the check does not know", () => {
+  it.each([
+    "cd ~/.isomux/$X; D=$PWD; touch $D/x",
+    "pushd ~/.isomux; D=$PWD; touch $D/x",
+    "for f in a b; do cd ~/.isomux; done; D=$PWD; touch $D/x",
+    "f(){ cd ~/.isomux; }; f; D=$PWD; touch $D/x",
+    // The folder's name in a value, and the other ways a shell gets there.
+    'P=~/.isomux; cd "$P/$X"; D=$PWD; touch $D/x',
+    "for d in ~/.isomux/*; do cd $d; D=$PWD; touch $D/x; done",
+    "eval 'cd ~/.isomux/$X'; D=$PWD; touch $D/x",
+    "bash -c 'cd ~/.isomux/$X; D=$PWD; touch $D/x'",
+    "cd ~/.config/systemd/$X; D=$PWD; touch $D/x",
+    'go(){ cd "$1"; }; go ~/.isomux; D=$PWD; touch $D/x',
+    // Each way a name takes the value.
+    "pushd ~/.isomux; export D=$PWD; touch $D/x",
+    "pushd ~/.isomux; for D in $PWD; do touch $D/x; done",
+    "pushd ~/.isomux; : ${D:=$PWD}; touch $D/x",
+    "pushd ~/.isomux; D=$PWD; E=$D/a; touch $E/x",
+    "pushd ~/.isomux; a=($PWD); touch $a/x",
+    "pushd ~/.isomux; declare -A a=([k]=$PWD); touch ${a[k]}/x",
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    'cd "$X"; D=$PWD; touch $D/x',
+    "cd $(git rev-parse --show-toplevel); D=$PWD; echo x > $D/f",
+    'cd "$X"; a=($PWD); touch $a/x',
+    // The line only reads there.
+    'cd "$X"; D=$PWD; cp ~/.isomux/log.txt $D/f',
+    "cd $(git rev-parse --show-toplevel) && D=$PWD && cat ~/.isomux/a > $D/f",
+    'CDPATH= cd -- "$(dirname -- "$0")"; D=$PWD; cp ~/.isomux/log.txt $D/f',
+    'cat ~/.isomux/a; cd "$1"; D=$PWD; echo x > $D/f',
+    `f(){ cd "$1"; D=$PWD; cp ~/.isomux/log.txt $D/f; }; f ${SAFE}`,
+    // The words of a cd in data.
+    `echo 'cd ~/.isomux'; cd "$X"; D=$PWD; touch $D/x`,
+    // The value is only read, or was taken before the cd.
+    "pushd ~/.isomux; D=$PWD; cat $D/agents.json",
+    "D=$PWD; cd ~/.isomux/$X; touch $D/x",
+  ])("allows %p", (command) => {
+    expect(verdict(command)).toBe("allow");
+  });
+
+  // The read rules take the start folder where the folder is unknown.
+  it("still denies a secret read below the folder the line starts in", () => {
+    const command = "cd ~/.isomux/$X; D=$PWD; cat $D/secrets/k";
+    expect(verdict(command, STATE_ROOT)).toBe("deny");
+  });
+});
+
+// The elements of NAME=( ) get the folder of the command they are in. The
+// walk may know that folder or not, so only the verdict counts.
+describe("$PWD in an array", () => {
+  it.each([
+    "cd ~/.isomux; a=($PWD); touch $a/x",
+    "cd ~/.isomux; a=(b $PWD); touch ${a[1]}/x",
+    "cd ~/.isomux; declare -a a=($PWD); touch $a/x",
+  ])("denies %p", (command) => {
+    expect(verdict(command)).toBe("deny");
+  });
+
+  it.each([
+    `cd ${SAFE}; a=($PWD); touch $a/x`,
+    `a=($PWD); cd ${SAFE}/b; touch $a/x`,
+  ])("allows %p", (command) => {
+    expect(verdict(command)).toBe("allow");
+  });
+});
+
+// env -C starts the child in a folder the check does not know: $PWD there is
+// that folder, not the one the line starts in (task a40c9aa2).
+describe("$PWD in a child that starts in a folder the check does not know", () => {
+  it.each([
+    `env -C "$X" bash -c 'touch "$PWD/x"'`,
+    `env -C ~/.isomux/$X bash -c 'touch "$PWD/x"'`,
+    `env -C ~/.isomux/$X bash -c 'D=$PWD; touch $D/x'`,
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    `env -C ${SAFE} bash -c 'touch "$PWD/x"'`,
+    `env -C "$X" bash -c 'cat "$PWD/f"'`,
+    // An absolute path all the same, so no option.
+    `env -C "$X" bash -c 'sort "$PWD/f"'`,
+    // The child knows its folder again after its own cd.
+    `env -C "$X" bash -c 'cd ${SAFE} && touch "$PWD/x"'`,
+  ])("allows %p", (command) => {
+    expect(verdict(command)).toBe("allow");
+  });
+
+  // As after a cd to such a folder: the read rules take the start folder,
+  // also for a name with the value of $PWD.
+  it.each([
+    `env -C "$X" bash -c 'cat "$PWD/secrets/k"'`,
+    `env -C "$X" bash -c 'D=$PWD; cat "$D/secrets/k"'`,
+  ])("still denies a secret read below the start folder in %p", (command) => {
+    expect(verdict(command, STATE_ROOT)).toBe("deny");
+  });
+});

@@ -332,6 +332,7 @@ function mayDeclareInteger(syntax: ShellSyntax[], depth = 0): boolean {
  *  only the bodies, so a name derived from itself (d=$d/x) on such a line
  *  grows to VARIABLE_VALUE_CAP and is unresolvable.
  *  pwdAt: the folders $PWD is at a command, where they are not inherited's.
+ *  null: one the check does not know.
  *  Only for a line where only bash sets PWD. */
 export function collectVariables(
   syntax: ShellSyntax[],
@@ -339,7 +340,7 @@ export function collectVariables(
   depth = 0,
   outer?: Variables,
   outerInteger = false,
-  pwdAt?: ReadonlyMap<ShellSyntax, ReadonlySet<string> | undefined>,
+  pwdAt?: ReadonlyMap<ShellSyntax, ReadonlySet<string | null> | undefined>,
 ): Variables {
   const variables: Variables = new Map();
   let anyName = false;
@@ -752,13 +753,13 @@ export function collectVariables(
   };
   // PWD is the folders a command runs in (pwdAt), else what it was.
   const pwd = inherited.get("PWD");
-  const setPwd = (folders?: ReadonlySet<string>) => {
+  const setPwd = (folders?: ReadonlySet<string | null>) => {
     if (!pwdAt || !pwd) return;
-    const values = [...(folders ?? [])].map((text) => ({ text, raws: [] }));
-    variables.set("PWD", {
-      ...pwd,
-      ...(folders ? { values, unknown: false } : {}),
-    });
+    const values = [...(folders ?? [])]
+      .filter((folder) => folder !== null)
+      .map((text) => ({ text, raws: [] }));
+    const unknown = folders?.has(null) ?? false;
+    variables.set("PWD", { ...pwd, ...(folders ? { values, unknown } : {}) });
   };
   // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
   const visit = (nodes: ShellSyntax[]) => {
@@ -950,6 +951,7 @@ export function collectVariables(
         const elements = nodes[n + 1];
         if (elements && "words" in elements) {
           const name = ASSIGNMENT.exec(lastWord.text)![1];
+          setPwd(pwdAt?.get(elements));
           for (const word of elements.words) {
             assignWordArithmetic(word, "name");
             // [k]=v gives element k the value v, not split; [k]+=v joins.

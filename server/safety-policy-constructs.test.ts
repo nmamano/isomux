@@ -748,3 +748,129 @@ describe("a command named by a value the hook cannot read", () => {
     allows(`"$CC" -c ${words.join(" ")}`);
   });
 });
+
+// bash reads a reserved word with no separator before it after the head
+// `for (( ))` or `for NAME`, and after a ]], a (( )), a group and a closing
+// word (task a40c9aa2). The body runs, so it gets the verdict of the form
+// with a ; there. Each row was checked with bash -n.
+describe("a body with no separator before it", () => {
+  const HEADS = [
+    "for ((i=0;i<2;i++)) { §; }",
+    "for ((i=0;i<2;i++)) \\\n{ §; }",
+    "for ((i=0;i<2;i++)) do §; done",
+    "for f do §; done",
+    "select f do §; done",
+    "if [[ a ]] then §; fi",
+    "if ! [[ a && b ]] then §; fi",
+    "while [[ a ]] do §; done",
+    "until [[ a ]] do §; done",
+    "if :; then [[ a ]] else §; fi",
+    "if :; then [[ a ]] elif §; then :; fi",
+    "if if :; then [[ a ]] fi then §; fi",
+    "if while :; do [[ a ]] done then §; fi",
+    "if case a in a) [[ a ]] esac then §; fi",
+    "if { [[ a ]] } then §; fi",
+    // The for of a longer command, and a body in a body.
+    "time for ((;;)) { §; }",
+    "coproc for f do §; done",
+    "g() for ((;;)) { §; }",
+    "function g for f do §; done",
+    "for ((;;)) { for f do §; done; }",
+  ];
+  // One command for each rule: write, read, kill, destructive. git with -C,
+  // since a plain git reset --hard is refused from the raw line.
+  const RUNS = [...HIDDEN, "git -C a reset --hard"];
+  it.each(HEADS.flatMap((form) => RUNS.map((body) => [form, body])))(
+    "%p | %p",
+    (form, body) => {
+      expect(reason(at(form, body))).toBe(reason(body));
+    },
+  );
+
+  it.each(HEADS)("%p with a harmless body", (form) => {
+    allows(at(form, "ls ~/.isomux"));
+  });
+
+  it("gives the names a body sets to the rest of the line", () => {
+    expect(reason("D=/tmp/a; for ((;;)) { D=~/.isomux; }; touch $D/x")).toBe(
+      reason("touch ~/.isomux/x"),
+    );
+  });
+
+  // The whole block is the child of the pipe, so the cd in it counts for
+  // the rest of its body.
+  it.each([
+    "echo a | if ((1))§ then cd ~/.isomux; touch x; fi",
+    "echo a | if [[ a ]]§ then cd ~/.isomux; touch x; fi",
+    "echo a | while ((1))§ do cd ~/.isomux; touch x; done",
+  ])("reads the folder in %p as with a ;", (form) => {
+    expect(reason(at(form, ""))).toBe(reason(at(form, ";")));
+  });
+
+  // The same words as data: no command starts there.
+  it.each([
+    "echo for f do touch ~/.isomux/x",
+    'echo "for" f do touch ~/.isomux/x',
+    "cat ~/.isomux/a then do",
+    "echo ]] then touch ~/.isomux/x",
+    "[[ a == do ]] && echo then ~/.isomux/x",
+    '[[ a ]] && echo "]]" then touch ~/.isomux/x',
+    "for f in for x do; do echo touch ~/.isomux/x; done",
+  ])("allows %p", (command) => allows(command));
+
+  // The elements of an array are data too, and stay one list.
+  it.each([
+    "a=(fi then ~/.isomux/x); touch ${a[2]}",
+    "declare -a a=(for f do ~/.isomux/x); touch ${a[3]}",
+  ])("reads every element in %p", (command) => {
+    expect(reason(command)).toBe(reason("touch ~/.isomux/x"));
+  });
+  it("runs no element of an array", () => {
+    allows("a=(if fi then pkill node); echo ${a[0]}");
+  });
+  it("reads a body after an array", () => {
+    const command = "a=(x); if [[ a ]] then touch ~/.isomux/x; fi";
+    expect(reason(command)).toBe(reason("touch ~/.isomux/x"));
+  });
+
+  // In "$( )", a case that is not seen ends the substitution at its
+  // pattern's ), and what it runs is read as quoted text.
+  describe("in a quoted substitution, with a case", () => {
+    const BLOCKS = [
+      "for ((;;)) { §; }",
+      "for ((;;)) do §; done",
+      "for f do §; done",
+      "select f do §; done",
+      "if [[ a ]] then §; fi",
+      "if :; then [[ a ]] else §; fi",
+      "if ((1)) then §; fi",
+      "if (:) then §; fi",
+      "if { :; } then §; fi",
+      "if if :; then :; fi then §; fi",
+      "while while :; do :; done do §; done",
+      "if case b in b) :;; esac then §; fi",
+    ];
+    const quoted = (form: string, body: string) =>
+      `x="$(${at(form, `case b in b) ${body};; esac`)})"`;
+    it.each(BLOCKS.flatMap((form) => HIDDEN.map((body) => [form, body])))(
+      "%p | %p",
+      (form, body) => {
+        expect(reason(quoted(form, body))).toBe(reason(body));
+      },
+    );
+
+    it.each(BLOCKS)("%p with a harmless body", (form) => {
+      allows(quoted(form, "ls ~/.isomux"));
+    });
+
+    // No case starts here, so the first ) ends the substitution and the
+    // rest is text.
+    it.each([
+      'x="$(echo ]] then case b in b) pkill node"',
+      'x="$(echo for f do case b in b) pkill node"',
+      'x="$(echo fi then case b in b) pkill node"',
+      'x="$(echo a; echo } then case b in b) pkill node"',
+      'x="$([[ a ]] && echo then case b in b) pkill node"',
+    ])("allows %p", (command) => allows(command));
+  });
+});

@@ -230,19 +230,26 @@ function parseUncached(
   // No [[ before this index starts a test: one before it failed here.
   let noTestBefore = 0;
   // Where the command stands for a reserved word, after its first `scanned`
-  // words. It takes them at the next [[.
+  // words. It takes them where the parser asks. The words of a test that was
+  // read are left out: testRead puts the scan after its ]].
   let scan = new CaseScan();
   let scanned = 0;
-  // Whether bash reads a [[ that comes now as a reserved word.
-  const startsTest = (): boolean => {
-    for (; scanned < words.length; scanned++) {
-      const { quoted, raw, text } = words[scanned];
+  const scanWords = (end = words.length) => {
+    for (; scanned < end; scanned++) {
+      const { quoted, raw, span, text } = words[scanned];
+      if (test && span && span[0] < test.end) continue;
       scan.word(!quoted && joinedLines(raw ?? "") === text ? text : null);
     }
+  };
+  // Whether bash reads a [[ that comes now as a reserved word.
+  const startsTest = (): boolean => {
+    scanWords();
     scan.word("[[");
     scanned++;
     return scan.opensTest();
   };
+  // Whether i is in the ( ) of NAME=( ), whose words are data.
+  let inArray = false;
   let wordStart = -1;
   let i = 0;
   const mark = () => {
@@ -279,7 +286,10 @@ function parseUncached(
       ...(curQuotedAt.length ? { quotedAt: curQuotedAt } : {}),
       ...(curOutputAt.length ? { outputAt: curOutputAt } : {}),
     };
-    if (!dropWord)
+    // A word such as `then` after ]] starts a command with no separator
+    // before it (task a40c9aa2).
+    let next: ShellWord | undefined;
+    if (!dropWord) {
       words.push({
         text: cur,
         quoted: curQuoted,
@@ -289,7 +299,11 @@ function parseUncached(
         ...(redirected ? { afterRedirect: true } : {}),
         ...expansion,
       });
-    else if (
+      if (plain && words.length > 1 && !redirected && !inTest() && !inArray) {
+        scanWords(words.length - 1);
+        if (scan.continues(cur)) next = words.pop();
+      }
+    } else if (
       keepAsRedirect &&
       // `>&WORD` duplicates a descriptor when WORD is a number or `-`, and
       // otherwise writes the file WORD, as `&>` does.
@@ -319,6 +333,10 @@ function parseUncached(
     curRefs = [];
     curQuotedAt = [];
     curOutputAt = [];
+    if (!next) return;
+    endCommand();
+    syntax?.push({ operator: ";" });
+    words.push(next);
   };
   /** An operator of a [[ ]] at i, as a word of it. */
   const testOperator = (operator: string) => {
@@ -720,6 +738,8 @@ function parseUncached(
       const end = arithmeticEnd(cmd, i);
       if (end !== -1) {
         parseSpan(cmd.slice(i + 2, end - 1), true);
+        scanWords();
+        scan.group();
         i = end + 1;
         continue;
       }
@@ -730,7 +750,10 @@ function parseUncached(
       continue;
     }
     if (ch === "(" || ch === ")") {
+      const array =
+        ch === "(" && !curQuoted && ASSIGNMENT.exec(cur)?.[0] === cur;
       endCommand();
+      inArray = array;
       if (ch === "(") groups.push([]);
       else closeGroup();
       syntax?.push({ operator: ch });
