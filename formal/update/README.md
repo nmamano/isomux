@@ -81,6 +81,21 @@ Container installs, `--allow-downgrade`, `isomux-rescue rollback`, an update to 
 | `old-state`, `old-state-bad`     | The old release cannot read new state; the new one keeps the copy.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Every property holds.   |
 | `w-*`                            | Witnesses: an update, a rollback, a build restore, a repair, a second start, a restart of a stopped office, a record that lagged and was written, a failed updater refresh, a dependency failure that says the office is down, a restored rule in the note, a masked Caddy, landings and rollbacks after a signal or a kill; and the resume: it lands, takes back, rolls back a bad release, needs a second try, repairs Caddy, reads an old journal, ends a cut repair, and the gate refuses a start; and with the old state: a rollback puts it back, a retry finishes a restore that a cut stopped, and a retry takes a running new release as the one to go back to. | TLC reaches each.       |
 
+## Containers
+
+`Container.tla` is the same question for a container install: the copy of the files that an update replaces, the journal, the publish, the records, the old image and the resume, with failures, kills and power losses between any two steps. A power loss tears what nothing synced, or brings the old record back.
+
+| Property        | Claim                                                                           |
+| --------------- | ------------------------------------------------------------------------------- |
+| `OfficeUp`      | Settled: the office answers.                                                    |
+| `OneRelease`    | Settled: the files, the running office and the records name one release.        |
+| `StartsWhole`   | The office never starts on the files of two releases.                           |
+| `OldImageStays` | The old image is there until the new release landed.                            |
+| `PreviousKnown` | After an update, `previous-release` names the release it replaced.              |
+| `LandedIsSaid`  | An update that landed has its final status on the disk before its journal goes. |
+
+The checks are `container` and `container-bad` (about 5,000 and 3,500 states, under 1 s), the mutants `c-no-*`, `c-records`, `c-image` and `c-says-late`, and the witnesses `c-w-*`.
+
 ## Findings
 
 Each finding was a property the code broke. All are fixed:

@@ -99,6 +99,8 @@ function run(options: {
 echo 308`,
   );
   stub("sleep", ":");
+  // The one that names a file: what a rename puts in place after it.
+  stub("sync", `(($# == 0)) || echo "sync $*" >> "$CALLS"`);
   stub("chown", `echo "chown $*" >> "$CALLS"`);
   // The test is not root: an owner in the call is dropped.
   stub(
@@ -211,6 +213,16 @@ describe("a container update and the page for an office that does not answer", (
     const logs = container().match(/\/var\/log\/caddy\/\S+/g) ?? [];
     expect(logs).toHaveLength(2);
     for (const log of logs) expect(calls[chown]).toContain(log);
+  });
+
+  // Nothing puts a Caddyfile back that a power cut left empty.
+  it("writes the new Caddyfile to the disk before it takes the old one's place", () => {
+    const { calls } = run({ caddyfile: container(OLDER[0]) });
+    const synced = calls.findIndex((call) =>
+      /^sync .*\/etc\/caddy\/\.Caddyfile\.isomux\./.test(call),
+    );
+    expect(synced).toBeGreaterThanOrEqual(0);
+    expect(synced).toBeLessThan(calls.indexOf("systemctl restart caddy"));
   });
 
   it("an updater that writes no record gets the Caddyfile and no page", () => {

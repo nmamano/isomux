@@ -58,7 +58,7 @@ tlc() {
   meta=$(mktemp -d "$work/states-XXXX")
   (cd "$work" && exec java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$meta" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$meta/s" \
-    -config "$cfg" MC.tla) </dev/null >"$log" 2>&1 &
+    -config "$cfg" "$module") </dev/null >"$log" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$(du -sm "$meta" 2>/dev/null | cut -f1)" -gt "$disk_mb" ]; then
@@ -74,6 +74,9 @@ tlc() {
 
 # Every invariant the model must hold.
 ALL="TypeOK NoHalfState OfficeUp ResumeLands StateReadable StateWhole RestoreHeld NoWorkLost FailedStartRestoresOld StatusTruthful LandedIsSaid FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
+
+# The same for Container.tla.
+CONTAINER_ALL="OfficeUp OneRelease StartsWhole OldImageStays PreviousKnown LandedIsSaid"
 
 # derive <base> <out> <invariants> <overrides...>: <base>.cfg with each
 # Key=Value override applied and only those invariants.
@@ -100,11 +103,15 @@ failed=0
 
 # run <label> <base> <invariant|ALL> <want: holds|violated> <overrides...>
 run() {
-  local label=$1 base=$2 inv=$3 want=$4 invs
+  local label=$1 base=$2 inv=$3 want=$4 invs module
   shift 4
   local cfg="$work/$label.cfg" log="$work/$label.log" code
-  invs=$inv
+  invs=$inv module=MC.tla
   [ "$inv" != ALL ] || invs=$ALL
+  if [ "$base" = MCContainer ]; then
+    module=Container.tla
+    [ "$inv" != ALL ] || invs=$CONTAINER_ALL
+  fi
   if ! derive "$base" "$cfg" "$invs" "$@"; then
     echo "FAIL  $label: an override does not match a line of $base.cfg"
     failed=1
@@ -175,6 +182,18 @@ w-resume-caddy MCGood W_ResumeCaddy violated
 w-resume-v1 MCGood W_ResumeV1 violated OldUpdater=TRUE
 w-resume-repair MCGood W_ResumeRepair violated
 w-gate-refuses MCGood W_GateRefuses violated
+container MCContainer ALL holds
+container-bad MCContainer ALL holds NewGood=FALSE
+c-no-copy MCContainer StartsWhole violated KeepCopy=FALSE
+c-no-sync MCContainer StartsWhole violated SyncWhole=FALSE
+c-no-gate MCContainer StartsWhole violated HasGate=FALSE
+c-no-resume MCContainer OfficeUp violated HasResume=FALSE
+c-records MCContainer PreviousKnown violated RecordsFromCopy=FALSE
+c-image MCContainer OldImageStays violated KeepOldImage=FALSE
+c-no-finalize MCContainer OneRelease violated ResumeFinalizes=FALSE
+c-says-late MCContainer LandedIsSaid violated SaysFirst=FALSE
+c-w-updated MCContainer W_Updated violated
+c-w-taken-back MCContainer W_TakenBack violated NewGood=FALSE
 "
 
 want_labels=("$@")

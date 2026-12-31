@@ -29,8 +29,12 @@ SERVICE_KIND=system
 SERVICE_NAME=isomux-container
 # An enabled unit; a test that needs another redefines it.
 systemctl() { case "$*" in *is-enabled*) echo enabled ;; esac; return 0; }
+# A sync of the whole disk takes seconds on a busy machine.
+sync() { :; }
 STATUS_DIR="$FIXTURE/status"
 CONTAINER_DIR="$FIXTURE"
+JOURNAL="$STATUS_DIR/update-journal"
+CONTAINER_PREVIOUS="$STATUS_DIR/container-previous"
 TARGET_TAG=v2099.1.2
 OLD_DESC=v2099.1.1
 OLD_COMMIT=${"a".repeat(40)}

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Update an installed isomux to a pinned release tag.
-# Git installs roll the code back on failure; containers replace the image on
-# the existing mount. Git installs also switch to the release's pinned Bun and
-# back (sync_bun); a container image carries its own.
+# A failed update goes back to the old release: a git install to its code, a
+# container install to its files and image, on the same data. Git installs also
+# switch to the release's pinned Bun and back (sync_bun); a container image
+# carries its own.
 # (Release-channel slice C1, internal-docs/release-design.md.)
 #
 # Usage:  isomux-update vYYYY.M.D[.N] [--allow-downgrade]
@@ -308,7 +309,7 @@ die() {
 # unit has an OnFailure=, not a run in a shell or by isomux-rescue rollback. The
 # lock goes first, because the resume gives up without it.
 hand_to_resume() {
-  [[ -n $UPDATE_LOCKED && $DEPLOYMENT_KIND == git && -e $JOURNAL ]] || return 0
+  [[ -n $UPDATE_LOCKED && -e $JOURNAL ]] || return 0
   ! shutting_down || return 0
   exec 9>&-
   svc start --no-block "$RESUME_SERVICE" 2>/dev/null || true
@@ -379,6 +380,7 @@ load_config() {
   INSTALLED_RELEASE=$STATUS_DIR/installed-release
   JOURNAL=$STATUS_DIR/update-journal
   RESUME_COPY=$STATUS_DIR/resume-updater
+  CONTAINER_PREVIOUS=$STATUS_DIR/container-previous
   # A machine that boots starts everything at once.
   RESUME_READY_TIMEOUT_S=${RESUME_READY_TIMEOUT_S:-$((READY_TIMEOUT_S > 300 ? READY_TIMEOUT_S : 300))}
   # Beside the state root, the service user's own: the small state copy, the
@@ -434,6 +436,8 @@ shutting_down() {
 # Writes what the update changed to the disk. A journal phase that calls a
 # release whole comes after it.
 sync_disk() {
+  # The images are in docker's folder, wherever that is.
+  [[ $DEPLOYMENT_KIND == git ]] || { sync; return; }
   local path paths=()
   for path in "$REPO_DIR" "$(dirname "$BUN")" "$(bun_dir)" "$STATUS_DIR"; do
     [[ ! -e $path ]] || paths+=("$path")
@@ -755,7 +759,10 @@ read_update_journal() {
         ;;
     esac
   fi
-  if [[ -n $whole ]]; then
+  if [[ $DEPLOYMENT_KIND == container ]]; then
+    # The way back is the copy, which is on the disk before the journal.
+    [[ -f $CONTAINER_PREVIOUS$CONTAINER_DIR/release ]] || whole=""
+  elif [[ -n $whole ]]; then
     # Its answer names the object: an exit code can be that of runuser, or of a
     # git that could not run.
     found=$(repair_head "$commit" && repo_git cat-file --batch-check <<<"$commit" 2>/dev/null) || found=""
@@ -789,7 +796,7 @@ read_update_journal() {
       PREV_RELEASE=$JOURNAL_PREV
     fi
   else
-    log "warning: ignoring $JOURNAL: it does not name a commit of this checkout and a Bun version"
+    log "warning: ignoring $JOURNAL: it does not name what this update replaced"
   fi
 }
 
@@ -859,14 +866,19 @@ clear_update_journal() {
 # leave dpkg half configured and Caddy masked: the target's own installer
 # repairs both, and a failure is a warning.
 settle_update() {
-  if [[ -n $JOURNALED || -e $STATUS_DIR/caddy-snapshot ]]; then
+  if [[ $DEPLOYMENT_KIND == git && (-n $JOURNALED || -e $STATUS_DIR/caddy-snapshot) ]]; then
     repair_system_deps || {
       add_deps_warning "the system packages or Caddy may still be as the interrupted update left them. Check: systemctl status caddy"
       log "warning: could not repair the interrupted dependency sync"
     }
   fi
   clear_update_journal
-  [[ -e $JOURNAL ]] || drop_small_state
+  [[ ! -e $JOURNAL ]] || return 0
+  drop_small_state
+  if [[ $DEPLOYMENT_KIND == container ]]; then
+    # A run that a cut ended also leaves its stage.
+    rm -rf -- "$CONTAINER_PREVIOUS" "$STATUS_DIR"/release.* || log "warning: could not remove $CONTAINER_PREVIOUS"
+  fi
 }
 
 repair_system_deps() {
@@ -1290,6 +1302,8 @@ failed_step() {
   fi
   case $PHASE in
     deps) printf 'failed during the dependency sync' ;;
+    image | assets) printf 'failed during the download' ;;
+    publish) printf 'failed while its files were put in place' ;;
     checkout | install | build) printf 'failed during install/build' ;;
     stop) printf 'failed to stop %s' "$SERVICE_NAME" ;;
     *) printf 'failed readiness' ;;
@@ -1386,7 +1400,6 @@ fail_deps() {
 # goes on and writes its records and its final status.
 on_signal() {
   trap '' TERM INT HUP
-  [[ $DEPLOYMENT_KIND != container ]] || die "the updater was stopped during $PHASE"
   if [[ $PHASE == finalize ]]; then
     log "a stop signal came during finalize; the update finishes first"
     return 0
@@ -1406,9 +1419,7 @@ on_signal() {
 on_error() {
   local failed_phase=$PHASE
   begin_recovery
-  if [[ $DEPLOYMENT_KIND == container ]]; then
-    die "container update failed during $failed_phase; check the updater and container service logs"
-  fi
+  [[ $DEPLOYMENT_KIND == git ]] || container_roll_back
   case $failed_phase in
     deps) fail_deps ;;
     checkout | install | build) fail_build ;;
@@ -1727,6 +1738,9 @@ begin_journal() {
   if arm_resume; then
     RESUME_ARMED=1
   else
+    # A second run ends a git update. A container's is refused until a resume ran.
+    [[ $DEPLOYMENT_KIND == git ]] ||
+      die "could not install $RESUME_SERVICE; the office was not changed. Check the free disk space, then update again"
     add_deps_warning "could not install $RESUME_SERVICE, so a restart of the server during an update can leave the office down until the update runs again"
     log "warning: could not install $RESUME_SERVICE; if the server restarts during this update, run the update again"
   fi
@@ -1784,8 +1798,77 @@ container_compose() {
     docker compose --env-file office.env -f compose.yaml "$@")
 }
 
+# Every file on the server that container_state and container_finalize replace.
+container_files() {
+  local name
+  for name in compose.yaml isomux-container.service mount-check.sh seccomp/chromium.json seccomp/LICENSE office.env update.sh update-helper.py isomux-container-update.socket isomux-container-update@.service install-update-support.sh release revision image installer.sha256; do
+    printf '%s\n' "$CONTAINER_DIR/$name"
+  done
+  # install-update-support.sh
+  printf '%s\n' /etc/systemd/system/{isomux-container.service,isomux-container-update.socket,isomux-container-update@.service,isomux-update@.service} \
+    /usr/local/sbin/isomux-{update,rescue} /usr/local/lib/isomux/container-update-helper.py
+}
+
+# The way back: a copy of those files, whole and on the disk before the journal.
+# The old image stays until the update landed.
+container_keep_previous() {
+  local file
+  rm -rf -- "$CONTAINER_PREVIOUS" "$CONTAINER_PREVIOUS.tmp"
+  install -d -m 700 "$CONTAINER_PREVIOUS.tmp"
+  while IFS= read -r file; do
+    [[ -e $file ]] || continue
+    install -d -m 700 "$CONTAINER_PREVIOUS.tmp${file%/*}"
+    cp -p -- "$file" "$CONTAINER_PREVIOUS.tmp$file"
+  done < <(container_files)
+  mv -T -- "$CONTAINER_PREVIOUS.tmp" "$CONTAINER_PREVIOUS"
+  sync_disk
+}
+
+# With the office stopped. It can run again from any point.
+container_put_back() {
+  local file
+  while IFS= read -r file; do
+    if [[ -e $CONTAINER_PREVIOUS$file ]]; then
+      cp -p -- "$CONTAINER_PREVIOUS$file" "$file.previous" && mv -fT -- "$file.previous" "$file" || return 1
+    else
+      rm -f -- "$file" || return 1
+    fi
+  done < <(container_files)
+  systemctl daemon-reload && sync && write_update_journal restored
+}
+
+# The recovery of a container run, after begin_recovery.
+container_roll_back() {
+  local failed
+  failed=$(failed_step)
+  [[ -n $JOURNAL_PHASE ]] || die "update to $TARGET_TAG $failed; the office was not changed"
+  if [[ $JOURNAL_PHASE != deps ]]; then
+    log "update to $TARGET_TAG $failed; going back to $OLD_DESC"
+    write_update_journal back || fail_journal "$failed"
+    svc stop "$SERVICE_NAME" || true
+    if ! wait_inactive; then
+      enter_phase recovery-failed
+      die "update to $TARGET_TAG $failed, and the service would not stop for the rollback. $(goes_on "stop the service")"
+    fi
+    if ! container_put_back; then
+      enter_phase recovery-failed
+      die "update to $TARGET_TAG $failed and going back to $OLD_DESC failed. $(goes_on "check the free disk space")"
+    fi
+  fi
+  start_restored "$failed"
+}
+
 container_validate() {
   [[ -d $CONTAINER_DIR && ! -L $CONTAINER_DIR ]] || die "container installation is absent"
+  if [[ -e $JOURNAL ]]; then
+    read_update_journal
+    # In these two the old release is whole on the disk, so this run can start
+    # from it, also when that release does not answer. die starts the resume.
+    [[ $JOURNAL_PHASE == deps || $JOURNAL_PHASE == restored ]] ||
+      die "an earlier update did not finish. The server ends it by itself; try again in a few minutes"
+    # container_roll_back: this run has changed nothing yet.
+    JOURNAL_PHASE=""
+  fi
   OLD_DESC=$(cat "$CONTAINER_DIR/release")
   OLD_COMMIT=$(cat "$CONTAINER_DIR/revision")
   [[ $OLD_DESC =~ $CALVER_RE && $OLD_COMMIT =~ ^[a-f0-9]{40}$ ]] || die "invalid container installation record"
@@ -1855,10 +1938,14 @@ container_prepare() {
   cp "$CONTAINER_DIR/client-update.conf" "$CONTAINER_STAGE/client-update.conf"
   (cd "$CONTAINER_STAGE" && env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
     docker compose --env-file office.env -f compose.yaml config --quiet)
+  container_keep_previous
+  begin_journal deps ||
+    die "could not record the release this update replaces in $JOURNAL; nothing was changed"
 }
 
 container_state() {
   phase publish
+  write_update_journal mixed
   local name
   for name in compose.yaml isomux-container.service seccomp/chromium.json seccomp/LICENSE office.env update.sh update-helper.py isomux-container-update.socket isomux-container-update@.service install-update-support.sh; do
     install -m 600 "$CONTAINER_STAGE/$name" "$CONTAINER_DIR/$name"
@@ -1866,19 +1953,30 @@ container_state() {
   install -m 755 "$CONTAINER_STAGE/mount-check.sh" "$CONTAINER_DIR/mount-check.sh"
   install -m 644 "$CONTAINER_STAGE/isomux-container.service" /etc/systemd/system/isomux-container.service
   bash "$CONTAINER_STAGE/install-update-support.sh" "$CONTAINER_STAGE"
+  sync
+  write_update_journal whole
+}
+
+container_answers() {
+  ready_poll "$1" || { log "ERROR: container did not become ready"; return 1; }
+  local identity
+  identity=$(container_compose exec -T office bun -e 'import {getVersionInfo} from "./server/version.ts"; console.log(JSON.stringify(getVersionInfo()))') &&
+    jq -e --arg commit "$target_commit" --arg release "$TARGET_TAG" '.commit == $commit and .release == $release' <<<"$identity" >/dev/null ||
+    { log "ERROR: running container version does not match the release"; return 1; }
 }
 
 container_ready() {
-  ready_poll "$READY_TIMEOUT_S" || die "container did not become ready"
-  local identity
-  identity=$(container_compose exec -T office bun -e 'import {getVersionInfo} from "./server/version.ts"; console.log(JSON.stringify(getVersionInfo()))')
-  jq -e --arg commit "$target_commit" --arg release "$TARGET_TAG" '.commit == $commit and .release == $release' <<<"$identity" >/dev/null || die "running container version does not match the release"
+  container_answers "$READY_TIMEOUT_S"
+  # Without the mark a resume only looks at the office once more.
+  write_update_journal landed || log "warning: could not write $JOURNAL"
 }
 
 container_finalize() {
-  local release image
-  release=$(cat "$CONTAINER_DIR/release")
-  image=$(cat "$CONTAINER_DIR/image")
+  local release image from=$CONTAINER_DIR
+  # A resume can find the new release in the records already.
+  [[ ! -d ${CONTAINER_PREVIOUS:-} ]] || from=$CONTAINER_PREVIOUS$CONTAINER_DIR
+  release=$(cat "$from/release")
+  image=$(cat "$from/image")
   # The release this update replaced, for isomux-rescue rollback. Written
   # here without the updater's helpers: the installer runs this function on
   # its own (deploy/install-container.test.ts).
@@ -1887,11 +1985,21 @@ container_finalize() {
       mv -f "$STATUS_DIR/previous-release.tmp" "$STATUS_DIR/previous-release"; } 2>/dev/null ||
       log "warning: could not record $release as the previous release; name the release when you run isomux-rescue rollback"
   fi
-  printf '%s\n' "$TARGET_TAG" > "$CONTAINER_DIR/release"
-  printf '%s\n' "$target_commit" > "$CONTAINER_DIR/revision"
-  printf '%s\n' "$CONTAINER_DIGEST" > "$CONTAINER_DIR/image"
-  install -m 600 "$CONTAINER_STAGE/installer.sha256" "$CONTAINER_DIR/installer.sha256"
+  container_record release "$TARGET_TAG"
+  container_record revision "$target_commit"
+  container_record image "$CONTAINER_DIGEST"
+  container_record installer.sha256 "$(cat "$CONTAINER_STAGE/installer.sha256")"
   container_remove_previous "$CONTAINER_IMAGE:$release" "$image"
+  # The records and the final status, before the journal goes (git_finalize).
+  write_status ok "updated $OLD_DESC -> $TARGET_TAG" || true
+  sync
+  settle_update
+}
+
+# By a rename: an empty record would refuse every later update.
+container_record() {
+  printf '%s\n' "$2" >"$CONTAINER_DIR/$1.new" && mv -fT "$CONTAINER_DIR/$1.new" "$CONTAINER_DIR/$1" ||
+    die "$TARGET_TAG runs, but its records could not be written. $(goes_on "check the free disk space")"
 }
 
 # Remove the two references the installer or the last update pulled for the
@@ -1955,6 +2063,11 @@ write_unit() {
 # updater starts the office with its journal in place.
 arm_resume() {
   local units wanted_by prefix="" tmp rc changed="" office=${SERVICE_NAME%.service}.service
+  local code=${REPO_DIR:-} after=""
+  if [[ $DEPLOYMENT_KIND == container ]]; then
+    # It starts the office, and asks docker which release runs.
+    code=$CONTAINER_DIR after=$'\nAfter=docker.service'
+  fi
   if [[ $SERVICE_KIND == system ]]; then
     units=/etc/systemd/system wanted_by=multi-user.target
     # STATUS_DIR is root's; the office's unit runs as the service user.
@@ -1978,8 +2091,8 @@ arm_resume() {
 [Unit]
 Description=Finish or take back an interrupted Isomux update
 ConditionPathExists=${JOURNAL//%/%%}
-Before=$office
-RequiresMountsFor=$(unit_quote "$REPO_DIR") $(unit_quote "$STATUS_DIR")
+Before=$office$after
+RequiresMountsFor=$(unit_quote "$code") $(unit_quote "$STATUS_DIR")
 StartLimitIntervalSec=0
 
 [Service]
@@ -2075,8 +2188,12 @@ resume_update() {
     rm -f "$JOURNAL"
     resume_ready
     resume_start_office
-    write_status failed "an update did not finish, and its record names no commit of this checkout, so the checkout was left as it is"
+    write_status failed "an update did not finish, and its record does not name the release it replaced, so the installed files were left as they are"
     return 0
+  fi
+  if [[ $DEPLOYMENT_KIND == container ]]; then
+    container_resume
+    return
   fi
   clear_git_locks
   at=$(repo_git rev-parse -q --verify HEAD 2>/dev/null) || at=""
@@ -2177,6 +2294,51 @@ resume_whole() {
   resume_stop_office
 }
 
+# What resume_claim, resume_whole and resume_take_back do, for a container. In
+# "whole" the office is stopped or the target: the run stopped it before.
+container_resume() {
+  OLD_DESC=$(cat "$CONTAINER_PREVIOUS$CONTAINER_DIR/release")
+  init_progress || true
+  phase validate
+  [[ $JOURNAL_PHASE != mixed ]] || write_update_journal back
+  resume_ready
+  if [[ $JOURNAL_PHASE == whole ]]; then
+    if ! svc is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
+      write_status failed "$TARGET_TAG is installed. It was not started, because the office's service is disabled"
+      exit 0
+    fi
+    phase start
+    resume_start_office
+    phase readiness
+    if container_answers "$RESUME_READY_TIMEOUT_S"; then
+      write_update_journal landed
+    else
+      log "$TARGET_TAG does not answer; going back to $OLD_DESC"
+      write_update_journal back
+    fi
+  fi
+  if [[ $JOURNAL_PHASE == landed ]]; then
+    resume_start_office
+    phase finalize
+    CONTAINER_DIGEST=$(sed -n 's/^ISOMUX_IMAGE=//p' "$CONTAINER_DIR/office.env")
+    CONTAINER_STAGE=$(mktemp -d "$STATUS_DIR/release.XXXXXXXX")
+    trap 'rm -rf -- "$CONTAINER_STAGE"' EXIT
+    git -C "$TRUST_REPO" cat-file -p "$target_commit:deploy/install.sh" | sha256sum | cut -d ' ' -f 1 >"$CONTAINER_STAGE/installer.sha256"
+    trap - ERR
+    container_finalize
+    write_status ok "updated $OLD_DESC -> $TARGET_TAG after a restart${DEPS_WARNING:+; warning: $DEPS_WARNING}"
+    return 0
+  fi
+  if [[ $JOURNAL_PHASE == back ]]; then
+    resume_stop_office
+    container_put_back ||
+      resume_failed "an update to $TARGET_TAG did not finish, and going back to $OLD_DESC failed. $(goes_on "check the free disk space")"
+  elif svc is-active --quiet "$SERVICE_NAME" 2>/dev/null && ! office_answers "$READY_TIMEOUT_S"; then
+    resume_stop_office
+  fi
+  resume_start_restored
+}
+
 resume_take_back() {
   if [[ $JOURNAL_PHASE != restored ]]; then
     restore_old_code ||
@@ -2194,6 +2356,11 @@ resume_take_back() {
     # Only a new start can help it.
     resume_stop_office
   fi
+  resume_start_restored
+}
+
+# The old release is whole on the disk: start it and end the update.
+resume_start_restored() {
   if ! svc is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
     write_status failed "an update to ${TARGET_TAG:-a newer release} did not finish; $OLD_DESC is back, and it was not started, because the office's service is disabled"
     exit 0

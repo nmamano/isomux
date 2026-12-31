@@ -107,6 +107,7 @@ const objectFile = (dir: string, rev: string) => {
 function install(
   ref: string,
   dryRun = "",
+  steps = "fetch_isomux\ninstall_updater",
 ): { code: number | null; out: string } {
   writeFileSync(
     join(base, "run.sh"),
@@ -127,8 +128,7 @@ UPDATE_CONF=${join(base, "etc", "update.conf")}
 UPDATER_PATH=${join(base, "isomux-update")}
 ISOMUX_REPO=${origin}
 ISOMUX_REF=${ref}
-fetch_isomux
-install_updater
+${steps}
 echo INSTALLED
 `,
   );
@@ -191,6 +191,24 @@ describe("a full install over what a power cut in an older updater's fetch left"
     expect({ code: r.code, out: r.out }).toMatchObject({ code: 0 });
     expect(keep()).toHaveLength(1);
     expect(sh(trust, "git show-ref --tags")).toBe(tags);
+  });
+
+  // A container install has no checkout, and its updater the same repository.
+  it("a container install fetches its release over an empty tag", () => {
+    tear(join(trust, "refs", "tags", TORN));
+    expect(trustFetches(TORN)).toBe(false);
+    const stage = join(base, "stage");
+    mkdirSync(stage);
+    writeFileSync(join(stage, "install-update-support.sh"), ":\n");
+    const commit = sh(join(base, "src"), `git rev-parse ${TORN}^{commit}`);
+    const r = install(
+      TORN,
+      "",
+      `CONTAINER_STAGE=${stage}\nCONTAINER_REVISION=${commit}\ncontainer_install_updater`,
+    );
+    expect({ code: r.code, out: r.out }).toMatchObject({ code: 0 });
+    expect(readFileSync(join(stage, "update.sh"), "utf8")).toBe("# updater\n");
+    expect(trustFetches(TORN)).toBe(true);
   });
 
   it("a dry run leaves the damage as it is", () => {

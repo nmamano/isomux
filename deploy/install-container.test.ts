@@ -97,6 +97,7 @@ INSTALL_DIR="$FIXTURE/host-office"
 SERVICE_HOME="$FIXTURE/host-home"
 UPDATE_CONF="$FIXTURE/update.conf"
 STATE_DIR="$FIXTURE/state"
+UPDATE_STATE_DIR="$FIXTURE/updater"
 ISOMUX_REF=v2026.9.21
 DOMAIN=office.example.com
 HEALTH_TIMEOUT_S=1
@@ -106,7 +107,9 @@ systemctl() {
   case "$1" in
     cat) return 1;;
     is-active) return 1;;
-    restart) [[ ! -e "$FIXTURE/fail-start" ]];;
+    restart)
+      [[ ! -e "$UPDATE_STATE_DIR/update-journal" ]] || echo "restart with a journal" >> "$FIXTURE/events"
+      [[ ! -e "$FIXTURE/fail-start" ]];;
   esac
 }
 curl() {
@@ -336,6 +339,25 @@ describe.concurrent("container installer", () => {
       expect(events(dir)).not.toMatch(
         /host-office|(?:restart|enable) isomux\.service|nodejs|bun install/,
       );
+    },
+    INSTALL_CASE_TIMEOUT_MS,
+  );
+
+  it(
+    "a repair drops the journal of a cut update, and its copy, before it starts the office",
+    async () => {
+      // The gate refuses the start while the journal says that the disk can
+      // hold parts of two releases.
+      const dir = fixture();
+      expect((await run(dir, "container_main")).code).toBe(0);
+      const journal = join(dir, "updater/update-journal");
+      const copy = join(dir, "updater/container-previous");
+      mkdirSync(copy, { recursive: true });
+      writeFileSync(journal, "phase=back\n");
+      expect((await run(dir, "container_main")).code).toBe(0);
+      expect(events(dir).match(/^systemctl restart isomux-/gm)).toHaveLength(2);
+      expect(events(dir)).not.toContain("restart with a journal");
+      expect([journal, copy].filter((path) => existsSync(path))).toEqual([]);
     },
     INSTALL_CASE_TIMEOUT_MS,
   );
@@ -1056,9 +1078,12 @@ it.concurrent(
 CONTAINER_STAGE="$FIXTURE/next"
 container_assets "$CONTAINER_STAGE"
 cp "$CONTAINER_DIR/installer.sha256" "$CONTAINER_STAGE/installer.sha256"
+OLD_DESC=v2099.1.1
 TARGET_TAG=v2099.1.2
 target_commit=${"b".repeat(40)}
 CONTAINER_DIGEST=${digest}
+settle_update() { :; }
+write_status() { :; }
 container_finalize
 ISOMUX_REF=$TARGET_TAG
 CONTAINER_REVISION=$target_commit

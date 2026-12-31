@@ -521,11 +521,24 @@ Limits:
   second update is the first one covered.
 - An update that a person ran in a shell and that a SIGKILL ends with no restart
   of the server is resumed at the next boot.
-- Container updates are not covered yet.
+- The first container update that carries this is run by an older updater, which
+  has no way back. The second one is covered.
 - A full install after a cut in the restore of the small state copy (below)
   removes the journal. The office can then start on half a restore, and the next
   update puts the old copy back over what people did since. Their files are in
   the replaced folder.
+
+**Containers.** A container update has the same journal, phases, resume unit and
+gate. Before the stop, the updater copies every file that it replaces on the
+server (settings, units, its own tools, the release records) to
+`$STATUS_DIR/container-previous` and syncs the disk, docker's images included.
+`mixed` stands while the new files are put in place, and `whole` after a sync. The
+way back puts the copy back and starts the old image, which goes only after
+`landed`. A failure in a run takes the same way. A new run is refused while a
+journal stands, except in `deps` and `restored`: there the old release is whole
+on the disk, so a release with a fix can go in when the old one does not answer.
+Without the resume unit no container update starts. `formal/update/Container.tla`
+holds the order.
 
 **Stop signals.** A stop of the update unit or a Ctrl-C runs the recovery that
 a failure in the same phase runs. The updater then goes on through further stop

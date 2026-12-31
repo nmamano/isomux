@@ -1,7 +1,8 @@
 # Container updater
 
 Scope: fresh installer-managed containers. Direct-host updates keep their current
-behavior. There is no legacy-container adoption or new rollback machinery.
+behavior. There is no legacy-container adoption. The way back and interrupted
+updates are in `release-design.md`.
 
 The installer installs `scripts/update.sh` from its root-owned release fetch,
 plus a root-owned Python helper and systemd socket/service units. The office

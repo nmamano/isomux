@@ -329,7 +329,7 @@ migrate_container_caddyfile() {
   # The check opens the access logs as root, and creates one that is gone.
   chown -h --reference=/var/log/caddy /var/log/caddy/isomux-{office,app}-access.log 2>/dev/null || true
   old=$staged.old
-  if ! chmod 644 "$staged" || ! cp -p "$CADDYFILE" "$old" || ! mv -f "$staged" "$CADDYFILE"; then
+  if ! chmod 644 "$staged" || ! cp -p "$CADDYFILE" "$old" || ! sync "$staged" "$old" || ! mv -f "$staged" "$CADDYFILE"; then
     rm -f "$staged" "$old"
     warn_front_door "$CADDYFILE could not be updated"
     return 0
@@ -1175,12 +1175,19 @@ install -m 644 "$assets/isomux-container-update@.service" /etc/systemd/system/is
 cat > /etc/systemd/system/isomux-update@.service <<'UNIT'
 [Unit]
 Description=Isomux update to release %i
+# Ends an update that was killed. It does nothing without an update journal.
+OnFailure=isomux-update-resume.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/isomux-update %i
+# The longest rollback after a stop signal.
+TimeoutStopSec=600
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
 UNIT
 chmod 644 /etc/systemd/system/isomux-update@.service
 systemctl daemon-reload
 systemctl enable --now isomux-container-update.socket
+# The new files are on the disk before the updater starts the new release, also
+# under an updater that does not sync them itself.
+sync

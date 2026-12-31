@@ -135,8 +135,10 @@ image, verifies its source revision, and replaces the container through Compose.
 It refreshes the release assets and keeps the existing data mount. It also
 updates a Caddyfile that nobody edited, and the page that Caddy shows while the
 office does not answer. It checks
-readiness and the running image version. Container updates have no automatic
-snapshot or rollback. Direct-host updates retain their existing recovery flow.
+readiness and the running image version. When a step fails, the updater puts the
+previous files back and starts the previous image; a restart of the server in the
+middle ends the same way, or lands the new release. No snapshot of the data is
+taken.
 
 The root config is `/etc/isomux/update.conf`; the installed updater is
 `/usr/local/sbin/isomux-update`. Status is recorded in
