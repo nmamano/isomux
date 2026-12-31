@@ -1,6 +1,6 @@
 # The sign-in model in Tamarin and TLA+
 
-The sign-in model shows how an Isomux office signs people and devices in: sign-in links, email sign-in with its code, the confirm link, sessions, member delete and restore, admin revoke, agents, the offered office tab, and the pairing codes of the browser extension and the computer companion. Tamarin checks the claims that need an attacker who reads, replays and forges every message on the network: no takeover of a session or a device, and what an admin revoke ends. TLC checks the claims that restate the server's checks, on TLA+ copies of the same rules. The rules copy the server's checks; each rule's comment names the function or route it copies.
+The sign-in model shows how an Isomux office signs people and devices in: sign-in links, email sign-in with its code, the confirm link, sessions, member delete and restore, admin revoke, agents, the offered office tab, and the pairing codes of the browser extension and the computer companion. Tamarin checks the claims that need an attacker who reads, replays and forges every message on the network: no takeover of a session or a device, and what an admin revoke ends. TLC checks the claims that restate the server's checks, on TLA+ copies of the same rules. The rules copy the server's checks; each rule's comment names the function or route it copies. A small spec of its own, `MadeByOwner.tla`, checks what an owner made before they lost the role or were signed out: links for other members and an office move.
 
 A lemma stays in Tamarin only when its claim needs the attacker's message deduction (a `K()` fact) or a proof for any number of sessions, or when a kept lemma needs it (a witness that its premise can happen). The comment line `// Tamarin:` above each lemma gives that reason.
 
@@ -34,7 +34,7 @@ Both theories use the same action labels, listed at the top of each file.
 - **Server state.** A persistent fact for what the code keeps, a linear `Row` for a link row (an accept spends it). A pairing code is persistent, and the `code_unspent` restriction makes it single use. The code's checks are guard actions (`Live`, `Held`, `Current`, `CodeHeld`, ...) with a restriction each. No rule consumes and re-creates a state fact: Tamarin cannot close that loop.
 - **Time.** There is no clock. `Expire` and `ExpireCode` are steps that can happen at any time, and `Extend` brings an expired owner link back (`extendRefusal`).
 - **Members.** Delete is two steps, in the code's order, each one a separate mutex section: `DeleteUser` (the paired devices and their codes, then the record, in one synchronous block) and `Evict` (sessions, then links). `Restore` brings the member back with the same id. Nothing compares versions of a member: what a delete does not remove still works after a restore.
-- **Admin revoke** is one step, `Revoke`, as `revokeSignIns` runs it in one mutex section: the sessions, the unused links, and the paired devices with their pending codes. The server also ends the unused links that the member made for others, which only takes traces away. It also removes the sign-in email, which the model leaves out: core counts a mailbox sign-in as an escape. The model has no notification devices, page webhook or chat bridges, which the server ends in the same section: they sign nobody in.
+- **Admin revoke** is one step, `Revoke`, as `revokeSignIns` runs it in one mutex section: the sessions, the unused links, and the paired devices with their pending codes. The server also ends the unused links that the member made for others and the office move that they began (`MadeByOwner.tla`), which only takes traces away here. It also removes the sign-in email, which the model leaves out: core counts a mailbox sign-in as an escape. The model has no notification devices, page webhook or chat bridges, which the server ends in the same section: they sign nobody in.
 - **Requests.** A request acts with the session it came with, and the rule that acts checks the session there (`UseSession`). A request can finish after an admin revoke or a delete that started once it was authorized; the link and code mints check the caller's session again at the mint (`mintInvite`, `callerLive`), so the check at the act is the code's. Each acting rule has a browser form (the member's human) and an attacker form (a session it knows).
 - **Channels.** A link reaches the member's human out of band, and mail reaches the mailbox of its address. `LeakLink`, `LeakCookie`, `LeakCode` and `CompromiseMailbox` give each one to the attacker. The session cookie is HttpOnly: only `LeakCookie` gives it out.
 - **Browsers.** A browser signed in as a member holds that member's session. It accepts a link only of that member (the conflict page). A confirm link in a browser signed in as its member confirms the address and makes no session.
@@ -54,6 +54,8 @@ Each one keeps every attack of the code:
 
 ## The TLA+ specs
 
+This section is about the first two specs, and [MadeByOwner](#what-an-owner-made) about the third.
+
 `SignInCore.tla` copies the rules of core.spthy, `SignInEmail.tla` those of email.spthy, without the attacker's knowledge: anyone can use any link, code, session or credential at any time (an accept with no browser, a redeem with no device, the mailbox sign-in). That only adds traces. The rules that only give the attacker something (the leaks, a mailbox or agent compromise, the disk reads, the offered tab) are left out.
 
 - **Server state is the code's data**: link rows (a mint drops the member's older rows of the kind, an accept spends the row), pairing codes (one per member per store), sessions, device credentials, the member record, and the browser's cookie. Each claim reads ghost state that the steps set from their own values, never from that server state. A forbidden step adds its claim's tag to `bad`, and each claim checks that its tag is not there.
@@ -66,7 +68,19 @@ Each one keeps every attack of the code:
 | `SignInDevices` | agents, pairing codes and devices, email sign-in, member delete and restore, revokes                                                         |
 | `SignInEmail`   | address changes and removal, the confirm link, the wall and its code, owner links, accepts in browsers and confirm-only, a revoke, a restart |
 
-Each model has one owner and one member, and up to 8 steps. Each claim is about one or two links, codes or sessions of one member, and a mutant shows that the bound reaches each violation. A witness is a list of step tags that a run must meet in order (`Watch`): one for each step branch, and one for each `exec_*` lemma that moved here, with the conditions of its formula. A mutant puts a defect of the server state back (`Bugs`); each claim has at least one.
+Each model of these two specs has one owner and one member, and up to 8 steps. Each claim is about one or two links, codes or sessions of one member, and a mutant shows that the bound reaches each violation. A witness is a list of step tags that a run must meet in order (`Watch`): one for each step branch, and one for each `exec_*` lemma that moved here, with the conditions of its formula. A mutant puts a defect of the server state back (`Bugs`); each claim has at least one.
+
+### What an owner made
+
+`MadeByOwner.tla` has one owner O, a second owner P and the admin socket. O makes links that sign in as other members and begins an office move (a code, then the paired new office). A copy of the office uses the same code, state and checks, so "move" here means both. Three events end both: O is deleted, O becomes a member, or the admin socket signs O out (`POST /admin/revoke`). There is no step bound: the state space is finite, with two links and one open move.
+
+- **Requests are two steps**, the authorization and the write, so an event can come between them.
+- **Two writes of an event can fail**, the links and the end of the move, and the server can restart at any step: a link row that is gone from memory only comes back from the file. The sessions write needs no failure here: O can sign in at any time while they have a record, so a session that a restart brings back adds nothing.
+- **A delete is two steps**, as in the code: the record and the move in one mutex section, then the sessions and the links. A restore can come between them. In the code the sessions and the links are two mutex sections, and here they are one step. That hides nothing: with the sessions gone and the links still there, the state is that of a failed links write.
+- **With the role back, a request whose session is live is an owner's.** O can ask for a link, lose the role, get it back and then get the link: that link works. A request whose own session ended never counts as one.
+- **The revoke says what it did not save.** The claims do not hold for a part that its answer reported as not saved.
+
+A mutant leaves out one guard of the server (`Bugs`). `check.sh` also runs each event alone, for the links and for the move, with every guard left out (`noGuards-*`): each one reaches the violation. A witness here is an invariant `W_*` that TLC must report as violated.
 
 ## What it proves
 
@@ -88,6 +102,8 @@ The numbers are the lemma numbers in the theories; a TLA+ claim keeps the name o
 | 14 `code_in_asking_browser`, `code_after_restart`, `wall_row_code_only` | TLA+, email                | A wall row signs in only through its code, never as a link; the code signs in only the browser that asked for it, and only while the server that minted it runs.                                                                      |
 | 12 `revoke_*`                                                           | Tamarin, core              | After an admin revoke of m, the attacker holds a session or a device of m only through a new escape after the revoke, an agent of m, or a session of another owner.                                                                   |
 | 13 `exec_*`                                                             | TLA+, and Tamarin for five | Each honest flow can run. Tamarin keeps the flows that show a kept lemma's premise can happen: `exec_attacker_spawns_agent`, `exec_tab_mints_link`, `exec_revoke_then_sign_in`, `exec_revoke_then_pair` and `exec_wall_code_sign_in`. |
+
+`MadeByOwner.tla` has claims of its own (TLA+): what an owner made before a delete, a demotion or an admin revoke opens nothing after it (`LinksEnded`, `MoveEnded`), and no such event takes a link that another owner or the admin socket made (`OthersStay`).
 
 Smaller lemmas: `agent_mints_for_manager` (TLA+, core) and `attacker_spawned_agent_is_compromised` (Tamarin, core).
 
@@ -122,14 +138,24 @@ To find a trace again after a rule change: run `tamarin-prover interactive forma
 
 - **API tokens.** A token has no `device:manage`, but it has `agent:manage`: it can spawn an agent, and that agent mints pairing codes. The model counts a stolen token as a compromised agent.
 - **Company sign-in** (`formal/company-sign-in`), a way in of its own. In the steps of this model it refuses links and wall mails, which only takes traces away, and a revoke also disconnects the member's company account.
-- **Failed writes.** Paths where a write to the state files fails and the code rolls back.
+- **Failed writes** (but `MadeByOwner.tla` has them). Paths where a write to the state files fails and the code rolls back.
 - **The peek.** The accept page reads a link outside the auth mutex (`peekInvite`) to choose what to show. The model has only the check that `acceptInvite` does inside the mutex, as one step.
-- **Owners made later.** Owners exist from the start (`CreateMember(o, 'owner')`); there is no promotion.
+- **Owners made later.** Owners exist from the start (`CreateMember(o, 'owner')`); there is no promotion (`MadeByOwner.tla` has one).
 - **A browser that changes member.** A browser whose session ended and that then signs in as another member is a new browser in the model, except for the email code, which signs in the browser that asked (`SignInEmail.tla` `AcceptCode`). A browser keeps its pending cookie after a code accept, which only adds traces.
 - **A repeat save of the same unconfirmed address** (a new confirm link, same version).
 - **One address on two members.** The code refuses it; the model allows it, which only adds traces.
-- **Who extends a link.** Any live owner session extends an owner link; the code extends only for the owner who asks. That only adds traces.
+- **Who extends a link.** Any live owner session extends an owner link; the code extends only for the owner who asks. That only adds traces. `MadeByOwner.tla` has the extension by another owner.
 - **Agents of a deleted member** stay with that member in the model. The code passes them to the heir; the model only adds traces.
 - Time and rate limits (expiry is a step at any time), TLS and the browser itself (XSS, CSRF), and the setup key (only the operator holds it).
 - What a paired device or an agent does after it gets in, and the office tab beyond its session.
 - Denial of service: the wall lets anyone void a member's pending email code. The model shows it can happen; no lemma is about it.
+
+`MadeByOwner.tla` also leaves out:
+
+- A request of an agent or an API token of the owner: they keep working after an admin revoke.
+- Company sign-in's pause (`formal/company-sign-in`).
+- Link rows and move states of an older release, which have only the maker's name.
+- A move that another owner began. No event of O ends it (`server/test-support/owner-links-and-move.test.ts`).
+- An office that is locked for the move or moved: none of the three events runs there.
+- A request of the paired new office that is under way at the event. The server stops the copy that runs (`endPull`).
+- An extension by O of another owner's link. It makes the link O's, so an event of O ends it. O learns nothing by it: the answer has no token. `extendInvite` checks O's role, not their session.

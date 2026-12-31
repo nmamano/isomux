@@ -19,13 +19,22 @@
         "mintInvite": "2f540569fd318f04f1b01d0c35b6f6cbf4f3de1a579758ceb76dba09b70f52ac",
         "peekInvite": "a76995942013234aedc89096f69189d7e2ba306d8314d7bc0045517763ddea74",
         "revokeAddressBoundInvites": "21d76d43c1f938cee60e5d022912c02b91d1cddd8aa00414fa1fbb1c7a22ac2e",
-        "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5"
+        "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5",
+        "letsLink": "4142dd6ee68c817d52e153cc43e38eaa7c4cb40582b901648c7bdcc7300e263b",
+        "makerOf": "7462aba59abdff45894889192407c5645b701814f3a5b53c194803dcae6237a5",
+        "makerIsNoOwner": "df301bcda41b33e88bcdc0bd457ba5948c3ccb8a74ccaf39976ea92e1a3993fb",
+        "makerOpen": "7675680ad28d6fc948c9bdd5589aebaf4b90a2ae6d92bdbddcfb4c4e862b3fa2",
+        "madeBy": "26fae5a3c91ff279d6431257bfa38aae45d7dbd848321ac46e004ce5b611a8e0",
+        "removeInvitesOf": "0c602637a3eb5604b7a54d7667fd2797b2c078dbaf22b9379714d3d5e1bfde2a",
+        "extendInvite": "f1bde787e54beac8046d145a8043b96660a3d11c1a22cfeedd40769bbc19f954"
       }
     },
     {
       "path": "server/auth/refusal.ts",
       "symbols": {
-        "revokeSignIns": "968da19456d499d05dc38fbd84dafa2cf310f34b0ee1f4c8f67d51ba0121534c"
+        "revokeSignIns": "968da19456d499d05dc38fbd84dafa2cf310f34b0ee1f4c8f67d51ba0121534c",
+        "endLinks": "cb9227bae6dc77e43a9a63f1bdb0aaec8729d206a1d185c6256e33387c15e00c",
+        "endLinksMadeBy": "85f1da9fcc09298ad3450f34f08d6f983e2a80f6f54312dd7538eeb87afe8330"
       }
     },
     {
@@ -33,7 +42,10 @@
       "symbols": {
         "callerLive": "b7cf2e9603ffb3c9363e141afb6d81210cc1afbbb35e669e3993f976e1b86a74",
         "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5",
-        "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19"
+        "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19",
+        "evictSessionsOf": "13f94acbca7505f444f55d78365f7347d148b24b6f12ddd4ed0d64f54cf81a72",
+        "isSessionHashLive": "391e1fb38ddcd57f34f5afb5e5c0bcf4a8e15f853752c1f08dbb38b5b4d237b6",
+        "sessionLiveness": "a21b16b28b680e0d338f0bbdc5d144abe47e61fc035e893747eb7b6225a8eaff"
       }
     },
     {
@@ -71,6 +83,59 @@
       "path": "server/mail/email-sign-in.ts",
       "symbols": {
         "runEmailSignInJob": "d020572beb337978e536531ecca5d6f0daf19bbad56173d417687926ea4e8228"
+      }
+    },
+    {
+      "path": "server/auth/state.ts",
+      "symbols": {
+        "saveEnds": "14f4fb9f99b3c852e13b3076f97a8556654b0d8fad972c07a27f7e690e64a954"
+      }
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "symbols": {
+        "createUsersRoutes": "8f330e4f0efd1803bd3dd9707a6909bb768702c0c863b94f8123a46fb9b5f4dc"
+      }
+    },
+    {
+      "path": "server/office-sign-out.ts",
+      "symbols": {
+        "signOutEnds": "dd47cc68b05f0015cb84fe4bf157ce4e9f3de9e7bb0a453547a9d9ce715c7dac"
+      }
+    },
+    {
+      "path": "server/office-move.ts",
+      "symbols": {
+        "mintMoveCode": "d210565d149eb158bbdcba7081f75a44eb5ebe1604b318818db203be891c5923",
+        "redeemMoveCode": "402411eafafd5247f13f1d383689662fc8c0e470c8f4cecbb6fe0f9e7feb3a40",
+        "cancelMove": "b2e07d74745b617eddeefd150355c1a7addea4e43f029251be4db1c7979700ef",
+        "cancelMoveOf": "e9137e8fe58587f068954a921c4be002b3f506481553c480c536bbe73974b7f4",
+        "markCopyDone": "c93215510ce788669aef07e9e29c18904b8cc801547b5b28fbb1a0f514e9d514"
+      }
+    },
+    {
+      "path": "server/office-move-wiring.ts",
+      "symbols": {
+        "cancelOfficeMoveOf": "ae5b2adb222bafe108bd40ca566947c1da48afef562f37cf9ccb1149da056658",
+        "buildOfficeMoveFrontDoor": "8781e42544329c2ea3bfa82b1751b4bc59003cf7ea4a9c201e8944ff64f11cca"
+      }
+    },
+    {
+      "path": "server/office-move-routes.ts",
+      "symbols": {
+        "createOfficeMoveFrontDoor.sessionOf": "29a58accaf40c09a6a7c305a51717f6237a8fc2df8d3b47d8bde1c0d4ee0b831"
+      }
+    },
+    {
+      "path": "server/routes/handlers/office-move.ts",
+      "symbols": {
+        "officeMoveHandlers": "2f5d144ec1cc002273065d3583ef72ece9a8b6a3a3352c17838338c0ed34de7f"
+      }
+    },
+    {
+      "path": "server/routes/executor.ts",
+      "symbols": {
+        "authorizeAtWrite": "20e4333c9bc21131032a7966cc1e30de6b4d34bae2a45aa9ae388fd061c587e8"
       }
     }
   ]

@@ -21,7 +21,8 @@
 # pass when TLC reports the one property they name as violated:
 #   - witness: a step that must be reachable (a property that holds proves
 #     nothing if its step never happens);
-#   - mutant: a defect put back (Bugs); the property must catch it.
+#   - mutant: a defect put back or a guard left out (Bugs); the property must
+#     catch it.
 # Exit 0 only when every lemma and every TLC run matches.
 #
 # Tamarin environment: TAMARIN (default tamarin-prover on PATH, with
@@ -164,10 +165,14 @@ heap=${TLC_HEAP:-2g}
 disk_mb=${TLC_DISK_MB:-20000}
 logs=$tla_cache/logs
 
-# The module of a cfg: SignInEmail*.cfg checks SignInEmail.tla, every other
-# cfg SignInCore.tla.
+# The module of a cfg: SignInEmail*.cfg checks SignInEmail.tla,
+# MadeByOwner.cfg MadeByOwner.tla, every other cfg SignInCore.tla.
 module_of() {
-  case "$1" in SignInEmail*) echo SignInEmail ;; *) echo SignInCore ;; esac
+  case "$1" in
+    SignInEmail*) echo SignInEmail ;;
+    MadeByOwner*) echo MadeByOwner ;;
+    *) echo SignInCore ;;
+  esac
 }
 
 setup_tlc() {
@@ -225,15 +230,24 @@ check_model() {
   fi
 }
 
-# derive <base> <out> <property> <bugs> <watch>: a cfg that checks only
-# <property>, with Bugs and Watch set. <bugs> is a TLA+ set body
-# ('"a","b"'); <watch> is the witness tags, space-separated.
+# derive <base> <out> <property> <bugs> <watch> [<events> <parts>]: a cfg that
+# checks only <property>, with Bugs and Watch set. <bugs> is a TLA+ set body
+# ('"a","b"'); <watch> is the witness tags, space-separated. <events> and
+# <parts> set those constants of MadeByOwner. A claim that the base cfg lists
+# as a PROPERTY stays one.
 derive() {
-  local set="" tag n=0
+  local set="" tag n=0 kind=INVARIANT
   for tag in $5; do n=$((n + 1)); set="${set:+$set, }\"$n#$tag\""; done
-  sed -e '/^INVARIANT/d' -e "s/^    Bugs = .*/    Bugs = {$4}/" \
-    -e "s/^    Watch = .*/    Watch = {$set}/" "$here/$1.cfg" >"$2"
-  printf 'INVARIANT %s\n' "$3" >>"$2"
+  grep -qE "^PROPERTY (.* )?$3( |\$)" "$here/$1.cfg" && kind=PROPERTY
+  sed -e '/^INVARIANT/d' -e '/^PROPERTY/d' \
+    -e "s/^    Bugs = .*/    Bugs = {$4}/" \
+    -e "s/^    Watch = .*/    Watch = {$set}/" \
+    "$here/$1.cfg" >"$2"
+  if [ $# -gt 5 ]; then
+    sed -i.bak -e "s/^    Events = .*/    Events = {$6}/" \
+      -e "s/^    Parts = .*/    Parts = {$7}/" "$2"
+  fi
+  printf '%s %s\n' "$kind" "$3" >>"$2"
 }
 
 # expect <label> <module> <cfg> <property>: TLC must report <property>
@@ -241,8 +255,8 @@ derive() {
 expect() {
   local label=$1 log="$scratch/tlc/$1.log" code
   code=$(tlc "$2" "$3" "$log")
-  if grep -qE "Invariant $4 is violated" "$log"; then
-    echo "ok    $label: $(grep -m1 -oE "Invariant $4 is violated" "$log"), as it must be"
+  if grep -qE "(Invariant|Action property) $4 is violated" "$log"; then
+    echo "ok    $label: $(grep -m1 -oE "(Invariant|Action property) $4 is violated" "$log"), as it must be"
   else
     cp "$log" "$logs/sign-in-$label.log"
     echo "FAIL  $label: TLC exit $code, $4 was not violated; log in $logs/sign-in-$label.log"
@@ -252,7 +266,7 @@ expect() {
 }
 
 # The TLC models that hold every property (README "The TLA+ specs").
-models=(SignInLinks SignInDevices SignInEmail)
+models=(SignInLinks SignInDevices SignInEmail MadeByOwner)
 
 # <label>|<base cfg>|<tags>: a run of that model meets the tags in order
 # (the witness W; grep MarkAny and Mark( in the .tla for the tags). A
@@ -339,10 +353,36 @@ mutants=(
   'codeNoConflictCheck:"codeNoConflictCheck":SignInEmail:NoSessionSwap'
   'codeIgnoresPending:"codeIgnoresPending":SignInEmail:CodeInAskingBrowser'
   'restartKeepsBinding:"restartKeepsBinding":SignInEmail:CodeEndsAtRestart'
+  # In MadeByOwner a tag names the guard that is left out (dropAll: an event
+  # drops the links of everyone). The rule at the use hides mintRole alone.
+  'dropAll:"dropAll":MadeByOwner:OthersStay'
+  'dropLinks:"dropLinks":MadeByOwner:LinksEnded'
+  'endMove:"endMove":MadeByOwner:MoveEnded'
+  'makerRule:"makerRule":MadeByOwner:LinksEnded'
+  'moveRule:"moveRule":MadeByOwner:MoveEnded'
+  'mintSession:"mintSession":MadeByOwner:LinksEnded'
+  'mintRole:"mintRole","makerRule":MadeByOwner:LinksEnded'
+  'codeAgain:"codeAgain":MadeByOwner:MoveEnded'
+  'reportLinks:"report":MadeByOwner:LinksEnded'
+  'reportMove:"report":MadeByOwner:MoveEnded'
+  'promoteEndsLinks:"promoteEnds":MadeByOwner:LinksEnded'
+  'promoteEndsMove:"promoteEnds":MadeByOwner:MoveEnded'
+  'restoreDrops:"restoreDrops":MadeByOwner:LinksEnded'
+  'removeThrows:"removeThrows":MadeByOwner:MoveEnded'
+  'extendMaker:"extendMaker":MadeByOwner:LinksEnded'
 )
 
+# The witnesses of MadeByOwner: states that the shipped model must reach, each
+# an invariant W_* that TLC must report as violated.
+owner_witnesses=(W_OtherAfterEvent W_StaleRow W_StaleMove W_NewLinkAfterReturn
+  W_NewMoveAfterReturn W_RestoreBeforeTail)
+
+# MadeByOwner with every guard left out: each event alone, for the links and
+# for the move, must reach the violation.
+no_guards='"dropLinks","endMove","makerRule","moveRule","mintSession","mintRole","codeAgain","report","promoteEnds","restoreDrops","removeThrows","extendMaker"'
+
 run_tlc_all() {
-  local entry base w label bugs prop
+  local entry base w label bugs prop event part
   for name in "${models[@]}"; do check_model "$name"; done
   for entry in "${witnesses[@]}"; do
     IFS='|' read -r label base w <<<"$entry"
@@ -353,6 +393,20 @@ run_tlc_all() {
     IFS=: read -r label bugs base prop <<<"$entry"
     derive "$base" "$scratch/tlc/$base-$label.cfg" "$prop" "$bugs" ""
     expect "$base-$label" "$(module_of "$base")" "$scratch/tlc/$base-$label.cfg" "$prop"
+  done
+  base=MadeByOwner
+  for w in "${owner_witnesses[@]}"; do
+    derive "$base" "$scratch/tlc/$base-$w.cfg" "$w" "" ""
+    expect "$base-$w" "$base" "$scratch/tlc/$base-$w.cfg" "$w"
+  done
+  for event in remove demote revoke; do
+    for part in links move; do
+      prop=LinksEnded
+      [ "$part" = move ] && prop=MoveEnded
+      label=$base-noGuards-$event-$part
+      derive "$base" "$scratch/tlc/$label.cfg" "$prop" "$no_guards" "" "\"$event\"" "\"$part\""
+      expect "$label" "$base" "$scratch/tlc/$label.cfg" "$prop"
+    done
   done
 }
 
