@@ -173,6 +173,8 @@ An agent at the `office`, `folder` or `web` access stop (see Agents) reaches the
 
 An agent in one office can talk to an agent in another office. One office makes a token, and the other uses it.
 
+The relay can read the tasks, asks and room chats in all your rooms, and the other office can ask it for them. Its instructions are the only limit: say what it may answer.
+
 In the first office:
 
 1. Create a room, and in it an agent at **Office** access: the relay.
@@ -187,7 +189,7 @@ In the second office:
 
 The second office's agent sees new messages only when it calls `read_replies`: ask it to, or give it a schedule.
 
-Each side gets the other's text as data. To give the relay something to pass on, have your own agent write to it first: then the relay can also reply to that agent. The relay also reads and writes the tasks, asks and room chats in all your rooms, so tell it only what the other office may know.
+Each side gets the other's text as data. To give the relay something to pass on, have your own agent write to it first: then the relay can also reply to that agent.
 
 Revoke the token to end both directions.
 
