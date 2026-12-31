@@ -30,11 +30,7 @@ import {
   splitSpokenSubmit,
   startDictationSession,
 } from "../spoken-punctuation.ts";
-import {
-  browserRecognizer,
-  micAvailable,
-  pickRecorderMimeType,
-} from "../voice-input.ts";
+import { micAvailable, pickRecorderMimeType } from "../voice-input.ts";
 import {
   isWebKit,
   micProblemMessage,
@@ -46,11 +42,13 @@ import {
 import { claimMic, micIsHeld, releaseMic, useMicIsHeld } from "../mic-claim.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
 import { useI18n } from "../i18n.tsx";
+import { isIsomuxApp } from "../../shared/in-app-view.ts";
 import { recordingProvider } from "../../shared/voice.ts";
 import {
   useRecordedDictation,
   type RecordedDictation,
 } from "./useRecordedDictation.ts";
+import { useBuiltInRecognizer } from "./useBuiltInRecognizer.ts";
 import { useVoiceChoice } from "./useVoiceChoice.ts";
 import { useSpeechLocale } from "./useSpeechLocale.ts";
 import { useSelfUser } from "./useSelfUser.ts";
@@ -114,6 +112,8 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const choice = useVoiceChoice();
   const [browserMic, setBrowserMic] = useState<BrowserMic>("idle");
   const browserMicRef = useRef<BrowserMic>("idle");
+  // The recognizer that ended because the member or the page stopped it.
+  const stoppedRef = useRef<object | null>(null);
   // The latest press on the browser's mic. An answer or an error line that
   // belongs to an older one is dropped.
   const pressRef = useRef(0);
@@ -122,7 +122,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // The draft text before voice started + every finalized speech segment since.
   const dictationRef = useRef(startDictationSession(""));
 
-  const SpeechRecognition = browserRecognizer();
+  const SpeechRecognition = useBuiltInRecognizer();
   // A recorded engine never falls back to the browser's recognizer, which would
   // send the audio to the browser vendor. Until the member's own record arrives
   // the choice is unknown, so there is no mic.
@@ -265,12 +265,15 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     // The user's language preference if they have set one, otherwise whatever
     // the browser reports; it was pinned to en-US before.
     recognition.lang = speechLocale;
+    let heardWords = false;
+    let saidWhy = false;
     recognition.onstart = () => setRecognizerAllowed(true);
     recognition.onresult = (event: SpeechRecognitionEvent) => {
       let interimRaw = "";
       let session = dictationRef.current;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const t = event.results[i][0].transcript;
+        if (t.trim()) heardWords = true;
         if (event.results[i].isFinal) {
           // A stand-alone submit only: a recognizer fragment ends at a pause.
           const spoken = splitSpokenSubmit(t, speechLocale);
@@ -293,25 +296,33 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       showDictated(dictationRef.current.display);
     };
     recognition.onend = () => {
-      if (pressRef.current === press) moveBrowserMic("idle");
+      if (pressRef.current !== press) return;
+      moveBrowserMic("idle");
+      // WebKit has one code, "aborted", for each failure at Apple, for example
+      // in a language that the phone does not know, and for silence.
+      if (!heardWords && !saidWhy && stoppedRef.current !== recognition)
+        setError(i18n.t("logView.voice.noWords"));
     };
     recognition.onerror = (event) => {
       if (event.error === "not-allowed") setRecognizerAllowed(false);
       if (pressRef.current !== press) return;
       moveBrowserMic("idle");
       if (event.error === "not-allowed") {
+        saidWhy = true;
         // WebKit's recognizer keeps this refusal, so "press to ask again"
-        // would be false.
+        // would be false. In our app its own question came before.
         void showProblem(
           press,
-          isWebKit(navigator.vendor)
+          isWebKit(navigator.vendor) && !isIsomuxApp(navigator.userAgent)
             ? Promise.resolve("blocked")
             : micProblemOf("NotAllowedError"),
         );
         return;
       }
       const message = voiceInputErrorMessage(i18n, event.error);
-      if (message) setError(message);
+      if (!message) return;
+      saidWhy = true;
+      setError(message);
     };
     recognitionRef.current = recognition;
     try {
@@ -338,6 +349,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     }
     const recognition = recognitionRef.current;
     if (!recognition) return;
+    stoppedRef.current = recognition;
     if (discard) {
       // Send path: the composer was just cleared, so drop any pending final
       // result. abort() discards it, and detaching onresult stops a trailing
@@ -415,6 +427,20 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       window.removeEventListener("keyup", onKeyUp);
     };
   }, [pushToTalk]);
+  // In our app the recognizer never listens behind another app or the lock.
+  useEffect(() => {
+    if (!isIsomuxApp(navigator.userAgent)) return;
+    function onVisibilityChange() {
+      if (browserMicRef.current !== "listening") return;
+      if (document.hidden) stopRef.current();
+      // The stop had no end: the button would stay on.
+      else if (stoppedRef.current === recognitionRef.current)
+        recognitionRef.current?.abort();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
   // The recognizer ends with the composer, and so does an open question.
   useEffect(
     () => () => {

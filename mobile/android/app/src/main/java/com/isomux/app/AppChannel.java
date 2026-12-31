@@ -9,6 +9,7 @@ import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.json.JSONArray;
@@ -68,6 +69,7 @@ final class AppChannel {
 
     private final Origin office;
     private final Shell shell;
+    private final boolean dictates;
     /** The page that said hello last. Android drops what goes to a page that is gone. */
     private JavaScriptReplyProxy page;
     private boolean pageTakesEnd;
@@ -82,9 +84,11 @@ final class AppChannel {
     private String path;
     private final Handler clock = new Handler(Looper.getMainLooper());
 
-    AppChannel(Origin office, Shell shell) {
+    /** dictates: the page may use the web view's own recognizer. */
+    AppChannel(Origin office, boolean dictates, Shell shell) {
         this.office = office;
         this.shell = shell;
+        this.dictates = dictates;
     }
 
     /** Call it before the first load. An old web view has no channel. */
@@ -232,8 +236,10 @@ final class AppChannel {
      */
     void greet() {
         JSONObject hello = new JSONObject();
+        List<String> takes = new ArrayList<>(TAKES);
+        if (dictates) takes.add("dictate");
         try {
-            hello.put("type", "hello").put("phone", "android").put("takes", new JSONArray(TAKES));
+            hello.put("type", "hello").put("phone", "android").put("takes", new JSONArray(takes));
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
         }

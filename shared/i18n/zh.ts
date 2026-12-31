@@ -2004,12 +2004,12 @@ export const zh: Catalog = {
   "integrations.voice.micBrowser":
     "边说边显示文字。说“逗号”“句号”等来添加标点。停顿一下，再说“提交”即可发送。",
   "integrations.voice.micBrowserMissing":
-    "浏览器麦克风在此处不可用。请选择 Google 或 OpenAI。",
+    "内置麦克风在此处不可用。请选择 Google 或 OpenAI。",
   "integrations.voice.micRecorded":
     "停止麦克风后显示文字，标点已自动添加。最后说“提交”即可发送。",
   "integrations.voice.readAloud": "朗读",
   "integrations.voice.voiceName": "声音",
-  "integrations.voice.browser": "浏览器",
+  "integrations.voice.browser": "内置",
   "integrations.voice.openai": "OpenAI",
   "integrations.voice.google": "Google",
   "integrations.voice.free": "免费",
@@ -3613,6 +3613,12 @@ export const zh: Catalog = {
     "语音输入被阻止。请选择地址左侧的图标，然后允许使用麦克风。",
   "logView.voice.noMicrophone": "未找到麦克风。",
   "logView.voice.network": "语音输入无法连接语音服务。",
+  "logView.voice.phoneRecognizer":
+    "语音识别不可用。请在手机设置中确认 Isomux 可以使用它。",
+  "logView.voice.language":
+    "内置麦克风不支持你的语言。请选择 Google 或 OpenAI。",
+  "logView.voice.noWords":
+    "内置麦克风没有听到任何话。请重试，或选择 Google 或 OpenAI。",
   "logView.voice.failed": "语音输入失败。",
   "logView.voice.speak": "朗读",
   "logView.voice.stop": "停止",
@@ -3630,7 +3636,7 @@ export const zh: Catalog = {
   "voice.keyRejected": "{engine} 拒绝了该密钥。",
   "voice.quotaReached": "这个 {engine} 密钥已达到限额或余额已用完。",
   "voice.retry": "重试",
-  "voice.useBrowser": "使用浏览器语音",
+  "voice.useBrowser": "使用内置语音",
   "voice.keyMissing.askOwner":
     "请让办公室所有者添加 {name}，以便使用 {engine}。",
   "voice.mic.keyMissing": "添加 {name} 后才能使用 {engine} 麦克风。",
@@ -5948,7 +5954,7 @@ export const zh: Catalog = {
     "服务器会把内容转发给办公室使用的 AI 公司，例如 Anthropic、OpenAI 或 Google。",
   "mobile.consent.voice.title": "谁会收到你的语音",
   "mobile.consent.voice.text":
-    "通话时，声音从这部手机直接传到 Google。口述消息时，声音先传到办公室的服务器，再传到 Google 或 OpenAI。",
+    "通话时，声音从这部手机直接传到 Google。用手机内置麦克风口述消息时，声音可能会传到 {company}。如果麦克风选择 Google 或 OpenAI，声音先传到办公室的服务器，再传到所选的公司。",
   "mobile.report.title": "举报 AI 内容",
   "mobile.report.about":
     "举报会发给本应用的开发者 Isomux，不会发给你的办公室。如需回复，请附上你的邮箱地址。",

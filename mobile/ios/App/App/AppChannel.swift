@@ -12,7 +12,7 @@ import WebKit
   var onShareEnd: (String) -> Void = { _ in }
 
   private static let name = "isomuxApp"
-  private static let takes = ["call", "share"]
+  private static let takes = ["call", "share", "dictate"]
   /// A page that says nothing for this long has no channel.
   static let helloTime: Duration = .seconds(20)
   private let office: Origin

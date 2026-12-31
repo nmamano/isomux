@@ -1,12 +1,13 @@
 // Voice input helpers for the composer mic (task 4481e64b).
 
 import { isIsomuxApp } from "../shared/in-app-view.ts";
+import { shellTakesNow } from "./app-channel.ts";
 
-// The browser's recognizer, where it works. Our iPhone app has one, but it
-// cannot listen there, and the app says before the first use who gets the
-// sound: not Apple.
-export function browserRecognizer(): SpeechRecognitionConstructor | undefined {
-  return isIsomuxApp(navigator.userAgent)
+// The recognizer of the browser, or of the phone in our app. The app says in
+// its hello if it works there: a phone without one gives the page the same
+// object, which then only fails.
+export function builtInRecognizer(): SpeechRecognitionConstructor | undefined {
+  return isIsomuxApp(navigator.userAgent) && !shellTakesNow("dictate")
     ? undefined
     : (window.SpeechRecognition ?? window.webkitSpeechRecognition);
 }

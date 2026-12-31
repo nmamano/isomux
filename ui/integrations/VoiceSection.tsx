@@ -17,7 +17,7 @@ import {
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
-import { browserRecognizer } from "../voice-input.ts";
+import { useBuiltInRecognizer } from "../hooks/useBuiltInRecognizer.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { canUse } from "../hooks/useCan.ts";
 import type {
@@ -109,6 +109,7 @@ export function VoiceSection({
   const { t, rich } = useI18n();
   const { isMobile, sessionContext } = useAppState();
   const self = useSelfUser();
+  const recognizer = useBuiltInRecognizer();
   const member = target?.kind === "member" ? target : null;
   const forOffice = target?.kind === "office";
   const path =
@@ -494,7 +495,7 @@ export function VoiceSection({
           <MicNote
             recorded={prefs.voiceInput !== "browser"}
             // Of another member's devices, this one says nothing.
-            missing={path === null && !browserRecognizer()}
+            missing={path === null && !recognizer}
           />
         )}
       </div>

@@ -146,6 +146,7 @@ public class OfficeActivity extends AppCompatActivity {
         shares = Share.root(this);
         channel = new AppChannel(
             origin,
+            Recognizer.isThere(this),
             new AppChannel.Shell() {
                 @Override
                 public void onTheme(int color) {

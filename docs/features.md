@@ -107,9 +107,9 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **File attachments** - agents understand images and PDFs. Upload via button, drag-and-drop, or paste.
 - **Media display** - agents can show images, video and audio inline in the conversation.
 - **Office language** - each person picks a language, like Spanish or Chinese, under Settings → You → General and the whole office reads in it.
-- **Voice-to-text** prompting via the browser's `SpeechRecognition` API (HTTPS or localhost), or via Google or OpenAI. Saying "submit" sends the message. With the browser mic, "period" adds a '.', and so on. This works across languages.
+- **Voice-to-text** prompting via the browser's or the phone's `SpeechRecognition` API (HTTPS or localhost), or via Google or OpenAI. Saying "submit" sends the message. With the built-in mic, "period" adds a '.', and so on. This works across languages.
 - **Text-to-speech** for agent replies via the browser's `SpeechSynthesis` API, or via Google or OpenAI voices.
-- **Voice settings** in Integrations > Voice: each member picks the browser, Google or OpenAI for the mic, and for read aloud. An owner can set a default for the office. An agent can have its own voice. Google and OpenAI give better accuracy, and a mic in Firefox.
+- **Voice settings** in Integrations > Voice: each member picks built-in, Google or OpenAI for the mic, and for read aloud. An owner can set a default for the office. An agent can have its own voice. Google and OpenAI give better accuracy, and a mic in Firefox.
 - **Voice calls** with an agent, through Google: talk, hear its answers, interrupt it, and tell it when to hang up.
 - **Context check** - agents and humans (`/context`) can see how full a context window is, and a battery meter in the header drains as it fills.
 - **Automatic handoff** - when an agent's context gets full, it writes a brief and continues in a fresh session. On by default; turn it off in Agent settings.

@@ -110,7 +110,9 @@ mountFirstScreen(document.getElementById("screen")!, {
         // The phone's own dialog before an office first uses the microphone.
         voice: {
           title: t("mobile.consent.voice.title"),
-          text: t("mobile.consent.voice.text"),
+          text: t("mobile.consent.voice.text", {
+            company: /Android/.test(navigator.userAgent) ? "Google" : "Apple",
+          }),
           agree: t("mobile.consent.agree"),
           decline: t("mobile.consent.decline"),
           privacy: t("mobile.privacy"),

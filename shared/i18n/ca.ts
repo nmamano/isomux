@@ -2250,12 +2250,12 @@ Coses que pots fer per ell:
   "integrations.voice.micBrowser":
     "El text apareix mentre parles. Digues «coma», «punt», etc. per puntuar. Fes una pausa i digues «enviar» per enviar-lo.",
   "integrations.voice.micBrowserMissing":
-    "El micròfon del navegador no funciona aquí. Tria Google o OpenAI.",
+    "El micròfon integrat no funciona aquí. Tria Google o OpenAI.",
   "integrations.voice.micRecorded":
     "El text apareix quan atures el micròfon, ja puntuat. Acaba amb «enviar» per enviar-lo.",
   "integrations.voice.readAloud": "Lectura en veu alta",
   "integrations.voice.voiceName": "Veu",
-  "integrations.voice.browser": "Navegador",
+  "integrations.voice.browser": "Integrat",
   "integrations.voice.openai": "OpenAI",
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
@@ -4061,6 +4061,12 @@ Coses que pots fer per ell:
   "logView.voice.noMicrophone": "No s'ha trobat cap micròfon.",
   "logView.voice.network":
     "L'entrada de veu no ha pogut connectar amb el servei de veu.",
+  "logView.voice.phoneRecognizer":
+    "El reconeixement de veu no està disponible. Comprova a la configuració del telèfon que Isomux el pot fer servir.",
+  "logView.voice.language":
+    "El micròfon integrat no coneix el teu idioma. Tria Google o OpenAI.",
+  "logView.voice.noWords":
+    "El micròfon integrat no ha sentit cap paraula. Torna-ho a provar, o tria Google o OpenAI.",
   "logView.voice.failed": "L'entrada de veu ha fallat.",
   "logView.voice.speak": "Llegeix en veu alta",
   "logView.voice.stop": "Atura",
@@ -4080,7 +4086,7 @@ Coses que pots fer per ell:
   "voice.quotaReached":
     "Aquesta clau per a {engine} ha arribat al límit o s'ha quedat sense saldo.",
   "voice.retry": "Torna-ho a provar",
-  "voice.useBrowser": "Fes servir les veus del navegador",
+  "voice.useBrowser": "Fes servir les veus integrades",
   "voice.keyMissing.askOwner":
     "Demana a un propietari de l'oficina que afegeixi {name} per fer servir {engine}.",
   "voice.mic.keyMissing":
@@ -6686,7 +6692,7 @@ Coses que pots fer per ell:
     "El servidor ho envia a les empreses d'IA que fa servir l'oficina, per exemple Anthropic, OpenAI o Google.",
   "mobile.consent.voice.title": "Qui rep la teva veu",
   "mobile.consent.voice.text":
-    "En una trucada, el so va directament d'aquest telèfon a Google. Quan dictes un missatge, va al servidor de l'oficina, i d'allà a Google o OpenAI.",
+    "En una trucada, el so va directament d'aquest telèfon a Google. Quan dictes un missatge amb el micròfon integrat del telèfon, pot anar a {company}. Si tries Google o OpenAI per al micròfon, va al servidor de l'oficina, i d'allà a ells.",
   "mobile.report.title": "Denuncia contingut d'IA",
   "mobile.report.about":
     "Això arriba a Isomux, que fa aquesta app, no a la teva oficina. Si vols una resposta, afegeix-hi el teu correu electrònic.",

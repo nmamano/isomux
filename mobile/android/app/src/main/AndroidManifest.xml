@@ -99,6 +99,13 @@
             android:stopWithTask="true" />
     </application>
 
+    <!-- Without it, the web view finds no recognizer for dictation. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

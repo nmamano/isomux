@@ -292,10 +292,15 @@
 
       <h2>Dictation and read aloud</h2>
       <p>
-        When you dictate a message, the recording goes to the office's server,
-        and from there to Google or OpenAI, which writes down the words. The
-        names of the agents that you can see go with it, so that they are
-        spelled right. The office's server does not keep the recording.
+        When you dictate a message with your phone's built-in mic, the phone's
+        own speech recognition writes down the words. The sound can go to Apple
+        on an iPhone, and to Google on Android. The office gets only the words.
+      </p>
+      <p>
+        If you pick Google or OpenAI for the mic, the recording goes to the
+        office's server, and from there to them. The names of the agents that
+        you can see go with it, so that they are spelled right. The office's
+        server does not keep the recording.
       </p>
       <p>
         When an answer is read aloud, its text goes from the office's server to
@@ -319,6 +324,12 @@
         products, and people may read them. OpenAI keeps the text and the sound
         of answers read aloud for up to 30 days to detect abuse, and keeps no
         recordings of dictated messages.
+      </p>
+      <p>
+        This does not cover your phone's own speech recognition. For it,
+        <a href="https://www.apple.com/legal/privacy/">Apple's</a> or
+        <a href="https://policies.google.com/privacy">Google's</a> privacy
+        policy applies.
       </p>
       <p>
         The app asks for your consent before the microphone is used for the
@@ -358,8 +369,9 @@
         The office's pages keep your view settings there, and messages that you
         have not sent yet, with the names of their attachments. What you share
         from another app stays there until your office has it. At its next
-        start, the app deletes what is older than 24 hours. All of this goes
-        when you delete the app.
+        start, the app deletes what is older than 24 hours. On Android, a photo
+        that you take to attach stays there too. After 24 hours, the app deletes
+        it when you open an office. All of this goes when you delete the app.
       </p>
 
       <h2>Permissions</h2>
@@ -371,6 +383,10 @@
         <tr>
           <td>Microphone</td>
           <td>Calls with agents, and dictated messages.</td>
+        </tr>
+        <tr>
+          <td>Speech recognition (iPhone)</td>
+          <td>Messages dictated with the phone's built-in mic.</td>
         </tr>
         <tr>
           <td>Camera</td>

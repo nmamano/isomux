@@ -13,6 +13,10 @@ const { fireEvent, render, act } = await import("@testing-library/react");
 const { VoiceSection } = await import("./VoiceSection.tsx");
 const { asMember, onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
+const { appShell } = await import("../test-support/app-shell.ts");
+const { ANDROID_ISOMUX_APP } = await import("../test-support/ios-browsers.ts");
+const { openAppChannel } = await import("../app-channel.ts");
+const { runTestFileResets } = await import("../test-file-resets.ts");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { createElement } = await import("react");
 const { DEFAULT_VOICE_NAMES, VOICE_CENTS_PER_MINUTE, VOICE_NAMES } =
@@ -233,6 +237,40 @@ it("shows the mic's note for the mic that is picked and for this device, and no 
     });
     picked.unmount();
     held = null;
+  }
+});
+
+// The page can be open before the app speaks, and the app says hello again.
+it("in our app, the built-in mic's note follows the app's hello", async () => {
+  const real = navigator.userAgent;
+  stubGlobal("SpeechRecognition", class {});
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: ANDROID_ISOMUX_APP,
+  });
+  try {
+    const shell = appShell(["call"]);
+    openAppChannel();
+    const view = render(page());
+    await settle();
+    const seen = [notes(view.container)];
+    for (const takes of [["dictate"], []]) {
+      act(() => shell.say({ type: "hello", phone: "android", takes }));
+      seen.push(notes(view.container));
+    }
+    expect(seen).toEqual([
+      ["mic-browser-missing"],
+      ["mic-browser"],
+      ["mic-browser-missing"],
+    ]);
+    view.unmount();
+  } finally {
+    delete window.isomuxApp;
+    runTestFileResets();
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: real,
+    });
   }
 });
 

@@ -2248,12 +2248,12 @@ Cosas que puedes hacer por él:
   "integrations.voice.micBrowser":
     "El texto aparece mientras hablas. Di «coma», «punto», etc. para puntuar. Haz una pausa y di «enviar» para enviarlo.",
   "integrations.voice.micBrowserMissing":
-    "El micrófono del navegador no funciona aquí. Elige Google u OpenAI.",
+    "El micrófono integrado no funciona aquí. Elige Google u OpenAI.",
   "integrations.voice.micRecorded":
     "El texto aparece al detener el micrófono, ya puntuado. Termina con «enviar» para enviarlo.",
   "integrations.voice.readAloud": "Lectura en voz alta",
   "integrations.voice.voiceName": "Voz",
-  "integrations.voice.browser": "Navegador",
+  "integrations.voice.browser": "Integrado",
   "integrations.voice.openai": "OpenAI",
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
@@ -4062,6 +4062,12 @@ Cosas que puedes hacer por él:
   "logView.voice.noMicrophone": "No se ha encontrado ningún micrófono.",
   "logView.voice.network":
     "La entrada de voz no ha podido conectar con el servicio de voz.",
+  "logView.voice.phoneRecognizer":
+    "El reconocimiento de voz no está disponible. Comprueba en los ajustes del teléfono que Isomux puede usarlo.",
+  "logView.voice.language":
+    "El micrófono integrado no conoce tu idioma. Elige Google u OpenAI.",
+  "logView.voice.noWords":
+    "El micrófono integrado no ha oído ninguna palabra. Vuelve a intentarlo, o elige Google u OpenAI.",
   "logView.voice.failed": "La entrada de voz ha fallado.",
   "logView.voice.speak": "Leer en voz alta",
   "logView.voice.stop": "Parar",
@@ -4081,7 +4087,7 @@ Cosas que puedes hacer por él:
   "voice.quotaReached":
     "Esta clave de {engine} ha llegado a su límite o se ha quedado sin saldo.",
   "voice.retry": "Reintentar",
-  "voice.useBrowser": "Usar las voces del navegador",
+  "voice.useBrowser": "Usar las voces integradas",
   "voice.keyMissing.askOwner":
     "Pide a un propietario de la oficina que añada {name} para usar {engine}.",
   "voice.mic.keyMissing": "Añade {name} para usar el micrófono con {engine}.",
@@ -6681,7 +6687,7 @@ Cosas que puedes hacer por él:
     "El servidor lo envía a las empresas de IA que usa la oficina, por ejemplo Anthropic, OpenAI o Google.",
   "mobile.consent.voice.title": "Quién recibe tu voz",
   "mobile.consent.voice.text":
-    "En una llamada, el sonido va directamente de este teléfono a Google. Cuando dictas un mensaje, va al servidor de la oficina, y de ahí a Google u OpenAI.",
+    "En una llamada, el sonido va directamente de este teléfono a Google. Cuando dictas un mensaje con el micrófono integrado del teléfono, puede ir a {company}. Si eliges Google u OpenAI para el micrófono, va al servidor de la oficina, y de ahí a ellos.",
   "mobile.report.title": "Denunciar contenido de IA",
   "mobile.report.about":
     "Esto llega a Isomux, que hace esta app, no a tu oficina. Si quieres una respuesta, añade tu correo electrónico.",

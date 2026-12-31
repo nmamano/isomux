@@ -2190,12 +2190,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.micBrowser":
     'Text appears as you speak. Say "comma", "period", etc. to punctuate. Pause, then say "submit" to send.',
   "integrations.voice.micBrowserMissing":
-    "The browser mic doesn't work here. Pick Google or OpenAI.",
+    "The built-in mic doesn't work here. Pick Google or OpenAI.",
   "integrations.voice.micRecorded":
     'Text appears when you stop the mic, already punctuated. End with "submit" to send it.',
   "integrations.voice.readAloud": "Read aloud",
   "integrations.voice.voiceName": "Voice",
-  "integrations.voice.browser": "Browser",
+  "integrations.voice.browser": "Built-in",
   "integrations.voice.openai": "OpenAI",
   "integrations.voice.google": "Google",
   "integrations.voice.free": "free",
@@ -3922,6 +3922,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Voice input is blocked. Select the icon left of the address and allow the microphone.",
   "logView.voice.noMicrophone": "No microphone was found.",
   "logView.voice.network": "Voice input could not reach the speech service.",
+  "logView.voice.phoneRecognizer":
+    "Speech recognition is not available. Check in your phone's settings that Isomux may use it.",
+  "logView.voice.language":
+    "The built-in mic does not know your language. Pick Google or OpenAI.",
+  "logView.voice.noWords":
+    "The built-in mic heard no words. Try again, or pick Google or OpenAI.",
   "logView.voice.failed": "Voice input failed.",
   "logView.voice.speak": "Speak",
   "logView.voice.stop": "Stop",
@@ -3940,7 +3946,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.quotaReached":
     "This {engine} key has reached its limit or has no credit left.",
   "voice.retry": "Retry",
-  "voice.useBrowser": "Use browser voices",
+  "voice.useBrowser": "Use built-in voices",
   "voice.keyMissing.askOwner":
     "Ask an office owner to add {name} to use {engine}.",
   "voice.mic.keyMissing": "Add {name} to use the {engine} mic.",
@@ -6503,7 +6509,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The server sends it on to the AI companies that the office uses, for example Anthropic, OpenAI or Google.",
   "mobile.consent.voice.title": "Who gets your voice",
   "mobile.consent.voice.text":
-    "In a call, the sound goes from this phone straight to Google. When you dictate a message, it goes to the office's server, and from there to Google or OpenAI.",
+    "In a call, the sound goes from this phone straight to Google. When you dictate a message with the phone's built-in mic, it can go to {company}. If you pick Google or OpenAI for the mic, it goes to the office's server, and from there to them.",
   "mobile.report.title": "Report AI content",
   "mobile.report.about":
     "This goes to Isomux, the maker of this app, not to your office. If you want an answer, add your email address.",

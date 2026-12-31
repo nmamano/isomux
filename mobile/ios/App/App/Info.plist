@@ -28,6 +28,8 @@
 	<string>To save a picture from an agent.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>To talk with your agents.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>To write down the messages that you dictate.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
