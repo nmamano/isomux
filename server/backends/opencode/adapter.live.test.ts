@@ -814,9 +814,9 @@ describe("OpenCode pinned transport", () => {
   // cancel makes the subagent report to the child, which wakes and reports to
   // the agent, which wakes too: each is cut at its start. The cases without a
   // real server are in nested-subagents.test.ts.
-  // Quarantined (task f27bf552): a woken run's text sometimes comes after the
-  // Stop.
-  it.skipIf(true)(
+  // The interrupt of the woken child is held back, so its report always comes
+  // after the next message was sent (task f27bf552).
+  it.skipIf(!LIVE)(
     "a Stop ends a subagent's own subagent, wakes nobody, and the next message runs",
     async () => {
       const h = await liveSubagentSession(
@@ -849,6 +849,27 @@ describe("OpenCode pinned transport", () => {
       expect(h.shown().at(-1)).toBe("background:live nested helper");
       expect(h.ends(), "the owned turn's end").toBe(0);
       const before = h.shown().length;
+      // The Stop's interrupts, by session: the agent's own, then the child's.
+      const interrupted: string[] = [];
+      let sentAt = 0;
+      let heldUntil = 0;
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+        const session = /\/session\/([^/]+)\/interrupt$/.exec(
+          String(input),
+        )?.[1];
+        if (session && !interrupted.includes(session)) {
+          interrupted.push(session);
+          if (interrupted.length === 2) {
+            const deadline = Date.now() + 10_000;
+            while (sentAt === 0 && Date.now() < deadline) await Bun.sleep(5);
+            await Bun.sleep(300);
+            heldUntil = Date.now();
+          }
+        }
+        return realFetch(input, init);
+      }) as typeof fetch;
+      liveCleanup.push(() => void (globalThis.fetch = realFetch));
       await h.session.abort();
       await livePhase("after the stop", async () => {
         const deadline = Date.now() + 10_000;
@@ -859,6 +880,7 @@ describe("OpenCode pinned transport", () => {
           await Bun.sleep(10);
       });
       // At once: the reports are still on their way.
+      sentAt = Date.now();
       await h.session.send(h.next);
       await livePhase("next message", async () => {
         const deadline = Date.now() + 20_000;
@@ -866,6 +888,8 @@ describe("OpenCode pinned transport", () => {
         // Longer than a woken request takes.
         await Bun.sleep(4_000);
       });
+      // The condition: the child's interrupt went out after the message.
+      expect(heldUntil, "the held interrupt").toBeGreaterThan(sentAt);
       // MUTANT: the Stop reaches the agent's own subagents only.
       expect(h.seen.grandchildCut, "nested requests cut").toBe(
         h.seen.grandchild,
@@ -874,8 +898,8 @@ describe("OpenCode pinned transport", () => {
       expect(h.seen.childWokenCut, "woken child's requests cut").toBe(
         h.seen.childWoken,
       );
-      // MUTANT: the message's execution is cut as a report's; or a report
-      // opens a turn after the Stop.
+      // MUTANT: the message's execution is cut as a report's; or the message
+      // does not wait for the child's report, which then wakes the agent.
       expect(h.shown().slice(before)).toEqual([
         "background:none",
         "end:interrupted",

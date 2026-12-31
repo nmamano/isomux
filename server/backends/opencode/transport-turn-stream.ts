@@ -9,6 +9,7 @@ import {
   OPENCODE_SERVER_STOPPED_FAILURE,
 } from "./failure-texts.ts";
 import { asRecord, listData, parseSseChunk } from "./records.ts";
+import { type CutRuns, cutRunsOf } from "./stopped-subagents.ts";
 import type { OpenCodeLease } from "./supervisor.ts";
 import {
   OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
@@ -75,6 +76,7 @@ export async function consumeEvents(
 ): Promise<void> {
   const lease = at.session.lease!;
   const serverPid = lease.pid;
+  const cutRuns = opened ? null : cutRunsOf(sessionId);
   let reader: ReadableStreamDefaultReader<Uint8Array>;
   if (opened) reader = opened.reader;
   else {
@@ -101,6 +103,7 @@ export async function consumeEvents(
       input: at.turn.input,
     },
     reader,
+    cutRuns,
     opened,
   );
   stream.start();
@@ -152,6 +155,7 @@ class TurnStream {
     private readonly at: TurnAccess,
     private readonly turn: StreamTurn,
     private reader: ReadableStreamDefaultReader<Uint8Array>,
+    cutRuns: CutRuns | null,
     opened?: OpenedEventStream,
   ) {
     this.decoder = opened?.decoder ?? new TextDecoder();
@@ -169,6 +173,7 @@ class TurnStream {
         armProgress: () => this.armProgress(),
         holdProgress: () => this.holdProgress(),
       },
+      cutRuns,
     );
     this.journal = new StreamJournal(at, turn.sessionId, this.frames.progress);
   }

@@ -52,6 +52,13 @@ export function frameSession(frame: Record<string, unknown>): string | null {
   );
 }
 
+// The frames that end an execution.
+export const TERMINAL_FRAMES = new Set([
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+]);
+
 function parseFrame(data: string): Record<string, unknown> | null {
   try {
     return asRecord(JSON.parse(data));

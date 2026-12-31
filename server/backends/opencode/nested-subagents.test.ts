@@ -15,9 +15,15 @@ import {
   fakeOpenCode,
   fakeSupervisor,
   settleUntil,
+  type FakeOptions,
 } from "./fake-opencode-v2.ts";
 import { subagentTree } from "./fake-subagent-tree.ts";
-import { StoppedSubagents } from "./stopped-subagents.ts";
+import {
+  cutRunsOf,
+  releaseFollowedStops,
+  settleFollowedStops,
+  StoppedSubagents,
+} from "./stopped-subagents.ts";
 import { OpenCodeTransport } from "./transport.ts";
 import { OPENCODE_WAKE_WAIT_MS } from "./transport-background.ts";
 import type {
@@ -76,12 +82,14 @@ function harness(options: {
   replyMs?: number;
   // How long the agent's run lasts that only a report woke.
   wokenMs?: number;
+  stopMs?: number;
   // What the agent does in its second turn, before it answers.
   second?: () => Promise<void>;
 }) {
   const tree = subagentTree({
     session: AGENT,
     wokenMs: options.wokenMs,
+    stopMs: options.stopMs,
     answer: async (n) => {
       if (n === 1) {
         for (const child of options.children) tree.spawn(AGENT, child);
@@ -277,6 +285,21 @@ describe("a message right after a Stop", () => {
     return shown(events).slice(-2);
   };
   const REPLY = ["text:Reply 2.", "end:completed"];
+  // Sends "next", up to the last request before its prompt.
+  const sendNext = async (h: Harness, session: BackendSession) => {
+    const models = h.fake.count("model.select");
+    void session.send("next");
+    await until(() => h.fake.count("model.select") > models);
+    expect(h.fake.count("model.select"), "the turn began").toBe(models + 1);
+  };
+  const works = (h: Harness) => h.tree.works(AGENT);
+  // The events that a chat shows.
+  const cards = (events: NormalizedEvent[]) =>
+    events.flatMap(({ kind }) =>
+      ["model_call", "background_tasks", "system_init"].includes(kind)
+        ? []
+        : [kind],
+    );
 
   for (const how of Object.keys(HOW) as (keyof typeof HOW)[]) {
     it(`runs on ${how} when it comes with a stopped subagent's report`, async () => {
@@ -324,51 +347,228 @@ describe("a message right after a Stop", () => {
       expect(await answered(next.events)).toEqual(REPLY);
     });
 
-    it(`runs on ${how} while a stopped child still has its report to come`, async () => {
-      const h = await nested(
-        "the child is idle and the grandchild works",
-        first(how),
-        150,
-      );
-      const release = h.tree.holdStart(CHILD);
+    // The report of the child reaches the agent after the message was sent.
+    for (const late of ["starts", "stops"] as const)
+      it(`runs on ${how} when a stopped child ${late} late, and its report shows nothing`, async () => {
+        const h = await nested(
+          "the child is idle and the grandchild works",
+          first(how),
+          150,
+        );
+        // Only the Stop's interrupt ends the woken child.
+        h.tree.holdWoken(true);
+        const release =
+          late === "starts"
+            ? h.tree.holdStart(CHILD)
+            : h.tree.holdInterrupt(CHILD);
+        const next = await HOW[how](h);
+        await until(() =>
+          late === "starts"
+            ? h.tree.waiting(CHILD).includes("subagent")
+            : h.tree.works(CHILD),
+        );
+        const before = shown(next.events).length;
+        await sendNext(h, next.session);
+        // Long enough for a prompt that does not wait to go out.
+        await until(() => h.fake.count("prompt") > 1, 50);
+        release();
+        await answered(next.events);
+        await h.quiet();
+        // MUTANT: the message goes out before the child's report came, which
+        // then wakes the agent: during the answer, or for a turn of its own.
+        expect(shown(next.events).slice(before)).toEqual(REPLY);
+        expect(h.tree.running(), "the child was stopped too").toEqual([]);
+      });
+
+    // The turn of the message reads the stream from before its prompt, so it
+    // sees what a woken run writes until the Stop's interrupt cuts it.
+    for (const what of [
+      "a part of a text",
+      "a step and a tool's call",
+      "all of its answer",
+    ] as const)
+      it(`runs on ${how}, and ${what} of a cut run does not show`, async () => {
+        const h = harness({
+          children: [CHILD],
+          first: first(how),
+          wokenMs: 5,
+          // The run's last frames come after the prompt.
+          stopMs: 40,
+        });
+        await start(h);
+        if (what !== "all of its answer") h.tree.writeWoken(what);
+        const wake = h.tree.holdStart(AGENT);
+        const land = h.tree.holdInterrupt(AGENT);
+        const next = await HOW[how](h);
+        await until(() => h.tree.waiting(AGENT).includes("subagent"));
+        const before = next.events.length;
+        const model = h.tree.holdModel();
+        await sendNext(h, next.session);
+        const from = h.tree.runs.length;
+        const interrupts = h.fake.count("interrupt");
+        wake();
+        await until(() => h.fake.count("interrupt") > interrupts);
+        // The run that ended by itself did so before the interrupt landed.
+        if (what === "all of its answer") await until(() => !works(h));
+        await Bun.sleep(10);
+        land();
+        model();
+        await answered(next.events);
+        // The conditions: a report's run came first, and how it ended.
+        expect(
+          h.tree.runs.slice(from).map(({ inputs, end }) => ({ inputs, end })),
+        ).toEqual([
+          {
+            inputs: ["subagent"],
+            end: what === "all of its answer" ? "succeeded" : "interrupted",
+          },
+          { inputs: ["user"], end: "succeeded" },
+        ]);
+        // MUTANT: only a part that is open when the run ends is dropped.
+        expect(cards(next.events.slice(before))).toEqual([
+          "assistant_text",
+          "turn_completed",
+        ]);
+        expect(shown(next.events.slice(before))).toEqual(REPLY);
+      });
+
+    // The turn sees no start of that run, only its last frames.
+    it(`runs on ${how}, and a cut run that began before the turn does not show`, async () => {
+      const h = harness({ children: [CHILD], first: first(how), stopMs: 200 });
+      await start(h);
+      h.tree.writeWoken("a part of a text");
+      const from = h.tree.runs.length;
       const next = await HOW[how](h);
-      await until(() => h.tree.waiting(CHILD).includes("subagent"));
-      void next.session.send("next");
-      await until(() => h.tree.works(AGENT));
-      release();
-      expect(await answered(next.events)).toEqual(REPLY);
-      await h.quiet();
-      expect(h.tree.running(), "the child was stopped too").toEqual([]);
+      await until(() => h.tree.runs.length > from);
+      const before = next.events.length;
+      await sendNext(h, next.session);
+      expect(h.tree.runs[from], "the condition").toMatchObject({
+        inputs: ["subagent"],
+        end: null,
+      });
+      await answered(next.events);
+      expect(h.tree.runs[from].end).toBe("interrupted");
+      // MUTANT: only a run whose start the turn saw is dropped; or the Stop
+      // follows no more once it sent the interrupt.
+      expect(cards(next.events.slice(before))).toEqual([
+        "assistant_text",
+        "turn_completed",
+      ]);
+      expect(shown(next.events.slice(before))).toEqual(REPLY);
     });
   }
 
-  // The wake's interrupt went out before the prompt: it must not land on it.
-  it("waits for an interrupt that is on its way", async () => {
-    const h = harness({ children: [CHILD], first: "open" });
+  // Other work's end came with the report: the agent answers it.
+  it("shows the answer to a shell's end that came with a stopped subagent's report", async () => {
+    const h = harness({ children: [CHILD], first: "open", wokenMs: 5 });
     await start(h);
+    h.tree.startShell("shl_1");
+    await until(() => desk(h.events).at(-1) === `${CHILD},shl_1`);
     const wake = h.tree.holdStart(AGENT);
-    const next = await HOW["the same session"](h);
+    const { session, events } = await HOW["the same session"](h);
     await until(() => h.tree.waiting(AGENT).includes("subagent"));
-    const interrupts = h.fake.count("interrupt");
-    const land = h.tree.holdInterrupt(AGENT);
+    const before = events.length;
+    const model = h.tree.holdModel();
+    await sendNext(h, session);
+    const from = h.tree.runs.length;
+    h.tree.endShell("shl_1");
     wake();
-    await until(() => h.fake.count("interrupt") > interrupts);
-    expect(h.fake.count("interrupt"), "the wake's interrupt").toBe(
-      interrupts + 1,
-    );
-    void next.session.send("next");
-    // Long enough for a prompt that does not wait to go out.
-    await until(() => h.fake.count("prompt") > 1, 300);
-    land();
-    // MUTANT: the prompt goes out first, and the interrupt silences it.
-    expect(await answered(next.events)).toEqual(REPLY);
+    await until(() => h.tree.runs.length > from && !works(h));
+    await Bun.sleep(10);
+    model();
+    await answered(events);
+    expect(h.tree.runs[from], "the condition").toMatchObject({
+      inputs: ["subagent", "shell"],
+      end: "succeeded",
+    });
+    // MUTANT: everything before the message's own input is dropped.
+    expect(shown(events.slice(before))).toEqual(["text:WOKE", ...REPLY]);
   });
 
-  // As for a failed turn's stop (previousSessionStop): a request without an
-  // answer must not hold the agent for good.
-  it("goes out when that interrupt gets no answer in time", async () => {
+  // A subagent that its own shell woke works for as long as it needs.
+  it("does not wait for a subagent that other work woke", async () => {
+    const h = await nested(
+      "the child is idle and the grandchild works",
+      "open",
+    );
+    h.tree.startShell("shl_child", CHILD);
+    await until(() => desk(h.events).at(-1)!.includes("shl_child"));
+    h.tree.holdWoken(true);
+    const land = h.tree.holdInterrupt(GRANDCHILD);
+    const { session, events } = await HOW["the same session"](h);
+    h.tree.endShell("shl_child");
+    await until(() => h.tree.works(CHILD));
+    await sendNext(h, session);
+    land();
+    // MUTANT: the wait is for each subagent that the Stop named.
+    expect(await answered(events)).toEqual(REPLY);
+    expect(h.tree.works(CHILD), "the condition").toBe(true);
+    h.tree.finish(CHILD);
+  });
+
+  // The message waits for a child's report when the member stops its turn.
+  for (const end of ["a second Stop", "a close"] as const)
+    it(`does not go out after ${end}, and the report still wakes nobody`, async () => {
+      const h = await nested(
+        "the child is idle and the grandchild works",
+        "open",
+      );
+      h.tree.holdWoken(true);
+      const release = h.tree.holdInterrupt(CHILD);
+      const { session, events } = await HOW["the same session"](h);
+      await until(() => h.tree.works(CHILD));
+      const before = shown(events).length;
+      const from = h.tree.runs.length;
+      await sendNext(h, session);
+      await until(() => h.fake.count("prompt") > 1, 50);
+      if (end === "a close") session.close();
+      else {
+        await session.abort();
+        // MUTANT: the wait goes on after the Stop.
+        await until(() => ends(events) > 1, 500);
+        expect(shown(events).slice(before)).toEqual(["end:interrupted"]);
+      }
+      expect(h.tree.works(CHILD), "the report is still to come").toBe(true);
+      release();
+      await h.quiet();
+      expect(h.fake.count("prompt"), "no prompt").toBe(1);
+      // MUTANT: the first Stop follows the agent no more once the message's
+      // wait ends, so the child's report wakes it.
+      expect(uncut(h, from)).toEqual([]);
+      if (end === "a second Stop")
+        expect(shown(events).slice(before)).toEqual(["end:interrupted"]);
+    });
+
+  // The wake's interrupt went out before the prompt: it must not land on it.
+  // With other work's end after it, no interrupt of the prompt's own follows.
+  for (const other of [false, true])
+    it(`waits for an interrupt that is on its way${other ? " when a shell ended meanwhile" : ""}`, async () => {
+      const h = harness({ children: [CHILD], first: "open" });
+      await start(h);
+      if (other) h.tree.startShell("shl_1");
+      const wake = h.tree.holdStart(AGENT);
+      const next = await HOW["the same session"](h);
+      await until(() => h.tree.waiting(AGENT).includes("subagent"));
+      const interrupts = h.fake.count("interrupt");
+      const land = h.tree.holdInterrupt(AGENT);
+      wake();
+      await until(() => h.fake.count("interrupt") > interrupts);
+      expect(h.fake.count("interrupt"), "the wake's interrupt").toBe(
+        interrupts + 1,
+      );
+      if (other) h.tree.endShell("shl_1");
+      void next.session.send("next");
+      // Long enough for a prompt that does not wait to go out.
+      await until(() => h.fake.count("prompt") > 1, 300);
+      land();
+      // MUTANT: the prompt goes out first, and the interrupt silences it.
+      expect(await answered(next.events)).toEqual(REPLY);
+    });
+
+  // A child stopped on a clock that the test drives. The agent's turns stay
+  // open.
+  const clocked = async (deadlineMs: number, fakeOptions?: FakeOptions) => {
     const clock = drivenClock();
-    const deadlineMs = 1_000;
     const tree = subagentTree({
       session: AGENT,
       answer: async (n) => {
@@ -376,7 +576,7 @@ describe("a message right after a Stop", () => {
         return "open";
       },
     });
-    const fake = fakeOpenCode(tree.fake);
+    const fake = fakeOpenCode({ ...tree.fake, ...fakeOptions });
     tree.attach(fake.emit);
     cleanups.push(fake.restore);
     const transport = new OpenCodeTransport({
@@ -390,27 +590,85 @@ describe("a message right after a Stop", () => {
     });
     closing(tree, () => transport.close());
     const events: NormalizedEvent[] = [];
-    const sink = (event: NormalizedEvent) => void events.push(event);
-    await transport.send([{ type: "text", text: "go" }], sink);
+    const send = (text: string) =>
+      transport.send([{ type: "text", text }], (event) => events.push(event));
+    await send("go");
     // A subagent that did not start yet sends no report.
     await until(() => desk(events).at(-1) === CHILD && tree.works(CHILD));
+    return {
+      clock,
+      tree,
+      fake,
+      events,
+      stop: async () => {
+        await transport.abort();
+        await until(() => ends(events) > 0);
+      },
+      abort: () => transport.abort(),
+      // Up to where the prompt waits, or is out.
+      sendNext: async () => {
+        void send("next");
+        await until(() => fake.calls("POST", /\/model$/).length > 1);
+        await settleUntil(() => false);
+      },
+    };
+  };
+
+  // As for a failed turn's stop (previousSessionStop): a request without an
+  // answer must not hold the agent for good.
+  it("goes out when that interrupt gets no answer in time", async () => {
+    const deadlineMs = 1_000;
+    const { clock, tree, fake, ...h } = await clocked(deadlineMs);
     const wake = tree.holdStart(AGENT);
-    await transport.abort();
-    await until(() => ends(events) > 0);
+    await h.stop();
     await until(() => tree.waiting(AGENT).includes("subagent"));
     const interrupts = fake.count("interrupt");
     cleanups.push(tree.holdInterrupt(AGENT));
     wake();
     await until(() => fake.count("interrupt") > interrupts);
-    void transport.send([{ type: "text", text: "next" }], sink);
-    await until(() => fake.calls("POST", /\/model$/).length > 1);
-    await settleUntil(() => false);
+    await h.sendNext();
     expect(fake.count("prompt"), "the prompt waits").toBe(1);
     clock.advance(deadlineMs);
     await until(() => fake.count("prompt") > 1, 500);
     // MUTANT: a wait without a limit.
     expect(fake.count("prompt")).toBe(2);
   });
+
+  // The Stop's own limit (5 s) is the longest wait for a report.
+  const NEVER = {
+    "a stopped subagent does not end": undefined,
+    "the list of active sessions gets no answer": {
+      hold: { "session.active": "always" },
+    },
+  } satisfies Record<string, FakeOptions | undefined>;
+  for (const [why, fakeOptions] of Object.entries(NEVER)) {
+    it(`goes out at the Stop's limit when ${why}`, async () => {
+      const { clock, tree, fake, ...h } = await clocked(60_000, fakeOptions);
+      cleanups.push(tree.holdInterrupt(CHILD));
+      await h.stop();
+      await h.sendNext();
+      clock.advance(4_900);
+      await settleUntil(() => false);
+      // MUTANT: the prompt does not wait for the child's report.
+      expect(fake.count("prompt"), "the prompt waits").toBe(1);
+      clock.advance(200);
+      await until(() => fake.count("prompt") > 1, 500);
+      // MUTANT: a wait without a limit.
+      expect(fake.count("prompt")).toBe(2);
+    });
+
+    it(`ends at once with a second Stop when ${why}`, async () => {
+      const { tree, fake, events, ...h } = await clocked(60_000, fakeOptions);
+      cleanups.push(tree.holdInterrupt(CHILD));
+      await h.stop();
+      await h.sendNext();
+      await h.abort();
+      await until(() => ends(events) > 1, 500);
+      // MUTANT: the wait goes on to the Stop's limit.
+      expect(shown(events)).toEqual(["end:interrupted", "end:interrupted"]);
+      expect(fake.count("prompt")).toBe(1);
+    });
+  }
 });
 
 // After a Stop the agent can go on with its subagent, which can go on with its
@@ -518,31 +776,178 @@ describe("another wake around a Stop", () => {
   });
 });
 
-// The stop and the read between turns each have a stream, and either can be
-// ahead. No fake stream falls behind, so this asks the module itself.
-it("does not cut another wake when the stop's own read is behind", async () => {
-  const clock = drivenClock();
-  const stopped = new StoppedSubagents(
-    async (path, { signal }) =>
-      new Response(
-        path === "/api/event"
-          ? new ReadableStream({
-              start: (stream) =>
-                signal!.addEventListener("abort", () => stream.close()),
-            })
-          : null,
-      ),
-    clock.scheduler,
-    1_000,
-  );
-  cleanups.push(() => clock.advance(60_000));
-  stopped.add([CHILD]);
-  await stopped.stop(AGENT, [CHILD], [], new Map());
-  const cuts = (ownWake: boolean) =>
-    stopped.cuts(AGENT, { id: "evt_start" }, ownWake);
-  expect(cuts(false), "the stop still follows the agent").toBe(true);
-  // MUTANT: every start is cut while the stop follows.
-  expect(cuts(true)).toBe(false);
+// Each reader of a stop has a stream of its own, and any can be ahead. No fake
+// stream falls behind, so these ask the module itself.
+describe("when the stop's own read is behind", () => {
+  const behind = async () => {
+    const clock = drivenClock();
+    const interrupted: string[] = [];
+    // The interrupts without an answer yet.
+    const open: (() => void)[] = [];
+    let events: ReadableStreamDefaultController<Uint8Array>;
+    const stopped = new StoppedSubagents(
+      async (path, { signal }) => {
+        if (path.endsWith("/interrupt")) {
+          interrupted.push(path);
+          await new Promise<void>((resolve) => open.push(resolve));
+        }
+        return new Response(
+          path === "/api/event"
+            ? new ReadableStream({
+                start: (stream) => {
+                  events = stream;
+                  signal!.addEventListener("abort", () => stream.close());
+                },
+              })
+            : JSON.stringify({ data: {} }),
+        );
+      },
+      clock.scheduler,
+      1_000,
+    );
+    // Ends the stop, which the next case's agent would wait for.
+    cleanups.push(async () => {
+      clock.advance(60_000);
+      for (const answer of open.splice(0)) answer();
+      await settleUntil(() => false);
+    });
+    stopped.add([CHILD]);
+    await stopped.stop(AGENT, [CHILD], [], new Map([[CHILD, "job_child"]]));
+    return {
+      stopped,
+      interrupted,
+      open,
+      // The stop's read gets the report of the child, and the run it starts.
+      catchUp: () => {
+        const frame = (type: string, data: object) =>
+          events.enqueue(
+            new TextEncoder().encode(
+              `data: ${JSON.stringify({ id: `evt_${type}`, type, data: { sessionID: AGENT, ...data } })}\n\n`,
+            ),
+          );
+        frame("session.inbox.enqueued", {
+          inboxID: "inb_1",
+          item: {
+            type: "synthetic",
+            payload: { metadata: { source: "subagent", childID: CHILD } },
+          },
+        });
+        frame("session.execution.started", {});
+      },
+    };
+  };
+
+  it("does not cut another wake", async () => {
+    const { stopped } = await behind();
+    const cuts = (ownWake: boolean) =>
+      stopped.cuts(AGENT, { id: "evt_start" }, ownWake);
+    expect(cuts(false), "the stop still follows the agent").toBe(true);
+    // MUTANT: every start is cut while the stop follows.
+    expect(cuts(true)).toBe(false);
+  });
+
+  // The report is in, and the stop did not see the run that it started. The
+  // prompt would wait for that run's whole answer.
+  it("interrupts the agent once before a prompt", async () => {
+    const { stopped, interrupted, open } = await behind();
+    let settled = false;
+    const wait = settleFollowedStops(AGENT, new AbortController().signal).then(
+      () => (settled = true),
+    );
+    await settleUntil(() => false);
+    // MUTANT: only a run that the stop's read saw is interrupted.
+    expect(interrupted).toEqual([`/api/session/${AGENT}/interrupt`]);
+    // MUTANT: the prompt overtakes the interrupt, which then stops it.
+    expect(settled).toBe(false);
+    open.shift()!();
+    await wait;
+    releaseFollowedStops(AGENT);
+    // MUTANT: the stop still cuts the agent's runs after the prompt.
+    expect(stopped.cuts(AGENT, { id: "evt_start" }, false)).toBe(false);
+  });
+
+  // An interrupt that lands after the prompt silences it: the message then
+  // gets no answer at all.
+  it("leaves no interrupt on its way when its read catches up meanwhile", async () => {
+    const { interrupted, open, catchUp } = await behind();
+    let openAtPrompt = -1;
+    const wait = settleFollowedStops(AGENT, new AbortController().signal).then(
+      () => {
+        releaseFollowedStops(AGENT);
+        openAtPrompt = open.length;
+      },
+    );
+    await settleUntil(() => interrupted.length > 0);
+    expect(open.length, "the last interrupt is on its way").toBe(1);
+    catchUp();
+    await settleUntil(() => false);
+    while (openAtPrompt < 0 && open.length > 0) {
+      open.shift()!();
+      await settleUntil(() => false);
+    }
+    await wait;
+    // MUTANT: the prompt waits only for the interrupts that were on their way
+    // when the last one went out.
+    expect(openAtPrompt).toBe(0);
+  });
+
+  it("waits for an older interrupt that is answered after the last one", async () => {
+    const { interrupted, open, catchUp } = await behind();
+    catchUp();
+    await settleUntil(() => interrupted.length > 0);
+    let settled = false;
+    const wait = settleFollowedStops(AGENT, new AbortController().signal).then(
+      () => (settled = true),
+    );
+    await settleUntil(() => interrupted.length > 1);
+    expect(open.length, "the older and the last are on their way").toBe(2);
+    open.pop()!();
+    await settleUntil(() => false);
+    // MUTANT: the prompt waits only for the newest interrupt.
+    expect(settled).toBe(false);
+    open.shift()!();
+    await wait;
+  });
+
+  // A second Stop takes the message back. The next one must not overtake the
+  // interrupt that the first one sent.
+  it("waits for the last interrupt also after a second Stop ended the wait", async () => {
+    const { stopped, interrupted, open } = await behind();
+    const secondStop = new AbortController();
+    const first = settleFollowedStops(AGENT, secondStop.signal);
+    await settleUntil(() => interrupted.length > 0);
+    secondStop.abort();
+    await first;
+    expect(open.length, "the last interrupt has no answer").toBe(1);
+    // No prompt went out, so the read between turns sees the run it silences.
+    // MUTANT: the stop cuts nothing after its last interrupt.
+    expect(stopped.cuts(AGENT, { id: "evt_start" }, false)).toBe(true);
+    let settled = false;
+    const next = settleFollowedStops(AGENT, new AbortController().signal).then(
+      () => (settled = true),
+    );
+    await settleUntil(() => false);
+    // MUTANT: only the wait that sent the last interrupt knows of it.
+    expect(settled).toBe(false);
+    open.shift()!();
+    await next;
+  });
+
+  it("shows in a turn only the runs that other work woke", async () => {
+    await behind();
+    const runs = cutRunsOf(AGENT)!;
+    const queued = (inboxID: string, metadata: object) =>
+      runs.read("session.inbox.enqueued", {
+        data: { inboxID, item: { type: "synthetic", payload: { metadata } } },
+      });
+    const start = (id: string) =>
+      runs.read("session.execution.started", { id });
+    queued("inb_1", { source: "subagent", childID: CHILD });
+    expect(start("evt_1"), "a report's run is cut").toBe(true);
+    queued("inb_2", { source: "shell", shellID: "shl_1" });
+    // MUTANT: every start is cut while the stop follows.
+    expect(start("evt_2")).toBe(false);
+  });
 });
 
 // The child is idle and the grandchild works, after the agent's turn, on a

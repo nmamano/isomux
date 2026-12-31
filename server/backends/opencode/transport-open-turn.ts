@@ -25,6 +25,8 @@ export class OpenTurn {
   // admitted now could only wait for the next turn, so steer() refuses it.
   closing = false;
   abortRequested = false;
+  // Ends the prompt's wait for the reports of an earlier stop.
+  endStopWait: (() => void) | null = null;
   // The open turn did something a second prompt could repeat or contradict:
   // a frame of its run beyond the input's queueing, or a steer (task
   // 824be3df). Only a turn without one is retried.

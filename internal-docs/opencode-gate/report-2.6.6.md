@@ -65,7 +65,11 @@ with `GATE_V1_BIN` = 2.4.4 and `GATE_V2_BIN` = 2.6.6.
   (new) does not prevent it, and interrupting a child that runs with no job
   wakes the agent too. The stop now follows the reports up the chain and
   interrupts each execution they start, until a prompt or other work's end
-  reaches that session. Between turns, a subagent whose own subagent ended
+  reaches that session. A prompt waits until `GET /api/session/active` lists
+  none of the stopped subagents, which is when every report is in, and
+  interrupts the agent's session once before it goes out. The interrupt closes
+  a part that streams with `session.text.ended`; the turn of the prompt shows
+  nothing of an execution that the stop cut. Between turns, a subagent whose own subagent ended
   counts as running until its own end, so it stays on the desk, keeps its
   office calls, and a Stop reaches it.
 - **F4: the compaction point.** Automatic handoff must act before OpenCode

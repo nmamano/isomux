@@ -10,6 +10,7 @@ import {
   numberField,
   parseSseChunk,
   stringField,
+  TERMINAL_FRAMES,
 } from "./records.ts";
 import { StoppedSubagents } from "./stopped-subagents.ts";
 import { safeJournalName } from "./transport-failures.ts";
@@ -872,9 +873,3 @@ export class OpenCodeBackground {
 function childOf(key: string): string | null {
   return key.startsWith("agent:") ? key.slice("agent:".length) : null;
 }
-
-export const TERMINAL_FRAMES = new Set([
-  "session.execution.succeeded",
-  "session.execution.failed",
-  "session.execution.interrupted",
-]);

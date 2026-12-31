@@ -16,7 +16,11 @@ import { OpenCodeUnsupportedHostError } from "./runtime.ts";
 import { msg } from "../../../shared/i18n/log-message.ts";
 import { asRecord, listData, stringField } from "./records.ts";
 import { fillAuthority, untilAborted } from "./transport-helpers.ts";
-import { releaseFollowedStops } from "./stopped-subagents.ts";
+import {
+  OPENCODE_INPUT_PREFIX,
+  releaseFollowedStops,
+  settleFollowedStops,
+} from "./stopped-subagents.ts";
 import { OPENCODE_SERVER_STOPPED_FAILURE } from "./failure-texts.ts";
 import { OpenCodeBackground } from "./transport-background.ts";
 import { OpenTurn, type TurnAccess } from "./transport-open-turn.ts";
@@ -707,17 +711,18 @@ export class OpenCodeTransport {
           }),
         });
         if (stale()) return;
-        await releaseFollowedStops(sessionId);
+        await this.stopReportsIn(sessionId, controller.signal);
         if (stale()) return;
         if (this.turn.abortRequested) {
           emitHere({ kind: "turn_completed", status: "interrupted" });
           return;
         }
+        releaseFollowedStops(sessionId);
         step = "prompt";
         // The transport names the input, so a lost prompt is found by its id
         // even when its answer never came (task 864e01b1). A retry names its
         // input anew.
-        const chosen = `msg_isomux-input-${randomUUID()}`;
+        const chosen = `${OPENCODE_INPUT_PREFIX}${randomUUID()}`;
         promptInput = chosen;
         promptOut = true;
         const postPrompt = () => {
@@ -829,6 +834,23 @@ export class OpenCodeTransport {
     };
     await runAttempt(1);
     return taken;
+  }
+
+  // Waits until no report of an earlier stop can wake the agent. A stop of this
+  // turn ends the wait, and so does the turn's end.
+  private async stopReportsIn(
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const waiting = new AbortController();
+    const end = () => waiting.abort();
+    this.turn.endStopWait = end;
+    if (this.turn.abortRequested) end();
+    await settleFollowedStops(
+      sessionId,
+      AbortSignal.any([waiting.signal, signal]),
+    );
+    if (this.turn.endStopWait === end) this.turn.endStopWait = null;
   }
 
   // The shared server was lost under the turn, and nothing the turn did
@@ -954,6 +976,7 @@ export class OpenCodeTransport {
     }
     if (!this.session.sessionId) return;
     this.turn.abortRequested = true;
+    this.turn.endStopWait?.();
     await this.background.rejectPendingPermission();
     // No resume: queued input stays parked (T5).
     await this.session

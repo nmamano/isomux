@@ -12,6 +12,11 @@
 // - An interrupt silences the doorbell, also of an idle session: an item that
 //   came before it starts nothing. An item that comes while the run stops
 //   starts the next execution.
+// - A run takes new items between two model requests. So a prompt that joins a
+//   run which a report woke is answered after the report, and a report that
+//   comes during an answer gets one of its own after it.
+// - A run that is cut while it writes ends its text first, with what it wrote.
+// - GET /api/session/active lists a session from the moment an item rings it.
 // - Cancelling a running job interrupts its session. Cancelling a job that
 //   ended does nothing.
 //
@@ -24,6 +29,10 @@ import {
   type Frame,
 } from "./fake-opencode-v2.ts";
 
+// What a woken run of the agent has written when it waits for its end: a text
+// that still streams, or a whole step (reasoning, text) and the call of a tool.
+export type Written = "a part of a text" | "a step and a tool's call";
+
 type Item = { id: string; kind: "user" | "subagent" | "shell"; of?: string };
 
 // One execution: what started it or joined it, and how it ended.
@@ -31,6 +40,10 @@ export interface TreeRun {
   session: string;
   inputs: Item["kind"][];
   end: "succeeded" | "interrupted" | null;
+  // The agent's: it waits in a step that only finish() or a stop ends.
+  open?: true;
+  // Frames that close what it writes, when a stop cuts it.
+  closing?: () => object[];
 }
 
 interface Node {
@@ -61,6 +74,8 @@ export function subagentTree(options: {
   answer: (n: number) => Promise<"end" | "open">;
   // How long a run lasts that only reports woke. The agent's says "WOKE".
   wokenMs?: number;
+  // How long a run takes to stop after its interrupt was answered.
+  stopMs?: number;
 }) {
   const wokenMs = options.wokenMs ?? 60;
   let emit: (...frames: object[]) => void = () => {};
@@ -70,9 +85,12 @@ export function subagentTree(options: {
   let prompts = 0;
   // Woken subagents run until finish() while this is set.
   let holdWoken = false;
+  // What a woken run of the agent writes before it waits (writeWoken).
+  let written: Written | null = null;
   // What waits for the test: a session's next start, or an interrupt.
   const startGates = new Map<string, Promise<void>>();
   const interruptGates = new Map<string, Promise<void>>();
+  let modelGate: Promise<void> | null = null;
 
   const add = (id: string, parent: string | null) =>
     nodes.set(id, {
@@ -158,10 +176,18 @@ export function subagentTree(options: {
     await Bun.sleep(5);
     if (target.run !== run || target.state !== "running" || !target.bell)
       return;
+    // The agent takes it itself between two steps.
+    if (!target.parent && !run!.open) return;
     target.bell = false;
     take(target, false);
   };
   const take = (target: Node, first: boolean): void => {
+    const user = deliver(target);
+    if (target.parent) void work(target, target.run!, user, first);
+    else if (first) void steps(target, target.run!, user);
+  };
+  // Whether a prompt is among the items.
+  const deliver = (target: Node): boolean => {
     const items = target.items.splice(0);
     const run = target.run!;
     for (const item of items) {
@@ -173,12 +199,7 @@ export function subagentTree(options: {
         }),
       );
     }
-    void work(
-      target,
-      run,
-      items.some((item) => item.kind === "user"),
-      first,
-    );
+    return items.some((item) => item.kind === "user");
   };
   const live = (target: Node, run: TreeRun) =>
     target.run === run && target.state === "running";
@@ -188,28 +209,58 @@ export function subagentTree(options: {
     user: boolean,
     first: boolean,
   ): Promise<void> => {
-    if (target.parent) {
-      // A subagent's own task runs until finish().
-      if (user || !first || holdWoken) return;
-      await Bun.sleep(wokenMs);
-      if (live(target, run)) end(target, "succeeded");
-      return;
-    }
-    if (user) {
-      const outcome = await options.answer(++prompts);
-      if (outcome === "end" && live(target, run)) end(target, "succeeded");
-      return;
-    }
-    if (!first) return;
+    // A subagent's own task runs until finish().
+    if (user || !first || holdWoken) return;
     await Bun.sleep(wokenMs);
-    // A prompt that joined the run answers in its place.
-    if (!live(target, run) || run.inputs.includes("user")) return;
-    say("msg_woke", "WOKE");
-    end(target, "succeeded");
+    if (live(target, run)) end(target, "succeeded");
   };
-
+  // The agent's run: one step for the items it took, and the next one for
+  // what came meanwhile.
+  const steps = async (
+    target: Node,
+    run: TreeRun,
+    user: boolean,
+  ): Promise<void> => {
+    for (;;) {
+      if (!user) await answerReports(target, run);
+      else if ((await options.answer(++prompts)) === "open") run.open = true;
+      if (!live(target, run)) return;
+      if (run.open) return void join(target);
+      if (!target.bell) return end(target, "succeeded");
+      target.bell = false;
+      user = deliver(target);
+    }
+  };
+  const answerReports = async (target: Node, run: TreeRun): Promise<void> => {
+    if (!written) {
+      await Bun.sleep(wokenMs);
+      if (live(target, run)) say(`msg_woke_${++ids}`, "WOKE");
+      return;
+    }
+    const f = framesOf(options.session);
+    const message = `msg_woke_${++ids}`;
+    const failed = f.stepFailed(message);
+    emit(f.stepStarted(message));
+    if (written === "a part of a text") {
+      emit(f.textDelta(message, "WOKE"));
+      run.closing = () => [f.textEnded(message, "WOKE"), failed];
+    } else {
+      emit(
+        ...f.reasoning(message, "WOKE"),
+        f.textEnded(message, "WOKE"),
+        ...f.toolCalled(message, `call_${message}`, "read", {}),
+      );
+      run.closing = () => [
+        f.toolFailed(message, `call_${message}`, "WOKE"),
+        failed,
+      ];
+    }
+    await new Promise<never>(() => {});
+  };
   const end = (target: Node, outcome: "succeeded" | "interrupted"): void => {
-    target.run!.end = outcome;
+    const run = target.run!;
+    run.end = outcome;
+    if (outcome === "interrupted" && run.closing) emit(...run.closing());
     target.run = null;
     target.state = "idle";
     emit(
@@ -236,7 +287,7 @@ export function subagentTree(options: {
     target.bell = false;
     if (target.state !== "running") return;
     target.state = "stopping";
-    setTimeout(() => end(target, "interrupted"), 5);
+    setTimeout(() => end(target, "interrupted"), options.stopMs ?? 5);
   };
 
   // The agent's own turn stops at once; the gate is for the runs that reports
@@ -271,7 +322,9 @@ export function subagentTree(options: {
     active: () =>
       Object.fromEntries(
         [...nodes.values()].flatMap((entry) =>
-          entry.state === "idle" ? [] : [[entry.id, { type: "running" }]],
+          entry.state === "idle" && !entry.starting
+            ? []
+            : [[entry.id, { type: "running" }]],
         ),
       ),
     sessionsById: {},
@@ -296,6 +349,8 @@ export function subagentTree(options: {
           await Promise.race([land(node(id)), aborted(init?.signal)]);
           return Response.json({ interrupted: true });
         })();
+      if (route === "model.select" && modelGate)
+        return modelGate.then(() => new Response(null, { status: 204 }));
       if (route === "job.cancel") {
         const target = nodes.get(id.replace(/^job_/, ""));
         if (target?.job === "running") {
@@ -377,6 +432,8 @@ export function subagentTree(options: {
       emit(frame(type, data)),
     // While on, a woken subagent runs until finish().
     holdWoken: (on: boolean) => void (holdWoken = on),
+    // The agent's next woken runs write this, and end only by a stop.
+    writeWoken: (what: Written) => void (written = what),
     // The session's next start, or the interrupt of its run (land), waits for
     // the returned call.
     holdStart: (session: string): (() => void) => {
@@ -392,6 +449,16 @@ export function subagentTree(options: {
       interruptGates.set(session, gate.promise);
       return () => {
         interruptGates.delete(session);
+        gate.resolve();
+      };
+    },
+    // A turn's choice of the model waits: its stream is open, and its prompt
+    // is not out.
+    holdModel: (): (() => void) => {
+      const gate = Promise.withResolvers<void>();
+      modelGate = gate.promise;
+      return () => {
+        modelGate = null;
         gate.resolve();
       };
     },

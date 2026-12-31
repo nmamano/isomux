@@ -3,11 +3,17 @@
 import type { NormalizedEvent, TokenUsage } from "../types.ts";
 import { safetyDenialEvent } from "../safety-denial.ts";
 import { openCodeRetryMessage } from "./errors.ts";
-import { asRecord, frameSession, numberField, stringField } from "./records.ts";
+import {
+  asRecord,
+  frameSession,
+  numberField,
+  stringField,
+  TERMINAL_FRAMES,
+} from "./records.ts";
 import type { OpenCodePermissionEnvelope } from "./safety-adapter.ts";
 import { OPENCODE_DENIAL_FRAME } from "./safety-plugin-tool.ts";
 import { allowTokens, stepModelCall } from "./step-tokens.ts";
-import { TERMINAL_FRAMES } from "./transport-background.ts";
+import type { CutRuns } from "./stopped-subagents.ts";
 import {
   OPENCODE_COMPACTION_FAILED_NOTICE,
   OPENCODE_PERMISSION_ID_WARNING,
@@ -39,6 +45,17 @@ export const RUN_START_FRAMES = new Set([
 const OPEN_PART_REPLAY_FRAMES = new Set([
   OPEN_TEXT_REPLAY,
   OPEN_REASONING_REPLAY,
+]);
+
+// What a chat shows of an execution. One that a stop cut shows none of it; its
+// tokens and its open requests still count.
+const SHOWN_EVENTS = new Set<NormalizedEvent["kind"]>([
+  "assistant_text",
+  "thinking",
+  "tool_call",
+  "tool_result",
+  "permission_denied",
+  "system_text",
 ]);
 
 // What a frame does to the turn's stream.
@@ -86,11 +103,14 @@ export class TurnFrames {
   private readonly refusals = new Map<string, string>();
   private readonly seenPermissions = new Set<string>();
   private readonly safetyWarningState = { shown: false };
+  private readonly sink: EventSink;
+  // The stream is in an execution that a stop cuts.
+  private cut = false;
 
   constructor(
     private readonly at: TurnAccess,
     private readonly sessionId: string,
-    private readonly sink: EventSink,
+    sink: EventSink,
     private readonly signal: AbortSignal,
     private readonly input: TurnInput,
     private readonly billedSteps: Map<
@@ -98,7 +118,13 @@ export class TurnFrames {
       { usage?: TokenUsage; cost?: number }
     >,
     private readonly stream: StreamControl,
-  ) {}
+    // Null: no stop is followed.
+    private readonly cutRuns: CutRuns | null,
+  ) {
+    this.sink = (event) => {
+      if (!this.cut || !SHOWN_EVENTS.has(event.kind)) sink(event);
+    };
+  }
 
   // True: the turn ended. A promise only for a frame that must be waited for,
   // a terminal one or a permission request: a wait after any other would come
@@ -151,6 +177,7 @@ export class TurnFrames {
     // Isomux's own replay frames are no OpenCode shape.
     if (!OPEN_PART_REPLAY_FRAMES.has(type))
       at.session.contractShapeSink?.(`sse:${safeJournalName(type)}`);
+    if (own) this.readCut(type, frame);
     if (!RUN_START_FRAMES.has(type)) at.turn.effect = true;
     this.stream.armProgress();
     if (TERMINAL_FRAMES.has(type)) {
@@ -181,6 +208,15 @@ export class TurnFrames {
   // A turn that ends in the middle of a part keeps what the model wrote.
   showOpenParts(): void {
     for (const part of this.parts.values()) this.showPart(part);
+  }
+
+  // Until the turn's own input is delivered, the stream can show an execution
+  // that a stop cuts.
+  private readCut(type: string, frame: Record<string, unknown>): void {
+    const cut = !this.input.armed && (this.cutRuns?.read(type, frame) ?? false);
+    // What it left open does not show later either.
+    if (this.cut && !cut) this.showOpenParts();
+    this.cut = cut;
   }
 
   // The frames that nothing waits for.
@@ -275,7 +311,8 @@ export class TurnFrames {
 
   private stepEnded({ type, data, message }: TurnFrame): void {
     if (message) this.progress.openSteps.delete(message);
-    if (type === "session.step.failed") this.lastStepError = data.error;
+    if (type === "session.step.failed" && !this.cut)
+      this.lastStepError = data.error;
     const tokens = allowTokens(data.tokens);
     const cost = numberField(data, "cost");
     if (message && (tokens || cost !== null))

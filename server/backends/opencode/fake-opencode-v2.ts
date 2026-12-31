@@ -1279,6 +1279,23 @@ export function framesOf(sessionID: string) {
         cost: 0,
         tokens,
       }),
+    // A step that a stop cut.
+    stepFailed: (message: string) =>
+      frame("session.step.failed", {
+        assistantMessageID: message,
+        error: { type: "aborted", message: "Step interrupted" },
+      }),
+    reasoning: (message: string, text: string) => [
+      frame("session.reasoning.started", {
+        assistantMessageID: message,
+        ordinal: 0,
+      }),
+      frame("session.reasoning.ended", {
+        assistantMessageID: message,
+        ordinal: 0,
+        text,
+      }),
+    ],
     textDelta: (message: string, delta: string, ordinal = 0) =>
       frame("session.text.delta", {
         assistantMessageID: message,
@@ -1323,6 +1340,13 @@ export function framesOf(sessionID: string) {
         assistantMessageID: message,
         id,
         metadata,
+      }),
+    toolFailed: (message: string, id: string, text: string) =>
+      frame("session.tool.failed", {
+        assistantMessageID: message,
+        id,
+        error: { type: "aborted", message: text },
+        executed: false,
       }),
     // A stopped shell tool, as 2.1.4 ends it before the busy period ends.
     toolInterrupted: (message: string, id: string, shellID: string) =>
