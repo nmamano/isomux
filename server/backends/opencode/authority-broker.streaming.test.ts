@@ -24,12 +24,28 @@ afterEach(async () => {
 });
 
 function fixture(onRequest?: (req: Request) => Promise<Response>) {
-  const seen: string[] = [];
+  // Marks this fixture's requests, in the token and in the query. A stray
+  // request on the upstream's port has neither; a forward that loses one of
+  // them still counts.
+  const mark = crypto.randomUUID();
+  const seen: Array<{ request: string; body: string | null }> = [];
   const upstream = Bun.serve({
     port: 0,
     async fetch(req) {
+      const url = new URL(req.url);
+      if (
+        req.headers.get("authorization") !== `Bearer ${mark}` &&
+        url.searchParams.get("fixture") !== mark
+      )
+        return new Response(null, { status: 404 });
       if (onRequest) return onRequest(req);
-      seen.push(await req.text());
+      // Recorded before the body, which may never come.
+      const entry: (typeof seen)[number] = {
+        request: `${req.method} ${url.pathname}`,
+        body: null,
+      };
+      seen.push(entry);
+      entry.body = await req.text();
       return Response.json({ ok: true });
     },
   });
@@ -40,9 +56,7 @@ function fixture(onRequest?: (req: Request) => Promise<Response>) {
     process.getuid?.() ?? -1,
     `http://127.0.0.1:${upstream.port}`,
   );
-  const handle = broker
-    .bind("agent-stream", "test-token")
-    .activate(process.pid);
+  const handle = broker.bind("agent-stream", mark).activate(process.pid);
   cleanup.push(async () => {
     broker.close();
     await upstream.stop(true);
@@ -68,9 +82,17 @@ function fixture(onRequest?: (req: Request) => Promise<Response>) {
     return { socket, done };
   }
   function head(headers = "", path = "/api/tasks", method = "POST") {
-    return `${method} ${path} HTTP/1.1\r\nHost: isomux\r\nX-Isomux-Turn: ${handle}\r\n${headers}\r\n`;
+    return `${method} ${path}?fixture=${mark} HTTP/1.1\r\nHost: isomux\r\nX-Isomux-Turn: ${handle}\r\n${headers}\r\n`;
   }
-  return { seen, connect, head };
+  // An allowed request goes last: it gives a forward of a refused one time to
+  // arrive, and shows that the upstream records.
+  async function expectNoForward() {
+    const { socket, done } = connect();
+    socket.write(head("", "/api/tasks", "GET"));
+    expect((await done).status).toBe(200);
+    expect(seen).toEqual([{ request: "GET /api/tasks", body: "" }]);
+  }
+  return { seen, connect, head, expectNoForward };
 }
 
 it("forwards the first body bytes before the client sends the rest", async () => {
@@ -114,7 +136,7 @@ it("forwards exactly Content-Length and no body when length is absent", async ()
     const { socket, done } = f.connect();
     socket.write(f.head(headers) + body);
     expect((await done).status).toBe(200);
-    expect(f.seen.at(-1)).toBe(expected);
+    expect(f.seen.at(-1)?.body).toBe(expected);
   }
 });
 
@@ -138,19 +160,17 @@ it("refuses transfer encoding, invalid lengths and oversized heads without forwa
   const { socket, done } = f.connect();
   socket.write(f.head("", "http://example.com/agents", "GET"));
   expect((await done).status).toBe(400);
-  expect(f.seen).toEqual([]);
+  await f.expectNoForward();
 });
 
-// Quarantined (task e4a93f4c): a stray request of another test can reach the
-// upstream's port.
-it.skip("refuses a forbidden head without waiting for its body", async () => {
+it("refuses a forbidden head without waiting for its body", async () => {
   const f = fixture();
   const { socket, done } = f.connect();
   socket.write(
     f.head("Content-Length: 1000000\r\n", "/api/agents/a/privileged", "PUT"),
   );
   expect((await done).status).toBe(403);
-  expect(f.seen).toEqual([]);
+  await f.expectNoForward();
 });
 
 it("pauses before admission and bounds the body queue with backpressure", async () => {
@@ -310,7 +330,7 @@ it("sends no Continue for a refused head", async () => {
   const result = await done;
   expect(result.status).toBe(403);
   expect(result.text).not.toContain("100 Continue");
-  expect(f.seen).toEqual([]);
+  await f.expectNoForward();
 });
 
 it("queues interim and final responses in order through partial writes", () => {
