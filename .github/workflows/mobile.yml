@@ -69,7 +69,7 @@ jobs:
           tail -40 emulator.log
           exit 1
       - name: Sign in to an office
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
           bun mobile/test/office.ts > office.log 2>&1 &

@@ -6586,9 +6586,14 @@ Cosas que puedes hacer por él:
     "Aún no se ha enviado. Abre Isomux para elegir el agente.",
   "mobile.file.saving": "Guardando en Descargas…",
   "mobile.file.saved": "Guardado en Descargas.",
-  "mobile.file.failed": "No se ha podido guardar este archivo.",
+  "mobile.file.failed":
+    "Archivo no guardado. Comprueba la conexión y el espacio libre.",
   "mobile.company.address":
     "El inicio de sesión con cuenta de empresa solo funciona en {address}. Toca Añadir una oficina en tu lista de oficinas, introduce esa dirección e inicia sesión allí.",
+  "mobile.attach.photo": "Hacer una foto",
+  "mobile.attach.file": "Elegir un archivo",
+  "mobile.attach.noCamera":
+    "Isomux no puede usar la cámara. Permítela en los ajustes del teléfono.",
   "mobile.addOffice": "Añadir una oficina",
   "mobile.remove": "Quitar",
   "mobile.removeAsk": "¿Quitar esta oficina?",

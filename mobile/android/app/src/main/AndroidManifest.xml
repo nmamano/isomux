@@ -79,6 +79,19 @@
 
         </activity>
 
+        <!-- Where the phone's camera puts a photo to attach. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.photos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/photos" />
+
+        </provider>
+
         <service
             android:name=".CallService"
             android:exported="false"

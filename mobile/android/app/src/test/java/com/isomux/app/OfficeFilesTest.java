@@ -1,11 +1,14 @@
 package com.isomux.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.Test;
 
-/** The name that a saved file gets on the phone. The rest needs a phone (mobile/test/android.ts). */
+/** The name that a saved file gets on the phone, and when the camera is there. The rest needs a phone (mobile/test/android.ts). */
 public class OfficeFilesTest {
 
     private static void becomes(String saved, String given) {
@@ -25,6 +28,21 @@ public class OfficeFilesTest {
         becomes("profile", ".profile");
         becomes("ab.txt", "a\n:*?\"<>|\0b.txt");
         for (String none : new String[] { "", " ", "..", "notes/", ":?" }) becomes("file", none);
+    }
+
+    /** A camera makes a JPEG, so the page must take one. */
+    @Test
+    public void theCameraIsThereForAPageThatTakesItsPhoto() {
+        for (String types : new String[] { "", "*/*", "image/*", "image/jpeg", "application/pdf image/*", "image/png image/jpeg" }) {
+            assertTrue(types, OfficeFiles.takesPhoto(list(types)));
+        }
+        for (String types : new String[] { "image/png", "application/pdf", "video/*", "text/* image/png" }) {
+            assertFalse(types, OfficeFiles.takesPhoto(list(types)));
+        }
+    }
+
+    private static List<String> list(String types) {
+        return types.isEmpty() ? List.of() : List.of(types.split(" "));
     }
 
     /** With U+202E, "photo[202E]gpj.apk" would read "photokpa.jpg". */

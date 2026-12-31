@@ -1,6 +1,7 @@
 package com.isomux.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -22,12 +23,16 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.FileProvider;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -40,11 +45,22 @@ final class OfficeFiles {
     /** In bytes. A file system takes 255, and Android can put a number into the name. */
     private static final int MOST_NAME = 200;
     private static final int MOST_ENDING = 20;
+    /** The page can still read a photo a while after it got it. */
+    private static final long PHOTO_KEPT_MS = 24 * 60 * 60 * 1_000L;
+    private static final int READ_AND_WRITE =
+        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 
     private final AppCompatActivity activity;
     private final Origin office;
     private final ActivityResultLauncher<Intent> picker;
     private final ActivityResultLauncher<String> permission;
+    private final ActivityResultLauncher<Intent> camera;
+    private final ActivityResultLauncher<String> cameraPermission;
+    /** res/xml/photos.xml names this folder. */
+    private final File photos;
+    /** The one that the phone's camera takes now. */
+    private File photo;
+    private AlertDialog question;
     /** The page that waits for the person's files. A web view takes one answer to each question. */
     private ValueCallback<Uri[]> chosen;
     /** What waits for Android's question about the phone's storage. */
@@ -58,21 +74,59 @@ final class OfficeFiles {
         permission = activity.registerForActivityResult(new ActivityResultContracts.RequestPermission(), (allowed) -> {
             List<Runnable> now = new ArrayList<>(waiting);
             waiting.clear();
-            if (!allowed) say(R.string.file_failed);
+            if (!allowed) warn(R.string.file_failed);
             else for (Runnable one : now) one.run();
         });
+        camera = activity.registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), this::taken);
+        cameraPermission = activity.registerForActivityResult(new ActivityResultContracts.RequestPermission(), (allowed) -> {
+            // Android ended the app's process behind its question: the page that asked is gone.
+            if (chosen == null) return;
+            if (allowed) takePhoto();
+            else noCamera();
+        });
+        photos = new File(activity.getCacheDir(), "photos");
+        deleteOldPhotos();
     }
 
     // Attach
 
     void choose(ValueCallback<Uri[]> page, FileChooserParams wanted) {
+        closeQuestion();
         answer(null);
         chosen = page;
         List<String> types = types(wanted.getAcceptTypes());
+        boolean several = wanted.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+        boolean hasCamera = activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
+        if (!hasCamera || !takesPhoto(types)) {
+            pick(types, several);
+            return;
+        }
+        // Not Android's own chooser with the camera in it: that needs the person's yes to the
+        // camera before it shows, also for a PDF.
+        question = new AlertDialog.Builder(activity)
+            .setItems(
+                new String[] { activity.getString(R.string.attach_photo), activity.getString(R.string.attach_file) },
+                (shown, at) -> {
+                    if (at == 0) takePhoto();
+                    else pick(types, several);
+                }
+            )
+            .setNegativeButton(R.string.cancel, (shown, button) -> answer(null))
+            .setOnCancelListener((shown) -> answer(null))
+            .show();
+    }
+
+    /** The page gets no answer from it. */
+    void closeQuestion() {
+        if (question != null) question.dismiss();
+        question = null;
+    }
+
+    private void pick(List<String> types, boolean several) {
         Intent pick = new Intent(Intent.ACTION_GET_CONTENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(types.size() == 1 ? types.get(0) : "*/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, wanted.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, several);
         if (types.size() > 1) pick.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
         try {
             picker.launch(pick);
@@ -93,6 +147,64 @@ final class OfficeFiles {
             types.add(type);
         }
         return types;
+    }
+
+    /** types: types(). Whether the page takes what a camera makes, a JPEG. */
+    static boolean takesPhoto(List<String> types) {
+        return types.isEmpty() || types.contains("*/*") || types.contains("image/*") || types.contains("image/jpeg");
+    }
+
+    private void takePhoto() {
+        // Android refuses the camera to an app that declares it and has no yes of the person.
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            cameraPermission.launch(Manifest.permission.CAMERA);
+            return;
+        }
+        deleteOldPhotos();
+        photos.mkdirs();
+        String now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        photo = new File(photos, "photo-" + now + ".jpg");
+        Uri to = address(photo);
+        Intent take = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, to)
+            .addFlags(READ_AND_WRITE);
+        take.setClipData(ClipData.newRawUri(null, to));
+        try {
+            camera.launch(take);
+        } catch (ActivityNotFoundException | SecurityException none) {
+            Log.w("Isomux", "photo: no camera", none);
+            photo = null;
+            noCamera();
+        }
+    }
+
+    private void taken(ActivityResult result) {
+        File file = photo;
+        photo = null;
+        // Null when Android ended the app's process behind the camera: its page is gone too.
+        if (file == null) return;
+        Uri at = address(file);
+        activity.revokeUriPermission(at, READ_AND_WRITE);
+        // A camera can say that all went well and leave no photo.
+        boolean isThere = result.getResultCode() == Activity.RESULT_OK && file.length() > 0;
+        if (!isThere) file.delete();
+        answer(isThere ? new Uri[] { at } : null);
+    }
+
+    private void noCamera() {
+        warn(R.string.no_camera);
+        answer(null);
+    }
+
+    private Uri address(File photo) {
+        return FileProvider.getUriForFile(activity, activity.getPackageName() + ".photos", photo);
+    }
+
+    private void deleteOldPhotos() {
+        File[] files = photos.listFiles();
+        if (files == null) return;
+        long now = System.currentTimeMillis();
+        for (File file : files) if (Math.abs(now - file.lastModified()) > PHOTO_KEPT_MS) file.delete();
     }
 
     private void picked(ActivityResult result) {
@@ -137,7 +249,7 @@ final class OfficeFiles {
             } catch (RuntimeException refused) {
                 // The person switched Android's downloads off, or the phone has no such folder.
                 Log.w("Isomux", "file: no download", refused);
-                say(R.string.file_failed);
+                warn(R.string.file_failed);
             }
         });
     }
@@ -149,7 +261,10 @@ final class OfficeFiles {
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
             new Thread(() -> {
                 boolean saved = write(name, type, bytes);
-                activity.runOnUiThread(() -> say(saved ? R.string.file_saved : R.string.file_failed));
+                activity.runOnUiThread(() -> {
+                    if (saved) say(R.string.file_saved);
+                    else warn(R.string.file_failed);
+                });
             }).start();
         });
     }
@@ -222,5 +337,10 @@ final class OfficeFiles {
 
     private void say(int text) {
         Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Longer: it says what the person can do. */
+    private void warn(int text) {
+        Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
     }
 }

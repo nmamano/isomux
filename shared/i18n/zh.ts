@@ -5869,9 +5869,13 @@ export const zh: Catalog = {
   "mobile.share.openApp": "尚未发送。请打开 Isomux 选择智能体。",
   "mobile.file.saving": "正在保存到“下载”…",
   "mobile.file.saved": "已保存到“下载”。",
-  "mobile.file.failed": "无法保存此文件。",
+  "mobile.file.failed": "文件未保存。请检查网络连接和手机的可用空间。",
   "mobile.company.address":
     "只能在 {address} 使用公司账号登录。请在办公室列表中点按“添加办公室”，输入该地址，然后在那里登录。",
+  "mobile.attach.photo": "拍照",
+  "mobile.attach.file": "选择文件",
+  "mobile.attach.noCamera":
+    "Isomux 无法使用相机。请在手机的设置中允许使用相机。",
   "mobile.addOffice": "添加办公室",
   "mobile.remove": "移除",
   "mobile.removeAsk": "要移除这个办公室吗？",

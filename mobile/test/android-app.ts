@@ -384,6 +384,18 @@ export async function downloaded(name: string): Promise<string> {
   );
 }
 
+// The photos that the app keeps for the page, by name. Only a debug build shows them.
+export const keptPhotos = async () =>
+  String(await device.shell(`run-as ${APP_ID} ls cache/photos 2>/dev/null`))
+    .split(/\s+/)
+    .filter(Boolean);
+
+// In the phone's own camera, which another app opened for one photo.
+export async function takePhoto(): Promise<void> {
+  await tapNative("shutter_button");
+  await tapNative("done_button");
+}
+
 // The switch "Download Manager" in Android's list of apps.
 export const letDownload = (on: boolean) =>
   device.shell(

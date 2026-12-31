@@ -346,6 +346,7 @@ public class OfficeActivity extends AppCompatActivity {
         if (tooOld != null) tooOld.dismiss();
         if (otherAddress != null) otherAddress.dismiss();
         if (company != null) company.end();
+        if (files != null) files.closeQuestion();
         Push.stopListening(onNewAddress);
         refuse();
         afterCall = null;

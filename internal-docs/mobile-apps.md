@@ -36,7 +36,7 @@ Wall Game carries its pages because it has one server and one version. We have n
 - **Dictation in the app** needs a voice key of the office. The browser's own recognizer is not offered: on the iPhone its sound goes to Apple, and it needs one more question of iOS. Until the member picks Google or OpenAI, the mic button opens Integrations > Voice.
 - **Report** is on the list of offices. The person writes to us about AI content, and only that text goes out.
 - **"Remove"** also signs the person out on this phone, for a phone that is given on: the app deletes the cookies of the office's host. Cookies know no port, so they stay while another office of the list has the same host. iOS writes the deletion to disk a little later, so the next opening of that host deletes them again.
-- **A file that the person saves** goes to Downloads on Android, loaded by Android itself with the sign-in of the office. On the iPhone it goes to the share sheet, which has "Save to Files" and, for a picture, "Save Image". To attach one, the person gets the phone's own picker.
+- **A file that the person saves** goes to Downloads on Android, loaded by Android itself with the sign-in of the office. On the iPhone it goes to the share sheet, which has "Save to Files" and, for a picture, "Save Image". To attach one, the person gets the phone's own picker. On Android the app first asks "Take a photo" or "Choose a file", because Android's picker has no camera; only the photo needs the person's yes to the camera.
 - **Outside links** open in the phone's default browser. Today's Safari or Chrome question is not needed in the app.
 
 ## 3. Notifications

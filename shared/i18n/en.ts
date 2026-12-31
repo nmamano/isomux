@@ -6411,9 +6411,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   // A file that the person saves from an office.
   "mobile.file.saving": "Saving to Downloads…",
   "mobile.file.saved": "Saved to Downloads.",
-  "mobile.file.failed": "This file could not be saved.",
+  "mobile.file.failed":
+    "File not saved. Check the connection and your phone's free space.",
   "mobile.company.address":
     "Company sign-in works only at {address}. Tap Add an office in your list of offices, enter that address, and sign in there.",
+  // How the person attaches something, on Android.
+  "mobile.attach.photo": "Take a photo",
+  "mobile.attach.file": "Choose a file",
+  "mobile.attach.noCamera":
+    "Isomux cannot use the camera. Allow it in your phone's settings.",
   "mobile.addOffice": "Add an office",
   "mobile.remove": "Remove",
   "mobile.removeAsk": "Remove this office?",

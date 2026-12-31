@@ -6591,9 +6591,14 @@ Coses que pots fer per ell:
     "Encara no s'ha enviat. Obre Isomux per triar l'agent.",
   "mobile.file.saving": "S'està desant a Baixades…",
   "mobile.file.saved": "S'ha desat a Baixades.",
-  "mobile.file.failed": "No s'ha pogut desar aquest fitxer.",
+  "mobile.file.failed":
+    "Fitxer no desat. Comprova la connexió i l'espai lliure.",
   "mobile.company.address":
     "L'inici de sessió amb compte d'empresa només funciona a {address}. Toca Afegeix una oficina a la teva llista d'oficines, introdueix aquesta adreça i inicia-hi la sessió.",
+  "mobile.attach.photo": "Fes una foto",
+  "mobile.attach.file": "Tria un fitxer",
+  "mobile.attach.noCamera":
+    "Isomux no pot fer servir la càmera. Permet-la a la configuració del telèfon.",
   "mobile.addOffice": "Afegeix una oficina",
   "mobile.remove": "Treu",
   "mobile.removeAsk": "Vols treure aquesta oficina?",

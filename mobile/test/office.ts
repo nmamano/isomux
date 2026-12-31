@@ -818,6 +818,7 @@ const FILES_PAGE = `<!doctype html>
 <p><a download href="/gone">Gone</a></p>
 <button>Save</button>
 <input type="file" multiple aria-label="Attach">
+<input type="file" accept=".pdf" aria-label="PDF">
 <div></div>
 <script>
   const say = (text) => {
@@ -840,11 +841,17 @@ const FILES_PAGE = `<!doctype html>
     link.download = name;
     link.click();
   };
-  const input = document.querySelector("input");
-  input.oncancel = () => say("attached nothing");
-  input.onchange = async () => {
-    for (const file of input.files) say("attached " + file.name + ": " + (await file.text()));
+  const about = async (file) => {
+    if (!file.type.startsWith("image/")) return file.text();
+    const { width, height } = await createImageBitmap(file);
+    return file.type + (width > 0 && height > 0 ? ", a picture" : "");
   };
+  for (const input of document.querySelectorAll("input")) {
+    input.oncancel = () => say("attached nothing");
+    input.onchange = async () => {
+      for (const file of input.files) say("attached " + file.name + ": " + (await about(file)));
+    };
+  }
   tell({ type: "hello", signedIn: true, takes: ["call-end"] });
 </script>`;
 Bun.serve({

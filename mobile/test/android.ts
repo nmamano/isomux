@@ -21,6 +21,7 @@ import {
   goBack,
   goHome,
   inFront,
+  keptPhotos,
   letDownload,
   lockScreen,
   makeFiles,
@@ -40,6 +41,7 @@ import {
   shareWith,
   startApp,
   swipeNotification,
+  takePhoto,
   takesLinks,
   tapBundle,
   tapIcon,
@@ -1151,6 +1153,7 @@ async function savesAndAttachesFiles() {
   // With no file, the page still can ask again.
   const attach = async () => {
     await page.getByLabel("Attach").click({ noWaitAfter: true });
+    await tapNative(await ask("/text/mobile.attach.file"));
     await until("the picker", async () => (await inFront()) === null);
   };
   await attach();
@@ -1175,6 +1178,77 @@ async function savesAndAttachesFiles() {
   } finally {
     await letDownload(true);
   }
+}
+
+// The phone's camera takes a photo for the page. Android asks for the camera only then,
+// and each way out leaves a page that can ask again.
+async function attachesAPhoto() {
+  await clearApp();
+  const page = await openOffice(await startApp(), FILES_OFFICE, {
+    consent: true,
+    name: "Files office",
+    origin: FILES_OFFICE,
+  });
+  await hears(page, "heard hello");
+  const photo = await ask("/text/mobile.attach.photo");
+  let nothing = 0;
+  const hearsNothing = async () => {
+    await page.getByText("attached nothing").nth(nothing++).waitFor();
+    await until(
+      "the office",
+      async () => (await inFront()) === ".OfficeActivity",
+    );
+    assert.deepEqual(await keptPhotos(), []);
+  };
+  const asks = async () => {
+    await page.getByLabel("Attach").click({ noWaitAfter: true });
+    await until("the choice", async () =>
+      (await nativeScreen()).includes(photo),
+    );
+  };
+  await asks();
+  await shot("8-attach");
+  await goBack();
+  await hearsNothing();
+  await asks();
+  await tapNative(photo);
+  await tapNative("permission_deny_button");
+  await shot("8-no-camera");
+  await hearsNothing();
+
+  await asks();
+  await tapNative(photo);
+  await tapNative("permission_allow_foreground_only_button");
+  const inCamera = () =>
+    until("the camera", async () => (await inFront()) === null);
+  await inCamera();
+  await wait(3_000);
+  await shot("8-camera");
+  await goBack();
+  await hearsNothing();
+
+  await asks();
+  await tapNative(photo);
+  await inCamera();
+  await takePhoto();
+  await page
+    .getByText(/^attached photo-\S+\.jpg: image\/jpeg, a picture$/)
+    .waitFor();
+  const [kept, ...more] = await keptPhotos();
+  assert.ok(kept);
+  assert.deepEqual(more, []);
+
+  // Only our app reads that photo, so no other app can make us share it.
+  await shareWith("STREAM", `content://com.isomux.app.photos/photos/${kept}`);
+  const failed = await ask("/text/mobile.share.failed");
+  await until("the refusal", async () =>
+    (await nativeScreen()).includes(failed),
+  );
+  await tapNative(await ask("/text/mobile.report.close"));
+
+  // A page that takes no photo gets the picker at once.
+  await page.getByLabel("PDF").click({ noWaitAfter: true });
+  await until("the picker", async () => (await inFront()) === null);
 }
 
 // ----- the scanner -----
@@ -1401,6 +1475,7 @@ for (const scenario of [
   showsNotifications,
   takesWhatOtherAppsShare,
   savesAndAttachesFiles,
+  attachesAPhoto,
   opensTheCamera,
   opensALink,
   signsInWithTheCompany,

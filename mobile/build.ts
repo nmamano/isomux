@@ -125,6 +125,9 @@ for (const code of LANGUAGES) {
     cancel: CATALOGS[code]["mobile.cancel"],
     file_saving: CATALOGS[code]["mobile.file.saving"],
     file_saved: CATALOGS[code]["mobile.file.saved"],
+    attach_photo: CATALOGS[code]["mobile.attach.photo"],
+    attach_file: CATALOGS[code]["mobile.attach.file"],
+    no_camera: CATALOGS[code]["mobile.attach.noCamera"],
   };
   const folder = join(
     import.meta.dir,
