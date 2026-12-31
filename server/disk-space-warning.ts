@@ -197,9 +197,7 @@ function cardText(
   }
 
   const steps = [
-    ...(data.length > 0 || disk.uses.has("office")
-      ? ["free some space in Settings > Housekeeping > Storage"]
-      : []),
+    ...(data.length > 0 || disk.uses.has("office") ? ["free some space"] : []),
     "ask an agent to find the largest folders",
     ...(disk.memory ? [] : ["get a bigger disk"]),
   ];

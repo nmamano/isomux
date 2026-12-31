@@ -537,13 +537,21 @@ describe("the text", () => {
       expect(text).not.toContain(name);
   });
 
-  it("names the storage page only for a disk with Isomux data on it", async () => {
-    const disks = { "/work": { free: 9 } };
-    expect(await textOf("/work", disks)).toMatch(/Storage/);
-    const none = await textOf("/work", disks, (w) => {
-      w.categories = categories.filter((c) => c.id !== "backups");
-    });
-    expect(none).not.toMatch(/Storage/);
+  it("advises to free space only for a disk with the office or its data on it", async () => {
+    const adviceOn = async (
+      mount: string,
+      ids: StorageCategoryId[],
+    ): Promise<string> => {
+      const { body } = await cardOf(mount, { [mount]: { free: 9 } }, (w) => {
+        w.categories = categories.filter((c) => ids.includes(c.id));
+      });
+      return body.split("\n\n").at(-1)!;
+    };
+    const withStep = await adviceOn("/work", ["backups"]);
+    // The office's own disk, also when no data was measured on it.
+    expect(await adviceOn("/", [])).toBe(withStep);
+    const without = await adviceOn("/work", []);
+    expect(without.length).toBeLessThan(withStep.length);
   });
 
   it("speaks of a bigger disk only when it is a disk, not memory", async () => {
