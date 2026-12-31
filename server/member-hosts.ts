@@ -565,10 +565,19 @@ export function memberTrustedChecks(input: MemberCheckInput): CheckFailure[] {
 
 // The whole code walk of the member checks, in a child process: it takes
 // seconds on a full install (12.8 s for 53k entries, measured 2026-11-14) and
-// must not hold the event loop. The verdict is kept per member identity for
-// the life of this process: the code tree changes only with an update, which
-// restarts the server. A child that fails is not kept, and fails closed.
-const codeTreeVerdicts = new Map<string, Promise<CheckFailure[]>>();
+// must not hold the event loop. The verdict is kept per member identity. One
+// with no failures is kept for the life of this process: the code tree changes
+// only with an update, which restarts the server. One with failures is kept
+// for deps.codeRecheckMs after the answer, so a repair counts without a
+// restart and not every retry walks the tree. A child that fails is not kept,
+// and fails closed.
+interface CodeVerdict {
+  failures: Promise<CheckFailure[]>;
+  // When a verdict with failures ends, in performance.now() time; null while
+  // the walk runs and for a verdict with no failures.
+  endsAt: number | null;
+}
+const codeTreeVerdicts = new Map<string, CodeVerdict>();
 const CODE_CHECK_CHILD = join(import.meta.dir, "member-code-check.ts");
 
 // The child's answer. `kept`: false when the child gave no verdict (it could
@@ -669,16 +678,23 @@ export function memberCodeTreeChecks(
   input: MemberCheckInput,
 ): Promise<CheckFailure[]> {
   const key = codeVerdictKey(input.member, input.codeRoot);
-  let verdict = codeTreeVerdicts.get(key);
-  if (!verdict) {
-    verdict = runCodeCheckChild(input).then((answer) => {
-      // A child that gave no verdict is asked again at the next connect.
-      if (!answer.kept) codeTreeVerdicts.delete(key);
+  const kept = codeTreeVerdicts.get(key);
+  if (kept && (kept.endsAt === null || performance.now() < kept.endsAt))
+    return kept.failures;
+  const verdict: CodeVerdict = {
+    endsAt: null,
+    failures: runCodeCheckChild(input).then((answer) => {
+      if (answer.failures.length > 0)
+        verdict.endsAt = performance.now() + deps.codeRecheckMs;
+      // A child that gave no verdict is asked again at the next connect. The
+      // key can hold a newer walk by now (forgetMemberCodeVerdicts).
+      if (!answer.kept && codeTreeVerdicts.get(key) === verdict)
+        codeTreeVerdicts.delete(key);
       return answer.failures;
-    });
-    codeTreeVerdicts.set(key, verdict);
-  }
-  return verdict;
+    }),
+  };
+  codeTreeVerdicts.set(key, verdict);
+  return verdict.failures;
 }
 
 // The checks a connect makes: the cheap ones in process, then the code walk
@@ -747,6 +763,8 @@ export interface MemberHostDeps {
   // The code-walk child (server/member-code-check.ts) and its time limit;
   // after it, the child is killed and the connect fails closed.
   codeCheck: { command: string[]; timeoutMs: number };
+  // How long a verdict of that child with failures is kept, from its answer.
+  codeRecheckMs: number;
   // The secret proxy ties `uid` to its member: false when it did not.
   tieProxyUid: (uid: number) => Promise<boolean>;
   // The CA bundle's text, or null while the office has no secret material,
@@ -780,6 +798,7 @@ const DEFAULT_DEPS: MemberHostDeps = {
     command: [process.execPath, CODE_CHECK_CHILD],
     timeoutMs: 120_000,
   },
+  codeRecheckMs: 5 * 60_000,
   // No hooks: no secrets runtime in this process, so no proxy to tie.
   tieProxyUid: (uid) => secretHooks?.tie(uid) ?? Promise.resolve(true),
   caBundle: () => secretHooks?.caBundle() ?? null,

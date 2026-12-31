@@ -11,6 +11,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   writeFileSync,
@@ -35,6 +36,7 @@ import {
   connectMemberHost,
   connectMemberHosts,
   createNotReadyHost,
+  forgetMemberCodeVerdicts,
   hostFor,
   markMemberMoving,
   MEMBER_HOST_NOT_READY,
@@ -1921,6 +1923,181 @@ describe("the code walk of the connect", () => {
       });
     }
   }, 30_000);
+
+  // Task 24227a04: a verdict with failures ends, so a repaired tree brings
+  // its members back with no office restart. The clock stands still unless a
+  // case moves it.
+  describe("after a verdict with failures", () => {
+    const RECHECK_MS = 60_000;
+    const failure = (path: string) => ({
+      check: "private-agent-write",
+      path,
+      detail: "the agent user can write it",
+    });
+    let now = 0;
+    let clock: { mockRestore(): void };
+    let walkLog: string;
+    let answer: string;
+    let gate: string;
+    beforeEach(() => {
+      now = 1_000_000;
+      clock = spyOn(performance, "now").mockImplementation(() => now);
+      walkLog = join(dir, "walks");
+      answer = join(dir, "answer.json");
+      gate = join(dir, "gate");
+      writeFileSync(walkLog, "");
+      openGate();
+    });
+    afterEach(() => {
+      openGate();
+      clock.mockRestore();
+    });
+    const openGate = () => writeFileSync(gate, "");
+    const closeGate = () => rmSync(gate);
+    const treeHas = (...paths: string[]) =>
+      writeFileSync(answer, JSON.stringify(paths.map(failure)));
+    const walks = () =>
+      readFileSync(walkLog, "utf8").split("\n").filter(Boolean).length;
+    // A child that logs its start, waits for the gate, then runs `end`.
+    const gated = (end: string, at = gate) => [
+      "sh",
+      "-c",
+      `cat > /dev/null; echo walk >> ${walkLog}; while [ ! -e ${at} ]; do sleep 0.02; done; ${end}`,
+    ];
+    const treeCheck = (): Partial<MemberHostDeps> => ({
+      codeCheck: { command: gated(`cat ${answer}`), timeoutMs: 20_000 },
+      codeRecheckMs: RECHECK_MS,
+    });
+    const pathsOf = async (verdict: Promise<{ path?: string }[]>) =>
+      (await verdict).map((f) => f.path);
+    const check = () => pathsOf(memberCodeTreeChecks(codeInput()));
+    async function until(what: string, holds: () => boolean): Promise<void> {
+      const end = Date.now() + 10_000;
+      while (!holds()) {
+        if (Date.now() > end) throw new Error(`never: ${what}`);
+        await Bun.sleep(5);
+      }
+    }
+
+    it("walks the tree again once codeRecheckMs has passed since the answer, and keeps only a clean verdict for good", async () => {
+      setMemberHostDeps(treeCheck());
+      treeHas("/code/a");
+      closeGate();
+      const first = check();
+      await until("the first walk", () => walks() === 1);
+      // The time of the walk itself does not count.
+      now += 2 * RECHECK_MS;
+      openGate();
+      expect(await first).toEqual(["/code/a"]);
+      // Another fault now: the kept verdict is told from a new one.
+      treeHas("/code/b");
+      now += RECHECK_MS - 1;
+      expect([await check(), walks()]).toEqual([["/code/a"], 1]);
+      now += 2;
+      expect([await check(), walks()]).toEqual([["/code/b"], 2]);
+      // Still bad: the time starts again.
+      treeHas();
+      now += RECHECK_MS - 1;
+      expect([await check(), walks()]).toEqual([["/code/b"], 2]);
+      now += 2;
+      expect([await check(), walks()]).toEqual([[], 3]);
+      treeHas("/code/c");
+      now += 100 * RECHECK_MS;
+      expect([await check(), walks()]).toEqual([[], 3]);
+    }, 30_000);
+
+    it("gives every call during the new walk that walk's answer", async () => {
+      setMemberHostDeps(treeCheck());
+      treeHas("/code/a");
+      expect(await check()).toEqual(["/code/a"]);
+      now += RECHECK_MS + 1;
+      treeHas("/code/b");
+      closeGate();
+      const early = check();
+      await until("the second walk", () => walks() === 2);
+      const late = check();
+      openGate();
+      expect(await Promise.all([early, late])).toEqual([
+        ["/code/b"],
+        ["/code/b"],
+      ]);
+      expect(walks()).toBe(2);
+    }, 30_000);
+
+    // A go-on forgets the verdicts while a walk from before it still runs.
+    for (const [name, end] of [
+      ["gives no verdict", "exit 1"],
+      ["finds a fault", `echo '${JSON.stringify([failure("/code/old")])}'`],
+    ] as const)
+      it(`keeps the verdict of the walk after a forget when the older walk then ${name}`, async () => {
+        const oldGate = join(dir, "old-gate");
+        const input = codeInput();
+        setMemberHostDeps({
+          codeCheck: { command: gated(end, oldGate), timeoutMs: 20_000 },
+          codeRecheckMs: RECHECK_MS,
+        });
+        const older = memberCodeTreeChecks(input);
+        await until("the older walk", () => walks() === 1);
+        forgetMemberCodeVerdicts(input.member.uid);
+        setMemberHostDeps(treeCheck());
+        treeHas();
+        expect([await check(), walks()]).toEqual([[], 2]);
+        writeFileSync(oldGate, "");
+        expect(await older).toHaveLength(1);
+        expect([await check(), walks()]).toEqual([[], 2]);
+      }, 30_000);
+
+    it("brings the member back by the retry alone, only after a new walk passes", async () => {
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        recordMemberOsUser("u-alice", { name: "isomux-alice", uid: UID });
+        let tries = 0;
+        setMemberHostDeps({
+          ...TEST_RUNTIME_DEPS,
+          ...treeCheck(),
+          readPeerUid: () => UID,
+          lookupUser: () => {
+            tries++;
+            return { uid: UID, gid: 4242, groups: [4242] };
+          },
+          // One user runs the tests, so the cheap checks would refuse it.
+          checks: memberCodeTreeChecks,
+          connectRunner: async (_socket, opts) => ({
+            host: {
+              ...localAgentHost,
+              kind: "runner",
+              member: opts.userId,
+              agentRoot: () => join(dir, opts.userId),
+            } as AgentHost,
+            runtimeHash: TEST_RUNTIME_HASH,
+            exit: async () => {},
+            watchAnswers: unwatched,
+          }),
+          tieProxyUid: async () => true,
+          caBundle: () => null,
+          retryMs: 10,
+        });
+        treeHas("/code/a");
+        expect(await connectMemberHost("u-alice")).toBe(false);
+        expect(memberHostRefusal("u-alice")).toContain("/code/a");
+        // Repaired. The retries before the time is up walk nothing.
+        treeHas();
+        closeGate();
+        const before = tries;
+        await until("three retries", () => tries >= before + 3);
+        expect(walks()).toBe(1);
+        now += RECHECK_MS + 1;
+        await until("the second walk", () => walks() === 2);
+        await Bun.sleep(50);
+        expect(memberHostConnected("u-alice")).toBe(false);
+        openGate();
+        await until("the member is back", () => memberHostConnected("u-alice"));
+        expect(walks()).toBe(2);
+      } finally {
+        errors.mockRestore();
+      }
+    }, 30_000);
+  });
 });
 
 // Keep the record path inside the test state root (never the office's).
