@@ -50,7 +50,7 @@ tlc() {
   local code=0
   (cd "$work" && java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$work/states-$RANDOM" \
-    -deadlock -config "$1" MC.tla) >"$2" 2>&1 || code=$?
+    -deadlock -lncheck final -config "$1" MC.tla) >"$2" 2>&1 || code=$?
   echo "$code"
 }
 
@@ -82,7 +82,7 @@ derive() {
   local base=$1 out=$2 prop=$3 bugs=$4 gap=$5 spec=Spec kind=PROPERTY
   case $prop in
     SignedOffGetsPushed) spec=LiveSpec ;;
-    W_* | NoRejectOnOrigin) kind=INVARIANT ;;
+    W_* | RejectedNotOut | PointPassesStart) kind=INVARIANT ;;
   esac
   sed -e '/^INVARIANT/d' -e '/^PROPERTIES/d' -e '/^SPECIFICATION/d' \
     -e "s/^    Bugs = .*/    Bugs = {$bugs}/" \
@@ -112,13 +112,26 @@ expect() {
   fi
 }
 
-models=(MCTwo MCEdits MCNone MCLive MCLiveEdits MCLiveRepost)
+models=(
+  MCTwo MCEdits MCNone MCLive MCLiveEdits MCLiveRepost MCOwn MCOwnParts MCOwnLive
+  MCLate MCLateTwo MCLatePair MCLateParts MCLateNone MCLateAgain MCLateTwice
+  MCLateThree MCLateEdits
+  MCLateLive MCLateLivePair MCLateLiveParts
+)
 
 # <base cfg>:<witness>
 witnesses=(
   MCTwo:W_Push MCTwo:W_RevertOnOrigin MCTwo:W_TwoParts MCTwo:W_Button
   MCTwo:W_Undo MCEdits:W_EditsWithIt MCNone:W_NoneOut
   MCTwo:W_PostDuringPush MCLive:WA_RefusedGo
+  MCLate:W_RefusedRejected MCLate:W_RefusedNothing MCLate:W_RefusedUnsigned
+  MCLate:W_RefusedEdits MCLate:W_RefusedPoint MCLate:WA_CandOnPushedX
+  MCLate:W_LateRevertOut MCLate:W_EditsByCand MCLate:WA_BringKeeps
+  MCLate:WA_BringAfterPush MCLate:W_OutByMain MCLate:W_PointAfterCand
+  MCLate:WA_LeaveRevert MCLate:W_NotFastForward MCLate:W_NameHolds
+  MCLateNone:W_RefusedMissing MCLateNone:W_RefusedExtra MCLateNone:WA_NoneTwoLate
+  MCLateParts:W_RefusedPartly MCLateParts:W_RevertInParts MCLateParts:WA_RefusedThenTaken
+  MCLateAgain:W_RedoInMain MCLateAgain:W_TwoOpen MCOwn:W_OwnRevertOut
 )
 
 # <label>:<bugs put back>:<base cfg>:<property> (README "Teeth"). The
@@ -134,7 +147,7 @@ mutants=(
   'holdsLostOnUndo:"holdsLostOnUndo":MCEdits:PushOnlySignedOff'
   'noPushStart:"noPushStart":MCTwo:PushOnlySignedOff'
   'keepDecision:"keepDecision":MCTwo:PushOnlySignedOff'
-  'revertLast:"revertLast":MCTwo:PushNoRejected'
+  'revertLast:"revertLast", "revertBelowAll":MCTwo:PushNoRejected'
   'wakeOnce:"wakeOnce":MCLive:SignedOffGetsPushed'
   'rejectDuringPush:"rejectDuringPush":MCTwo:PushNoRejected'
   'commentsDuringPush:"commentsDuringPush":MCEdits:PushOnlySignedOff'
@@ -144,23 +157,67 @@ mutants=(
   'undoOnOrigin:"undoOnOrigin":MCTwo:NoUndoOnOrigin'
   'rejectOnOrigin:"rejectOnOrigin":MCTwo:NoRejectOnOrigin'
   'undoSeesUnpushedOnly:"undoSeesUnpushedOnly":MCTwo:NoUndoOnOrigin'
-  'revertUnpushedOnly:"revertUnpushedOnly":MCTwo:RejectRevertsTask'
+  'revertUnpushedOnly:"revertUnpushedOnly", "revertBelowAll":MCTwo:RejectRevertsTask'
   'postDropsCovered:"postDropsCovered":MCTwo:RejectRevertsTask'
+  'goStaysOnRefusal:"goStaysOnRefusal":MCLive:SignedOffGetsPushed'
+  'buttonTakesItems:"buttonTakesItems":MCOwn:PushOnlySignedOff'
+  'ownRevertKeepsItem:"ownRevertKeepsItem":MCOwnLive:SignedOffGetsPushed'
+  'revertBelowAll:"revertBelowAll":MCOwnParts:RejectRevertsTask'
+  'revertItemFirst:"revertItemFirst":MCLateTwice:RevertCounts'
+  'revertJoins:"revertJoins":MCLateAgain:RevertCounts'
+  'leftNoClose:"leftNoClose":MCLateLiveParts:SignedOffGetsPushed'
+  'leftInMain:"leftInMain":MCLateLiveParts:SignedOffGetsPushed'
+  'firstBlocker:"firstBlocker":MCLateThree:PointPassesStart'
+  'nameWaiting:"nameWaiting":MCLate:PushOnlySignedOff'
+  'nameRejected:"nameRejected":MCLate:PushNoRejected'
+  'nameEdits:"nameEdits":MCLate:PushOnlySignedOff'
+  'nameLiftsHold:"nameLiftsHold":MCLate:PushOnlySignedOff'
+  'nameLiftsEdits:"nameLiftsEdits":MCLateEdits:PushOnlySignedOff'
+  'candExtra:"candExtra":MCLateParts:PushOnlySignedOff'
+  'partInCand:"partInCand":MCLateParts:PushNoRejected'
+  'spanCarryAny:"spanCarryAny":MCLateParts:PushNoRejected'
+  'lockNoNames:"lockNoNames":MCLate:PushNoRejected'
+  'lateIsPoint:"lateIsPoint":MCLate:PushOnlySignedOff'
+  'lateEditsPass:"lateEditsPass":MCLate:PushOnlySignedOff'
+  'leaveDropsTask:"leaveDropsTask":MCLate:PushOnlySignedOff'
+  'leaveClosesSpan:"leaveClosesSpan":MCLate:PushNoRejected'
+  'leaveKeepsApproval:"leaveKeepsApproval":MCLate:PushOnlySignedOff'
+  'revertTakesAll:"revertTakesAll":MCLateParts:PushNoRejected'
+  'partCloses:"partCloses":MCLateParts:PushNoRejected'
+  'spanClosesEarly:"spanClosesEarly":MCLate:PushNoRejected'
+  'changeOfOff:"changeOfOff":MCLate:NoUndoOnOrigin'
+  'changeOfOff-reject:"changeOfOff":MCLate:NoRejectOnOrigin'
+  'settleResets:"settleResets":MCLate:BringKeepsApproval'
+  'landedForgotten:"landedForgotten":MCLate:BringKeepsApproval'
+  'freshReverted:"freshReverted":MCLateParts:BringKeepsApproval'
+  'settleKeepsItem:"settleKeepsItem":MCLate:PushNoRejected'
+  'pushedNoOrigin:"pushedNoOrigin":MCLate:PushOnlySignedOff'
+  'ownRevertNoSpan:"ownRevertNoSpan":MCOwn:PushOnlySignedOff'
+  'settleOff:"settleOff":MCLateLive:SignedOffGetsPushed'
 )
 
 # <label>:<bugs put back>:<base cfg>:<property> that must still hold
 # (README "Teeth": guards with no effect in the model).
+# noneDropsLate is no guard but a bug that only makes the app refuse a good
+# candidate: with it on, the witness must not be reached any more.
 inert=(
   'postDuringPush:"postDuringPush":MCTwo:PushNoRejected'
-  'goStaysOnRefusal:"goStaysOnRefusal":MCLive:SignedOffGetsPushed'
   'lastPartOnly:"lastPartOnly":MCTwo:PushOnlySignedOff'
   'mergedDropsCovered:"mergedDropsCovered":MCTwo:RejectRevertsTask'
+  'partTaken:"partTaken":MCLateParts:PushNoRejected'
+  'nameNotIn:"nameNotIn":MCLateParts:PushOnlySignedOff'
+  'carriedStays:"carriedStays":MCLateLive:SignedOffGetsPushed'
+  'lateLockOnly:"lateLockOnly":MCLateLive:SignedOffGetsPushed'
+  'noneDropsLate:"noneDropsLate":MCLateNone:WA_NoneTwoLate'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses
 # (README "Gaps").
 gaps=(
   lostReport:MCTwo:PushOnlySignedOff
+  lateUnnamed:MCLate:PushOnlySignedOff
+  lateLeftBack:MCLateParts:RejectRevertsTask
+  lateLeftBack:MCLateParts:PushOnlySignedOff
 )
 
 if [ $# -gt 0 ]; then

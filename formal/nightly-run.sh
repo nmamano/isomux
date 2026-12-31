@@ -22,9 +22,12 @@ export TAMARIN_RTS="-N$((threads / 2)) -M7g"
 # (Tamarin -N4, 4 TLC workers) on a busy desktop (2026-12-09). messaging
 # took 1 h 44 min with 6 workers (2026-12-08). provisioning took 4 h 49 min
 # on 8 threads (6 TLC workers) beside the nightly job (2026-12-10).
+# push-gate took 57 min with 6 workers, 23 min of it frozen by CI runs
+# (2026-12-31).
 declare -A limit=(
   [provisioning]=36000 [companion]=7200 [authority]=7200 [turns]=5400
   [sign-in]=7200 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
+  [push-gate]=7200
 )
 
 # The checks run with the bun that package.json pins, from the toolchain that

@@ -1,39 +1,65 @@
 {
   "repo": "isomux-loop",
-  "recordedAt": "82f15f90051a70cfc3f4de8bc05f2b26252627c0",
+  "recordedAt": "045df05e16385f24e75e9abb5b1e5b6b5dec0737",
   "sources": [
     {
       "path": "src/signoff.ts",
       "symbols": {
         "SignoffStore.put": "61e35ff3492cfe29980b59a94beb02fdf19c87d38a811bbbbda9fab021ef3abf",
-        "SignoffStore.merged": "9dd40b8b352d2f7a8c9f97c9c428022d7c8b04fec3b48f546eb70ff0aa7941ca",
-        "SignoffStore.record": "06cab0e5343074e6b794dc673527a4c1afc8f1ac8d6ca61297c9279824bba640",
-        "SignoffStore.partsOf": "ed97bd8925d3b12c721654c2e2d839b247521ba05b0a82e4fe86c55fd245d0cd",
+        "SignoffStore.merged": "ff6f6adfaa22533460467385ea49c1ba6a5fa0573bdff93fbc3bff5943b268b3",
+        "SignoffStore.record": "33a7707c35c51ea1c99e0670cc9d1990d5f5742e302531c691f299285e3ce7ca",
+        "SignoffStore.hostOf": "0472f31eed71ce4924568cf8efbebb5ec6884478499a8185c7bc5bcabea070ed",
+        "SignoffStore.setParts": "b9836f363856d853c5275872f453e3c438ae73a53848c7711a6d0c758caee897",
+        "SignoffStore.settle": "be794231c6f60576718aeba637937d32846cef627e16b41d0e19687c48cecb5b",
+        "SignoffStore.stillIn": "b8138a3d1a849f51f4eedacaf66ebcd04e2b6e4e732390f3ddf5d0b06dd524bf",
+        "SignoffStore.closeSpans": "4527dd8845b7c274f4017eb06fdb2b3c2c9a16cee1e8c14a20af62a53fea8b38",
+        "SignoffStore.undoes": "0cd668a506f784794d93da2603ed1e44b538022ee1655f740b3eb3dae4cdefb5",
+        "SignoffStore.endPart": "1518db5aeb9488d7bf77af09d96dd1183b4dc14f0cb008c934418eed3354b9a0",
+        "SignoffStore.placeOf": "5346cd2b3d2dee77d54586a329c475d5a18d7bdf580ce1e0ebf2017916b1ab61",
+        "SignoffStore.closeBy": "eb4b154132bf00a118494cd1bab59f155f1a2f7f7dd25eabdba34e391918d830",
+        "SignoffStore.recordMain": "178e76c816bf18b7f493c5787e55a0c00a022479d62b4b0c98b45130fb823a9e",
+        "SignoffStore.hasLanded": "682bd8cd7686c44ad2ac284ae50513d2cac70875ebce19e0d528ec6cece80f89",
+        "SignoffStore.land": "423e1bacbba64ff3239c4664b121f052e2a23eba9c0e6ba9e5d438063c05b174",
+        "SignoffStore.partsOf": "97985dbe2b1acf96389b9fd55d13dd31c9ca05a51a085d5d57b4cdf52483ad30",
         "SignoffStore.approve": "3933146c17ea2baab8ed5e7ebaa30cf116dd4211c76441f18cb60cb91db05abf",
         "SignoffStore.checkApprove": "51d00ef617c6f1ba7c86619861721cfea109c9b3ffb3b14b8ff68c8ec33b5c71",
         "SignoffStore.recordReject": "5eadcd4bd1e5831a92e79f965462d984843ac5304dd0a9ea24deaf6c286b5f2d",
         "SignoffStore.checkReject": "42d3cb8f1f406c3624e3c28f0079257d63ea5882595cc0bee298fb3335651a64",
-        "SignoffStore.checkUndo": "e019ec66842fc39307c1d516c83ce9e8c1c47781beeb99a0ffe5797daa95c45e",
-        "SignoffStore.checkNotOnGitHub": "47fa8bd9d315eb71b425a9630e91d96b7e83069eecf18087bf510348b6b23458",
-        "SignoffStore.checkNotPushing": "ac53b136b7a6c7abe06f470ea377523f9a30abf6ba6e82cc6005dd525cca7f3e",
-        "SignoffStore.coveredCommits": "437d47f61da8af270f20af0be223e3470148a54151d67cd23f10ce90d9848c43",
+        "SignoffStore.checkUndo": "9319a3fd3fe6274d174962af2a624dd6f748c42584c7115d02cf29022de648ba",
+        "SignoffStore.checkNotOnGitHub": "f08686f9ab398ba257ca644893d1802ce054bda0dc50dde903c12dcadd50ca5f",
+        "SignoffStore.checkNotPushing": "cff37723c6671d3eb2d523770f04e2cb53c39ecf1f9206372e07f1051725a5e1",
+        "SignoffStore.coveredCommits": "ab4fc34353eb24117199e054c95c37f2ef7ed5f5b173847ac6f5f7931740ce9d",
         "SignoffStore.undo": "f26d6f9275572abc5a6894a4758d6d15f4590b50138f2d487e129f6999c41e67",
         "SignoffStore.revertText": "bb564b9ee6d9b662e3c198e2928c5d0e3bb1f02d482bc9ed2b914acadceb8bb7",
-        "SignoffStore.reverted": "eba43f3b1c7bd5417e489ff6a72bac66f1095c361bb2288687a8ce8ce9dd9078",
-        "SignoffStore.pushCheck": "af7876c03a09d589ea5f88f12a18f6786afb2d3302c3d0ad56dde6b87f2f74cc",
-        "SignoffStore.pushStart": "18429553e1a5456233a5f439d436a952a3686b7cdcdcb9b2ed8c2567d9333971",
-        "SignoffStore.pushed": "40bfbaa4243255906a87581795d77c6ddfbac3b107381579b433dfb2b22eb0ba",
+        "SignoffStore.reverted": "08256516c7a3554c08a48e9f36c404d25abf9688d09de9c15d4e304a8bbaf294",
+        "SignoffStore.revertItem": "dfabef878c853e1113675dff063db223344b50215861cf7c003f2a5f6b335212",
+        "SignoffStore.keepParts": "8c320f1f1ef95428e2d7e9be9ececaabef120786fdf429747d092978a649e7a0",
+        "SignoffStore.left": "f8224fb9a7903b52f44f04dde148026174e16e3fb399fb68723a88d9f0edb04e",
+        "SignoffStore.pushCheck": "830047ce693ead75530ad8a854d78f2cce6cd40588b70b42c932945ed2396e5e",
+        "SignoffStore.pushStart": "d4f7b9d026722d4917dcbd8882510247d4f45f9225c226808cf0ca8cdcbcc918",
+        "SignoffStore.candidate": "e153444ca0e867981d7c620ce92a6cc0ea3a1b0562431a156cde28cd549be19e",
+        "SignoffStore.pushed": "738babf3d42cfbf4ae9ebad81fcce96e83b13f539444b5d0094fac5d245756f9",
+        "SignoffStore.takeCarried": "4f7b898c5a272f57ed30ee216bcab5e948d59b6c15b1765bf8789fc9471c248a",
         "SignoffStore.pushEnd": "e70e4f09f300f02a1c72f96a513a42c4cfe2bb4fdf6d2da19656d03809f96c32",
         "SignoffStore.dropPushGo": "ed7952cbf1d8fb10ee497eb83da1520ae7169968669342c717a852f868805b2c",
         "SignoffStore.pushingNow": "602967ff374fa18d5f5bafb50253e7678b564cd0ce03e7ca1678f0d6c85d7edd",
-        "SignoffStore.recordPushGo": "3479bce4f5dadcd13e8a3574805188bdf690204a0249f49d527044c960af7a85",
-        "SignoffStore.holdBacks": "dfaac78cccc24a2cf28778cd9ad0579821269b5507d8cecf6d0fb7f459409806",
+        "SignoffStore.recordPushGo": "4643864bea57ce3e7f1becd0a2bd0dad6de29d0be7859feeedbf5b97f6aa1a81",
+        "SignoffStore.holdBacks": "a7a5c2ba959185f907b1b9b59a639d0e848b3d8d51482fa8dd3fc07e562ff4a6",
         "SignoffStore.pushedMerge": "c978e2b812d13da06249b22df715a8726f71cafa82640507c22f33a8fb29a793",
         "SignoffStore.holdSeq": "5d4fb99572abaa0b1783fd5bf6241ea90550f6c1a259b1668f53280ce0648d6c",
-        "SignoffStore.pushable": "43f483f64d63097a77a55b443b917ed33dd4f35aa1f6b03132ef5a7be72cb067",
+        "SignoffStore.pushable": "712a6670a61c35ee9d7acfd4824b5a6664ee7c4a97e5b8dcb5a5d42100210d67",
+        "SignoffStore.bestPoint": "fadaa98fe694d9fb9d0a127bc99e1b7671e3084f92980f923107ea4ffa7d2376",
         "undoDecision": "9ce7355cd466f3a25b708ff9a692cb6401a029657b91c5f164790fb716abc9d6",
         "sendDueReverts": "62c509fc2315f0f4afe94b51c55581d8fa982c0bfa8f61a98c96ef7bb594216f",
-        "holdsOf": "3d2aceaa1b576835686af0e4f024d05a41553d8a2494164354218ad4069d7bd7"
+        "holdsOf": "3d2aceaa1b576835686af0e4f024d05a41553d8a2494164354218ad4069d7bd7",
+        "changeOf": "6ff634da810880558f3e8c78704d1252fa6c1c3f180b47cd30bba82b310910d8",
+        "LATE": "10231d9c67e1d6bdca122b589fcc79a8761db283250e3373e55e42a5a086e14e"
+      }
+    },
+    {
+      "path": "src/candidate-git.ts",
+      "symbols": {
+        "candidateGit": "3c49ccf0fbd79b147e5265b9de9c987e5f9d9027016d438de7451f6afefa0137"
       }
     },
     {
@@ -57,7 +83,7 @@
     },
     {
       "path": "scripts/push.sh",
-      "file": "c0d3873dffe5b8222e4ea2d565b39d8084276c512a8527ca27fccd10cd1371ac"
+      "file": "8d83bb9ba447f70914b1cde471f62548812c9644c6af972c6059f8188434df51"
     }
   ]
 }
