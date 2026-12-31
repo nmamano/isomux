@@ -3,6 +3,8 @@ import { read } from "../text.ts";
 
 const READERS = [
   "server/cronjob-manager.ts",
+  "server/cronjob-next-slot.ts",
+  "server/cronjob-run-session.ts",
   "server/cronjob-run-environment.ts",
   "server/cronjob-run-log.ts",
   "server/cronjob-run-follow-ups.ts",

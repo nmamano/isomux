@@ -34,8 +34,13 @@
       "path": "server/cronjob-manager.ts",
       "symbols": {
         "createCronjobManager.readCronjobLifetimeUsage": "8b8d854004c1c562c810aee91b6a7cace7076989d393851d1d5e0281b6da0512",
-        "createCronjobManager.buildRunSessionOptions": "86bc3b0b6f1eea7d874304f4fd8ba17872d3953f3f6498576864bd6a8f9745ed",
-        "createCronjobManager.consumeUntilTurnCompleted": "9f004d14a933694bdc389d2331cd9cac6d588778ef92806e654f9be1438fa518"
+        "createCronjobManager.buildRunSessionOptions": "86bc3b0b6f1eea7d874304f4fd8ba17872d3953f3f6498576864bd6a8f9745ed"
+      }
+    },
+    {
+      "path": "server/cronjob-run-session.ts",
+      "symbols": {
+        "createRunSessions.consumeUntilTurnCompleted": "9f004d14a933694bdc389d2331cd9cac6d588778ef92806e654f9be1438fa518"
       }
     },
     {

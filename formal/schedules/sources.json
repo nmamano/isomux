@@ -53,9 +53,6 @@
     {
       "path": "server/cronjob-manager.ts",
       "symbols": {
-        "createCronjobManager.nextSlot": "0c65d4ce06ac6d593fbb9b66dda8f6e3513a46e4c006794596c33d8ec7ce01e4",
-        "createCronjobManager.signInOf": "cdd70fe1ba0424b6a94be91498567f29908a743638f71f56cd38fc1cac174281",
-        "createCronjobManager.holdOf": "e7895e2c89a9253c77c9329a0e3b996e5ec0f35aefc904fc2ae3e2517b4efaa3",
         "createCronjobManager.recordLimitStop": "22e140bebb2d1f057022a5ace6c5b50a940992a916ee11c8b56345788f0eff43",
         "createCronjobManager.realignSlot": "459ff7bbb2160dca06801b4fbeba6e82be8d802c7204c2be02e963b036b923d0",
         "createCronjobManager.afterRunEnd": "bddee1bcda0924e2bad28b488f6c8a34dda11d89a8f420fef11c63c9f2524330",
@@ -66,7 +63,6 @@
         "createCronjobManager.fire": "f2bb11f599151cef782dc202d35f13e0843f06999c6a41b84ae3e12e757da678",
         "createCronjobManager.fireMemberSessionJob": "e98647f840072cfae71dcb6c2cb31a367db8fa85d382466af72d6a4e26b3c128",
         "createCronjobManager.startAfterChecks": "631f9779c400a0178bfd585dddffecf1939bf0f9c37750f144d1bb17650a68e6",
-        "createCronjobManager.memberRunChecks": "339c21e0b0adfa90e11a2c9ce79d9aaad6346244afd5f819d1dbf9abe8d44e0d",
         "createCronjobManager.tick": "bff7cbee907110e29ff0392d9f55bf67ba3748bde95e331d05df0ca2362b6358",
         "createCronjobManager.runCronjobNow": "cae32a32c39449bbd983a8d1f79836247b5d170417179597b89266f0ec3e8705",
         "createCronjobManager.runCronjobFromWebhook": "33b8c8c4a4bd20bd92e778374e1bcf6a7c4eb4d7cc6d0cdeefc76e95acd930e2",
@@ -74,8 +70,22 @@
         "createCronjobManager.endRow": "d476b7e7a687243e78a361a5721afeaa691479cffc9aaa9715373521669fd78e",
         "createCronjobManager.settleCutRuns": "658417f2a50cea4c24817985d1b0040117512131f9401ef7ffcd4df6e3912f11",
         "createCronjobManager.goOnAfterCut": "8e594dffd1d52354571ef1406855ec6472f57810625a924c8a26503465d9da1d",
-        "createCronjobManager.endsForReal": "a2692df24e5d66bbc9c60c5bc77ce7d1e95be5e3e6fdb581cb361836662da6c4",
         "createCronjobManager.serverStops": "31e318dbfb280604579a580250bd96eab2cb1f8141716d4025c3730f869146ad"
+      }
+    },
+    {
+      "path": "server/cronjob-next-slot.ts",
+      "symbols": {
+        "createNextSlots.nextSlot": "0c65d4ce06ac6d593fbb9b66dda8f6e3513a46e4c006794596c33d8ec7ce01e4",
+        "createNextSlots.signInOf": "cdd70fe1ba0424b6a94be91498567f29908a743638f71f56cd38fc1cac174281",
+        "createNextSlots.holdOf": "e7895e2c89a9253c77c9329a0e3b996e5ec0f35aefc904fc2ae3e2517b4efaa3"
+      }
+    },
+    {
+      "path": "server/cronjob-run-session.ts",
+      "symbols": {
+        "createRunSessions.memberRunChecks": "339c21e0b0adfa90e11a2c9ce79d9aaad6346244afd5f819d1dbf9abe8d44e0d",
+        "createRunSessions.endsForReal": "a2692df24e5d66bbc9c60c5bc77ce7d1e95be5e3e6fdb581cb361836662da6c4"
       }
     },
     {

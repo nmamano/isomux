@@ -123,7 +123,7 @@ export default {
       in: "wait",
       breaks: "waitHolds",
       edits: {
-        "server/cronjob-manager.ts": [
+        "server/cronjob-next-slot.ts": [
           [
             "    return hasLimitWait(job, now) ? limitHold(job, signInOf(job), now) : null;",
             "    return null;",

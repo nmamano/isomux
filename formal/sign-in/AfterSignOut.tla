@@ -7,7 +7,8 @@
 (* Copies: server/office-sign-out.ts, server/admin-socket.ts,              *)
 (* server/web-push-store.ts, server/pager-settings.ts,                     *)
 (* server/{telegram,discord,whatsapp}/supervisor.ts,                       *)
-(* server/office-users-routes.ts, server/cronjob-manager.ts.               *)
+(* server/office-users-routes.ts, server/cronjob-manager.ts,               *)
+(* server/cronjob-run-session.ts.                                          *)
 (* See formal/sign-in/README.md.                                           *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets, TLC

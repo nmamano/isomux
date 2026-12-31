@@ -3,7 +3,7 @@
 Two specs of the server's timed work.
 
 - `Messages.tla`: scheduled messages (`server/scheduled-messages.ts`): schedule with `deliverAt`, the quota, cancel, the tick that hands a due entry to the receiver's queue, its drops and retries, and restarts. It also holds the resume after a usage limit (`server/handoff-and-wake.ts`), which sends an agent one message after the limit resets. No other model holds it (the turns model leaves it out).
-- `Runs.tla`: the runs of one schedule (`server/cronjob-manager.ts`, `server/cron-agent-fire.ts`): its slots, Run now and webhook runs, the checks at a run start, the usage-limit wait, the failure notices and restarts.
+- `Runs.tla`: the runs of one schedule (`server/cronjob-manager.ts`, `server/cronjob-next-slot.ts`, `server/cronjob-run-session.ts`, `server/cron-agent-fire.ts`): its slots, Run now and webhook runs, the checks at a run start, the usage-limit wait, the failure notices and restarts.
 
 TLC checks that a scheduled message reaches its receiver at most once and never after an ok cancel, that nothing is lost at a restart, that a resume goes out at most once, that a slot gives exactly one row, that a session run that a restart cut goes on once and a cut command never, that a run starts only while its checks allow it, that a usage-limit wait holds and ends with one run, that a job turned back on waits for its next slot, and that a failed run that starts a streak tells someone once, also when a save fails.
 

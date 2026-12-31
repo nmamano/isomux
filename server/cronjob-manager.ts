@@ -20,25 +20,20 @@
 // to the backend so attachments resolve under the run's logs/files dir.
 //
 // Cron differs from agents in lifecycle: a run is single-turn-then-close,
-// not a long-lived session. consumeUntilTurnCompleted() awaits the first
+// not a long-lived session. consumeUntilTurnCompleted()
+// (cronjob-run-session.ts) awaits the first
 // turn_completed (or error) event, finalizes the run row, and closes the
 // session. Resume/edit follow the same one-turn shape.
 //
-// The parts of a run have their own files: what it starts with
-// (cronjob-run-environment.ts), its log (cronjob-run-log.ts), and the messages
-// and edits after it (cronjob-run-follow-ups.ts).
+// The slot a job fires on next is in cronjob-next-slot.ts. The parts of a run
+// have their own files: what it starts with (cronjob-run-environment.ts), its
+// session (cronjob-run-session.ts), its log (cronjob-run-log.ts), and the
+// messages and edits after it (cronjob-run-follow-ups.ts).
 
 import { companyAllows } from "./company-sign-in/accounts.ts";
-import { claudeConfigRoot } from "./claude-session-root.ts";
 import { noteLoopActivity } from "./event-loop-stall.ts";
+import { membersOnOfficeClaude } from "./office-login-sync.ts";
 import {
-  membersOnOfficeClaude,
-  prepareOfficeLoginFor,
-} from "./office-login-sync.ts";
-import { hostFor, memberRunnerAnswers } from "./member-hosts.ts";
-import { removeClaudeSessionFiles } from "./backends/claude/engine-env.ts";
-import {
-  agentCwdProblem,
   agentHome,
   memberFolderHost,
   resolveAgentCwd,
@@ -48,7 +43,6 @@ import { english } from "./i18n.ts";
 import {
   msg,
   renderLogText,
-  type LogMessage,
   type LogText,
 } from "../shared/i18n/log-message.ts";
 import { bootTicksNow } from "./marked-process-end.ts";
@@ -64,17 +58,10 @@ import {
   mcpStartWait,
 } from "./mcp-servers.ts";
 import {
-  billingAccountFor,
-  managerCapped,
-  memberUsageCap,
-  usageCapText,
-} from "./member-usage-cap.ts";
-import {
   generateCronjobId,
   generateCronjobRunId,
   cronjobRunStreamId,
   runsInFolder,
-  MIN_INTERVAL_MINUTES,
   type AgentBackendType,
   type CodexSandboxMode,
   type Cronjob,
@@ -84,11 +71,8 @@ import {
   type LogEntry,
   type Schedule,
 } from "../shared/types.ts";
-import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
-import { localTimeZone, validTimeZone } from "../shared/time-zone.ts";
 import {
   createCronjobHostHold,
-  sessionHostWork,
   type ScheduleHold,
   type ScheduleOf,
 } from "./cronjob-host-hold.ts";
@@ -102,7 +86,6 @@ import {
   type FireSlot,
 } from "./cron-agent-fire.ts";
 import { cwdProblem, resolveCwd } from "./cwd-utils.ts";
-import { defuseFileMentions } from "../shared/identity.ts";
 import { errMessage } from "../shared/errors.ts";
 import {
   addBucket,
@@ -117,11 +100,7 @@ import { officeFolderTaken, type TakenFolder } from "./office-folder-rule.ts";
 import { assertMemberOpen } from "./member-removal.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { memoryStore } from "./memory-store.ts";
-import type {
-  BackendSession,
-  CreateSessionOptions,
-  NormalizedEvent,
-} from "./backends/types.ts";
+import type { CreateSessionOptions } from "./backends/types.ts";
 import { sumSplits, type PersistedSplit } from "./usage-split.ts";
 import {
   validateCronjobPermissionMode,
@@ -142,7 +121,7 @@ import {
   environmentSourceKeyForUserId as defaultResolveEnvironmentKey,
   environmentSourceRevisionForUserId as defaultResolveEnvironmentRevision,
 } from "./env-loader.ts";
-import { mintRunToken, revokeRunToken } from "./identity/tokens.ts";
+import { mintRunToken } from "./identity/tokens.ts";
 import { getUserById, getUserByName as defaultResolveUser } from "./users.ts";
 // The cron persistence surface is injected as a whole (see CronPersistence /
 // CronjobManagerDeps). Imported as a namespace so the production factory
@@ -154,7 +133,6 @@ import {
   runTransitionPatch,
   type RunEnd,
   type RunTerminalFields,
-  turnRunEnd,
   type RunTransition,
 } from "./cronjob-run-state.ts";
 import {
@@ -166,7 +144,6 @@ import {
 import { createRunEnds, createRunNotices } from "./cronjob-run-ends.ts";
 import {
   createServerStays,
-  endCouldBeServerStop,
   goOnRefused,
   planCutRun,
   rowNamesNoSession,
@@ -183,27 +160,17 @@ import {
   createRunEnvironment,
   openCodeDeletedJobError,
   runCwdText,
-  sessionAccount,
 } from "./cronjob-run-environment.ts";
 import {
-  dropPastWaits,
   hasLimitWait,
   limitHold,
   runLimitAhead,
 } from "./cronjob-limit-wait.ts";
-import {
-  keyFingerprint,
-  type ScheduleFallback,
-  type ScheduleSignIn,
-} from "./provider-fallback.ts";
+import type { ScheduleFallback } from "./provider-fallback.ts";
 import { createRunFollowUps } from "./cronjob-run-follow-ups.ts";
-import { sentTimeStamp } from "./sent-time.ts";
-import {
-  createRunLog,
-  loginHintText,
-  silentAuthFailure,
-  stoppedByGuard,
-} from "./cronjob-run-log.ts";
+import { clampSchedule, createNextSlots } from "./cronjob-next-slot.ts";
+import { createRunSessions, type RunChecks } from "./cronjob-run-session.ts";
+import { createRunLog, stoppedByGuard } from "./cronjob-run-log.ts";
 
 // The slot a scheduled fire is for (tick): `at` is the job's nextFireAt
 // that came due, written on the row as slotAt; `commit` moves the job past
@@ -232,7 +199,6 @@ interface LeftFolder {
 }
 
 export function createCronjobManager(deps: CronjobManagerDeps) {
-  const getBackend = deps.resolveBackend;
   const { resolveUser: getUserByName, clock, scheduler } = deps;
   // Bind the injected persistence surface to the same local names the body
   // already uses, so the run/config persistence call sites stay unchanged.
@@ -246,11 +212,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     saveCronjobsPrompt,
     migrateCronjobsPromptFromOfficeConfig,
     loadRuns,
-    loadRunsStrict,
     appendRun,
     updateRunOrThrow,
     findRun,
-    appendRunLog,
     loadRunLogWithAncestors,
     loadRunSessionsMap,
     getRunSessionClaudeConfigDir,
@@ -292,6 +256,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // One slot per live run (cronjob-run-slots.ts).
   const slots = createRunSlots();
   const { owns, sessionOwner } = slots;
+
+  // Which slot a job fires on next (cronjob-next-slot.ts).
+  const {
+    computeNextFire,
+    signInOf,
+    nextSlot,
+    alignedSlot,
+    setFireFields,
+    moveJobPastSlotsWithRows,
+  } = createNextSlots(deps);
 
   // The run ends that wait for the disk (cronjob-run-ends.ts).
   const runEnds = createRunEnds(updateRunOrThrow);
@@ -417,9 +391,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     schedulePrompt: () => cronjobsPrompt,
   });
   const {
-    runSync,
     buildCronjobSystemPrompt,
-    runEnv,
     resolveRunEnvironment,
     pinRunEnvironment,
     memberRunUserId,
@@ -427,12 +399,34 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     checkResumableSession,
   } = environment;
   const log = createRunLog({ deps, slots, jobOf, jobIdForRun, eventHandler });
+  const { processesStopped, writeLog } = log;
   const {
-    processNormalizedEvent,
-    processesStopped,
-    writeLog,
-    writeLoginHintIfAuthNeeded,
-  } = log;
+    consumeUntilTurnCompleted,
+    endsForReal,
+    tellOutages,
+    releaseSession,
+    sessionRunRecord,
+    holdPreparing,
+    memberRunChecks,
+    startRunSession,
+    sendOwnTurn,
+    trackSession,
+    killOnTimeout,
+  } = createRunSessions({
+    deps,
+    environment,
+    log,
+    slots,
+    hostHold,
+    hardTimeoutMs: HARD_TIMEOUT_MS,
+    isStopping,
+    serverStays,
+    signInOf,
+    startRefusal,
+    endRow,
+    afterRunEnd,
+    endRun,
+  });
   const { sendRunMessage, editRunMessage, continueRun } = createRunFollowUps({
     deps,
     environment,
@@ -454,49 +448,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     endsForReal,
     sendOwnTurn,
   });
-
-  function computeNextFire(
-    schedule: Schedule,
-    anchor: number,
-    now: number = clock.now(),
-  ): number | null {
-    return nextScheduledFire(schedule, anchor, now);
-  }
-
-  // The sign-in a session of the job starts on now
-  // (server/provider-fallback.ts).
-  function signInOf(job: Cronjob): ScheduleSignIn {
-    return (
-      deps.signInFallback?.signIn(
-        job.userId,
-        job.agentType,
-        job.modelFamily,
-      ) ?? { kind: "none" }
-    );
-  }
-
-  // The usage-limit reset that the job's next fire waits for, after `now`.
-  function holdOf(job: Cronjob, now: number): number | null {
-    return hasLimitWait(job, now) ? limitHold(job, signInOf(job), now) : null;
-  }
-
-  // The job's next slot after `now`, and not before its usage-limit wait:
-  // then the first slot at or after the reset (task 420faed7).
-  function nextSlot(job: Cronjob, anchor: number, now: number): number | null {
-    const slot = computeNextFire(job.schedule, anchor, now);
-    const wait = holdOf(job, now);
-    if (slot === null || wait === null) return slot;
-    const afterReset = computeNextFire(job.schedule, anchor, wait - 1);
-    return afterReset === null ? slot : Math.max(slot, afterReset);
-  }
-
-  // Where the job's next fire belongs when one of its waits begins or ends
-  // between fires. A due slot that nothing holds stays: it still gets its run.
-  function alignedSlot(job: Cronjob, now: number): number | null {
-    const slot = job.nextFireAt;
-    if (slot !== null && slot <= now && holdOf(job, now) === null) return slot;
-    return nextSlot(job, job.lastFireAt ?? job.createdAt, now) ?? slot;
-  }
 
   // A usage limit stopped `run` of the job. On the member's own sign-in it
   // starts their fallback. The job's next scheduled fire waits for the reset
@@ -576,44 +527,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         `[cron] after the end of run ${row.id} of ${row.cronjobId}: ${errMessage(err)}`,
       );
     }
-  }
-
-  function clampSchedule(schedule: Schedule): Schedule {
-    if (schedule.type === "none") return { type: "none" };
-    if (schedule.type === "interval") {
-      return {
-        type: "interval",
-        minutes: Math.max(MIN_INTERVAL_MINUTES, Math.floor(schedule.minutes)),
-      };
-    }
-    // A zone this runtime does not know is dropped: the server's zone.
-    const zone = validTimeZone(schedule.timeZone);
-    const timeZone = zone ? { timeZone: zone } : {};
-    if (schedule.type === "daily") {
-      return {
-        type: "daily",
-        hour: Math.min(23, Math.max(0, Math.floor(schedule.hour))),
-        minute: Math.min(59, Math.max(0, Math.floor(schedule.minute))),
-        ...timeZone,
-      };
-    }
-    if (schedule.type === "monthly") {
-      return {
-        type: "monthly",
-        day: Math.min(31, Math.max(1, Math.floor(schedule.day))),
-        hour: Math.min(23, Math.max(0, Math.floor(schedule.hour))),
-        minute: Math.min(59, Math.max(0, Math.floor(schedule.minute))),
-        ...timeZone,
-      };
-    }
-    return {
-      type: "weekly",
-      weekday: Math.min(6, Math.max(0, Math.floor(schedule.weekday))) as
-        0 | 1 | 2 | 3 | 4 | 5 | 6,
-      hour: Math.min(23, Math.max(0, Math.floor(schedule.hour))),
-      minute: Math.min(59, Math.max(0, Math.floor(schedule.minute))),
-      ...timeZone,
-    };
   }
 
   function listCronjobs(): Cronjob[] {
@@ -1058,123 +971,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return { run, entries };
   }
 
-  // Consume the backend's normalized event stream until the run's single turn
-  // completes (or fails). On the first `turn_completed` for this run turn,
-  // finalize the run row (status from the event) and close the session via
-  // endRun. Backend streams are persistent across turns, so we MUST stop
-  // reading once the turn is done - otherwise a successful Codex run would
-  // stay open until the hard timeout. Same one-turn shape applies to resumed
-  // and edit-forked sessions installed via installResumedActive.
-  //
-  // An end that a stop of the server can have caused waits, before it is
-  // logged (endsForReal).
-  async function consumeUntilTurnCompleted(active: SessionRun) {
-    try {
-      for await (const ev of active.session.stream()) {
-        // A replaced run (a refused send undid its resume, and a retry
-        // installed a new one) must not write into the run's log.
-        if (!owns(active)) return;
-        if (
-          failedEnd(ev) &&
-          (isStopping() || endCouldBeServerStop(failedEnd(ev)!)) &&
-          !(await endsForReal(active))
-        )
-          return;
-        processNormalizedEvent(active, ev);
-        if (ev.kind === "approval_request") {
-          const reason = msg("systemEntries.scheduleRun.permissionRequested");
-          try {
-            await active.session.approve(ev.approvalId, { kind: "deny" });
-            if (active.session.canAbortInPlace()) await active.session.abort();
-          } finally {
-            endRun(active, { status: "failed", reason });
-          }
-          return;
-        }
-        if (ev.kind === "input_request") {
-          const reason = msg("systemEntries.scheduleRun.questionRequested");
-          try {
-            if (active.session.canAbortInPlace()) await active.session.abort();
-          } finally {
-            endRun(active, { status: "failed", reason });
-          }
-          return;
-        }
-        // An end that answers the engine's own input is not this turn's: a
-        // resumed session can report one first.
-        if (ev.kind === "turn_completed" && !ev.engineInput) {
-          if (ev.status !== "completed") writeLoginHintIfAuthNeeded(active);
-          endRun(
-            active,
-            ev.status !== "completed" &&
-              !active.usageLimitReason &&
-              silentAuthFailure(active, ev.error)
-              ? { status: "failed", reason: loginHintText(active) }
-              : turnRunEnd(ev, active.usageLimitReason),
-          );
-          return;
-        }
-        if (ev.kind === "error") {
-          // processNormalizedEvent already wrote the error LogEntry, unless
-          // the sign-in hint replaces it; terminate.
-          writeLoginHintIfAuthNeeded(active);
-          endRun(active, {
-            status: "failed",
-            reason: silentAuthFailure(active, ev.message)
-              ? loginHintText(active)
-              : ev.message,
-          });
-          return;
-        }
-      }
-      // Stream ended without a turn_completed - should not happen with healthy
-      // backends, but if it does (e.g. transport closed mid-turn), record it.
-      // After a kill or an end, the close ended the stream: the run is not the
-      // turn's any more.
-      if (!(await endsForReal(active))) return;
-      endRun(active, {
-        status: "failed",
-        reason: msg("systemEntries.scheduleRun.streamEnded"),
-      });
-    } catch (err) {
-      // The run already ended (a kill closed the session): not news for it.
-      if (!(await endsForReal(active))) return;
-      console.error(
-        `Cronjob run ${active.runId} stream error:`,
-        errMessage(err),
-      );
-      writeLog(
-        active,
-        "error",
-        msg("systemEntries.streamError", { error: errorText(err) }),
-      );
-      endRun(active, {
-        status: "failed",
-        reason: msg("systemEntries.streamError", { error: errorText(err) }),
-      });
-    }
-  }
-
-  // The failed end that an event is for a turn, or null.
-  function failedEnd(
-    ev: NormalizedEvent,
-  ): Parameters<typeof endCouldBeServerStop>[0] | null {
-    if (ev.kind === "error") return { status: "failed", error: ev.message };
-    return ev.kind === "turn_completed" &&
-      !ev.engineInput &&
-      ev.status !== "completed"
-      ? ev
-      : null;
-  }
-
-  // Whether an end of the run `owner` holds counts, asked before it leaves a
-  // trace. False when the run is not the owner's any more, and when the server
-  // stops: that end is the stop's, the row stays "running", and the next boot
-  // goes on with it (cronjob-restart.ts).
-  async function endsForReal(owner: RunOwner): Promise<boolean> {
-    return owns(owner) && (await serverStays()) && owns(owner);
-  }
-
   // Ends the run `owner` holds, once: the first end wins and every later one
   // (a stream end after a kill's close, a late send failure) is refused here.
   // A kill site (delete, a hard timeout) calls this in the same synchronous
@@ -1231,79 +1027,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     );
     // A scheduled fire set lastFireAt and nextFireAt right after its row
     // (FireSlot.commit) - no further schedule update needed here.
-  }
-
-  // What the end of any OpenCode run says about the causes that others share
-  // (server/opencode-outages.ts). fallsBack: the next runs go to the office
-  // sign-in, so nothing is down. True: the member's card covers this failure.
-  function tellOutages(
-    job: Cronjob,
-    owner: RunOwner,
-    end: RunEnd,
-    fallsBack: boolean,
-  ): boolean {
-    if (owner.kind !== "session" || owner.agentType !== "opencode")
-      return false;
-    const { model, activatedAt, outage, account } = owner;
-    const { userId } = job;
-    if (end.status === "completed") {
-      deps.openCodeOutages?.works({ userId, model, startedAt: activatedAt });
-      return false;
-    }
-    if (!outage || fallsBack) return false;
-    const key =
-      account && "apiKey" in account ? keyFingerprint(account.apiKey) : null;
-    return (
-      deps.openCodeOutages?.failed({
-        ...outage,
-        userId,
-        item: { kind: "schedule", id: job.id },
-        model,
-        key,
-      }) ?? false
-    );
-  }
-
-  // A session turn's cleanup when its run ends, whatever the row write does.
-  function releaseSession(active: SessionRun): void {
-    // Run ended; revoke its bearer token. Mirrors the mint in fire() (primary
-    // turn) and in buildRunSessionOptions (resumed sendRunMessage/editRunMessage
-    // turns). Idempotent: a no-op for the rare run that never carried one, or
-    // one whose resume failed before install and already revoked in the caller.
-    revokeRunToken(active.jobId, active.runId);
-    if (active.hardTimeoutTimer) {
-      scheduler.clearTimeout(active.hardTimeoutTimer);
-      active.hardTimeoutTimer = null;
-    }
-    // If init never arrived, the run row's rootSessionId is still the
-    // `pending-<runId>` placeholder. Flush any buffered pre-init entries to
-    // a JSONL named after that placeholder so loadRunLogWithAncestors finds
-    // them on reload (the canonical motivating example: "Failed to send
-    // prompt" surfaced before the SDK assigned a sessionId).
-    if (!active.sessionId && active.pendingEntries.length > 0) {
-      for (const entry of active.pendingEntries) {
-        appendRunLog(active.jobId, active.runId, active.rootSessionId, entry);
-      }
-      active.pendingEntries = [];
-    }
-    // Release the backend session (Claude SDK process or Codex subprocess).
-    // Backend streams are persistent across turns; consumeUntilTurnCompleted
-    // returns after the first turn_completed, so close() here is what actually
-    // tears down the subprocess. Idempotent on the Backend contract.
-    try {
-      if (active.stopTurn) active.stop();
-      else active.session.close();
-    } catch {}
-    removeRunClaudeEnvFile(active);
-  }
-
-  // A Claude run's session env file holds the variable keys its commands
-  // got, and its Vertex key file a key (engine-env.ts). They go when the run
-  // ends: a resumed or edit-forked turn writes them again at its spawn.
-  function removeRunClaudeEnvFile(active: SessionRun): void {
-    if (active.claudeEnvOwner === undefined) return;
-    const owner = active.claudeEnvOwner;
-    void removeClaudeSessionFiles(() => hostFor(owner), active.streamId);
   }
 
   // What a fire that messages an agent (cron-agent-fire.ts) uses of this
@@ -1433,52 +1156,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return startRunSession(job, run, "first");
   }
 
-  // The row of a session job's run, before its session.
-  function sessionRunRecord(
-    job: Cronjob,
-    runId: string,
-    trigger: CronjobRun["trigger"],
-    now: number,
-    startState: RunTerminalFields,
-    extra: {
-      prompt: string;
-      triggeredBy?: string;
-      webhook?: NonNullable<CronjobRun["webhook"]>;
-      slotAt?: number;
-    },
-  ): CronjobRun {
-    const placeholderSessionId = `pending-${runId}`;
-    return {
-      id: runId,
-      cronjobId: job.id,
-      cronjobName: job.name,
-      trigger,
-      ...(extra.slotAt !== undefined ? { slotAt: extra.slotAt } : {}),
-      startedAt: now,
-      ...startState,
-      turn: "first",
-      promptSnapshot: extra.prompt,
-      agentTypeSnapshot: job.agentType,
-      modelFamilySnapshot: job.modelFamily,
-      effortSnapshot: job.effort,
-      cwdSnapshot: job.cwd,
-      permissionModeSnapshot: job.permissionMode,
-      ...(job.codexSandbox ? { codexSandboxSnapshot: job.codexSandbox } : {}),
-      rootSessionId: placeholderSessionId,
-      currentSessionId: placeholderSessionId,
-      previewText: startState.errorReason ?? "",
-      ...(extra.triggeredBy ? { triggeredBy: extra.triggeredBy } : {}),
-      ...(extra.webhook ? { webhook: extra.webhook } : {}),
-      // Chosen once, here: the run and every turn into it stay there.
-      ...(startState.status === "running" &&
-      job.agentType !== "opencode" &&
-      signInOf(job).kind === "office"
-        ? { officeFallback: true as const }
-        : {}),
-      ...(job.hostChanges ? { hostChanges: job.hostChanges } : {}),
-    };
-  }
-
   // An isolated member's session job (member-os-user-design.md, slice 3):
   // the run is recorded running and holds a "preparing" slot, so a tick
   // meanwhile records a skip and a send or an edit into it is busy; the
@@ -1577,58 +1254,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     });
   }
 
-  function holdPreparing(run: CronjobRun): PreparingRun {
-    const owner: PreparingRun = {
-      kind: "preparing",
-      jobId: run.cronjobId,
-      runId: run.id,
-      trigger: run.trigger,
-    };
-    slots.hold(owner);
-    return owner;
-  }
-
-  // What the checks before a start give: why it may not start, or the limit
-  // check to run again in the start's own step.
-  type RunChecks = { refusal: LogText } | { recheck: () => LogText | null };
-
-  // The checks of an isolated member's run through their host. When `goOn`
-  // is false after an await, the caller starts nothing whatever this gives.
-  async function memberRunChecks(
-    job: Cronjob,
-    run: CronjobRun,
-    goOn: () => boolean,
-  ): Promise<RunChecks> {
-    const stopped: RunChecks = { recheck: () => null };
-    const refused = startRefusal(job);
-    if (refused !== null) return { refusal: refused };
-    const answers = await memberRunnerAnswers(job.userId!);
-    if (!goOn()) return stopped;
-    if (!answers) {
-      const member = job.username ?? job.userId ?? "";
-      return {
-        refusal: msg("systemEntries.scheduleRun.startNotReady", { member }),
-      };
-    }
-    const problem = await agentCwdProblem(job.cwd, job.userId);
-    if (!goOn()) return stopped;
-    if (problem) return { refusal: runCwdText(problem, "start") };
-    const check = await deps.memberLimitCheck?.(job);
-    if (!goOn()) return stopped;
-    if (check && check.refusal !== null) return { refusal: check.refusal };
-    const skills =
-      (await deps.prepareSkillFolder?.(job.agentType, job.userId)) ?? true;
-    if (!goOn()) return stopped;
-    if (!skills)
-      console.error(
-        `[cron] run ${run.id} of ${job.id} starts without the member's skills: their runner gave no skill folder`,
-      );
-    await prepareOfficeLoginFor(runSync(), job.userId, job.agentType, () =>
-      runEnv(run, job.userId),
-    );
-    return { recheck: () => check?.recheck() ?? null };
-  }
-
   // A run that a restart cut goes on (planCutRun), in the slot that `owner`
   // holds since the boot. `held`: the job as it is now, with the folder, the
   // engine and the rights that the run started with, so that every check of a
@@ -1700,233 +1325,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       owner,
       goOnRefused,
     );
-  }
-
-  // The session of a run whose checks passed: the office's run in fire(),
-  // or the start in startAfterChecks. The prompt is the row's.
-  function startRunSession(
-    job: Cronjob,
-    run: CronjobRun,
-    turn: "first" | "continued",
-  ): CronjobRun {
-    const { trigger, promptSnapshot: prompt } = run;
-    const jobId = job.id;
-    const runId = run.id;
-    const placeholderSessionId = run.rootSessionId;
-    // The run has no owner yet, so endRun cannot end it.
-    const failStart = (reason: LogText): CronjobRun =>
-      endRow(
-        jobId,
-        runId,
-        { kind: "end", end: { status: "failed", reason } },
-        (row) => afterRunEnd(row, true),
-      ) ?? run;
-    // One decision for the spawn and the prompt line (task 8db21c8b).
-    const isolation = sessionIsolationForm({
-      agentType: job.agentType,
-      codexSandbox: job.codexSandbox,
-    });
-    const systemPrompt = buildCronjobSystemPrompt(
-      job,
-      runId,
-      trigger,
-      isolation,
-    );
-    // Resolve env up-front so a broken env file surfaces as a "Failed to create
-    // session" run row instead of a stream-time error. Falls back to
-    // process.env when no env file is configured for the cronjob owner.
-    let environment: Pick<
-      CreateSessionOptions,
-      "env" | "environmentKey" | "environmentRevision" | "mcpServers"
-    >;
-    try {
-      environment = resolveRunEnvironment(run, job.userId ?? null);
-    } catch (err) {
-      return failStart(
-        msg("systemEntries.scheduleRun.envFailed", { error: errorText(err) }),
-      );
-    }
-    // For Claude and Codex, mint this run's bearer after cwd and env validation
-    // and inject it as ISOMUX_AGENT_TOKEN. OpenCode shares one server process,
-    // so it gets no run token and its prompt advertises no token affordances.
-    // Tokens are revoked on every terminal path: the createSession failure
-    // below, and endRun for everything after the run's slot is set.
-    //
-    // The same rule applies to resumed and edit-forked turns through
-    // buildRunSessionOptions.
-    if (job.agentType !== "opencode") {
-      const runToken = mintRunToken(jobId, runId, job.userId ?? null);
-      environment.env = {
-        ...(environment.env ?? officeAgentHost().baseEnv()),
-        ISOMUX_AGENT_TOKEN: runToken,
-      };
-    }
-    const opts: CreateSessionOptions = {
-      isolation,
-      agentId: cronjobRunStreamId(runId),
-      cwd: job.cwd,
-      systemPrompt,
-      modelFamily: job.modelFamily,
-      effort: job.effort,
-      permissionMode: job.permissionMode,
-      sandbox: job.codexSandbox,
-      ...environment,
-    };
-    let session: BackendSession;
-    try {
-      session = getBackend(job.agentType).createSession(opts);
-    } catch (err) {
-      // Session never started; revoke the run token minted above (the run has
-      // no owner yet, so endRun does not run for it).
-      revokeRunToken(jobId, runId);
-      return failStart(
-        msg("systemEntries.scheduleRun.sessionFailed", {
-          error: errorText(err),
-        }),
-      );
-    }
-    const stop = trackSession(jobId, session);
-
-    const streamId = cronjobRunStreamId(runId);
-    const active: SessionRun = {
-      kind: "session",
-      stop,
-      jobId,
-      runId,
-      streamId,
-      agentType: job.agentType,
-      model: job.modelFamily,
-      activatedAt: clock.now(),
-      session,
-      account: sessionAccount(job.agentType, opts.env),
-      sessionId: null,
-      launchedClaudeConfigDir:
-        job.agentType === "claude" ? claudeConfigRoot(opts.env) : undefined,
-      ...(job.agentType === "claude"
-        ? { claudeEnvOwner: job.userId ?? null }
-        : {}),
-      rootSessionId: placeholderSessionId,
-      consumerPromise: Promise.resolve(),
-      hardTimeoutTimer: null,
-      lastAssistantText: "",
-      trigger,
-      pendingEntries: [],
-      toolCallTimestamps: new Map(),
-      turn,
-      limitMs: HARD_TIMEOUT_MS,
-    };
-    slots.hold(active);
-    active.consumerPromise = consumeUntilTurnCompleted(active);
-    active.hardTimeoutTimer = scheduler.setTimeout(
-      () => killOnTimeout(active),
-      HARD_TIMEOUT_MS,
-    );
-
-    // The time goes first (server/sent-time.ts), but not before a "/": the
-    // engine runs a command only at the start of the message.
-    const stamp = prompt.trimStart().startsWith("/")
-      ? ""
-      : sentTimeStamp(clock.now(), opts.env?.TZ ?? localTimeZone());
-    // The prompt was written ahead of time, by a member or an agent, and may
-    // end in a webhook's data: no file mention in it is read.
-    sendOwnTurn(
-      active,
-      job.userId,
-      opts.env,
-      `${stamp}${defuseFileMentions(prompt)}`,
-    );
-
-    return run;
-  }
-
-  // Sends the message of the run's own turn: the prompt, or the one that lets
-  // it go on after a restart. session.send awaits the backend's bootstrap
-  // (Codex: initialize + thread/start; Claude: SDK handshake) and can reject if
-  // spawn / auth fails - wrap so async bootstrap errors finalize the run
-  // instead of crashing the tick.
-  function sendOwnTurn(
-    active: SessionRun,
-    userId: string | null | undefined,
-    env: CreateSessionOptions["env"],
-    text: string,
-  ): void {
-    void (async () => {
-      try {
-        if (active.turn === "continued" && active.sessionId)
-          writeLog(
-            active,
-            "system",
-            msg("systemEntries.scheduleRun.continued"),
-          );
-        // Member usage cap: a run of a member's cronjob. The caller set the
-        // run's slot; the same owner must still hold it after the provider
-        // read.
-        if (memberUsageCap().isEnabled() && managerCapped(userId)) {
-          const admission = await memberUsageCap().admit(
-            billingAccountFor(active.agentType, env),
-          );
-          if (!owns(active)) return;
-          if (admission.kind === "refused") {
-            const reason = usageCapText(admission);
-            writeLog(active, "error", reason);
-            endRun(active, { status: "failed", reason });
-            return;
-          }
-        }
-        await active.session.send(text);
-      } catch (err) {
-        // The run already ended (a kill, or a turn that ended before the send
-        // settled): a late send failure is not news for it.
-        if (!(await endsForReal(active))) return;
-        console.error(
-          `Cronjob run ${active.runId} input error:`,
-          errMessage(err),
-        );
-        writeLog(
-          active,
-          "error",
-          msg("systemEntries.scheduleRun.sendFailed", {
-            error: errorText(err),
-          }),
-        );
-        endRun(active, { status: "failed", reason: errorText(err) });
-      }
-    })();
-  }
-
-  // Tracks a session in the step that started it, and answers its stop.
-  function trackSession(jobId: string, session: BackendSession): () => void {
-    const job = hostHold.schedule(jobId);
-    const { work, stop } = sessionHostWork(session);
-    if (job) hostHold.track(job, work);
-    return stop;
-  }
-
-  // The hard timeout of a session turn. Ends the turn only while it still
-  // holds its run. The wait for the engine's shared server (task 20832b49)
-  // has the same limit of its own: a turn that went on after it gets that
-  // time back, once.
-  function killOnTimeout(active: SessionRun): void {
-    if (!owns(active)) return;
-    const wait = active.session.serverWait?.();
-    if (wait?.waiting) {
-      const reason = msg("systemEntries.scheduleRun.waitedForServer", {
-        minutes: Math.max(1, Math.round(active.limitMs / 60_000)),
-      });
-      writeLog(active, "error", reason);
-      endRun(active, { status: "timed_out", reason });
-      return;
-    }
-    if (wait && wait.waitedMs > 0 && !active.waitGivenBack) {
-      active.waitGivenBack = true;
-      active.hardTimeoutTimer = scheduler.setTimeout(
-        () => killOnTimeout(active),
-        wait.waitedMs,
-      );
-      return;
-    }
-    writeLog(active, "error", timedOutText());
-    endRun(active, { status: "timed_out", reason: timedOutText() });
   }
 
   // Throws when the row cannot be written (the tick then keeps the slot).
@@ -2025,15 +1423,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         );
       }
     }
-  }
-
-  // The job's fields after a fire at `at` (a tick, or the boot slot check
-  // for a run whose fields were not saved), saved.
-  function setFireFields(job: Cronjob, at: number): void {
-    job.lastFireAt = at;
-    // The fire a wait held back: the wait is over.
-    dropPastWaits(job, at);
-    job.nextFireAt = nextSlot(job, at, at);
   }
 
   function moveJobPastFire(job: Cronjob, now: number): void {
@@ -2179,54 +1568,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       ...environment,
       ...(claude ? { onRestoredCost } : {}),
     };
-  }
-
-  function timedOutText(): LogMessage {
-    return msg("systemEntries.scheduleRun.timedOut", {
-      minutes: HARD_TIMEOUT_MS / 60_000,
-    });
-  }
-
-  // The boot slot check: while the job's overdue slot has its scheduled
-  // row in runs.json (a crash or a failed save after that row), set the
-  // job's fields as the tick did after it, and go on with the next slot.
-  // Returns true when it moved the job. A runs.json that cannot be read
-  // counts as holding a row for every overdue slot: a corrupt file can lose
-  // slots, never run one twice.
-  function moveJobPastSlotsWithRows(job: Cronjob, now: number): boolean {
-    let rows: CronjobRun[] | null;
-    try {
-      rows = loadRunsStrict(job.id);
-    } catch (err) {
-      console.error(
-        `Cronjob ${job.id}: runs.json cannot be read; its overdue runs are skipped:`,
-        errMessage(err),
-      );
-      rows = null;
-    }
-    let moved = false;
-    // Each step moves nextFireAt later; the bound only guards a schedule
-    // whose next slot does not move.
-    for (let i = 0; i < 10_000; i++) {
-      const slotAt = job.nextFireAt;
-      if (slotAt === null || slotAt > now) break;
-      const row =
-        rows === null
-          ? null
-          : rows.find((r) => r.trigger === "scheduled" && r.slotAt === slotAt);
-      if (rows !== null && !row) break;
-      if (!row) setFireFields(job, slotAt);
-      else if (row.status === "skipped")
-        job.nextFireAt = nextSlot(
-          job,
-          job.lastFireAt ?? job.createdAt,
-          row.startedAt,
-        );
-      else setFireFields(job, row.startedAt);
-      moved = true;
-      if (job.nextFireAt === slotAt) break;
-    }
-    return moved;
   }
 
   // The rows that still say running: their runs were cut. Each ends here, or

@@ -208,8 +208,13 @@
         "createCronjobManager.stopJobRuns": "a4e8c592799f03013e6c649f9cb531f8dffd6c439ae0e43fa267b75b14ef0ef3",
         "createCronjobManager.endJobRuns": "55ca02d08ebf802ed59ddac4a208d3d391fdfba13b457979257685c893881cae",
         "createCronjobManager.endRun": "910ec74d31d848c8852ea9121b2432b818c38592a4215319e52834599384f687",
-        "createCronjobManager.releaseSession": "e17c64f2fb9bfed7e3a4224292abd18ffeead32b1f5ef76c41863c380eed1647",
         "createCronjobManager.setCronjobOwner": "b526a2c5b68360e36829b8a98a211b4ca0e6f8f6db4f24151522cbe0e6eb9d04"
+      }
+    },
+    {
+      "path": "server/cronjob-run-session.ts",
+      "symbols": {
+        "createRunSessions.releaseSession": "e17c64f2fb9bfed7e3a4224292abd18ffeead32b1f5ef76c41863c380eed1647"
       }
     }
   ]

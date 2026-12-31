@@ -1,6 +1,7 @@
 -------------------------------- MODULE Runs --------------------------------
 (***************************************************************************)
-(* Schedule runs (server/cronjob-manager.ts, server/cron-agent-fire.ts):   *)
+(* Schedule runs (server/cronjob-manager.ts, server/cronjob-next-slot.ts,  *)
+(* server/cronjob-run-session.ts, server/cron-agent-fire.ts):              *)
 (* the slots of one job, its triggers, the checks at a run start, the      *)
 (* usage-limit wait, the failure notices and restarts. See                 *)
 (* formal/schedules/README.md.                                             *)

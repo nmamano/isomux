@@ -16,7 +16,7 @@ export const runs: Changes = {
       "export function appendRunLog(): boolean {\n  return true;\n}",
     ),
     // No rule reads the prompt of a run.
-    "server/cronjob-manager.ts": (text) =>
+    "server/cronjob-run-session.ts": (text) =>
       text.replace(
         between(text, "buildCronjobSystemPrompt(\n      job,", "\n    )"),
         '""',

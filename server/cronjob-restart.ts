@@ -1,6 +1,6 @@
 // A run that a restart of the office cut (task 585d8ddc): what the boot does
 // with its row, and which ends wait for the server stop to show first. The
-// pure parts; cronjob-manager.ts calls them.
+// pure parts; cronjob-manager.ts and cronjob-run-session.ts call them.
 //
 // A session run goes on once, in its own conversation and inside what is left
 // of its time limit. A command, a message to an agent and a run that is cut
