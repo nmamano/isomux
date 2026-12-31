@@ -58,6 +58,9 @@ export type ShellWord = {
    *  .isomux segment, and an unknown part is read by the known text around
    *  it (checkTarget). */
   possible?: "word" | "part";
+  /** With possible: the command line the word may hold. A refusal of the
+   *  target goes when that line writes nothing (safety-policy-line-words.ts). */
+  line?: LineWord;
   /** With possible: the word comes where its program's options have ended
    *  for certain. */
   ended?: true;
@@ -103,6 +106,15 @@ export type ShellWord = {
    *  backslash, a backtick or $ there before it parses the body (task
    *  974db8ae). */
   backquoted?: true;
+};
+
+/** The word at `at` of a call's words (args), which may hold a command line
+ *  (task 428e99f4). remote: args are the words ssh joins with spaces, or mosh
+ *  runs as an argv, on its host. */
+export type LineWord = {
+  args: ShellWord[];
+  at: number;
+  remote?: "joined" | "argv";
 };
 
 /** A git pathspec: its magic words and the pattern after them. */

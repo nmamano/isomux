@@ -57,7 +57,7 @@ import {
   unlistedParts,
   embeddedPaths,
 } from "./safety-policy-unlisted.ts";
-import { runnerLineWords } from "./safety-policy-runners.ts";
+import { remoteLine, runnerLineWords } from "./safety-policy-runners.ts";
 import {
   isRemoteOperand,
   localOperand,
@@ -762,14 +762,21 @@ export function unlistedWriter(command: EffectiveCommand): boolean {
   )
     return false;
   return !(
+    modelledWriter(name) ||
+    Object.hasOwn(WRAPPERS, name) ||
+    SHELL_COMMANDS.includes(name)
+  );
+}
+
+/** Whether writeTargets reads the program's writes from a model of it. */
+export function modelledWriter(name: string): boolean {
+  return (
     WRITE_COMMANDS.includes(name) ||
     COPY_COMMANDS.includes(name) ||
     AWK_COMMANDS.includes(name) ||
     OWN_MODELS.includes(name) ||
     OPTION_WRITERS.includes(name) ||
-    writerGrammar(name) !== undefined ||
-    Object.hasOwn(WRAPPERS, name) ||
-    SHELL_COMMANDS.includes(name)
+    writerGrammar(name) !== undefined
   );
 }
 
@@ -819,6 +826,7 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
   // The words a runner runs as a whole line: the check reads the line.
   const lines = runnerLineWords(command);
   const grepWord = gitGrepWords(command, args);
+  const remote = remoteLine(command);
   args.forEach((word, k) => {
     if (k === end || data(k) || reads.has(k)) return;
     // A revision or a path a git command that only reads takes, ffprobe's
@@ -827,9 +835,15 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
     const search = grepWord(k);
     if (search === true) return;
     const onlyRead = gitReadsPath(command, args, k);
+    const line = remote?.args.includes(word)
+      ? remote
+      : mayHoldLine(command, word, values.get(k))
+        ? { args, at: k }
+        : null;
     const add = (target: ShellWord) =>
       out.push({
         ...target,
+        ...(line ? { line } : {}),
         ...(onlyRead ? { onlyRead } : {}),
         ...(search ? { search } : {}),
       });
@@ -900,6 +914,21 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
     ...mountWrites(command.name, args),
     ...gitApplyWrites(command),
   ];
+}
+
+/** Whether an unlisted call's word may be a command line it hands to a shell
+ *  (task 428e99f4). The ffmpeg family reads its words as file names and
+ *  filter graphs. */
+function mayHoldLine(
+  command: EffectiveCommand,
+  word: ShellWord,
+  kind: string | undefined,
+): boolean {
+  return (
+    kind !== "write" &&
+    !["ffmpeg", "ffprobe", "ffplay"].includes(command.name) &&
+    (/\s/.test(word.text) || Boolean(word.refs?.length))
+  );
 }
 
 /** Whether the word at k of an ffprobe or ffplay call with `-f lavfi` is

@@ -512,6 +512,11 @@ export function wordReadings(variables: Variables) {
     return advice;
   };
 
+  const asLiteral = ({ text, quoted, redirect }: ShellWord): ShellWord => ({
+    text,
+    quoted,
+    ...(redirect ? { redirect } : {}),
+  });
   // The commands of a word list that may act on an unknown word: not a
   // checked shell whose words cannot move (shellDataStart), nor what its
   // script file or data words name. Each such word is code the shell runs
@@ -520,18 +525,26 @@ export function wordReadings(variables: Variables) {
   // option value) can split into a command that takes the shell's words as
   // operands: `timeout $(…) bash x.sh F`. The assignments that start the
   // line are not split.
-  const activeCandidates = (list: ShellWord[]): EffectiveCommand[] => {
+  // known: the caller also reads each word list bash may make, and a value
+  // that moves the shell or its script is judged there.
+  const activeCandidates = (
+    list: ShellWord[],
+    known = false,
+  ): EffectiveCommand[] => {
     const candidates = commandCandidates(list);
     const inert = new Set<number>();
     const firstWord = commandStart(list);
     for (const candidate of candidates) {
       const start = list.length - candidate.args.length;
-      const data = shellDataStart(candidate.name, candidate.args);
+      const data = shellDataStart(
+        candidate.name,
+        known ? candidate.args.map(asLiteral) : candidate.args,
+      );
       if (data === null) continue;
       if (
         !list
           .slice(firstWord, start - 1)
-          .every((word) => word.redirect || literal(word))
+          .every((word) => known || word.redirect || literal(word))
       )
         continue;
       inert.add(start - 1);

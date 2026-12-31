@@ -61,6 +61,7 @@ import {
 import {
   ASSIGNMENT,
   type EffectiveCommand,
+  type LineWord,
   type FindBudget,
   positionalAt,
   lineFunction,
@@ -88,6 +89,7 @@ import {
   expandTilde,
   expandVariables,
   expandWord,
+  spendPayload,
   ifsCandidates,
   leadingGlob,
   lineMayMove,
@@ -170,6 +172,7 @@ import {
   runnerOperands,
   screenCode,
 } from "./safety-policy-runners.ts";
+import { lineReadings, unreadPaths } from "./safety-policy-line-words.ts";
 import { denyRemotePath, unreadRemotePaths } from "./safety-policy-remote.ts";
 
 export function isProtectedRelativeCandidate(filePath: string): boolean {
@@ -294,6 +297,9 @@ function lineRemovals(command: string): LineRemovals {
   return { other, moves };
 }
 
+/** The nesting level from which a line's payloads are not read. */
+const PAYLOAD_DEPTH = 4;
+
 type WriteShell = AgentShell & {
   removals: LineRemovals;
   reads: ReadCheck;
@@ -304,6 +310,9 @@ type WriteShell = AgentShell & {
   /** The whole line, and whether it names a protected folder, once asked. */
   line: string;
   namesProtected?: boolean;
+  /** Set for a line that takes a refusal away (lineMayWrite): whether a
+   *  payload past PAYLOAD_DEPTH was not read. */
+  unread?: { past: boolean };
 };
 
 export function shellWriteDecision(
@@ -1358,6 +1367,10 @@ function shellWriteFlow(
       commandWords.length - candidate.args.length - 1;
     const activeList = activeCandidates(commandWords);
     const active = activeList.map(nameAt);
+    // checkExpandedWords reads each word list when their values are known.
+    const programs = readsEachList(commandWords)
+      ? activeCandidates(commandWords, true).map(nameAt)
+      : active;
     for (const candidate of candidates) {
       if (!decision) {
         hasInput = inputHere;
@@ -1372,7 +1385,7 @@ function shellWriteFlow(
         commandWords,
         // A shell's script file or data word: the shell runs it, so it
         // is no unlisted program (task 024ad5ad).
-        !active.includes(nameAt(candidate)),
+        !programs.includes(nameAt(candidate)),
       );
       // A command named by a value the hook does not have can be any
       // command, so each of its other words can be a write target. A
@@ -1409,7 +1422,7 @@ function shellWriteFlow(
       // payload, or a payload past the nesting limit, can hold any cd.
       const evalFollows =
         candidate.name === "eval" &&
-        depth < 4 &&
+        depth < PAYLOAD_DEPTH &&
         !candidate.args.some((word) => !word.redirect && word.dynamic);
       if (candidate.name === "eval" && !evalFollows) {
         success = failure = new Set([UNKNOWN_DIRECTORY]);
@@ -1499,6 +1512,83 @@ function shellWriteFlow(
             : wordFolders(step, current);
     return current;
   };
+  /** Each text a word may have, or null when the check does not know one. */
+  const knownTexts = (word: ShellWord): string[] | null => {
+    if (word.open !== undefined || word.outputAt?.length) return null;
+    if (!word.refs?.length) return [word.text];
+    const { unresolvable, unknownValue, results } = expandWord(word, variables);
+    if (unresolvable || unknownValue) return null;
+    return [
+      ...new Set(results.map((pieces) => pieces.map((p) => p.text).join(""))),
+    ];
+  };
+  /** Whether every value in a command's words is known, and there are few
+   *  enough word lists for checkExpandedWords to read each one. */
+  const readsEachList = (words: ShellWord[]): boolean => {
+    let lists = 1;
+    for (const word of words)
+      if (word.redirect !== "string")
+        lists *= knownTexts(word)?.length ?? Infinity;
+    return lists <= VARIABLE_VALUE_CAP;
+  };
+  /**
+   * Whether a command line that a word of an unlisted program holds may write
+   * where the check refuses it, or the word may be no such line
+   * (safety-policy-line-words.ts). The line is read from the shell's folder
+   * and from home, where a shell on another machine starts.
+   */
+  const lineMayWrite = (line: LineWord, directories: DirectorySet): boolean => {
+    if (depth + 1 >= PAYLOAD_DEPTH) return true;
+    const readings = lineReadings(line, knownTexts);
+    if (!readings) return true;
+    const home = new Set(resolveDirectory("~", directories));
+    const texts = new Set(readings.map((one) => one.text));
+    for (const text of texts) {
+      spendPayload(text);
+      for (const folders of [directories, home]) {
+        const unread = { past: false };
+        const nested = shellWriteFlow(
+          text,
+          initialCwd,
+          { ...shell, unread },
+          depth + 1,
+          folders,
+          cdSearch,
+          childVariables(variables),
+          runBudget,
+        );
+        if (nested.decision || unread.past) return true;
+      }
+    }
+    for (const { text, shell: sure } of readings) {
+      if (sure) continue;
+      // The text as one path, with a blank in the state root's own path.
+      const path = resolvePath(
+        text.replace(/^\$(?:HOME|\{HOME\})(?=\/)/, "~"),
+        null,
+        shell.home,
+      );
+      if (path !== null && isAtOrBelowStateRoot(path)) return true;
+      for (const one of unreadPaths(text)) {
+        const denial = systemdDenial;
+        checkTarget(
+          {
+            text: one,
+            quoted: true,
+            possible: "part",
+            ended: true,
+            ...(/[$*?[\]]/.test(one) ? { dynamic: true } : {}),
+          },
+          directories,
+        );
+        const refused = decision !== null;
+        decision = null;
+        systemdDenial = denial;
+        if (refused) return true;
+      }
+    }
+    return false;
+  };
   const checkCandidateWrites = (
     candidate: EffectiveCommand,
     redirects: ShellWord[],
@@ -1520,6 +1610,8 @@ function shellWriteFlow(
     const directories = runDirectories(candidate, shellDirectories);
     const database =
       candidate.name === "sqlite3" ? sqliteDatabaseWord(candidate.args) : null;
+    // Whether each line the words hold may write (lineMayWrite).
+    const heldLines = new Map<LineWord, boolean>();
     for (const target of writeTargets(candidate)) {
       if (inert && target.possible) continue;
       // sqlite3 writes its database: with -readonly it only reads it.
@@ -1542,11 +1634,23 @@ function shellWriteFlow(
         }
         continue;
       }
+      const before = decision;
+      const denial = systemdDenial;
       checkTarget(
         target,
         directories,
         target.redirect ? undefined : candidate.name,
       );
+      if (target.line && !before && decision) {
+        const refusal = decision;
+        const refusedUnit = systemdDenial;
+        decision = null;
+        const holds = heldLines.get(target.line);
+        const writes = holds ?? lineMayWrite(target.line, directories);
+        heldLines.set(target.line, writes);
+        decision = writes ? refusal : null;
+        systemdDenial = writes ? refusedUnit : denial;
+      }
     }
     if (!decision)
       checkVariableFiles(
@@ -1671,7 +1775,10 @@ function shellWriteFlow(
         }
     }
     const flows: DirectoryFlow[] = [];
-    if (depth < 4) {
+    if (depth >= PAYLOAD_DEPTH) {
+      if (shell.unread && commandPayloads(candidate, variables).length)
+        shell.unread.past = true;
+    } else {
       // eval, trap and a mapfile callback run their line in this shell; any
       // other payload runs in a child shell, which gets a name only if it is
       // exported, so each name may be empty there.
@@ -2105,8 +2212,16 @@ function shellWriteFlow(
         decision = denyShellPath(stray.raw ?? stray.text, true);
         return;
       }
+      // As in simple(): a shell's script file and data words are no program.
+      const active = activeCandidates(list).map((one) => one.args.length);
       for (const candidate of commandCandidates(list)) {
-        checkCandidateWrites(candidate, redirects, directories, list);
+        checkCandidateWrites(
+          candidate,
+          redirects,
+          directories,
+          list,
+          !active.includes(candidate.args.length),
+        );
         if (decision) return;
       }
     }
@@ -2476,7 +2591,7 @@ function shellWriteFlow(
     );
   // A prompt runs at each command and an alias anywhere on the line: after
   // a directory change, in a directory the hook does not know.
-  if (!decision && depth < 4) {
+  if (!decision && depth < PAYLOAD_DEPTH) {
     const move = lineMove(syntax);
     const directories: DirectorySet =
       move === null

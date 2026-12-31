@@ -9,6 +9,7 @@
 
 import type {
   EffectiveCommand,
+  LineWord,
   Payload,
   PayloadFolder,
   ShellWord,
@@ -190,6 +191,17 @@ export function runnerLineWords(command: EffectiveCommand): Set<number> {
   for (const payload of reading?.payloads ?? [])
     if (payload.whole) out.add(payload.at[0]);
   return out;
+}
+
+/** The words ssh, autossh or mosh runs on its host, as one line, or null. */
+export function remoteLine(command: EffectiveCommand): LineWord | null {
+  const at = readRunner(command)?.remote?.at;
+  if (!at?.length) return null;
+  return {
+    args: at.map((k) => command.args[k]),
+    at: 0,
+    remote: command.name === "mosh" ? "argv" : "joined",
+  };
 }
 
 // Each reading once per word list: the checks ask for it several times,

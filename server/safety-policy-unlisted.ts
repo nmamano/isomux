@@ -1733,6 +1733,24 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
   return defined;
 }
 
+/** The pieces of a text as embeddedPaths cuts it, with $HOME as ~. */
+export const textPieces = (text: string): string[] =>
+  text
+    .replace(/['"`\\]/g, "")
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "$$$1")
+    .replace(/\$HOME(?![A-Za-z0-9_])/g, "~")
+    .split(/[\s;|&()<>=:,{}]+/)
+    .filter(Boolean);
+
+/** embeddedPaths, and each relative piece that names a folder: a unit's
+ *  folder is one at any depth (protectedSystemdWrite). */
+export function textPaths(text: string): string[] {
+  return [
+    ...embeddedPaths(text),
+    ...textPieces(text).filter((piece) => /^[^~/$].*\//.test(piece)),
+  ];
+}
+
 /**
  * The paths inside the text of a word of an unlisted program (task
  * 00dfd2b1): the program may hand the text to a shell, which removes its
@@ -1745,13 +1763,8 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
  */
 export function embeddedPaths(text: string): string[] {
   const names = new Set([".isomux", basename(ISOMUX_DIR)]);
-  const plain = text
-    .replace(/['"`\\]/g, "")
-    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "$$$1")
-    .replace(/\$HOME(?![A-Za-z0-9_])/g, "~");
   const out: string[] = [];
-  for (const piece of plain.split(/[\s;|&()<>=:,{}]+/)) {
-    if (!piece) continue;
+  for (const piece of textPieces(text)) {
     const variable = /^\$([A-Za-z_][A-Za-z0-9_]*)/.exec(piece);
     if (variable) {
       if (STATE_PATH_VARIABLES.includes(variable[1])) out.push(piece);
