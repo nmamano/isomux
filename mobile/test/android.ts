@@ -880,6 +880,7 @@ async function showsNotifications() {
       title: "Second",
       text: "Hello",
       office: "Older office",
+      logo: true,
       sound: true,
     },
   );
@@ -1002,7 +1003,7 @@ async function showsNotifications() {
   const hidden = (await notifications()).find((it) =>
     it.tag.startsWith(secret.o),
   )!;
-  assert.deepEqual([hidden.text, hidden.office], ["", null]);
+  assert.deepEqual([hidden.text, hidden.office, hidden.logo], ["", null, true]);
   const { o, m } = await message(OLDER_OFFICE, { title: "" });
   await tellApp({ o, m: secret.m });
   const unreadable = await ask("/text/mobile.push.unreadable");

@@ -6550,7 +6550,7 @@ Cosas que puedes hacer por él:
     "Este teléfono no tiene los servicios de Google Play, que las notificaciones necesitan.",
   "push.settings.noAnswer": "Google no ha respondido. Inténtalo de nuevo.",
   "push.settings.refused":
-    "Google ha rechazado las notificaciones para este teléfono.",
+    "Google ha rechazado las notificaciones para esta app. Prueba con Chrome en este teléfono.",
   "push.settings.failed":
     "No se pudieron cambiar las notificaciones de este dispositivo.",
   "push.settings.otherDevices": "Otros dispositivos ({count})",

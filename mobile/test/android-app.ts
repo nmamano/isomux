@@ -216,6 +216,8 @@ export interface Shown {
   title: string;
   text: string;
   office: string | null;
+  // Whether it has a large icon, beside the small one of one colour.
+  logo: boolean;
   // Whether Android played its sound.
   sound: boolean;
 }
@@ -271,6 +273,7 @@ export async function notifications(): Promise<Shown[]> {
       title: extra("title") ?? "",
       text: extra("text") ?? "",
       office: extra("subText") ?? null,
+      logo: extra("largeIcon") !== undefined,
       sound: played.get(tag) ?? false,
     });
   }

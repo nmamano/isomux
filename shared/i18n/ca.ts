@@ -6554,7 +6554,7 @@ Coses que pots fer per ell:
     "Aquest telèfon no té els serveis de Google Play, que les notificacions necessiten.",
   "push.settings.noAnswer": "Google no ha respost. Torna-ho a provar.",
   "push.settings.refused":
-    "Google ha rebutjat les notificacions per a aquest telèfon.",
+    "Google ha rebutjat les notificacions per a aquesta app. Prova-ho amb Chrome en aquest telèfon.",
   "push.settings.failed":
     "No s'han pogut canviar les notificacions d'aquest dispositiu.",
   "push.settings.otherDevices": "Altres dispositius ({count})",

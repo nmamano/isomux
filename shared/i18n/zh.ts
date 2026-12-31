@@ -5828,7 +5828,8 @@ export const zh: Catalog = {
   "push.settings.blockedInApp": "此手机的设置已关闭 Isomux 的通知。",
   "push.settings.noGoogle": "此手机没有通知所需的 Google Play 服务。",
   "push.settings.noAnswer": "Google 没有回应。请重试。",
-  "push.settings.refused": "Google 拒绝了此手机的通知。",
+  "push.settings.refused":
+    "Google 拒绝了本应用的通知。请改用此手机上的 Chrome。",
   "push.settings.failed": "无法更改此设备上的通知。",
   "push.settings.otherDevices": "其他设备（{count}）",
   "push.settings.remove": "移除",

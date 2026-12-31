@@ -6369,7 +6369,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "push.settings.noGoogle":
     "This phone has no Google Play services, which notifications need.",
   "push.settings.noAnswer": "Google did not answer. Try again.",
-  "push.settings.refused": "Google refused notifications for this phone.",
+  "push.settings.refused":
+    "Google refused notifications for this app. Try Chrome on this phone instead.",
   "push.settings.failed": "Could not change notifications on this device.",
   "push.settings.otherDevices": "Other devices ({count})",
   "push.settings.remove": "Remove",
