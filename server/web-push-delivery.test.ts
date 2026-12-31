@@ -6,7 +6,7 @@
 // turn-end push follows them); an open page repeats on the member's interval and
 // stops on ack; a resolve sends one replacing "Resolved" message; a boot
 // arms repeats one interval out without sending; 404/410 drop the device,
-// other failures stay on it.
+// but not in its first minutes, and other failures stay on it.
 //
 // Seam: injected fetch, clock and timers; the real store on a temp file.
 
@@ -17,6 +17,8 @@ import { join } from "path";
 import {
   createWebPushDelivery,
   encodePayload,
+  NEW_DEVICE_MS,
+  TEST_WAITS_MS,
   type PushPayload,
   type WebPushDeliveryService,
 } from "./web-push-delivery.ts";
@@ -125,7 +127,7 @@ afterEach(() => {
 
 async function setup(
   opts: {
-    status?: (url: string) => number;
+    status?: (url: string) => number | Promise<number>;
     notifRooms?: Record<string, string[] | null>;
     repeatMinutes?: number | null;
     // Read on every call, so a test can change it.
@@ -141,10 +143,11 @@ async function setup(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "web-push-delivery-"));
   dirs.push(dir);
+  const time = fakeTime();
   const store: WebPushStore = createWebPushStore(
     createWebPushFilePersistence(join(dir, "web-push.json")),
+    () => time.now(),
   );
-  const time = fakeTime();
   const calls: Call[] = [];
   const pages = new Map((opts.pages ?? []).map((p) => [p.id, p]));
   const notifRooms = opts.notifRooms ?? { "u-morgan": ["room-a"] };
@@ -176,7 +179,8 @@ async function setup(
         headers: init.headers as Record<string, string>,
         body: init.body as Uint8Array<ArrayBuffer>,
       });
-      return new Response(null, { status: opts.status?.(url) ?? 201 });
+      const status = (await opts.status?.(url)) ?? 201;
+      return new Response(null, { status });
     },
     now: time.now,
     scheduler: time.scheduler,
@@ -551,6 +555,7 @@ describe("web push delivery: failures", () => {
     });
     const recs = [];
     for (const d of devs) recs.push(await store.upsert("u-morgan", d.input));
+    await time.advance(NEW_DEVICE_MS);
     service.onRaised(page(), "created");
     await time.advance(0);
     expect(store.get(recs[0].id)).toBeNull();
@@ -567,6 +572,209 @@ describe("web push delivery: failures", () => {
       delivered: true,
     });
     expect(store.get(recs[2].id)?.lastFailure).toBeUndefined();
+  });
+});
+
+// Google can answer 404 or 410 for the first seconds of a new address, and take
+// it after that.
+describe("web push delivery: a device that was turned on a moment ago", () => {
+  // One device of one member. push.answer: what the push service says from now
+  // on; a promise is an answer that is on its way. push.next: its next answers
+  // before that.
+  async function fresh() {
+    const push = {
+      answer: 410 as number | Promise<number>,
+      next: [] as number[],
+    };
+    const paused = new Set<string>();
+    const ctx = await setup({
+      status: () => push.next.shift() ?? push.answer,
+      paused,
+    });
+    const dev = await browserDevice(1);
+    const { id } = await ctx.store.upsert("u-morgan", dev.input);
+    return {
+      ...ctx,
+      push,
+      paused,
+      dev,
+      id,
+      chat: async () => {
+        ctx.service.onDirectMessage({
+          recipientId: "u-morgan",
+          senderId: "u-mia",
+          title: "Mia",
+          preview: "hi",
+        });
+        await ctx.time.advance(0);
+      },
+      // "waits" until the answer is there.
+      test: () => {
+        const box = { now: "waits" as unknown };
+        const work = ctx.service.sendTest("u-morgan", id);
+        void work.then((answer) => (box.now = answer));
+        return box;
+      },
+      // Once the push service has got this many messages in all, and the
+      // answers that are there are read.
+      got: async (count: number) => {
+        while (ctx.calls.length < count) await settle();
+        await settle();
+      },
+    };
+  }
+  const NOT_SENT = { delivered: false, failure: "unreachable" };
+
+  it.each([[404], [410]])(
+    "stays when the push service says %p, until it is older",
+    async (status) => {
+      const { push, chat, store, id, time, calls, service } = await fresh();
+      push.answer = status;
+      await time.advance(NEW_DEVICE_MS - 1);
+      await chat();
+      expect(store.get(id)?.lastFailure).toBe("unreachable");
+      const ring = { title: "Ring", body: "", url: "/", renotify: true };
+      expect(await service.sendRing("u-morgan", ring)).toBe(false);
+      // Only a test tries again.
+      expect(time.pending()).toBe(0);
+      expect(calls.length).toBe(2);
+
+      push.next = [201];
+      await chat();
+      expect(store.get(id)).not.toBeNull();
+      expect(store.get(id)!.lastFailure).toBeUndefined();
+
+      await time.advance(1);
+      await chat();
+      expect(store.get(id)).toBeNull();
+    },
+  );
+
+  it.each([[401], [403]])("goes at once at a %p", async (status) => {
+    const { push, store, id, test, got } = await fresh();
+    push.answer = status;
+    const answer = test();
+    await got(1);
+    expect(answer.now).toEqual({ delivered: false, failure: "gone" });
+    expect(store.get(id)).toBeNull();
+  });
+
+  it("gets a test again after each wait, until it takes one or the tries end", async () => {
+    for (let refusals = 0; refusals <= TEST_WAITS_MS.length + 1; refusals++) {
+      const { push, store, id, test, got, time, calls } = await fresh();
+      push.next = Array(refusals).fill(410);
+      push.answer = 201;
+      const answer = test();
+      const tries = Math.min(refusals, TEST_WAITS_MS.length);
+      for (const [n, ms] of TEST_WAITS_MS.slice(0, tries).entries()) {
+        await got(n + 1);
+        expect([refusals, n, answer.now]).toEqual([refusals, n, "waits"]);
+        await time.advance(ms - 1);
+        expect([refusals, calls.length]).toEqual([refusals, n + 1]);
+        await time.advance(1);
+      }
+      await got(tries + 1);
+      const taken = refusals <= TEST_WAITS_MS.length;
+      expect([refusals, answer.now]).toEqual([
+        refusals,
+        taken ? { delivered: true } : NOT_SENT,
+      ]);
+      expect(calls.length).toBe(tries + 1);
+      expect(time.pending()).toBe(0);
+      const kept = store.get(id);
+      expect(kept).not.toBeNull();
+      expect(kept!.lastFailure).toBe(taken ? undefined : "unreachable");
+    }
+  });
+
+  it("gets a test only once more when that one fails in another way, or finds it older", async () => {
+    const down = await fresh();
+    down.push.next = [410, 503];
+    const first = down.test();
+    await down.got(1);
+    await down.time.advance(TEST_WAITS_MS[0]);
+    await down.got(2);
+    expect(first.now).toEqual(NOT_SENT);
+    expect(down.time.pending()).toBe(0);
+
+    const older = await fresh();
+    await older.time.advance(NEW_DEVICE_MS - 1);
+    const second = older.test();
+    await older.got(1);
+    expect(second.now).toBe("waits");
+    await older.time.advance(TEST_WAITS_MS[0]);
+    await older.got(2);
+    expect(second.now).toEqual({ delivered: false, failure: "gone" });
+    expect(older.store.get(older.id)).toBeNull();
+    expect(older.time.pending()).toBe(0);
+  });
+
+  it("gets no other try of a test once it is off, paused, another member's or has new keys", async () => {
+    type Fresh = Awaited<ReturnType<typeof fresh>>;
+    const ends: Record<string, (d: Fresh) => unknown> = {
+      off: ({ store, id }) => store.remove("u-morgan", id),
+      paused: ({ paused }) => paused.add("u-morgan"),
+      "new keys": async ({ store, dev }) => {
+        const { endpoint } = dev.input;
+        const { input } = await browserDevice(2);
+        return store.upsert("u-morgan", { ...input, endpoint });
+      },
+      "another member": ({ store, dev }) => store.upsert("u-other", dev.input),
+    };
+    for (const [how, end] of Object.entries(ends)) {
+      const d = await fresh();
+      const answer = d.test();
+      await d.got(1);
+      await end(d);
+      d.push.answer = 201;
+      await d.time.advance(TEST_WAITS_MS[0]);
+      await settle();
+      expect([how, answer.now]).toEqual([how, null]);
+      expect([how, d.calls.length]).toEqual([how, 1]);
+      expect([how, d.time.pending()]).toEqual([how, 0]);
+    }
+  });
+
+  it("the end of the office answers a test, in a wait and in a send", async () => {
+    const waits = await fresh();
+    const first = waits.test();
+    await waits.got(1);
+    waits.service.stop();
+    await settle();
+    expect(first.now).toEqual(NOT_SENT);
+    expect(waits.time.pending()).toBe(0);
+    expect(waits.calls.length).toBe(1);
+
+    const sends = await fresh();
+    const late = Promise.withResolvers<number>();
+    sends.push.answer = late.promise;
+    const second = sends.test();
+    await sends.got(1);
+    sends.service.stop();
+    late.resolve(410);
+    await settle();
+    expect(second.now).toEqual(NOT_SENT);
+    expect(sends.time.pending()).toBe(0);
+  });
+
+  it("an answer that comes late says nothing about the member who has it now", async () => {
+    for (const status of [410, 503]) {
+      const { push, store, id, dev, test, got, time } = await fresh();
+      await time.advance(NEW_DEVICE_MS);
+      const late = Promise.withResolvers<number>();
+      push.answer = late.promise;
+      test();
+      await got(1);
+      await store.upsert("u-other", dev.input);
+      late.resolve(status);
+      await settle();
+      const now = store.get(id);
+      expect([status, now?.userId, now?.lastFailure]).toEqual([
+        status,
+        "u-other",
+        undefined,
+      ]);
+    }
   });
 });
 

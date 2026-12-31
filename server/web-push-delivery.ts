@@ -38,7 +38,10 @@
 // whose pack has no 1:1 chats.
 //
 // A push service that answers 401, 403, 404 or 410 refuses or no longer
-// knows the subscription, so the device is removed. Any other failure stays on the device record for
+// knows the subscription, so the device is removed. Not for a 404 or 410 in
+// its first 10 minutes: Google can answer a new subscription so for some
+// seconds (seen with Chrome and on Android, 2026-12-31). A test then tries
+// again; other messages are lost. Any other failure stays on the device record for
 // the settings list. Log lines are fixed text: an error may quote the
 // endpoint.
 //
@@ -59,6 +62,11 @@ import type { PushDeviceRecord, WebPushStore } from "./web-push-store.ts";
 import { encryptPushPayload, vapidAuthorization } from "./web-push-crypto.ts";
 
 const WEB_PUSH_SEND_TIMEOUT_MS = 10_000;
+// How long a push service may not know a new device.
+export const NEW_DEVICE_MS = 10 * 60_000;
+// The waits of a test between its tries. With the sends they stay below the
+// server's idle limit.
+export const TEST_WAITS_MS = [5_000, 10_000, 20_000] as const;
 // How long a push service keeps a message for a device that is offline.
 const TTL_SECONDS = 24 * 60 * 60;
 // The payload must fit one 4096-byte record (server/web-push-crypto.ts).
@@ -150,6 +158,17 @@ export interface PushPayload {
 
 type MessageKind = "page" | "repeat" | "resolved";
 
+// "not known yet": the push service does not know a new device. The record
+// and the answer of a test say "unreachable".
+type SendFailure = PushDeviceFailure | "not known yet";
+
+// One member's subscription. Another member can sign in on the same browser.
+const same = (a: PushDeviceRecord, b: PushDeviceRecord) =>
+  a.id === b.id &&
+  a.userId === b.userId &&
+  a.p256dh === b.p256dh &&
+  a.auth === b.auth;
+
 // About half the text, by code points so no surrogate pair splits, with an
 // ellipsis. Always shorter, and "" from one code point.
 function halve(text: string): string {
@@ -226,6 +245,8 @@ export function createWebPushDelivery(
   // When each open page last went out (or, after a boot, the boot).
   const lastPushAt = new Map<string, number>();
   const inflight = new Set<Promise<void>>();
+  // The waits of the tests: each timer with the end of its wait.
+  const waits = new Map<Handle, () => void>();
   let stopped = false;
 
   const log = (what: string) => console.error(`[web-push] ${what}`);
@@ -249,7 +270,7 @@ export function createWebPushDelivery(
   const sendTo = async (
     device: PushDeviceRecord,
     payload: Uint8Array<ArrayBuffer>,
-  ): Promise<PushDeviceFailure | null> => {
+  ): Promise<SendFailure | null> => {
     let res: Response;
     try {
       const keys = await deps.store.vapid();
@@ -279,19 +300,31 @@ export function createWebPushDelivery(
     }
     await discard(res);
     if (res.ok) return null;
-    if ([401, 403, 404, 410].includes(res.status)) return "gone";
+    if ([404, 410].includes(res.status)) {
+      const isNew = deps.now() - device.createdAt < NEW_DEVICE_MS;
+      return isNew ? "not known yet" : "gone";
+    }
+    if ([401, 403].includes(res.status)) return "gone";
     return res.status >= 500 ? "unreachable" : "rejected";
   };
 
-  // Send to one device and keep its record current.
+  // Send to one device and keep its record current, unless it changed during
+  // the send.
   const deliver = async (
     device: PushDeviceRecord,
     payload: Uint8Array<ArrayBuffer>,
-  ): Promise<PushDeviceFailure | null> => {
+  ): Promise<SendFailure | null> => {
     const failure = await sendTo(device, payload);
     try {
-      if (failure === "gone") deps.store.drop(device.id);
-      else deps.store.setFailure(device.id, failure);
+      const now = deps.store.get(device.id);
+      if (now && same(now, device)) {
+        if (failure === "gone") deps.store.drop(device.id);
+        else
+          deps.store.setFailure(
+            device.id,
+            failure === "not known yet" ? "unreachable" : failure,
+          );
+      }
     } catch {
       log("cannot record a push result");
     }
@@ -367,6 +400,16 @@ export function createWebPushDelivery(
     (handle as { unref?: () => void } | null)?.unref?.();
     return handle;
   };
+
+  // Ends early at stop().
+  const wait = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const handle = schedule(() => {
+        waits.delete(handle);
+        resolve();
+      }, ms);
+      waits.set(handle, resolve);
+    });
 
   const repeatMinutes = (userId: string): number | null => {
     try {
@@ -491,8 +534,16 @@ export function createWebPushDelivery(
         url: "/",
         renotify: true,
       });
-      const failure = await deliver(device, payload);
-      return failure ? { delivered: false, failure } : { delivered: true };
+      for (let tries = 0; ; tries++) {
+        const failure = await deliver(device, payload);
+        if (!failure) return { delivered: true };
+        if (failure !== "not known yet") return { delivered: false, failure };
+        if (stopped || tries === TEST_WAITS_MS.length) break;
+        await wait(TEST_WAITS_MS[tries]);
+        if (stopped) break;
+        if (!devicesOf(userId).some((d) => same(d, device))) return null;
+      }
+      return { delivered: false, failure: "unreachable" };
     },
 
     async flush() {
@@ -502,6 +553,11 @@ export function createWebPushDelivery(
     stop() {
       stopped = true;
       for (const id of [...timers.keys()]) clearTimer(id);
+      for (const [handle, end] of waits) {
+        deps.scheduler.clearTimeout(handle);
+        end();
+      }
+      waits.clear();
       lastPushAt.clear();
     },
   };
