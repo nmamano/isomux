@@ -113,7 +113,9 @@ function install(
     join(base, "run.sh"),
     `${DEFINITIONS}
 trap - ERR EXIT
-as_service_user() { "$@"; }
+# runuser -u USER -- CMD...
+runuser() { shift 3; "$@"; }
+SERVICE_HOME=${base}
 write_file() { cat >/dev/null; }
 write_update_unit() { :; }
 install_rescue_command() { :; }
@@ -191,6 +193,24 @@ describe("a full install over what a power cut in an older updater's fetch left"
     expect({ code: r.code, out: r.out }).toMatchObject({ code: 0 });
     expect(keep()).toHaveLength(1);
     expect(sh(trust, "git show-ref --tags")).toBe(tags);
+  });
+
+  // The installer runs from /root, which the service user cannot read, and
+  // find fails in such a folder.
+  it("works from a folder that the service user cannot read", () => {
+    tear(join(checkout, ".git", "refs", "tags", TORN));
+    const locked = join(base, "locked");
+    mkdirSync(locked);
+    const r = install(
+      TORN,
+      "",
+      `cd ${locked}\nchmod 000 .\nif ls . 2>/dev/null; then exit 9; fi\nfetch_isomux`,
+    );
+    chmodSync(locked, 0o755);
+    expect({ code: r.code, out: r.out }).toMatchObject({ code: 0 });
+    expect(sh(checkout, "git rev-parse HEAD")).toBe(
+      sh(join(base, "src"), `git rev-parse ${TORN}^{commit}`),
+    );
   });
 
   // A container install has no checkout, and its updater the same repository.

@@ -332,7 +332,10 @@ exit ${exit}`;
     log,
     ctmp,
     run: async (args, runOpts = {}) => {
-      const line = ["bash", WRAPPER, ...args].map(quote).join(" ");
+      // From a folder that the agent user cannot read, as /root is.
+      const locked = join(dir, "locked");
+      mkdirSync(locked, { recursive: true });
+      const line = `cd ${quote(locked)} && chmod 000 . && ${["bash", WRAPPER, ...args].map(quote).join(" ")}`;
       const argv =
         runOpts.tty === false
           ? ["bash", WRAPPER, ...args]
@@ -349,6 +352,7 @@ exit ${exit}`;
         new Response(p.stderr).text(),
         p.exited,
       ]);
+      chmodSync(locked, 0o755);
       return { code, out: (out + err).replace(/\r/g, "") };
     },
     lines: (prefix) =>

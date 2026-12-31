@@ -354,8 +354,9 @@ install_browser`,
     expect(r.warnings).toEqual([]);
     expect(existsSync(r.deb!)).toBe(false);
     const probe = r.calls.find((l) => l.startsWith("runuser "));
-    expect(probe).toStartWith(
-      `runuser -u isomux -- env HOME=/home/isomux timeout 60 ${r.chrome} --headless=new --screenshot=`,
+    expect(probe).toStartWith("runuser -u isomux -- env ");
+    expect(probe).toContain(
+      ` HOME=/home/isomux timeout 60 ${r.chrome} --headless=new --screenshot=`,
     );
     // The capture came first; --version is only asked for the ready line.
     const shot = firstIndex(r.calls, "google-chrome --headless=new");

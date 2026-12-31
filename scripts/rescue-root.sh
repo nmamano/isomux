@@ -657,7 +657,8 @@ ISOMUX_RESCUE_AGENT_MD
   printf '%s\n' "${brief//RESCUE_COMMAND/sudo isomux-rescue}"
 }
 
-as_agent() { runuser -u "$AGENT_USER" -- "$@"; }
+# From /, because "find" fails in a folder that the user cannot read.
+as_agent() { runuser -u "$AGENT_USER" -- env -C / "$@"; }
 
 # Writes stdin to a new file, 0600, as the agent user.
 agent_write() {

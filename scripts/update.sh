@@ -393,10 +393,10 @@ load_config() {
 }
 
 # git/bun act on the checkout as the service user in system mode (the repo is
-# owned by it), directly otherwise. Same HOME pinning as the installer.
+# owned by it), directly otherwise. Same HOME pinning and folder as the installer.
 as_repo_user() {
   if [[ $SERVICE_KIND == system ]]; then
-    shielded runuser -u "$SERVICE_USER" -- env "HOME=$SERVICE_USER_HOME" "$@"
+    shielded runuser -u "$SERVICE_USER" -- env -C / "HOME=$SERVICE_USER_HOME" "$@"
   else
     shielded "$@"
   fi

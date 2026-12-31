@@ -857,9 +857,10 @@ report_kept_conffiles() {
 
 # Run a command as the service user. runuser without --login preserves the
 # caller's environment, so HOME must be pinned or git/bun would try to use
-# /root.
+# /root. From /, because the user may not read the caller's folder, and "find"
+# fails in such a folder.
 as_service_user() {
-  runuser -u "$SERVICE_USER" -- env "HOME=$SERVICE_HOME" "$@"
+  runuser -u "$SERVICE_USER" -- env -C / "HOME=$SERVICE_HOME" "$@"
 }
 
 run_as_service_user() {
@@ -3070,7 +3071,8 @@ ISOMUX_RESCUE_AGENT_MD
   printf '%s\n' "${brief//RESCUE_COMMAND/sudo isomux-rescue}"
 }
 
-as_agent() { runuser -u "$AGENT_USER" -- "$@"; }
+# From /, because "find" fails in a folder that the user cannot read.
+as_agent() { runuser -u "$AGENT_USER" -- env -C / "$@"; }
 
 # Writes stdin to a new file, 0600, as the agent user.
 agent_write() {
@@ -10137,7 +10139,8 @@ ISOMUX_RESCUE_AGENT_MD
   printf '%s\n' "${brief//RESCUE_COMMAND/sudo isomux-rescue}"
 }
 
-as_agent() { runuser -u "$AGENT_USER" -- "$@"; }
+# From /, because "find" fails in a folder that the user cannot read.
+as_agent() { runuser -u "$AGENT_USER" -- env -C / "$@"; }
 
 # Writes stdin to a new file, 0600, as the agent user.
 agent_write() {
