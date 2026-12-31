@@ -4016,10 +4016,10 @@ export const zh: Catalog = {
   "openCodeOutageAsk.gone.title.one": "OpenCode 不再提供你使用的模型",
   "openCodeOutageAsk.gone.title.other": "OpenCode 不再提供你使用的模型",
   "openCodeOutageAsk.gone.body":
-    "请为以下智能体和定时任务选择其他模型。在此之前，它们会运行失败。",
+    "请在以下每个智能体和定时任务的设置中选择其他模型。在此之前，它们会运行失败。",
   "openCodeOutageAsk.keyMissing.title": "OpenCode 需要 API 密钥",
   "openCodeOutageAsk.keyMissing.body":
-    "以下智能体和定时任务使用付费模型。在你到「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY` 之前，它们会运行失败。如果某个模型原本免费，则 OpenCode 已将其移除，请选择其他模型。",
+    "在你到「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY` 之前，以下智能体和定时任务会运行失败。如果你选择的是免费模型，则 OpenCode 已将其移除，请选择其他模型。",
   "openCodeOutageAsk.cannotPay.title":
     "你的 OpenCode API 密钥可能已没有余额或套餐",
   "openCodeOutageAsk.cannotPay.body":

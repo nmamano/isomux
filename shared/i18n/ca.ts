@@ -4488,10 +4488,10 @@ Coses que pots fer per ell:
   "openCodeOutageAsk.gone.title.other":
     "OpenCode ja no ofereix models que fas servir",
   "openCodeOutageAsk.gone.body":
-    "Tria un altre model per als agents i les programacions de sota. Fins aleshores, fallaran.",
+    "Tria un altre model a la configuració de cada agent i programació de sota. Fins aleshores, fallaran.",
   "openCodeOutageAsk.keyMissing.title": "OpenCode necessita una clau d'API",
   "openCodeOutageAsk.keyMissing.body":
-    "Els agents i les programacions de sota fan servir models de pagament. Fins que no afegeixis `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables), fallaran. Si un model era gratuït, OpenCode l'ha retirat: tria'n un altre.",
+    "Els agents i les programacions de sota fallaran fins que afegeixis `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables). Si vas triar un model gratuït, OpenCode l'ha retirat: tria'n un altre.",
   "openCodeOutageAsk.cannotPay.title":
     "Potser la teva clau d'API d'OpenCode ja no té saldo o pla",
   "openCodeOutageAsk.cannotPay.body":

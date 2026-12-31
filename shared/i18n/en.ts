@@ -4336,10 +4336,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "openCodeOutageAsk.gone.title.other":
     "OpenCode no longer lists models you use",
   "openCodeOutageAsk.gone.body":
-    "Pick another model for the agents and schedules below. Until then, they fail.",
+    "Pick another model in the settings of each agent and schedule below. Until then, they fail.",
   "openCodeOutageAsk.keyMissing.title": "OpenCode needs an API key",
   "openCodeOutageAsk.keyMissing.body":
-    "The agents and schedules below use paid models. Until you add `OPENCODE_API_KEY` on the Integrations page (Variables tab), they fail. If a model was free, OpenCode removed it: pick another.",
+    "The agents and schedules below fail until you add `OPENCODE_API_KEY` on the Integrations page (Variables tab). If you picked a free model, OpenCode removed it: pick another.",
   "openCodeOutageAsk.cannotPay.title":
     "Your OpenCode API key may have no balance or plan left",
   "openCodeOutageAsk.cannotPay.body":

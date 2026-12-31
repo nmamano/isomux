@@ -4489,10 +4489,10 @@ Cosas que puedes hacer por él:
   "openCodeOutageAsk.gone.title.other":
     "OpenCode ya no ofrece modelos que usas",
   "openCodeOutageAsk.gone.body":
-    "Elige otro modelo para los agentes y las programaciones de abajo. Hasta entonces, fallarán.",
+    "Elige otro modelo en la configuración de cada agente y programación de abajo. Hasta entonces, fallarán.",
   "openCodeOutageAsk.keyMissing.title": "OpenCode necesita una clave de API",
   "openCodeOutageAsk.keyMissing.body":
-    "Los agentes y las programaciones de abajo usan modelos de pago. Hasta que añadas `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables), fallarán. Si un modelo era gratuito, OpenCode lo ha retirado: elige otro.",
+    "Los agentes y las programaciones de abajo fallarán hasta que añadas `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables). Si elegiste un modelo gratuito, OpenCode lo ha retirado: elige otro.",
   "openCodeOutageAsk.cannotPay.title":
     "Puede que tu clave de API de OpenCode ya no tenga saldo o plan",
   "openCodeOutageAsk.cannotPay.body":
