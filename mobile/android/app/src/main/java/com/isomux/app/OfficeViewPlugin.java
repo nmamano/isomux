@@ -158,7 +158,9 @@ public class OfficeViewPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             Tap tap = Tap.take();
             JSObject answer = new JSObject();
-            if (tap != null && tap.office() != null) {
+            if (tap != null && tap.link() != null) {
+                answer.put("link", tap.link());
+            } else if (tap != null && tap.office() != null) {
                 answer.put("origin", tap.office().text()).put("path", tap.path() == null ? "/" : tap.path());
             }
             call.resolve(answer);

@@ -12,6 +12,7 @@ import {
   type HttpResult,
   type OfficeViewEnd,
   type PageStart,
+  type Tap,
 } from "./native.ts";
 
 interface Capacitor {
@@ -53,10 +54,8 @@ mountFirstScreen(document.getElementById("screen")!, {
         "OfficeView",
         "takeTap",
         {},
-      )) as { origin?: string; path: string };
-      return tap.origin === undefined
-        ? null
-        : { origin: tap.origin, path: tap.path };
+      )) as Tap | Record<string, never>;
+      return "origin" in tap || "link" in tap ? (tap as Tap) : null;
     },
     async hasShare() {
       const share = await Capacitor.nativePromise("OfficeView", "hasShare", {});

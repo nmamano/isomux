@@ -284,6 +284,21 @@ export const lockScreen = () => device.shell("input keyevent KEYCODE_SLEEP");
 export const unlockScreen = () =>
   device.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
 
+// ----- a link of isomux.com -----
+
+// Without the store's build, the phone cannot check that isomux.com is the app's.
+// This is the person's own yes, in the app's settings.
+export const takesLinks = () =>
+  device.shell(
+    `pm set-app-links-user-selection --user 0 --package ${APP_ID} true isomux.com`,
+  );
+
+// As a browser does it: no app is named.
+export const openLink = (address: string) =>
+  device.shell(
+    `am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${address}'`,
+  );
+
 // ----- the share sheet -----
 
 const SHARE_FOLDER = "/sdcard/Download/shared";

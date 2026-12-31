@@ -41,7 +41,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
 
   /// The page gets the event "leave", or the answer of its next start().
   @MainActor private static func showOffices() {
-    wanted = nil
+    tap = nil
     // Capacitor drops the listeners when the page's process ends.
     if let current, current.hasListeners("leave") {
       current.notifyListeners("leave", data: [:])
@@ -58,25 +58,28 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   @MainActor static func lookForShare() {
     guard let share = Share.newest(), share.id != announced else { return }
     announced = share.id
-    if let office = share.office { return open(office) }
+    if let office = share.office { return open(.office(office)) }
     // The first screen says that it waits.
     current?.notifyListeners("tap", data: [:])
   }
 
-  /// The office that the person shared something to, until a page takes it.
-  private static var wanted: String?
+  /// What the person did outside the app, until a page takes it.
+  private static var tap: Tap?
 
-  @MainActor private static func open(_ office: String) {
+  /// The person shared something to the open office or to another one, or opened a
+  /// link.
+  @MainActor static func open(_ tap: Tap) {
     guard let plugin = current, let open = plugin.office else {
-      wanted = office
+      self.tap = tap
       // Before the page is there, its takeTap() finds it.
       current?.notifyListeners("tap", data: [:])
       return
     }
-    if open.shows(office) { return open.share() }
+    // For a link, also one of this office, the first screen asks before it opens it.
+    if case .office(let office) = tap, open.shows(office) { return open.share() }
     // The first screen opens the other one.
     let go = {
-      wanted = office
+      self.tap = tap
       plugin.end("closed") { plugin.notifyListeners("tap", data: [:]) }
     }
     open.askToLeave(ifItEnds: go, go)
@@ -203,13 +206,17 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
   }
 
-  /// The page hears "tap" when the person shared something, and takes the office here:
-  /// {origin, path}, or {}.
+  /// The page hears "tap" when the person shared something or opened a link, and takes
+  /// it here: {origin, path}, {link}, or {}.
   @objc func takeTap(_ call: CAPPluginCall) {
     DispatchQueue.main.async {
-      let office = Self.wanted
-      Self.wanted = nil
-      call.resolve(office.map { ["origin": $0, "path": "/"] } ?? [:])
+      let tap = Self.tap
+      Self.tap = nil
+      switch tap {
+      case .office(let origin): call.resolve(["origin": origin, "path": "/"])
+      case .link(let address): call.resolve(["link": address])
+      case nil: call.resolve([:])
+      }
     }
   }
 

@@ -37,6 +37,11 @@ export function toOfficeAnswer(result: HttpResult): OfficeAnswer {
 // "stay": the page came again, while an office is open or was just left.
 export type PageStart = "open" | "stay" | "leave";
 
+// What the person tapped outside the app. origin: a notification, or something
+// they shared; path comes from the message. link: an address of isomux.com that
+// they opened with the app, unread. Any app can send one.
+export type Tap = { origin: string; path: string } | { link: string };
+
 export interface Native {
   // Call it once in each page, after onLeave.
   start(): Promise<PageStart>;
@@ -44,12 +49,11 @@ export interface Native {
   // beside the home bar, or with a long press on the app's icon.
   // An office that was open is closed already.
   onLeave(listener: () => void): void;
-  // The person tapped a notification of an office, or shared something from
-  // another app, and no office is open.
+  // The person tapped a notification of an office, shared something from another
+  // app or opened a link with this one, and no office is open.
   onTap(listener: () => void): void;
-  // The notification that the person tapped last, once. Null when there is none.
-  // path comes from the message.
-  takeTap(): Promise<{ origin: string; path: string } | null>;
+  // The last tap, once. Null when there is none.
+  takeTap(): Promise<Tap | null>;
   // Whether something that the person shared waits for the first office.
   hasShare(): Promise<boolean>;
   // The offices of this phone, for the notifications that come with no page and

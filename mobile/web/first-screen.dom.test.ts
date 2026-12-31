@@ -10,7 +10,7 @@ import {
   type SupportedLanguageCode,
 } from "../../shared/languages.ts";
 import type { OfficeAnswer } from "../../shared/office-answer.ts";
-import type { HttpResult, OfficeViewEnd, PageStart } from "./native.ts";
+import type { HttpResult, OfficeViewEnd, PageStart, Tap } from "./native.ts";
 import type { ReportRequest } from "./report.ts";
 
 setUpDomTestFile();
@@ -33,8 +33,6 @@ const card = (name: string | null): OfficeAnswer => ({
   locked: null,
   text: JSON.stringify({ isomux: 1, name }),
 });
-
-type Tap = { origin: string; path: string };
 
 // A request that the test ends when it wants.
 interface Held<A, R> {
@@ -59,7 +57,7 @@ function start({
   shared = false,
 }: {
   stored?: unknown;
-  // The notification that the person tapped before this page came.
+  // What the person tapped before this page came.
   tap?: Tap | null;
   // Whether something that the person shared waits for the first office.
   shared?: boolean;
@@ -211,7 +209,7 @@ function start({
       leave!();
       await settled();
     },
-    // A tap on a notification, while this page is there.
+    // A tap outside the app, while this page is there.
     async tap(to: Tap) {
       tap = to;
       tapped!();
@@ -912,6 +910,72 @@ it("asks for the consent before it opens the office of a notification", async ()
   app.press("agree");
   await settled();
   expect(app.urls()).toEqual([TAPPED]);
+});
+
+// ----- a link that the person opens with the app -----
+
+const CARRIES = "https://isomux.com/open#";
+const OPENED = { link: CARRIES + encodeURIComponent(LINK) };
+
+for (const [label, stored] of [
+  ["a fresh install", undefined],
+  ["an app with that office", [ANAS, SECOND]],
+] as const) {
+  it(`shows the office of a link that starts ${label}, and opens it only after the person's yes`, async () => {
+    const app = start({ stored, tap: OPENED });
+    await app.begin("open");
+    expect([app.step(), app.origin()]).toEqual(["looking", OFFICE]);
+    expect(app.looks.map(({ asked }) => asked)).toEqual([OFFICE]);
+    await app.answer(card("Ana's office"));
+    expect([app.step(), app.name(), app.origin()]).toEqual([
+      "found",
+      "Ana's office",
+      OFFICE,
+    ]);
+    expect(app.opens).toHaveLength(0);
+    app.press("open");
+    expect(app.urls()).toEqual([LINK]);
+    expect(app.written.join()).not.toContain(TOKEN);
+  });
+}
+
+it("shows the office of a link that comes while the person looks at another one", async () => {
+  const app = start({ stored: [SECOND] });
+  await app.begin("stay");
+  app.press("add");
+  await app.find("third.example.com", "The third");
+  await app.tap(OPENED);
+  await app.answer(card("Ana's office"));
+  expect([app.step(), app.origin(), app.opens.length]).toEqual([
+    "found",
+    OFFICE,
+    0,
+  ]);
+});
+
+// Any app of the phone can send any address.
+for (const link of [
+  "https://isomux.com/open",
+  `https://evil.example.com/open#${LINK}`,
+  "mailto:ana@example.com",
+]) {
+  it(`starts as usual with ${link}, which carries no link`, async () => {
+    const app = start({ stored: [ANAS], tap: { link } });
+    await app.begin("open");
+    expect([app.urls(), app.looks.length]).toEqual([[`${OFFICE}/`], 0]);
+
+    document.body.replaceChildren();
+    const fresh = start({ tap: { link } });
+    await fresh.begin("open");
+    fresh.expectEmptyField();
+  });
+}
+
+it("says that a link is no address of an office, and opens nothing", async () => {
+  const app = start({ stored: [ANAS], tap: { link: `${CARRIES}my%20office` } });
+  await app.begin("open");
+  expect([app.step(), app.refusal()]).toEqual(["type", "invalid"]);
+  expect([app.looks.length, app.opens.length]).toEqual([0, 0]);
 });
 
 it("says that what the person shared goes to the first office, and keeps the address that they typed", async () => {

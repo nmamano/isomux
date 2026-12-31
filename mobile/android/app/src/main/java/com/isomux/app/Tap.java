@@ -4,16 +4,25 @@ import android.os.Handler;
 import android.os.Looper;
 
 /**
- * The notification that the person tapped last, or what they shared last (then path is null, and
- * office too when the app has none), until a screen takes it. Kept
+ * The notification that the person tapped last, what they shared last (then path is null, and
+ * office too when the app has none), or the address that they opened with the app last (then link has it,
+ * unread, and the other two are null), until a screen takes it. Kept
  * only in memory: Android gives an old intent again, and an old tap must not
  * open anything. Call it on the main thread.
  */
-record Tap(Origin office, String path) {
+record Tap(Origin office, String path, String link) {
 
     private static Tap waiting;
     /** The screen of ours that shows now. */
     private static Runnable screen;
+
+    Tap(Origin office, String path) {
+        this(office, path, null);
+    }
+
+    static Tap ofLink(String link) {
+        return new Tap(null, null, link);
+    }
 
     static void put(Tap tap) {
         waiting = tap;

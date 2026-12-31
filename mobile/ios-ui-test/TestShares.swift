@@ -128,27 +128,30 @@ final class SharesFromOtherApps: ShareTest {
 }
 
 /// No agent reads the format of an iPhone's photos, so they come as JPEG.
-final class SharesAPhoto: ShareTest {
-  func testSharesAPhoto() {
+final class SharesPhotos: ShareTest {
+  func testSharesPhotos() {
     startApp()
     opensTheOffice()
-    shareAPhoto()
+    shareTwoPhotos()
     isTaken(in: photos)
     app.activate()
-    let photo = app.webViews.staticTexts.matching(
-      NSPredicate(format: "label MATCHES %@", #"shared, \S.* image/jpeg [1-9]\d{3,}"#)
+    let two = app.webViews.staticTexts.matching(
+      NSPredicate(
+        format: "label MATCHES %@",
+        #"shared, \S.* image/jpeg [1-9]\d{3,}, \S.* image/jpeg [1-9]\d{3,}"#)
     ).firstMatch
-    XCTAssertTrue(photo.waitForExistence(timeout: 60), "no photo")
-    print("PHOTO \(photo.label)")
+    XCTAssertTrue(two.waitForExistence(timeout: 60), "not two photos")
+    print("PHOTOS \(two.label)")
     tap("Read")
     let read = app.webViews.staticTexts.matching(
       NSPredicate(format: "label MATCHES %@", #".*: [0-9a-f]{64}"#)
     ).firstMatch
-    XCTAssertTrue(read.waitForExistence(timeout: 60), "the page does not read the photo")
+    XCTAssertTrue(read.waitForExistence(timeout: 60), "the page does not read a photo")
   }
 
-  /// The newest one, which the door puts there.
-  private func shareAPhoto() {
+  /// The two newest ones, which the door puts there.
+  private func shareTwoPhotos() {
+    XCTAssertEqual(ask("/iphone/photo"), "added")
     XCTAssertEqual(ask("/iphone/photo"), "added")
     photos.launch()
     let all = photos.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'"))
@@ -161,11 +164,12 @@ final class SharesAPhoto: ShareTest {
     // Some time later, Photos asks whether it may send notifications.
     if phone.alerts.firstMatch.waitForExistence(timeout: 20) { phoneAsks("Allow") }
     waitUntilStill(all.firstMatch)
-    screenshot("8-photos")
-    guard let newest = all.allElementsBoundByIndex.last else { return XCTFail("no photos") }
-    print("NEWEST PHOTO \(newest.label)")
+    photos.buttons["Select"].firstMatch.tap()
     // Photos can cover its photos with their group, and a tap on the photo itself then fails.
-    newest.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    for one in all.allElementsBoundByIndex.suffix(2) {
+      one.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+    screenshot("8-photos")
     let share = photos.buttons["Share"].firstMatch
     XCTAssertTrue(share.waitForExistence(timeout: 30), "Photos has no Share")
     waitUntilStill(share)

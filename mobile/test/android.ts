@@ -28,6 +28,7 @@ import {
   noNotification,
   notificationDump,
   notifications,
+  openLink,
   openNotifications,
   openNotificationSettings,
   pickFile,
@@ -39,6 +40,7 @@ import {
   shareWith,
   startApp,
   swipeNotification,
+  takesLinks,
   tapBundle,
   tapIcon,
   tapNative,
@@ -1179,6 +1181,68 @@ async function opensTheCamera() {
 
 // ----- the demo -----
 
+// "Open in the Isomux app": the app shows the office, and the person opens it.
+async function opensALink() {
+  await clearApp();
+  await allow("RECORD_AUDIO");
+  await allow("POST_NOTIFICATIONS");
+  await takesLinks();
+  const carried = (link: string) =>
+    `https://isomux.com/open#${encodeURIComponent(link)}`;
+  await openLink(carried(await ask("/link")));
+  const app = await runningApp();
+  const first = await app.firstScreen();
+  const finds = async (origin: string) => {
+    await atStep(first, "found");
+    assert.equal(await first.locator("[data-origin]").textContent(), origin);
+    await until("the first screen", async () => {
+      return (await inFront()) === ".MainActivity";
+    });
+  };
+  await finds(OFFICE);
+  await shot("11-link");
+  await press(first, "open");
+  await press(first, "agree");
+  const office = await app.office(OFFICE);
+  await office.locator('form[action="/auth/accept"] button').click();
+  await isSignedIn(office);
+
+  // Without a link, the office stays. With one it goes, also for a link of its own.
+  await openLink("https://isomux.com/open");
+  await wait(3_000);
+  // A slow phone still has LinkActivity in front then.
+  await until("the office again", async () => {
+    return (await inFront()) === ".OfficeActivity";
+  });
+  await openLink(carried(OFFICE));
+  await finds(OFFICE);
+
+  // With a call, the app asks first, and a "no" is the end of that link.
+  await openLink(carried(CALL_OFFICE));
+  await first.locator("[data-origin]", { hasText: CALL_OFFICE }).waitFor();
+  await press(first, "open");
+  const page = await app.office(CALL_OFFICE);
+  await hears(page, "heard hello android");
+  await page.getByRole("button", { name: "Call", exact: true }).click();
+  await until("the call", async () => (await service()) === "microphone");
+  const question = await ask("/text/mobile.call.leave");
+  const asks = (isThere: boolean) =>
+    until(`the question: ${isThere}`, async () => {
+      const screen = await nativeScreen();
+      return screen !== "" && screen.includes(question) === isThere;
+    });
+  await openLink(carried(OFFICE));
+  await asks(true);
+  await tapNative(await ask("/text/mobile.cancel"));
+  await asks(false);
+  assert.equal(await inFront(), ".OfficeActivity");
+  assert.equal(await service(), "microphone");
+  await openLink(carried(OFFICE));
+  await asks(true);
+  await tapNative(await ask("/text/mobile.call.end"));
+  await finds(OFFICE);
+}
+
 // A page of the app, with no office. Back goes the way that the person came, step
 // by step, and then out of the app.
 async function opensTheDemo() {
@@ -1221,6 +1285,7 @@ for (const scenario of [
   takesWhatOtherAppsShare,
   savesAndAttachesFiles,
   opensTheCamera,
+  opensALink,
   opensTheDemo,
 ]) {
   try {

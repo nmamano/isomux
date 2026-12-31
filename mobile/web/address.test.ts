@@ -6,6 +6,9 @@ import { expect, it } from "bun:test";
 import { readOfficeAddress } from "./address.ts";
 
 const OFFICE = "https://office.example.com";
+// What "Open in the Isomux app" opens, with a link after it.
+const CARRIES = "https://isomux.com/open#";
+const FULL = `${OFFICE}/setup?from=mail&to=a%20b#key=AbC-1`;
 
 for (const [label, input, origin, url] of [
   ["a bare host", "office.example.com", OFFICE, `${OFFICE}/`],
@@ -43,6 +46,31 @@ for (const [label, input, origin, url] of [
     OFFICE,
     `${OFFICE}/i/AbC-1`,
   ],
+  [
+    "the link that isomux.com/open carries",
+    CARRIES + encodeURIComponent(FULL),
+    OFFICE,
+    FULL,
+  ],
+  [
+    "a carried link that a mail program decoded",
+    `${CARRIES}${OFFICE}/i/AbC-1`,
+    OFFICE,
+    `${OFFICE}/i/AbC-1`,
+  ],
+  // Only our own address carries one.
+  [
+    "the same path of another host",
+    `${OFFICE}/open#https://other.example.com/`,
+    OFFICE,
+    `${OFFICE}/open#https://other.example.com/`,
+  ],
+  [
+    "another path of isomux.com",
+    `https://isomux.com/opens#${OFFICE}/`,
+    "https://isomux.com",
+    `https://isomux.com/opens#${OFFICE}/`,
+  ],
 ] as const) {
   it(`reads ${label}`, () => {
     const read = readOfficeAddress(input, { allowHttp: false });
@@ -62,10 +90,11 @@ for (const allowHttp of [false, true]) {
 
 it("takes http only in the test build", () => {
   const link = "http://localhost:4000/i/AbC-1";
-  expect(readOfficeAddress(link, { allowHttp: false })).toEqual({
-    ok: false,
-    why: "needsHttps",
-  });
+  for (const input of [link, CARRIES + encodeURIComponent(link)])
+    expect(readOfficeAddress(input, { allowHttp: false })).toEqual({
+      ok: false,
+      why: "needsHttps",
+    });
   const read = readOfficeAddress(link, { allowHttp: true });
   if (!read.ok) throw new Error(`refused: ${read.why}`);
   expect(read.origin).toBe("http://localhost:4000");
@@ -83,6 +112,9 @@ for (const [label, input] of [
   ["a name before the host", "https://office.example.com@example.net/"],
   // "invalid" comes before "needsHttps".
   ["a name before the host, on http", "http://ana@office.example.com"],
+  ["a carried name before the host", `${CARRIES}${OFFICE}@example.net/`],
+  ["isomux.com/open without a link", CARRIES],
+  ["a carried text that nothing can decode", `${CARRIES}%zz`],
 ] as const) {
   it(`refuses ${label}`, () => {
     for (const allowHttp of [false, true])

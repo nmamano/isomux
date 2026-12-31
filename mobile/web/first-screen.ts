@@ -4,12 +4,13 @@
 import { readOfficeAnswer } from "../../shared/office-answer.ts";
 import { officeHref } from "../../shared/office-path.ts";
 import {
+  carriesLink,
   readOfficeAddress,
   type AddressRefusal,
   type OfficeAddress,
 } from "./address.ts";
 import { hasConsent, mountConsent } from "./consent.ts";
-import type { Native } from "./native.ts";
+import type { Native, Tap } from "./native.ts";
 import { button, element, line, type MobileT } from "./parts.ts";
 import { mountReport } from "./report.ts";
 import { canScan, mountScan } from "./scan.ts";
@@ -220,12 +221,20 @@ export function mountFirstScreen(
     open({ ok: true, origin, url: officeHref(path, origin) }, name, false);
   }
 
-  // The person tapped a notification. Its office can be out of the list by now.
-  function openTapped(tap: { origin: string; path: string }): void {
+  // False when there is nothing in it to open.
+  function openTapped(tap: Tap): boolean {
+    if ("link" in tap) {
+      if (!carriesLink(tap.link)) return false;
+      // As typed, also for an office of the list: anyone can send a link.
+      void look(tap.link);
+      return true;
+    }
     const { origin } = new URL(tap.origin);
     const office = stored().find((one) => one.origin === origin);
+    // It can be out of the list by now.
     if (office) openStored(office, tap.path);
     else show(list());
+    return true;
   }
 
   // On the step "type" with no office yet: says where something shared goes.
@@ -237,8 +246,7 @@ export function mountFirstScreen(
     // begin() asks by itself, and an open office takes the tap.
     if (!step || step.at === "open") return;
     const tap = await takeTap();
-    if (tap) openTapped(tap);
-    else lookForShare();
+    if (!tap || !openTapped(tap)) lookForShare();
   }
 
   // Cookies know no port, so another office on the same host keeps them.
@@ -460,13 +468,16 @@ export function mountFirstScreen(
     const started = native.start().catch(() => "stay" as const);
     const [last] = stored();
     native.keepOffices(stored());
-    if (!last) return show(type());
+    if (!last) {
+      show(type());
+      return tapped();
+    }
     const start = await started;
     const tap = await takeTap();
     // The person left the office first.
     if (step) return;
-    if (tap) openTapped(tap);
-    else if (start === "open") openStored(last);
+    if (tap && openTapped(tap)) return;
+    if (start === "open") openStored(last);
     else show(list());
   }
 

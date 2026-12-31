@@ -637,21 +637,23 @@ public class OfficeActivity extends AppCompatActivity {
             .show();
     }
 
-    /** The person tapped a notification, of this office or of another one, or shared something. */
+    /** The person tapped a notification, of this office or of another one, shared something, or opened a link. */
     private void takeTap() {
         if (isFinishing()) return;
         Tap tap = Tap.take();
-        if (tap == null || tap.office() == null) return;
-        if (tap.path() == null && origin.equals(tap.office())) {
+        if (tap == null || (tap.office() == null && tap.link() == null)) return;
+        // The first screen asks before it opens a link, also one of this office.
+        boolean isHere = tap.link() == null && origin.equals(tap.office());
+        if (isHere && tap.path() == null) {
             share();
             return;
         }
         Runnable go = () -> {
-            if (origin.equals(tap.office())) {
+            if (isHere) {
                 channel.open(tap.path());
                 return;
             }
-            // The first screen opens the other one.
+            // The first screen opens it.
             Tap.put(tap);
             finish();
         };

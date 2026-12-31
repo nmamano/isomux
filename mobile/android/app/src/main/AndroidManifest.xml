@@ -39,6 +39,26 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- "Open in the Isomux app": https://isomux.com/open#<link>. -->
+        <activity
+            android:name=".LinkActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="isomux.com" />
+                <data android:path="/open" />
+            </intent-filter>
+
+        </activity>
+
         <!-- In the share sheet of the other apps. -->
         <activity
             android:name=".ShareActivity"

@@ -15,12 +15,33 @@ export type OfficeAddress =
     }
   | { ok: false; why: AddressRefusal };
 
+// The link that "Open in the Isomux app" carries in https://isomux.com/open#<link>,
+// "" when it has none. Null for every other address.
+function carriedLink(url: URL): string | null {
+  if (url.origin !== "https://isomux.com" || url.pathname !== "/open")
+    return null;
+  try {
+    return decodeURIComponent(url.hash.slice(1));
+  } catch {
+    // Its "#" makes it no address.
+    return url.hash;
+  }
+}
+
+// Whether this is that address, with a link in it.
+export function carriesLink(address: string): boolean {
+  const url = parseOfficeUrl(address);
+  return url !== null && !!carriedLink(url);
+}
+
 export function readOfficeAddress(
   input: string,
   // True only in the test build, whose scratch office has no https.
   { allowHttp }: { allowHttp: boolean },
 ): OfficeAddress {
-  const url = parseOfficeUrl(input);
+  const given = parseOfficeUrl(input);
+  const link = given && carriedLink(given);
+  const url = link === null ? given : parseOfficeUrl(link);
   if (!url) return { ok: false, why: "invalid" };
   if (url.protocol !== "https:" && !allowHttp)
     return { ok: false, why: "needsHttps" };
