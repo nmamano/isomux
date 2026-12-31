@@ -173,6 +173,13 @@ export class AbortSignal {
   static timeout(_ms: number) {
     return new AbortSignal();
   }
+  static any(signals: AbortSignal[]) {
+    const first = new AbortController();
+    for (const signal of signals)
+      if (signal.aborted) first.abort();
+      else signal.addEventListener("abort", () => first.abort());
+    return first.signal;
+  }
 }
 
 export class AbortController {
