@@ -178,6 +178,8 @@ function shellWriteFlow(
   const exactLevel = depth === 0 || inheritedPositional !== undefined;
   // The commands that read a pipe.
   const pipedNodes = new WeakSet<ShellSyntax>();
+  // The first command of each group in a child that the walk is in.
+  const entered = new WeakSet<ShellSyntax>();
   // Whether PWD holds the shell folder: the line does not set it. Then
   // $PWD in a word of a command is its folder, where the check knows that
   // (inShellFolder, task 024ad5ad).
@@ -399,8 +401,10 @@ function shellWriteFlow(
         for (const word of candidate.args)
           if (!word.redirect) checkTarget(word, directories);
       // A coproc runs in a child, as a background job does, and a program
-      // such as env or timeout cannot run the shell's own cd.
-      if (candidate.child) continue;
+      // such as env or timeout cannot run the shell's own cd. In the group a
+      // coproc starts, a cd moves the rest of the group.
+      const inCoproc = candidate.coproc && entered.has(written);
+      if (candidate.child && !inCoproc) continue;
       if (candidate.name === "popd" || candidate.name === "pushd") {
         success = new Set([UNKNOWN_DIRECTORY]);
       } else if (candidate.name === "cd") {
@@ -449,6 +453,9 @@ function shellWriteFlow(
         ]);
       }
     }
+    // coproc { env cd X: the cd may be of a program, which moves nothing.
+    if (entered.has(written) && candidates.some((one) => one.coproc))
+      success = unionDirectories(success, directories);
     if (!ctx.decision) checkMovingWord(commandWords, activeList, directories);
     ctx.hasInput = inputHere;
     if (!ctx.decision) checkExpandedWords(commandWords, redirects, directories);
@@ -507,6 +514,8 @@ function shellWriteFlow(
     ...readings,
     simple,
     pipedNodes,
+    entered,
+    arrays,
   });
 
   const start: DirectorySet =

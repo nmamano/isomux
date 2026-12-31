@@ -3,6 +3,7 @@
 
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
 import {
+  arrayList,
   ASSIGNMENT,
   assignsDefault,
   BRACED_REFERENCE,
@@ -167,6 +168,95 @@ function arrayNames(syntax: ShellSyntax[]): Set<string> | true {
     return false;
   };
   return scan(syntax) || names;
+}
+
+// All elements of a list, each one word: "${NAME[@]}".
+const LIST_WORD = /^"\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\}"$/;
+const PLAIN_HEAD = /^[A-Za-z0-9_.+/-]+$/;
+
+/**
+ * The words that may stand first in the list NAME, or null when the line does
+ * not show them all: the first element of each NAME=( ... ) and NAME+=( ... ),
+ * where nothing else on the line may change the list, also no line that eval
+ * or a trap runs.
+ */
+function listHeads(line: ShellSyntax[], name: string): ShellWord[] | null {
+  if (BASH_SET_NAMES.has(name)) return null;
+  const heads: ShellWord[] = [];
+  // NAME, NAME[k] and NAME=w as a word; ${NAME=w} and ${NAME[k]=w} in one.
+  const named = new RegExp(`^${name}(?:$|\\[|\\+?=)`);
+  const defaults = new RegExp(`\\$\\{${name}(?:\\[[^\\]]*\\])?:?=`);
+  // Braces and globs can hide a name (uns{e..e}t), and printf's -v. A line
+  // that sets the list in another way makes it unknown: read, printf -v.
+  const hidden = (word: ShellWord) =>
+    Boolean(word.dynamic) && !["{", "[", "[["].includes(word.text);
+  const keepsList = (words: ShellWord[]): boolean => {
+    const candidates = commandCandidates(words);
+    // A declaration keeps the elements, but -A gives them no order, -n is
+    // another name, and -l, -u and -c change their letters. Braces and globs
+    // can hide each of them.
+    const declared = candidates.find((candidate) =>
+      ["declare", "local", "typeset"].includes(candidate.name),
+    );
+    const keeps =
+      declared &&
+      !declared.args.some(
+        (word) =>
+          /^-\w*[Anluc]/.test(word.text) ||
+          (word.text.startsWith("-") && hidden(word)),
+      );
+    if (words.some(({ text }) => named.test(text) && !(keeps && text === name)))
+      return false;
+    return candidates.every((candidate) => {
+      const { args } = candidate;
+      if (
+        words
+          .slice(0, words.length - args.length)
+          .some((word) => hidden(word) && !expands(word)) ||
+        (candidate.name === "printf" && args.length > 0 && hidden(args[0]))
+      )
+        return false;
+      if (!["eval", "trap"].includes(candidate.name)) return true;
+      if (args.some(hidden)) return false;
+      const text =
+        candidate.name === "eval"
+          ? args.map((word) => word.text).join(" ")
+          : trapPayload(args)[0]?.text;
+      if (!text) return true;
+      spendPayload(text);
+      const nodes: ShellSyntax[] = [];
+      parseCommands(stripHeredocBodies(text), false, true, nodes);
+      return scan(nodes);
+    });
+  };
+  const scan = (nodes: ShellSyntax[]): boolean => {
+    for (let k = 0; k < nodes.length; k++) {
+      const node = nodes[k];
+      if (!("words" in node)) continue;
+      const list = arrayList(nodes, k);
+      let words = node.words.filter((word) => !word.redirect);
+      if (list?.name === name) {
+        const [head] = list.lines.flatMap((line) => line.words);
+        if (!head || !PLAIN_HEAD.test(head.text)) return false;
+        heads.push(head);
+        const before = words.slice(0, -1);
+        // declare NAME=( ... ) gives its options to NAME.
+        words = commandCandidates(before).length
+          ? [...before, { ...words.at(-1)!, text: name }]
+          : before;
+      }
+      if (!keepsList(words)) return false;
+      for (const { words, substitutions } of [node, ...(list?.lines ?? [])])
+        if (
+          words.some((word) => defaults.test(word.text)) ||
+          !substitutions.every(scan)
+        )
+          return false;
+      if (list) k = list.end;
+    }
+    return true;
+  };
+  return scan(line) && heads.length ? heads : null;
 }
 
 /** How bash reads a word as a variable name: all of it, or the name part
@@ -570,6 +660,19 @@ export function collectVariables(
   const arithmeticPayloads = new Set<string>();
   const integerDeclared = outerInteger || mayDeclareInteger(syntax);
   const arrays = arrayNames(syntax);
+  // The words that may be the command name where this word is: the first
+  // elements of a list, where the line shows them. The others are arguments.
+  const listNames = new Map<string, ShellWord[] | null>();
+  const namesOf = (word: ShellWord, words: ShellWord[]): ShellWord[] => {
+    const name = LIST_WORD.exec(word.raw ?? "")?.[1];
+    // A payload may run the list of the line around it.
+    if (!name || depth > 0 || inherited.has(name)) return [word];
+    // command and builtin read a first element such as -p as an option.
+    if (words.some(({ text }) => ["command", "builtin"].includes(text)))
+      return [word];
+    if (!listNames.has(name)) listNames.set(name, listHeads(syntax, name));
+    return listNames.get(name) ?? [word];
+  };
   const assignArithmetic = (
     text: string,
     output: boolean,
@@ -761,7 +864,8 @@ export function collectVariables(
     const unknown = folders?.has(null) ?? false;
     variables.set("PWD", { ...pwd, ...(folders ? { values, unknown } : {}) });
   };
-  // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
+  // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements
+  // (arrayList).
   const visit = (nodes: ShellSyntax[]) => {
     for (let n = 0; n < nodes.length; n++) {
       const node = nodes[n];
@@ -800,15 +904,7 @@ export function collectVariables(
           if (operand)
             assignArithmetic(operand.text, Boolean(operand.outputAt?.length));
       });
-      const lastWord = words.at(-1);
-      const next = nodes[n + 1];
-      const opensArray =
-        lastWord &&
-        !lastWord.quoted &&
-        next &&
-        "operator" in next &&
-        next.operator === "(" &&
-        ASSIGNMENT.exec(lastWord.text)?.[0].length === lastWord.text.length;
+      const list = arrayList(nodes, n);
       const candidates = commandCandidates(words);
       // Assignments before the command, also those a wrapper passes on
       // (`env D=x sh -c ...`, `sudo D=x ...`).
@@ -824,7 +920,9 @@ export function collectVariables(
         if (
           nameWord &&
           expands(nameWord) &&
-          commandMaySetNames(nameWord, variables)
+          namesOf(nameWord, words).some((word) =>
+            commandMaySetNames(word, variables),
+          )
         )
           anyName = true;
         const setter = setterOperands(candidate);
@@ -946,32 +1044,32 @@ export function collectVariables(
           );
         } else if (ANY_NAME_SETTERS.includes(candidate.name)) anyName = true;
       }
-      if (opensArray) {
-        n++; // the ( operator
-        const elements = nodes[n + 1];
-        if (elements && "words" in elements) {
-          const name = ASSIGNMENT.exec(lastWord.text)![1];
-          setPwd(pwdAt?.get(elements));
-          for (const word of elements.words) {
-            assignWordArithmetic(word, "name");
-            // [k]=v gives element k the value v, not split; [k]+=v joins.
-            const keyed = /^\[[^\]]*\](\+?)=/.exec(word.text);
-            if (!keyed) {
-              assignListWord(name, word);
-              continue;
-            }
-            const raw = word.raw ?? word.text;
-            const value = {
-              text: word.text.slice(keyed[0].length),
-              raw: raw.slice(raw.indexOf("=") + 1),
-              outputAt: word.outputAt,
-            };
-            if (keyed[1]) append(name, value);
-            else assign(name, value);
+      if (!list) continue;
+      const { name, lines, end } = list;
+      for (const line of lines) {
+        for (const substitution of line.substitutions) visit(substitution);
+        setPwd(pwdAt?.get(line));
+        for (const word of line.words) {
+          assignDefaults(wordReferences(word));
+          assignWordArithmetic(word, "name");
+          // [k]=v gives element k the value v, not split; [k]+=v joins.
+          const keyed = /^\[[^\]]*\](\+?)=/.exec(word.text);
+          if (!keyed) {
+            assignListWord(name, word);
+            continue;
           }
-          n++;
+          const raw = word.raw ?? word.text;
+          const value = {
+            text: word.text.slice(keyed[0].length),
+            raw: raw.slice(raw.indexOf("=") + 1),
+            outputAt: word.outputAt,
+          };
+          if (keyed[1]) append(name, value);
+          else assign(name, value);
         }
       }
+      // The elements are no commands.
+      n = end;
     }
   };
   const pass = () => {

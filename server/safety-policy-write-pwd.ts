@@ -5,6 +5,7 @@
 
 import { collectCommands } from "./safety-policy-payloads.ts";
 import {
+  arrayList,
   ASSIGNMENT,
   type EffectiveCommand,
   lineFunction,
@@ -50,18 +51,14 @@ export function movesToProtected(line: string): boolean {
   );
 }
 
-/** The elements of each NAME=( ... ) of the line: the command after its (. */
+/** The elements of each NAME=( ... ) of the line, one node per line of it. */
 export function arrayElements(syntax: ShellSyntax[]): Set<ShellSyntax> {
   const found = new Set<ShellSyntax>();
   const visit = (nodes: ShellSyntax[]) =>
     nodes.forEach((node, k) => {
       if (!("words" in node)) return;
       node.substitutions.forEach(visit);
-      const next = nodes[k + 1];
-      if (!next || !("operator" in next) || next.operator !== "(") return;
-      const name = node.words.at(-1)?.text;
-      if (name && ASSIGNMENT.exec(name)?.[0] === name && nodes[k + 2])
-        found.add(nodes[k + 2]);
+      for (const line of arrayList(nodes, k)?.lines ?? []) found.add(line);
     });
   visit(syntax);
   return found;

@@ -6,6 +6,7 @@
 
 import { AWK_COMMANDS, SHELL_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
 import {
+  arrayList,
   ASSIGNMENT,
   builtinOptions,
   declarationOptions,
@@ -543,6 +544,7 @@ function uncachedLinePayloads(line: string): LinePayloads {
           for (const value of variable.values) add(promptLines(value.text));
         }
   for (const payload of variables.arithmeticPayloads ?? []) add(payload);
+  listRuns(stripped, lists).forEach(add);
   const fromVariables = commandVariablePayloads(variables);
   if (memo && fromVariables.length) memo.otherShell = true;
   fromVariables.forEach(add);
@@ -600,6 +602,48 @@ function uncachedLinePayloads(line: string): LinePayloads {
         if (!calls.includes(prefix + text)) calls.push(prefix + text);
     }
   return { texts, unknown, calls };
+}
+
+/** A command that starts with all elements of a list: ${NAME[@]}. */
+const LIST_RUN = /^\s*"?\$\{([A-Za-z_][A-Za-z0-9_]*)\[[@*]\]/;
+
+/**
+ * Each list over several lines that the line runs ("${NAME[@]}" as a command
+ * name, also of a find -exec, or first in the text of eval or a shell's -c),
+ * written on one line: the check reads the elements of such a list as the
+ * words of one command. Elsewhere they are no command.
+ */
+function listRuns(stripped: string, lists: ShellWord[][]): string[] {
+  if (!stripped.includes("\n") || !/\[[@*]\]/.test(stripped)) return [];
+  const run = new Set<string>();
+  const budget = findBudget();
+  for (const candidate of lists
+    .flatMap(commandCandidates)
+    .flatMap((command) => withFindRuns(command, budget))) {
+    const texts = [candidate.named?.text ?? ""];
+    if (candidate.name === "eval" || SHELL_COMMANDS.includes(candidate.name))
+      texts.push(...commandPayloads(candidate).map(({ text }) => text));
+    for (const text of texts) {
+      const match = LIST_RUN.exec(text);
+      if (match) run.add(match[1]);
+    }
+  }
+  if (!run.size) return [];
+  const found: string[] = [];
+  const visit = (nodes: ShellSyntax[]) =>
+    nodes.forEach((node, k) => {
+      if (!("words" in node)) return;
+      node.substitutions.forEach(visit);
+      const list = arrayList(nodes, k);
+      if (!list || list.lines.length < 2 || !run.has(list.name)) return;
+      const words = list.lines.flatMap((line) => line.words);
+      const text = words.map((word) => word.raw ?? word.text).join(" ");
+      found.push(`${list.name}=(${text})`);
+    });
+  const syntax: ShellSyntax[] = [];
+  parseCommands(stripped, true, true, syntax);
+  visit(syntax);
+  return found;
 }
 
 /**

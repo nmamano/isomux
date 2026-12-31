@@ -134,6 +134,35 @@ export type ShellSyntax =
     }
   | { operator: string };
 
+/** A command of a parsed line: a node with words. */
+export type CommandSyntax = Extract<ShellSyntax, { words: ShellWord[] }>;
+
+/**
+ * The list NAME=( ... ) that the command at nodes[k] opens: its name, and the
+ * element words of each of its lines, up to the ). The parse gives the words
+ * of each line as a command of their own. `end` is the last node read. null:
+ * it opens none.
+ */
+export function arrayList(
+  nodes: ShellSyntax[],
+  k: number,
+): { name: string; lines: CommandSyntax[]; end: number } | null {
+  const node = nodes[k];
+  const open = nodes[k + 1];
+  if (!("words" in node) || !open || !("operator" in open)) return null;
+  const last = node.words.findLast((word) => !word.redirect);
+  const match = last && !last.quoted ? ASSIGNMENT.exec(last.text) : null;
+  if (open.operator !== "(" || !match || match[0] !== last!.text) return null;
+  const lines: CommandSyntax[] = [];
+  let end = k + 1;
+  for (; end + 1 < nodes.length; end++) {
+    const next = nodes[end + 1];
+    if ("words" in next) lines.push(next);
+    else if (next.operator !== "\n") break;
+  }
+  return { name: match[1], lines, end };
+}
+
 /**
  * A resolved command: the program being run, and the words after it.
  * `wrapper` marks a wrapper listed for its own payloads and writes (the

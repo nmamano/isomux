@@ -448,12 +448,14 @@ describe("$PWD in an array", () => {
     "cd ~/.isomux; a=($PWD); touch $a/x",
     "cd ~/.isomux; a=(b $PWD); touch ${a[1]}/x",
     "cd ~/.isomux; declare -a a=($PWD); touch $a/x",
+    "cd ~/.isomux; a=(\n$PWD\n); touch $a/x",
   ])("denies %p", (command) => {
     expect(verdict(command)).toBe("deny");
   });
 
   it.each([
     `cd ${SAFE}; a=($PWD); touch $a/x`,
+    `cd ${SAFE}; a=(\nb\n$PWD\n); touch \${a[1]}/x`,
     `a=($PWD); cd ${SAFE}/b; touch $a/x`,
   ])("allows %p", (command) => {
     expect(verdict(command)).toBe("allow");

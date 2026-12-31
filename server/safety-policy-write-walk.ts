@@ -23,6 +23,12 @@ import {
   type SimpleCheck,
 } from "./safety-policy-write-line.ts";
 import type { lineFolders } from "./safety-policy-write-folders.ts";
+import {
+  childGroups,
+  type ChildGroups,
+  GROUP_DEPTH,
+  groupBody,
+} from "./safety-policy-write-groups.ts";
 
 /** What the walk uses of the line, besides its LineCheck. */
 type WalkParts = Pick<ReturnType<typeof lineFolders>, "namedMove"> &
@@ -30,12 +36,28 @@ type WalkParts = Pick<ReturnType<typeof lineFolders>, "namedMove"> &
     simple: SimpleCheck;
     /** The walk adds each command that reads a pipe. */
     pipedNodes: WeakSet<ShellSyntax>;
+    /** The first command of each child group while the walk is in it. */
+    entered: WeakSet<ShellSyntax>;
+    /** The elements of the lists of the line. */
+    arrays: ReadonlySet<ShellSyntax>;
   };
+
+/** Where a list stands in the line that the walk reads. */
+type WalkPlace = {
+  /** The child groups of the whole line (childGroups). */
+  groups: ChildGroups;
+  /** How many of them the list is in. */
+  depth: number;
+  /** The folder of each command of the list, when the line around it is one
+   *  the walk cannot follow: a function there may move this list. */
+  held: DirectorySet | null;
+};
 
 /** The walk of one line. It stops at the first refusal in ctx.decision. */
 export function lineWalk(ctx: LineCheck, parts: WalkParts) {
   const { command } = ctx;
   const { simple, namedMove, expandedNameMayMove, pipedNodes } = parts;
+  const { entered, arrays } = parts;
 
   // Whether a loop that ended keeps its place on the line (closed, in walk):
   // not in a payload, whose line outside may define a function, nor where a
@@ -49,6 +71,7 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
     nodes: ShellSyntax[],
     directories: DirectorySet,
     top = false,
+    place: WalkPlace = { groups: childGroups(nodes), depth: 0, held: null },
   ): DirectoryFlow => {
     type Node =
       | {
@@ -56,6 +79,7 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
           command: Extract<ShellSyntax, { words: ShellWord[] }>;
         }
       | { kind: "group"; body: Node; redirects: Node[] }
+      | { kind: "child"; body: ShellSyntax[]; end: Node }
       | { kind: "job"; body: Node }
       | { kind: "binary"; operator: string; left: Node; right: Node }
       | { kind: "empty" };
@@ -122,6 +146,15 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
     // groups use linear space instead of recursion and repeated array copies.
     for (; index < nodes.length; index++) {
       const token = nodes[index];
+      const group = entered.has(token) ? undefined : place.groups.get(token);
+      if (group && !group.unread && place.depth < GROUP_DEPTH) {
+        const { body, at } = groupBody(nodes, index, group);
+        const end: Node = { kind: "simple", command: group.end };
+        append({ kind: "child", body, end });
+        index = at;
+        continue;
+      }
+      if (group) markOpaque(index);
       if ("words" in token) {
         const words = token.words.filter((word) => word.redirect !== "output");
         const candidates = commandCandidates(words);
@@ -220,11 +253,12 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
     // token, so it does not split again.
     const split = separators.findLast((at) => at < opaqueAt);
     if (opaque && split !== undefined) {
-      const prefix = walk(nodes.slice(0, split), directories, top);
+      const prefix = walk(nodes.slice(0, split), directories, top, place);
       return walk(
         nodes.slice(split + 1),
         unionDirectories(prefix.success, prefix.failure),
         top,
+        place,
       );
     }
     // Opaque syntax has no complete command grammar. A keyword list here
@@ -237,6 +271,8 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
       const words = node.words.filter((word) => !word.redirect);
       if (words.some((word) => DIRECTORY_COMMANDS.includes(word.text)))
         return true;
+      // An element of a list is no command.
+      if (arrays.has(node)) return false;
       for (const candidate of commandCandidates(words)) {
         const nameWord = words[words.length - candidate.args.length - 1];
         if (!candidate.child && expandedNameMayMove(nameWord))
@@ -254,7 +290,7 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
       let from = 0;
       for (const at of closed) {
         const statement = nodes.slice(from, at);
-        const flow = walk(statement, folders, true);
+        const flow = walk(statement, folders, true, place);
         folders = unionDirectories(flow.success, flow.failure);
         if (
           loopAts.some((loop) => from <= loop && loop < at) &&
@@ -263,9 +299,16 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
           folders = unionDirectories(folders, new Set([UNKNOWN_DIRECTORY]));
         from = at + 1;
       }
-      return walk(nodes.slice(from), folders, true);
+      return walk(nodes.slice(from), folders, true, place);
     }
     const hasDirectoryChange = nodes.some(changesDirectory);
+    const heldIn = (input: DirectorySet): DirectorySet | null =>
+      place.held ??
+      (opaque && hasDirectoryChange
+        ? new Set([UNKNOWN_DIRECTORY])
+        : opaque && movedBy !== null
+          ? new Set([namedMove(movedBy, input)])
+          : null);
     let result = unchanged(directories);
     const pending: Array<() => void> = [];
     const schedule = (
@@ -280,16 +323,21 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
           return;
         }
         if (node.kind === "simple") {
-          finish(
-            simple(
-              node.command,
-              opaque && hasDirectoryChange
-                ? new Set([UNKNOWN_DIRECTORY])
-                : opaque && movedBy !== null
-                  ? new Set([namedMove(movedBy, input)])
-                  : input,
-            ),
-          );
+          finish(simple(node.command, heldIn(input) ?? input));
+          return;
+        }
+        if (node.kind === "child") {
+          const held = heldIn(input);
+          const [first] = node.body;
+          entered.add(first);
+          walk(node.body, held ?? input, top, {
+            ...place,
+            depth: place.depth + 1,
+            held,
+          });
+          entered.delete(first);
+          // Its redirects open in the parent.
+          schedule(node.end, input, () => finish(unchanged(input)));
           return;
         }
         if (node.kind === "job") {
@@ -329,6 +377,8 @@ export function lineWalk(ctx: LineCheck, parts: WalkParts) {
             case "|&":
               if (node.right.kind === "simple")
                 pipedNodes.add(node.right.command);
+              if (node.right.kind === "child")
+                pipedNodes.add(node.right.body[0]);
               schedule(node.right, input, () => finish(unchanged(input)));
               break;
             default: {
