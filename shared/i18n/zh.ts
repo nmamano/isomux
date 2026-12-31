@@ -5797,8 +5797,10 @@ export const zh: Catalog = {
   "mobile.addressLabel": "办公室地址或登录链接",
   "mobile.continue": "继续",
   "mobile.scan": "扫描二维码",
-  "mobile.scan.where": "在另一台设备上的办公室中，打开“设置 → 你 → 新设备”。",
-  "mobile.scan.noCamera": "无法使用相机。请检查手机的设置。",
+  "mobile.scan.where":
+    "扫描你的办公室在另一台设备上显示的二维码，位置在“设置 → 你 → 新设备”。",
+  "mobile.scan.noCamera":
+    "Isomux 无法使用相机。请在手机的设置中允许使用相机，或取消并输入地址。",
   "mobile.demo": "参观演示办公室",
   "mobile.demo.close": "退出演示",
   "mobile.looking": "正在查找办公室…",

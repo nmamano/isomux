@@ -6517,9 +6517,9 @@ Coses que pots fer per ell:
   "mobile.continue": "Continua",
   "mobile.scan": "Escaneja un codi QR",
   "mobile.scan.where":
-    "A la teva oficina, des d'un altre dispositiu, obre Configuració → Tu → Dispositiu nou.",
+    "Escaneja el codi que la teva oficina mostra en un altre dispositiu, a Configuració → Tu → Dispositiu nou.",
   "mobile.scan.noCamera":
-    "La càmera no està disponible. Revisa la configuració del telèfon.",
+    "Isomux no pot fer servir la càmera. Permet-la a la configuració del telèfon, o cancel·la i escriu l'adreça.",
   "mobile.demo": "Mira una oficina de demostració",
   "mobile.demo.close": "Surt de la demostració",
   "mobile.looking": "S'està cercant l'oficina…",

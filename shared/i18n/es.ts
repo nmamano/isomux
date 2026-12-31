@@ -6512,9 +6512,9 @@ Cosas que puedes hacer por él:
   "mobile.continue": "Continuar",
   "mobile.scan": "Escanear un código QR",
   "mobile.scan.where":
-    "En tu oficina, desde otro dispositivo, abre Ajustes → Tú → Nuevo dispositivo.",
+    "Escanea el código que tu oficina muestra en otro dispositivo, en Ajustes → Tú → Nuevo dispositivo.",
   "mobile.scan.noCamera":
-    "La cámara no está disponible. Revisa los ajustes del teléfono.",
+    "Isomux no puede usar la cámara. Permítela en los ajustes del teléfono, o cancela y escribe la dirección.",
   "mobile.demo": "Ver una oficina de demostración",
   "mobile.demo.close": "Salir de la demostración",
   "mobile.looking": "Buscando la oficina…",

@@ -6336,9 +6336,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.continue": "Continue",
   "mobile.scan": "Scan a QR code",
   "mobile.scan.where":
-    "In your office on another device, open Settings → You → New device.",
+    "Scan the code that your office shows on another device, at Settings → You → New device.",
   "mobile.scan.noCamera":
-    "The camera is not available. Check your phone's settings.",
+    "Isomux cannot use the camera. Allow it in your phone's settings, or cancel and type the address.",
   "mobile.demo": "Look around a demo office",
   "mobile.demo.close": "Leave the demo",
   "mobile.looking": "Looking for the office…",
