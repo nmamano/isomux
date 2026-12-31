@@ -3282,6 +3282,26 @@ Coses que pots fer per ell:
   "asks.action.alertsStop":
     "El seu so i les seves notificacions push també s'aturen.",
   "asks.action.notifOn": "El seu so també s'activa.",
+  "asks.action.allRooms.name": "Totes les teves sales",
+  "asks.action.allRooms.shown": "Mostrades",
+  "asks.action.allRooms.tucked": "Recollides",
+  "asks.action.allRooms.tuckedOff": "Sense recollir",
+  "asks.action.allRooms.soundOn": "So activat",
+  "asks.action.allRooms.soundOff": "So desactivat",
+  "asks.action.allRooms.pushOn": "Push activat",
+  "asks.action.allRooms.pushOff": "Push desactivat",
+  "asks.action.allRooms.change": "Canvien: {rooms}.",
+  "asks.action.allRooms.alertsStop":
+    "El seu so i les seves notificacions push també s'aturen.",
+  "asks.action.allRooms.pushStops":
+    "Les seves notificacions push també s'aturen.",
+  "asks.action.allRooms.soundToo": "El seu so també s'activa.",
+  "asks.action.allRooms.soundStays": "El seu so continua activat.",
+  "asks.action.allRooms.left":
+    "Amagades o recollides, així que continuen desactivades: {rooms}.",
+  "asks.action.allRooms.hidden": "Continuen amagades: {rooms}.",
+  "asks.action.allRooms.backTucked":
+    "Recollides al final de la barra de pestanyes: {rooms}.",
   "asks.action.backupHolds":
     "Una còpia de seguretat conté els xats i l'historial de totes les sales. Els secrets desats i els inicis de sessió en queden fora.",
   "asks.action.backupDefaultFolder": "Carpeta per defecte",
@@ -3626,6 +3646,8 @@ Coses que pots fer per ell:
   "apiCall.rooms.updateSettings": "Actualitzar la configuració de la sala",
   "apiCall.rooms.swapDesks": "Intercanviar escriptoris en una sala",
   "apiCall.rooms.readSettings": "Llegir la configuració de la sala",
+  "apiCall.rooms.readOwnView":
+    "Llegir la visibilitat i les notificacions de les sales del responsable",
   "apiCall.cronjobs.list": "Llistar les programacions",
   "apiCall.cronjobs.create": "Crear una programació",
   "apiCall.cronjobs.read": "Llegir una programació",
@@ -5494,6 +5516,8 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.preferencesSet": "Preferències canviades.",
   "systemEntries.stepAsk.roomViewSet":
     "Visibilitat i notificacions canviades per a {room}.",
+  "systemEntries.stepAsk.roomViewSetAll":
+    "Visibilitat i notificacions canviades per a totes les sales.",
   "systemEntries.stepAsk.officeSettingsSet":
     "Configuració de l'oficina canviada.",
   "systemEntries.stepAsk.backupSettingsSet":

@@ -399,7 +399,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   "member-role": ["kind", "username", "role"],
   "member-pack": ["kind", "username", "pack"],
   "member-preferences": ["kind", "set"],
-  "member-view": ["kind", "list", "roomId", "on"],
+  "member-view": ["kind", "list", "roomId", "allRooms", "on"],
   "office-settings": ["kind", "set"],
   "backup-settings": ["kind", "set"],
   "sign-in-link": ["kind", "username"],

@@ -1,15 +1,23 @@
 // The ask action cards on members and agents: access, room access, role,
 // pack, preferences, room lists, avatar, email, removal.
-import { Data } from "../components/Data.tsx";
+import type { ReactNode } from "react";
+import { Data, nameValues } from "../components/Data.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { agentAccessOf } from "../../shared/agent-access.ts";
-import type { MemberViewList } from "../../shared/action-steps.ts";
+import type {
+  MemberViewAllStep,
+  MemberViewList,
+  MemberViewRoomStep,
+} from "../../shared/action-steps.ts";
+import { LOBBY_ROOM_ID } from "../../shared/types.ts";
 import {
   roomViewLevel,
+  viewStepRooms,
   type RoomViewLevel,
 } from "../../shared/room-view-level.ts";
 import type {
   AccessibleRoomWire,
+  MeRoomsRes,
   RemovedMemberListRes,
 } from "../../shared/contract-shapes.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
@@ -340,14 +348,14 @@ export function preferencesView(
 
 export function memberViewView(
   ctx: ActionContext,
-  s: Step<"member-view">,
+  s: MemberViewRoomStep,
 ): ActionView {
   const { allRooms, fetched, muted, rooms, self, t } = ctx;
-  const fetchedRooms = Array.isArray(fetched)
-    ? (fetched as AccessibleRoomWire[])
-    : [];
   const room =
-    fetchedRooms.find((r) => r.id === s.roomId) ??
+    // An edit of the step can leave another kind's read here.
+    (fetched as Partial<MeRoomsRes> | undefined)?.rooms?.find(
+      (r) => r.id === s.roomId,
+    ) ??
     rooms.find((r) => r.id === s.roomId) ??
     allRooms.find((r) => r.id === s.roomId);
   const lists = self?.hidden
@@ -421,6 +429,162 @@ export function memberViewView(
       ...(notifOn ? { "data-ask-action-notif-on": "" } : {}),
     },
     gone: room ? null : t("asks.action.roomGone"),
+  };
+}
+
+// What a step for all rooms asks for: [on, off]. No step hides every room.
+const VIEW_ALL_LABEL: Record<
+  MemberViewList,
+  readonly [PlainMessageKey, PlainMessageKey?]
+> = {
+  shown: ["asks.action.allRooms.shown"],
+  tucked: ["asks.action.allRooms.tucked", "asks.action.allRooms.tuckedOff"],
+  notif: ["asks.action.allRooms.soundOn", "asks.action.allRooms.soundOff"],
+  push: ["asks.action.allRooms.pushOn", "asks.action.allRooms.pushOff"],
+};
+
+// One list set for all the member's rooms at once: the rooms that change, by
+// name, and what else changes with them. The server works the rooms out
+// again at the Apply. Without the member's lists or rooms (the read failed)
+// it says only what is asked; while the rooms are read, the lines hold their
+// space, made from the rooms the state has.
+export function memberViewAllView(
+  ctx: ActionContext,
+  s: MemberViewAllStep,
+): ActionView {
+  const {
+    allRooms,
+    fetched,
+    language,
+    muted,
+    readEnded,
+    rich,
+    rooms,
+    self,
+    t,
+  } = ctx;
+  const label = VIEW_ALL_LABEL[s.list][s.on ? 0 : 1];
+  const view: ActionView = {
+    name: t("asks.action.allRooms.name"),
+    ...(label
+      ? { requested: { value: s.on ? "on" : "off", label: t(label) } }
+      : {}),
+    lines: [],
+    marks: {},
+    gone: null,
+  };
+  const read = (fetched as Partial<MeRoomsRes> | undefined)?.rooms;
+  if (!self?.hidden || (!read && readEnded === ctx.read)) return view;
+  const held: AccessibleRoomWire[] = (
+    allRooms.length > 0 ? allRooms : rooms
+  ).filter((r) => r.id !== LOBBY_ROOM_ID);
+  // A member's state leaves out the rooms they hide: a name of usual length
+  // holds the place of each.
+  const known = read ?? [
+    ...held,
+    ...self.hidden
+      .filter((id) => !held.some((r) => r.id === id))
+      .map((id) => ({ id, name: "x".repeat(8) })),
+  ];
+  const lists = {
+    hidden: self.hidden,
+    tucked: self.tucked ?? [],
+    notifRooms: self.notifRooms ?? [],
+    pushRooms: self.pushRooms ?? [],
+  };
+  // An owner who looks at another member's ask reads their own rooms.
+  const ids = known
+    .map((r) => r.id)
+    .filter((id) => self.role === "owner" || self.allowedRooms?.includes(id));
+  const { change, left } = viewStepRooms(lists, ids, s.list, s.on);
+  const after = (id: string) =>
+    levelAfterView(
+      s.list,
+      s.on,
+      roomViewLevel(lists, id),
+      lists.tucked.includes(id),
+    );
+  const stayHidden = change.filter((id) => after(id) === "hidden");
+  const backTucked =
+    s.list === "shown" ? change.filter((id) => after(id) === "tucked") : [];
+  const sounds = change.some((id) => lists.notifRooms.includes(id));
+  const pushes = change.some((id) => lists.pushRooms.includes(id));
+  const alertsStop =
+    s.list === "tucked" ? s.on && sounds : s.list === "notif" && pushes;
+  const notifOn =
+    s.list === "push" &&
+    s.on &&
+    change.some((id) => !lists.notifRooms.includes(id));
+  const names = (of: string[]) => {
+    const list = known.filter((r) => of.includes(r.id)).map((r) => r.name);
+    return nameValues(
+      read ? list : list.map((name) => name.replace(/\S/g, "x")),
+      language,
+    );
+  };
+  const line = (key: string, text: ReactNode) => (
+    <div key={key} style={muted}>
+      {text}
+    </div>
+  );
+  const lines = [
+    change.length > 0 &&
+      line(
+        "change",
+        rich("asks.action.allRooms.change", { rooms: names(change) }),
+      ),
+    alertsStop &&
+      line(
+        "alerts",
+        t(
+          s.list === "notif"
+            ? "asks.action.allRooms.pushStops"
+            : "asks.action.allRooms.alertsStop",
+        ),
+      ),
+    notifOn && line("notif", t("asks.action.allRooms.soundToo")),
+    s.list === "push" &&
+      !s.on &&
+      change.length > 0 &&
+      line("sound", t("asks.action.allRooms.soundStays")),
+    left.length > 0 &&
+      line("left", rich("asks.action.allRooms.left", { rooms: names(left) })),
+    stayHidden.length > 0 &&
+      line(
+        "hidden",
+        rich("asks.action.allRooms.hidden", { rooms: names(stayHidden) }),
+      ),
+    backTucked.length > 0 &&
+      line(
+        "tucked",
+        rich("asks.action.allRooms.backTucked", { rooms: names(backTucked) }),
+      ),
+  ];
+  if (!read)
+    return {
+      ...view,
+      lines: [
+        <div
+          key="loading"
+          data-ask-action-loading=""
+          aria-hidden="true"
+          style={{ borderRadius: 4, background: "var(--bg-surface)" }}
+        >
+          <div style={{ visibility: "hidden" }}>{lines}</div>
+        </div>,
+      ],
+    };
+  return {
+    ...view,
+    lines,
+    marks: {
+      "data-ask-action-rooms-change": change.join(" "),
+      "data-ask-action-rooms-left": left.join(" "),
+      "data-ask-action-rooms-hidden": stayHidden.join(" "),
+      "data-ask-action-rooms-tucked": backTucked.join(" "),
+      ...(alertsStop ? { "data-ask-action-alerts-stop": "" } : {}),
+      ...(notifOn ? { "data-ask-action-notif-on": "" } : {}),
+    },
   };
 }
 

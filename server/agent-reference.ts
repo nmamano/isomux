@@ -74,6 +74,8 @@ export const AGENT_REFERENCE_TOPICS = {
   "ask-links":
     "Your ask's button opens an office page or a page outside the office",
   "os-user-asks": "You need a member's own OS user turned on or off",
+  "room-view-asks":
+    "You read which of your manager's rooms are shown, tucked, or have sound or push on, or ask to change that",
   "browser-files":
     "You upload a server file into a page, or save a file from a tab on the server",
   "variable-requests":
@@ -116,6 +118,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "telegram-setup": "messaging",
   "ask-links": "asks",
   "os-user-asks": "asks",
+  "room-view-asks": "asks",
   "browser-files": "browser",
   "variable-requests": "connections",
   "ask-edits": "asks",
@@ -281,6 +284,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "messaging.delete": "message-changes",
   "messaging.read": "messaging-apps",
   "messaging.routes": "messaging-apps",
+  "view.getOwn": "room-view-asks",
   "messaging.log": "messaging-log",
   "discord.list": "discord-setup",
   "discord.disconnect": "discord-setup",

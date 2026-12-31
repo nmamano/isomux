@@ -1,8 +1,9 @@
 // View-preference resource handlers. The per-user visibility
 // surface (opIds view.{setOrder,setShown,setNotifRooms,setTucked,setPushRooms,
-// setPinned, markInboxSeen, listRooms}) on the
-// unified REST surface. SELF-scoped: the route table gates every op with
-// view:manage + authenticated, and each handler acts on the CALLER's own userId.
+// setPinned, markInboxSeen, listRooms, getOwn}) on the
+// unified REST surface. SELF-scoped: the route table gates every op but getOwn
+// with view:manage + userScope, and each handler acts on the CALLER's own
+// userId. getOwn is an agent's read of its manager's lists.
 //
 // The UI reads view prefs from full_state. view.get and view.setDefaultRoom stay
 // retired: reload view-restore reopens the last room, and the initial room falls
@@ -43,7 +44,9 @@ import {
   INBOX_DISMISSED_KEY_MAX,
   INBOX_SEEN_MAX,
   type AccessibleRoomWire,
+  type OwnRoomViewWire,
 } from "../../../shared/contract-shapes.ts";
+import type { Identity } from "../../identity/index.ts";
 import { PINNED_AGENTS_MAX } from "../../sidebar-agents.ts";
 
 export interface ViewChangeInput {
@@ -61,6 +64,9 @@ export interface ViewDeps {
   // Every room the user can ACCESS (hidden ones included), in office order.
   // null only if the user record vanished (rendered as 404 here).
   listAccessibleRooms(userId: string): AccessibleRoomWire[] | null;
+  // The open rooms this agent reaches, in office order, with its manager's
+  // four lists. null only if the manager's record vanished (rendered as 404).
+  ownRoomView(identity: Identity): OwnRoomViewWire[] | null;
   // view.setPinned (task 5dac6b9b): stores the sidebar's pinned agent ids and
   // member:<userId> keys (server/sidebar-agents.ts pinnedAgentsToStore) and
   // fans out the private record. false only if the user record vanished.
@@ -168,6 +174,12 @@ export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
     "view.listRooms": (ctx) => {
       const userId = memberIdOf(ctx);
       const rooms = deps.listAccessibleRooms(userId);
+      if (rooms === null) return fail(404, "user_not_found");
+      return ok({ rooms });
+    },
+
+    "view.getOwn": (ctx) => {
+      const rooms = deps.ownRoomView(ctx.identity);
       if (rooms === null) return fail(404, "user_not_found");
       return ok({ rooms });
     },

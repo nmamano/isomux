@@ -5550,6 +5550,9 @@ function buildExecutorDeps(
         pushCronjobsToEachWs();
         announceAppAudienceChanges(appAudienceBefore);
         announceWebhookAudienceChanges(webhookAudienceBefore);
+        // An ask that sets a list for all rooms can be done now: an owner
+        // loses the room by rule, so the access hook does not run.
+        stepsChanged();
         return true;
       },
       rename: (roomId, name) => agentManager.renameRoom(roomId, name),
@@ -6151,6 +6154,22 @@ function buildExecutorDeps(
           .getOrdinaryRooms()
           .filter((r) => accessible.has(r.id))
           .map((r) => ({ id: r.id, name: r.name }));
+      },
+      ownRoomView: (identity) => {
+        const user = identity.userId ? getUserById(identity.userId) : undefined;
+        if (!user) return null;
+        const guardDeps = buildLiveGuardDeps();
+        return agentManager
+          .getOrdinaryRooms()
+          .filter((r) => guardDeps.hasRoomAccess(identity, r.id))
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            shown: !user.hidden.includes(r.id),
+            tucked: user.tucked.includes(r.id),
+            notif: user.notifRooms.includes(r.id),
+            push: user.pushRooms.includes(r.id),
+          }));
       },
     }),
   );

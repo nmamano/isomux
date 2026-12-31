@@ -581,6 +581,8 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["user_admin_updated", "user_self_updated"],
   },
   "view.listRooms": { caps: ["view:manage"], emits: [] },
+  // An agent's read of its manager's room lists (task dfe5e1a0).
+  "view.getOwn": { caps: ["self:affordance"], emits: [] },
   // The member's own browsers and computers (task 1901f7af): the member, or
   // their agent acting for them (device:manage); no API token, run or app.
   "browser.download": { caps: ["device:manage"], emits: [] },

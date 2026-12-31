@@ -42,6 +42,7 @@ export interface AskStepReq {
   avatarVariant?: string;
   grant?: boolean;
   list?: MemberViewList;
+  allRooms?: true;
   on?: boolean;
   agents?: boolean;
   externalAccess?: boolean;

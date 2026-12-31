@@ -77,6 +77,7 @@ import {
   memberRemoveView,
   memberRoleView,
   memberRoomView,
+  memberViewAllView,
   memberViewView,
   preferencesView,
   removedMemberView,
@@ -289,6 +290,10 @@ export function AskActionBlock({
   // Apply waits for the next read.
   const [stale, setStale] = useState(false);
   const route = useRouteAsk({ step, askId, memberUserId, isMobile });
+  const roomsKey =
+    step.kind === "member-view"
+      ? [...rooms, ...allRooms].map((r) => r.id).join(" ")
+      : "";
   useEffect(() => {
     if (!read) return;
     let live = true;
@@ -306,7 +311,8 @@ export function AskActionBlock({
       live = false;
     };
     // appOsUser: a new value on the ask can be newer than the last read.
-  }, [read, office, reads, appOsUser]);
+    // roomsKey: a room opened or closed, for a member-view step.
+  }, [read, office, reads, appOsUser, roomsKey]);
   const browser = browserMember
     ? (fetched as MemberBrowserStatus | undefined)?.browsers.find(
         (b) => b.id === step.browserId,
@@ -778,7 +784,9 @@ export function AskActionBlock({
       case "member-preferences":
         return preferencesView(ctx, step);
       case "member-view":
-        return memberViewView(ctx, step);
+        return "allRooms" in step
+          ? memberViewAllView(ctx, step)
+          : memberViewView(ctx, step);
       case "office-settings":
         return officeSettingsView(ctx, step);
       case "backup-settings":

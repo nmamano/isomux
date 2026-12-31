@@ -1,3 +1,5 @@
+import type { MemberViewList } from "./action-steps.ts";
+
 // One member's view of one room, as one ordered level. Each level includes
 // everything below it: a tucked room is in the view, a room with
 // notifications is shown, and push comes with notifications. A tucked room
@@ -73,6 +75,36 @@ export function withRoomViewLevel(
     ),
     pushRooms: withEntry(lists.pushRooms ?? [], roomId, level === "push"),
   };
+}
+
+// What setting one list for all of `rooms` does. `left`: the rooms that cannot
+// be on the list, a hidden or tucked room for sound or push turned on.
+// `change`: the other rooms that are not as asked yet.
+export function viewStepRooms(
+  lists: RoomViewListsIn,
+  rooms: readonly string[],
+  list: MemberViewList,
+  on: boolean,
+): { change: string[]; left: string[] } {
+  const hidden = new Set(lists.hidden);
+  const tucked = new Set(lists.tucked ?? []);
+  const alerts = new Set(
+    list === "push" ? (lists.pushRooms ?? []) : lists.notifRooms,
+  );
+  const isOn = (id: string) =>
+    list === "shown"
+      ? !hidden.has(id)
+      : list === "tucked"
+        ? tucked.has(id)
+        : alerts.has(id);
+  const noAlerts = on && (list === "notif" || list === "push");
+  const change: string[] = [];
+  const left: string[] = [];
+  for (const id of rooms) {
+    if (noAlerts && (hidden.has(id) || tucked.has(id))) left.push(id);
+    else if (isOn(id) !== on) change.push(id);
+  }
+  return { change, left };
 }
 
 // The stored-data invariant: notifications and push only for rooms that are

@@ -7,6 +7,7 @@ import {
   ROOM_VIEW_LEVELS,
   normalizeRoomViewLists,
   roomViewLevel,
+  viewStepRooms,
   withRoomViewLevel,
   type RoomViewLevel,
   type RoomViewListsIn,
@@ -226,5 +227,42 @@ describe("withRoomViewLevel", () => {
     const out = withRoomViewLevel(before, "x", "push");
     expect(out.notifRooms).toEqual(before.notifRooms as string[]);
     expect(out.pushRooms).toEqual(before.pushRooms as string[]);
+  });
+});
+
+// One list set for all the member's rooms at once (task dfe5e1a0): the rooms
+// that change, and the ones that cannot be on the list.
+describe("viewStepRooms", () => {
+  // In the order given: hidden, tucked, shown, sound, push, and hidden with
+  // the tucked flag kept.
+  const rooms = ["H", "T", "S", "N", "P", "HT"];
+  // "lobby" is on every list, and not one of the rooms.
+  const now = lists({
+    hidden: ["HT", "H", "lobby"],
+    tucked: ["T", "HT", "lobby"],
+    notifRooms: ["P", "N", "lobby"],
+    pushRooms: ["P", "lobby"],
+  });
+
+  it("changes each room that is not as asked, and leaves out hidden and tucked rooms only for sound or push on", () => {
+    const got = (["shown", "tucked", "notif", "push"] as const).flatMap(
+      (list) =>
+        [true, false].map((on) => ({
+          list,
+          on,
+          ...viewStepRooms(now, rooms, list, on),
+        })),
+    );
+    const cannot = ["H", "T", "HT"];
+    expect(got).toEqual([
+      { list: "shown", on: true, change: ["H", "HT"], left: [] },
+      { list: "shown", on: false, change: ["T", "S", "N", "P"], left: [] },
+      { list: "tucked", on: true, change: ["H", "S", "N", "P"], left: [] },
+      { list: "tucked", on: false, change: ["T", "HT"], left: [] },
+      { list: "notif", on: true, change: ["S"], left: cannot },
+      { list: "notif", on: false, change: ["N", "P"], left: [] },
+      { list: "push", on: true, change: ["S", "N"], left: cannot },
+      { list: "push", on: false, change: ["P"], left: [] },
+    ]);
   });
 });

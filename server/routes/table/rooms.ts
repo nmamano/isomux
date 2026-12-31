@@ -15,6 +15,7 @@ import type {
   PushRoomsReq,
   NotifRoomsReq,
   MeRoomsRes,
+  OwnRoomViewRes,
   FloorsListRes,
   FloorAddReq,
   FloorAddRes,
@@ -25,6 +26,7 @@ import type {
 import {
   type RouteDef,
   defineRoute,
+  agentSelf,
   cap,
   member,
   type NoContent,
@@ -251,6 +253,17 @@ export const ROOM_ROUTES: readonly RouteDef[] = [
     method: "GET",
     path: "/api/me/rooms",
     auth: member(cap("view:manage", "userScope")),
+    emits: [],
+  }),
+  // An agent reads its manager's room lists, to know what a member-view ask
+  // would change. A live agent's own token only, and it names no member: the
+  // lists stay private to everyone else.
+  defineRoute<void, OwnRoomViewRes>({
+    opId: "view.getOwn",
+    tokenArea: { area: "rooms", level: "read" },
+    method: "GET",
+    path: "/api/me/view",
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     emits: [],
   }),
 ];

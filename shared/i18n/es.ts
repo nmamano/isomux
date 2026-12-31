@@ -3283,6 +3283,26 @@ Cosas que puedes hacer por él:
   "asks.action.alertsStop":
     "Su sonido y sus notificaciones push también se detienen.",
   "asks.action.notifOn": "Su sonido también se activa.",
+  "asks.action.allRooms.name": "Todas tus salas",
+  "asks.action.allRooms.shown": "Mostradas",
+  "asks.action.allRooms.tucked": "Recogidas",
+  "asks.action.allRooms.tuckedOff": "Sin recoger",
+  "asks.action.allRooms.soundOn": "Sonido activado",
+  "asks.action.allRooms.soundOff": "Sonido desactivado",
+  "asks.action.allRooms.pushOn": "Push activado",
+  "asks.action.allRooms.pushOff": "Push desactivado",
+  "asks.action.allRooms.change": "Cambian: {rooms}.",
+  "asks.action.allRooms.alertsStop":
+    "Su sonido y sus notificaciones push también se detienen.",
+  "asks.action.allRooms.pushStops":
+    "Sus notificaciones push también se detienen.",
+  "asks.action.allRooms.soundToo": "Su sonido también se activa.",
+  "asks.action.allRooms.soundStays": "Su sonido sigue activado.",
+  "asks.action.allRooms.left":
+    "Ocultas o recogidas, así que siguen desactivadas: {rooms}.",
+  "asks.action.allRooms.hidden": "Siguen ocultas: {rooms}.",
+  "asks.action.allRooms.backTucked":
+    "Recogidas al final de la barra de pestañas: {rooms}.",
   "asks.action.backupHolds":
     "Una copia de seguridad contiene los chats y el historial de todas las salas. Los secretos guardados y los inicios de sesión quedan fuera.",
   "asks.action.backupDefaultFolder": "Carpeta predeterminada",
@@ -3631,6 +3651,8 @@ Cosas que puedes hacer por él:
   "apiCall.rooms.updateSettings": "Actualizar los ajustes de la sala",
   "apiCall.rooms.swapDesks": "Intercambiar escritorios en una sala",
   "apiCall.rooms.readSettings": "Leer los ajustes de la sala",
+  "apiCall.rooms.readOwnView":
+    "Leer la visibilidad y las notificaciones de las salas del responsable",
   "apiCall.cronjobs.list": "Listar las programaciones",
   "apiCall.cronjobs.create": "Crear una programación",
   "apiCall.cronjobs.read": "Leer una programación",
@@ -5492,6 +5514,8 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.preferencesSet": "Preferencias cambiadas.",
   "systemEntries.stepAsk.roomViewSet":
     "Visibilidad y notificaciones cambiadas para {room}.",
+  "systemEntries.stepAsk.roomViewSetAll":
+    "Visibilidad y notificaciones cambiadas para todas las salas.",
   "systemEntries.stepAsk.officeSettingsSet": "Ajustes de la oficina cambiados.",
   "systemEntries.stepAsk.backupSettingsSet":
     "Ajustes de las copias de seguridad cambiados.",

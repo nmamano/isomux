@@ -984,6 +984,20 @@ export interface MeRoomsRes {
   rooms: AccessibleRoomWire[];
 }
 
+// view.getOwn (GET /api/me/view): each room of the calling agent's manager,
+// and whether it is on each of their four lists. The keys are the lists of a
+// member-view step.
+export interface OwnRoomViewWire extends AccessibleRoomWire {
+  shown: boolean;
+  tucked: boolean;
+  notif: boolean;
+  push: boolean;
+}
+
+export interface OwnRoomViewRes {
+  rooms: OwnRoomViewWire[];
+}
+
 export interface NotifRoomsReq {
   notifRooms: string[];
 }

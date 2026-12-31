@@ -227,6 +227,8 @@ const APP_REFUSED_OPIDS = [
   "messaging.read",
   "messaging.routes",
   "messaging.log",
+  // The manager's own room lists (task dfe5e1a0): an app serves strangers.
+  "view.getOwn",
   // No app shape in the record: it would name the member.
   "agents.sendMessage",
   "agents.editMessage",

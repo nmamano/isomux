@@ -15,6 +15,11 @@ import {
   type MemberOsUserStep,
   type MemberViewList,
 } from "../shared/types.ts";
+import type {
+  MemberViewAllStep,
+  MemberViewRoomStep,
+} from "../shared/action-steps.ts";
+import { viewStepRooms } from "../shared/room-view-level.ts";
 import {
   ASK_PREFERENCE_KEYS,
   OS_USER_NAME_PATTERN,
@@ -146,7 +151,9 @@ function doneLine(
     case "member-preferences":
       return msg("systemEntries.stepAsk.preferencesSet");
     case "member-view":
-      return msg("systemEntries.stepAsk.roomViewSet", { room: target });
+      return "allRooms" in step
+        ? msg("systemEntries.stepAsk.roomViewSetAll")
+        : msg("systemEntries.stepAsk.roomViewSet", { room: target });
     case "member-remove":
       return msg("systemEntries.stepAsk.memberRemoved", { member: target });
     case "member-restore":
@@ -164,7 +171,7 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
   // without an error, so the step is refused before it runs.
   function viewRefusal(
     m: MemberSettings,
-    step: Extract<AskStep, { kind: "member-view" }>,
+    step: MemberViewRoomStep,
   ): StepFailure | null {
     if (!m.accessible.includes(step.roomId)) return unknownRoom();
     if (!step.on || (step.list !== "notif" && step.list !== "push"))
@@ -186,11 +193,27 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
     return null;
   }
 
-  // The member's list with the room on or off.
+  // The rooms a step for all rooms works on now: `change` and `left` as in
+  // viewStepRooms, and whether no room can be on the list. A member's grant
+  // can name a closed room.
+  function viewAllRooms(m: MemberSettings, step: MemberViewAllStep) {
+    const rooms = m.accessible.filter((id) => deps.runs!.roomOpen(id));
+    const { change, left } = viewStepRooms(m, rooms, step.list, step.on);
+    return { change, none: step.on && left.length === rooms.length };
+  }
+  const noRooms = (): StepFailure => ({
+    ok: false,
+    status: 409,
+    code: "no_rooms",
+    message:
+      "no room can be on this list: the member hides or tucks away every room",
+  });
+
+  // The member's list with these rooms on or off.
   function viewList(
     m: MemberSettings,
     list: MemberViewList,
-    roomId: string,
+    roomIds: readonly string[],
     on: boolean,
   ): string[] {
     const now =
@@ -201,8 +224,8 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
           : list === "notif"
             ? m.notifRooms
             : m.pushRooms;
-    const rest = now.filter((id) => id !== roomId);
-    return on ? [...rest, roomId] : rest;
+    const rest = now.filter((id) => !roomIds.includes(id));
+    return on ? [...rest, ...roomIds] : rest;
   }
 
   // The Members page's Run of a member-os-user step, under the member's
@@ -410,7 +433,12 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
       }
       case "member-view": {
         const member = deps.runs?.memberSettings(memberUserId);
-        return !!member && onList(member, step.list, step.roomId) === step.on;
+        if (!member) return false;
+        if ("allRooms" in step) {
+          const { change, none } = viewAllRooms(member, step);
+          return change.length === 0 && !none;
+        }
+        return onList(member, step.list, step.roomId) === step.on;
       }
       case "member-remove":
         return !!deps.runs && deps.runs.member(step.userId) === null;
@@ -555,19 +583,24 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
         }
         if (typeof body.list !== "string" || !VIEW_LISTS.includes(body.list))
           return invalid(`step.list is one of ${VIEW_LISTS.join(", ")}`);
-        if (typeof body.roomId !== "string" || body.roomId === "")
-          return invalid("step.roomId is one room id");
-        if (typeof body.on !== "boolean")
+        const list = body.list as MemberViewList;
+        const { roomId, on } = body;
+        if (typeof on !== "boolean")
           return invalid("step.on is true (on the list) or false (off it)");
-        return {
-          ok: true,
-          step: {
-            kind,
-            list: body.list as MemberViewList,
-            roomId: body.roomId,
-            on: body.on,
-          },
-        };
+        if ("allRooms" in body) {
+          if (body.allRooms !== true || roomId !== undefined)
+            return invalid(
+              "step takes roomId for one room, or allRooms true for all of them",
+            );
+          if (list === "shown" && !on)
+            return invalid("a member cannot hide all their rooms");
+          return { ok: true, step: { kind, list, allRooms: true, on } };
+        }
+        if (typeof roomId !== "string" || roomId === "")
+          return invalid(
+            "step.roomId is one room id; for all rooms send allRooms true instead",
+          );
+        return { ok: true, step: { kind, list, roomId, on } };
       }
       case "member-remove":
       case "member-restore":
@@ -724,9 +757,17 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
       case "member-view": {
         const member = deps.runs?.memberSettings(memberUserId);
         if (!member) return unknownMember();
-        const refused = viewRefusal(member, step);
-        if (refused) return refused;
-        const rooms = viewList(member, step.list, step.roomId, step.on);
+        let ids: readonly string[];
+        if ("allRooms" in step) {
+          const { change, none } = viewAllRooms(member, step);
+          if (none) return noRooms();
+          ids = change;
+        } else {
+          const refused = viewRefusal(member, step);
+          if (refused) return refused;
+          ids = [step.roomId];
+        }
+        const rooms = viewList(member, step.list, ids, step.on);
         const [path, field] = {
           shown: ["shown", "shown"],
           tucked: ["tucked", "tucked"],
@@ -917,14 +958,20 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
           : null;
       case "member-view": {
         if (
-          !askingAgentId ||
-          !runs.roomOpen(step.roomId) ||
-          !runs.agentReachesRoom(askingAgentId, step.roomId)
+          !("allRooms" in step) &&
+          (!askingAgentId ||
+            !runs.roomOpen(step.roomId) ||
+            !runs.agentReachesRoom(askingAgentId, step.roomId))
         )
           return unknownRoom();
         const member = runs.memberSettings(memberUserId);
         if (!member) return unknownMember();
-        const refused = viewRefusal(member, step);
+        const refused =
+          "allRooms" in step
+            ? viewAllRooms(member, step).none
+              ? noRooms()
+              : null
+            : viewRefusal(member, step);
         if (refused) return refused;
         return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
           ? notAllowed("this member cannot change their room lists")
@@ -977,6 +1024,7 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
       case "member-avatar":
         return deps.runs?.member(step.userId)?.name ?? step.userId;
       case "member-view":
+        if ("allRooms" in step) return "";
         return deps.runs?.roomName(step.roomId) ?? step.roomId;
       // Removed now, or back.
       case "member-remove":

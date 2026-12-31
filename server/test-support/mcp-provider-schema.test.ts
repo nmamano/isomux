@@ -255,6 +255,7 @@ describe("/mcp tool schemas for a narrow provider grammar", () => {
       "avatarColor",
       "placeName",
       "readOnly",
+      "allRooms",
     ])
       expect({ field, listed: field in fields }).toEqual({
         field,

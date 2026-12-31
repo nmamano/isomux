@@ -42,9 +42,11 @@ export type ActionStepRequest =
   | { kind: "member-pack"; userId: string; pack: MemberPack | null }
   // The member's own preferences: each key set to its value.
   | { kind: "member-preferences"; set: MemberPreferencesSet }
-  // One room of one of the member's own room lists: shown, tucked into the
-  // tab bar's chip, notified, or pushed to their devices.
-  | { kind: "member-view"; list: MemberViewList; roomId: string; on: boolean }
+  // One room of one of the member's own room lists, or all their rooms at
+  // once: shown, tucked into the tab bar's chip, notified, or pushed to their
+  // devices.
+  | MemberViewRoomStep
+  | MemberViewAllStep
   // Office settings: each key set to its value.
   | { kind: "office-settings"; set: OfficeSettingsSet }
   // The backup settings: each key set to its value.
@@ -297,6 +299,21 @@ export interface TelegramRouteStepRun {
 }
 
 export type MemberViewList = "shown" | "tucked" | "notif" | "push";
+
+export interface MemberViewRoomStep {
+  kind: "member-view";
+  list: MemberViewList;
+  roomId: string;
+  on: boolean;
+}
+
+// The rooms are worked out when the member applies it, not at the create.
+export interface MemberViewAllStep {
+  kind: "member-view";
+  list: MemberViewList;
+  allRooms: true;
+  on: boolean;
+}
 
 // What a settings step sets: the route's body, less the office settings
 // version, which the run reads, and less the recording word list, which an

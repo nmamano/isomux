@@ -16,7 +16,7 @@ For both, the create refuses with 422 `unknown_member` for no such member, 403 `
 
 A member's permission pack: `step` is `{"kind": "member-pack", "username": "<member>", "pack": <pack>}`, with `pack` as `PUT /api/users/:username/access` takes it, or `null` for no pack. Only an office owner can apply it. The create refuses 422 `owner_has_no_pack` for an owner.
 
-Your manager's own preferences: `step` is `{"kind": "member-preferences", "set": {...}}`, with any of `language`, `theme`, `voiceInput`, `voiceOutput` and `voiceName`. One room of your manager's room lists: `step` is `{"kind": "member-view", "list": "<list>", "roomId": "<room id>", "on": true}`, with `list` one of `shown`, `tucked`, `notif` (sound) and `push`. Both go only to your manager. A room step refuses 422 `unknown_room` for a room you or your manager cannot reach, and 409 `room_hidden` or `room_tucked` to turn on sound or push for a hidden or tucked room.
+Your manager's own preferences: `step` is `{"kind": "member-preferences", "set": {...}}`, with any of `language`, `theme`, `voiceInput`, `voiceOutput` and `voiceName`. It goes only to your manager.
 
 The office settings: `step` is `{"kind": "office-settings", "set": {...}}`, with the keys `PUT /api/office/settings` takes, less `version`. The backup settings: `step` is `{"kind": "backup-settings", "set": {...}}`, with the keys `PUT /api/backup/settings` takes. Only an office owner can apply them. A backup step refuses 409 `backup_dir_from_env` for a folder change while `ISOMUX_BACKUP_DIR` sets the folder. Each `set` takes only the keys and values its route takes, else 400.
 
@@ -43,6 +43,8 @@ Adding one line to your instructions, your room's or your manager's: the `instru
 Routing one of the member's WhatsApp chats or Discord places to an agent, or changing the settings of one of their routes: fetch the `route-asks` page.
 
 Turning a member's own OS user on or off: fetch the `os-user-asks` page.
+
+Your manager's room lists (shown, tucked, sound, push): fetch the `room-view-asks` page.
 
 Making an app public: fetch the `public-apps` page.
 
