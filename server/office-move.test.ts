@@ -23,6 +23,8 @@ import {
   LOCK_MARKER_FILE,
   lockMarkerBody,
   ROOT_MARKER_FILE,
+  unlockStateMarker,
+  writeStateMarker,
 } from "./lockdown.ts";
 import {
   cancelMove,
@@ -39,6 +41,7 @@ import {
   MOVE_CANCELLED_FILE,
   MOVE_LOCK_MARKER,
   MOVE_CODE_TTL_MS,
+  MOVE_SCRATCH_DIR,
   MOVE_SESSION_TTL_MS,
   MOVE_STATE_FILE,
   moveBootMode,
@@ -594,15 +597,26 @@ describe("the lock and the cancels", () => {
     expect(readMoveState(root, at(1_000)).current?.state).toBe("move");
   });
 
-  it("a lockdown kills the move (code, key and session) and keeps the units record for the unlock", () => {
-    const root = stateRoot();
-    const { session } = lockMove(root);
-    writeFileSync(join(root, MOVE_UNITS_FILE), "[]");
-    expect(killMoveForLockdown(root)).toBe(true);
-    expect(existsSync(stateFile(root))).toBe(false);
-    expect(checkMoveSession(root, `Bearer ${session}`, at(1_000))).toBeNull();
-    expect(existsSync(join(root, MOVE_UNITS_FILE))).toBe(true);
-    expect(killMoveForLockdown(root)).toBe(false);
+  it("a lockdown kills a move that is not done (code, key and session) and keeps the units record for the unlock", () => {
+    for (const [state, begin] of [
+      ["code", mint],
+      ["paired", pair],
+      ["move", lockMove],
+    ] as const) {
+      const root = stateRoot();
+      begin(root);
+      expect(readMoveState(root, T0).current?.state).toBe(state);
+      writeFileSync(join(root, MOVE_UNITS_FILE), "[]");
+      expect([state, killMoveForLockdown(root)]).toEqual([state, true]);
+      expect([state, existsSync(stateFile(root))]).toEqual([state, false]);
+      expect(existsSync(join(root, MOVE_UNITS_FILE))).toBe(true);
+      expect([
+        state,
+        moveBootMode(root, { rootMarkerDir: noRootMarkers() }),
+      ]).toEqual([state, "normal"]);
+      expect([state, killMoveForLockdown(root)]).toEqual([state, false]);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -813,6 +827,90 @@ describe("the lock marker (N1)", () => {
     expect(moveBootMode(root, { rootMarkerDir: markers })).toBe("normal");
     expect(existsSync(stateFile(root))).toBe(false);
     expect(existsSync(marker(root))).toBe(false);
+  });
+});
+
+// MOVED is terminal: a lockdown takes the move's secrets and keeps the rest.
+describe("a lockdown of an office that moved", () => {
+  const mode = (root: string) =>
+    moveBootMode(root, { rootMarkerDir: noRootMarkers() });
+  // The write of the state file cannot land: its temp file is a folder.
+  const breakWrites = (root: string) => mkdirSync(`${stateFile(root)}.tmp`);
+  const kill = (root: string) => {
+    try {
+      killMoveForLockdown(root);
+    } catch {
+      // The caller logs it; the next locked boot runs it again.
+    }
+  };
+
+  it("takes the key and the session, stays MOVED after the unlock, and a second run changes nothing", () => {
+    const root = stateRoot();
+    const { code, session } = moved(root);
+    const { key } = parseMoveCode(code)!;
+    // The conditions of this test: both secrets are there before.
+    expect(rawState(root)).toContain(key);
+    expect(checkMoveSession(root, `Bearer ${session}`, T0)).not.toBeNull();
+    mkdirSync(join(root, MOVE_SCRATCH_DIR));
+    writeStateMarker(root, { reason: "x", by: "host", now: T0 });
+
+    killMoveForLockdown(root);
+    expect(mode(root)).toBe("lockdown");
+    expect(existsSync(stateFile(root))).toBe(true);
+    const after = rawState(root);
+    expect(after).not.toContain(key);
+    expect(after).not.toContain(sha256(session));
+    expect(statSync(stateFile(root)).mode & 0o777).toBe(0o600);
+    expect(checkMoveSession(root, `Bearer ${session}`, T0)).toBeNull();
+    expect(existsSync(join(root, MOVE_SCRATCH_DIR))).toBe(false);
+    // Every locked boot runs it again.
+    killMoveForLockdown(root);
+    expect(rawState(root)).toBe(after);
+
+    unlockStateMarker(root, T0);
+    expect(mode(root)).toBe("move");
+    expect(readMoveState(root, T0).current).toMatchObject({
+      state: "moved",
+      newOrigin: "https://new.example.com",
+    });
+    // The state file can break later too: N1 still holds.
+    writeFileSync(stateFile(root), "{not json");
+    expect(mode(root)).toBe("move");
+  });
+
+  it("an unreadable state file loses its content and stays locked with the lock marker; without the marker it goes", () => {
+    const root = stateRoot();
+    const { code } = moved(root);
+    const { key } = parseMoveCode(code)!;
+    const cut = rawState(root).slice(0, -20);
+    expect(cut).toContain(key);
+    writeFileSync(stateFile(root), cut);
+    expect(readMoveState(root, T0).current).toBeNull();
+    for (let run = 0; run < 2; run++) {
+      killMoveForLockdown(root);
+      expect([run, mode(root)]).toEqual([run, "move"]);
+      expect(rawState(root)).not.toContain(key);
+    }
+
+    rmSync(marker(root));
+    writeFileSync(stateFile(root), cut);
+    killMoveForLockdown(root);
+    expect(existsSync(stateFile(root))).toBe(false);
+    expect(mode(root)).toBe("normal");
+  });
+
+  it("a write that fails keeps the state and the marker", () => {
+    for (const cut of [0, 20]) {
+      const root = stateRoot();
+      moved(root);
+      const raw = rawState(root);
+      writeFileSync(stateFile(root), raw.slice(0, raw.length - cut));
+      breakWrites(root);
+      kill(root);
+      expect([cut, mode(root)]).toEqual([cut, "move"]);
+      expect([cut, existsSync(marker(root))]).toEqual([cut, true]);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

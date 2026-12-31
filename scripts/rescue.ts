@@ -68,6 +68,11 @@ import {
   applyLockEffects,
   type LockEffectsResult,
 } from "../server/locked-office.ts";
+import {
+  MOVE_STATE_FILE,
+  moveBootMode,
+  readMoveState,
+} from "../server/office-move.ts";
 import { createAppRegistry } from "../server/app-registry.ts";
 import { memberOsUserStateAt } from "../server/member-os-users.ts";
 import {
@@ -583,12 +588,35 @@ class Rescue {
   private unlockState(): boolean {
     try {
       unlockStateMarker(this.config.stateRoot, this.host.now());
-      return true;
     } catch (err) {
       this.out.err(
         `Could not revoke the sign-ins from before the lock, so the office stays locked: ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
+    }
+    this.sayMoved();
+    return true;
+  }
+
+  // After the unlock, an office that moved shows only the move page
+  // (killMoveForLockdown): say why, and how it starts here again.
+  private sayMoved(): void {
+    const { stateRoot, rootMarkerDir } = this.config;
+    try {
+      if (moveBootMode(stateRoot, { rootMarkerDir }) !== "move") return;
+      const { current } = readMoveState(stateRoot, this.host.now());
+      if (current?.state === "moved")
+        this.out.log(
+          `This office moved to ${current.newOrigin}. To start it here too, enter the move code on the page it shows.`,
+        );
+      else if (!current)
+        this.out.log(
+          `Isomux cannot read whether this office moved, so the office stays closed. To start it here, delete ${join(stateRoot, MOVE_STATE_FILE)} and restart the office. If the office already moved, it then runs on both machines.`,
+        );
+    } catch (err) {
+      this.out.err(
+        `Could not check whether this office moved: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

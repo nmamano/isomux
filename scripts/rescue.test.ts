@@ -36,7 +36,17 @@ import {
   writeCredentials,
 } from "../server/test-support/credential-files.ts";
 import { MEMBER_OS_USERS_FILE } from "../server/member-os-users.ts";
-import { MOVE_LOCK_MARKER, MOVE_STATE_FILE } from "../server/office-move.ts";
+import {
+  markMoveDone,
+  markMoveLocked,
+  mintMoveCode,
+  MOVE_CANCELLED_FILE,
+  MOVE_LOCK_MARKER,
+  MOVE_STATE_FILE,
+  moveBootMode,
+  parseMoveCode,
+  redeemMoveCode,
+} from "../server/office-move.ts";
 import { unitNameFor, unitPrefixFor } from "../server/office-units.ts";
 import {
   INSTRUCTION_FILE_NAMES,
@@ -389,6 +399,37 @@ function bed(
   };
 }
 
+const NEW_ORIGIN = "https://new.example.com";
+
+/** An office locked for its move ("move"), or one that moved to NEW_ORIGIN. */
+function seedMove(stateRoot: string, state: "move" | "moved"): void {
+  const { code } = mintMoveCode(stateRoot, {
+    origin: "https://old.example.com",
+    by: "Morgan",
+    now: NOW,
+  });
+  const box = {
+    release: "v2026.11.12",
+    commit: "a".repeat(40),
+    homePath: "/home/isomux",
+    stateRoot: "/home/isomux/.isomux",
+  };
+  const paired = redeemMoveCode(stateRoot, {
+    token: parseMoveCode(code)!.token,
+    newBox: box,
+    ours: box,
+    now: NOW,
+  });
+  if (!paired.ok) throw new Error(JSON.stringify(paired));
+  markMoveLocked(stateRoot, { preflightId: "pf-1", now: NOW });
+  if (state === "moved")
+    markMoveDone(stateRoot, {
+      manifestId: "m-1",
+      newOrigin: NEW_ORIGIN,
+      now: NOW,
+    });
+}
+
 function seedCredentials(stateRoot: string): void {
   writeCredentials(stateRoot, (name) => `before ${name}`);
 }
@@ -575,8 +616,7 @@ describe("lockdown: the lock's effects at the host", () => {
       ...opts,
     });
     seedCredentials(b.stateRoot);
-    writeFileSync(join(b.stateRoot, MOVE_STATE_FILE), '{"state":"move"}');
-    writeFileSync(join(b.stateRoot, MOVE_LOCK_MARKER), "");
+    seedMove(b.stateRoot, "move");
     mkdirSync(join(b.backupDir, EXPORTS_SUBDIR), { recursive: true });
     writeFileSync(
       join(b.backupDir, EXPORTS_SUBDIR, "office-export.zip"),
@@ -804,6 +844,83 @@ describe("unlock", () => {
       unit: { active: true, enabled: true },
     });
   });
+});
+
+// After the unlock, an office that moved shows only the move page, and the
+// operator reads why. "moved, cancelled" is a crash in the cancel by code: its
+// record wins, also over a lock and an unlock.
+describe("lockdown and unlock while the office moves", () => {
+  const cases = [
+    { name: "moved", boot: "move", origin: true, file: false },
+    { name: "unreadable", boot: "move", origin: false, file: true },
+    { name: "moved, cancelled", boot: "normal", origin: false, file: false },
+    { name: "move", boot: "normal", origin: false, file: false },
+  ] as const;
+
+  function moveBed(name: (typeof cases)[number]["name"]) {
+    const boots: string[] = [];
+    const b = bed({
+      onStart: () =>
+        boots.push(
+          moveBootMode(b.stateRoot, { rootMarkerDir: b.config.rootMarkerDir }),
+        ),
+    });
+    seedMove(b.stateRoot, name === "move" ? "move" : "moved");
+    if (name === "unreadable")
+      writeFileSync(join(b.stateRoot, MOVE_STATE_FILE), "{not json");
+    if (name === "moved, cancelled")
+      writeFileSync(
+        join(b.stateRoot, MOVE_CANCELLED_FILE),
+        JSON.stringify({ at: NOW.toISOString() }),
+      );
+    // What the operator reads names the new office, or the file to delete.
+    const said = () => {
+      const lines = [...b.out.log, ...b.out.err];
+      b.out.log.length = 0;
+      b.out.err.length = 0;
+      return {
+        origin: lines.some((l) => l.includes(NEW_ORIGIN)),
+        file: lines.some((l) => l.includes(join(b.stateRoot, MOVE_STATE_FILE))),
+      };
+    };
+    return { b, boots, said };
+  }
+
+  for (const c of cases) {
+    const says = c.origin
+      ? "where the office is"
+      : c.file
+        ? "which file to delete"
+        : "nothing of a move";
+    test(`${c.name}: after the unlock the office boots "${c.boot}", and unlock says ${says}`, async () => {
+      const { b, boots, said } = moveBed(c.name);
+      expect(await b.run(["lockdown", "--reason", "x"])).toBe(0);
+      said();
+      const code = await b.run(["unlock"]);
+      expect({ code, boots, ...said() }).toEqual({
+        code: 0,
+        boots: ["lockdown", c.boot],
+        origin: c.origin,
+        file: c.file,
+      });
+    });
+
+    // The root wrapper's flow: its steps print to the operator's terminal.
+    test(`${c.name}: the root steps leave the same boot, and say ${says}`, async () => {
+      const { b, said } = moveBed(c.name);
+      writeStateMarker(b.stateRoot, { reason: "x", by: "host", now: NOW });
+      expect(await b.run(["_step", "lock-effects"])).toBe(0);
+      said();
+      const code = await b.run(["_step", "remove-state-marker"]);
+      expect({
+        code,
+        ...said(),
+        boot: moveBootMode(b.stateRoot, {
+          rootMarkerDir: b.config.rootMarkerDir,
+        }),
+      }).toEqual({ code: 0, origin: c.origin, file: c.file, boot: c.boot });
+    });
+  }
 });
 
 // A lock from inside the office (POST /api/office/lockdown) writes the state

@@ -28,6 +28,7 @@ import {
 } from "./lockdown.ts";
 import { Database } from "bun:sqlite";
 import {
+  killMoveForLockdown,
   markMoveDone,
   markMoveLocked,
   mintMoveCode,
@@ -1012,11 +1013,22 @@ describe("MOVED", () => {
     expect(html).not.toMatch(/<script/i);
   });
 
-  it("the cancel by code from MOVED needs confirmMoved, from the form or as JSON", async () => {
-    for (const kind of ["form", "json"] as const) {
+  it("the cancel by code from MOVED needs confirmMoved, from the form or as JSON, also after a lockdown and its unlock", async () => {
+    for (const [kind, lockdown] of [
+      ["form", false],
+      ["json", false],
+      ["form", true],
+      ["json", true],
+    ] as const) {
       const { root, code } = movedRoot();
+      if (lockdown) killMoveForLockdown(root);
       const p = pullOffice(root);
       const html = await (await p.call("GET", "/")).text();
+      expect([kind, lockdown, html.includes(DONE_ORIGIN)]).toEqual([
+        kind,
+        lockdown,
+        true,
+      ]);
       const value =
         /<input\b[^>]*\bname="confirmMoved"[^>]*>/i
           .exec(html)?.[0]

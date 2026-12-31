@@ -30,7 +30,7 @@ The owner does steps 1, 2, 4 and 6 in Settings > Move office (slice 2c-2, below)
 - `paired`: redeemed. The session lives 24 h. The owner (or an owner's agent) can cancel with `DELETE /api/office/move`.
 - `code` and `paired` end with the owner who began them: when they are deleted, become a member, are refused by company sign-in or are signed out by `/admin/revoke` (`cancelOfficeMoveOf`). They also open nothing while that person is no office owner or is paused.
 - `move`: locked for the move. Nothing expires. Only the cancel by code on the move page ends it.
-- `moved`: the new office confirmed its copy (slice 2a, below). Terminal.
+- `moved`: the new office confirmed its copy (slice 2a, below). Terminal: only the cancel by code with `confirmMoved` ends it, and a lockdown keeps it.
 
 Expiry drops `code` and `paired` only (an audit row `office.moveExpired`), at the next request and from a 1 min timer.
 
@@ -62,13 +62,15 @@ There is no credential quarantine and no `LOCKDOWN` marker: the sign-ins move wi
 The office lock does not stop units that agents or members made, for example a tailscaled or an SSH tunnel. The move lists units (unit files and loaded units, templates left out) whose unit file is under the office user's home, and transient units (`systemd-run --user`), without the office's own units and app units. Only service, timer, socket and path units count.
 
 - At the lock: `move-units.json` (0600) records each unit before any change. Units that are exactly `enabled` are disabled with `--now`: under linger, a stopped unit starts again at boot. The other active units are stopped. A linked unit is only stopped, because `disable` removes its link. Transient units are recorded with their command, folder and environment, read from the unit's fragment (`systemctl cat`): `systemctl show` prints the command without quotes, so `bash -c 'a; b'` would lose its words. A command the move cannot read exactly is recorded as unreadable, and the restore reports it.
-- At the first normal boot after a cancel, or after a lockdown that won and was unlocked: `enable` for exactly `enabled`, `start` for what was active, `systemd-run` for transient units. A unit that cannot start again is logged.
+- At the first normal boot after a cancel, or after a lockdown that ended the move and was unlocked: `enable` for exactly `enabled`, `start` for what was active, `systemd-run` for transient units. A unit that cannot start again is logged.
 - Testing: a live run of the lock (the live pass of slice 4a included) never runs under a user manager that other work shares, such as a development box's office user: the lock stops every transient unit of that manager.
 
 ## Cancel and lockdown
 
 - Cancel by code (move page or JSON): writes `move-cancelled.json`, then deletes `office-move.json`, then restarts. At boot a cancel record wins over a state file that a crash left. The normal boot audits `office.cancelMove`, restarts the apps and restores the units.
-- A security lockdown wins: every lock effect deletes `office-move.json` (code, key and session). The units record stays for the unlock's normal boot.
+- A security lockdown wins: in `code`, `paired` and `move`, every lock effect deletes `office-move.json` (code, key and session). The units record stays for the unlock's normal boot.
+- In `moved`, a lockdown empties the key and the session hash and keeps the rest, so the unlock boots the MOVED page and the office does not run on two machines. The code's hash stays: the cancel by code needs it. `rescue unlock` says that the office moved, and where to.
+- A backup leaves `office-move.json` out, so a backup restored by hand on the old machine of a moved office starts as a normal office. The first start ends its sign-ins, as for every restore.
 
 ## The pull (slice 2a)
 
@@ -109,7 +111,7 @@ AES-256-GCM. Each response starts with a fresh random 32-byte salt. The response
 
 - `moved` is terminal. The MOVE-locked server shows the MOVED page with the new origin as text (escaped, not a link). The cancel by code from `moved` also needs `confirmMoved: true` (409 `moved_confirm_required`); the page's form has the checkbox and the hard warning (a tailscale node, a Discord bot, a WhatsApp link, cron jobs, webhooks and Claude sessions would run on two machines). Once a batch was served (`servedAt`), the MOVE page warns that the new office may already hold a full copy.
 - The MOVE-locked server opens the audit store only for its two rows: `office.movePulled` at the first batch, `office.moveDone` at done.
-- N1: the lock writes a marker `move-locked` before the state `move`; the cancel by code deletes it. An unreadable state file boots the MOVE-locked server when the marker is there (no session works, so the page says to ask the operator, who deletes both files) and boots normal without it. A cancel record wins over both.
+- N1: the lock writes a marker `move-locked` before the state `move`; the cancel by code deletes it. An unreadable state file boots the MOVE-locked server when the marker is there (no session works, so the page says to ask the operator, who deletes both files) and boots normal without it. A cancel record wins over both. A lockdown empties an unreadable state file with the marker and keeps both, because the office may have moved; without the marker it deletes the file.
 
 ## The new office (slice 2b)
 

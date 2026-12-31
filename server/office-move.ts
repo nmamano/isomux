@@ -9,7 +9,8 @@
 //              server/move-locked-office.ts). Nothing expires in "move": only
 //              the cancel by code ends it.
 //   "moved"  - the new office confirmed a complete, checked copy (slice 2a).
-//              Terminal: the cancel by code needs confirmMoved.
+//              Terminal: the cancel by code needs confirmMoved. A lockdown
+//              keeps it.
 // Expiry drops "code" and "paired" only (the auto-unlock of the plan: nothing
 // is locked in those states).
 //
@@ -281,7 +282,11 @@ function readStateFile(stateRoot: string): MoveState | null {
       return null;
     return raw as MoveState;
   } catch (err) {
-    console.error("[move] the move state file is unreadable:", err);
+    // Never the parser's message: it can quote the file, which holds a key.
+    const code = (err as { code?: unknown } | null)?.code;
+    console.error(
+      `[move] the move state file is unreadable${typeof code === "string" ? ` (${code})` : ""}`,
+    );
     return null;
   }
 }
@@ -704,18 +709,36 @@ export function clearMoveCancelled(stateRoot: string): void {
   });
 }
 
-/** A security lockdown wins over a move: deletes the state file (code, key
- *  and session) and the lock marker. The units record stays, so the
- *  unlock's normal boot restores the units. Returns whether a state file was
- *  deleted. */
+/** A security lockdown wins over a move that is not done: deletes the state
+ *  file (code, key and session) and the lock marker. The units record stays,
+ *  so the unlock's normal boot restores the units. Returns whether it ended a
+ *  move.
+ *
+ *  "moved" stays, without the key and the session: the office runs on the new
+ *  machine, so only confirmMoved starts it here again, after the unlock too.
+ *  That needs the code's hash. A state file that does not read, with the lock
+ *  marker (N1), can be "moved": it stays locked, emptied of any secret. */
 export function killMoveForLockdown(stateRoot: string): boolean {
-  rmSync(join(stateRoot, MOVE_LOCK_MARKER), { force: true });
   // Slice 4: the pull's scratch lists every path.
   rmSync(join(stateRoot, MOVE_SCRATCH_DIR), { recursive: true, force: true });
   const path = join(stateRoot, MOVE_STATE_FILE);
-  if (!existsSync(path)) return false;
+  const marker = join(stateRoot, MOVE_LOCK_MARKER);
+  const exists = existsSync(path);
+  const state = readStateFile(stateRoot);
+  if (state?.state === "moved") {
+    // Empty strings, not absent fields: readStateFile needs both, also in an
+    // earlier release.
+    if (state.key || state.sessionHash)
+      writeMoveState(stateRoot, { ...state, key: "", sessionHash: "" });
+    return false;
+  }
+  if (exists && !state && existsSync(marker)) {
+    atomicWriteFileSync(path, "", 0o600);
+    return false;
+  }
+  rmSync(marker, { force: true });
   rmSync(path, { force: true });
-  return true;
+  return exists;
 }
 
 /** How this process boots. "lockdown" when a lock marker locks it (it wins);

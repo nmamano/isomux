@@ -140,7 +140,8 @@ export function applyLockEffects(opts: {
     console.error("[lockdown] could not move the credentials aside:", err);
   }
   // A lock wins over a move (task 78733adf): the move code, its key and the
-  // new office's session go. The units record stays for the unlock's boot.
+  // new office's session go; an office that moved stays moved. The units
+  // record stays for the unlock's boot.
   try {
     if (killMoveForLockdown(opts.stateRoot))
       console.log("[lockdown] ended the office move");
