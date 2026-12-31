@@ -73,7 +73,7 @@ import {
   setChatSidebarShape,
 } from "../device-settings.ts";
 import type { SidebarPins } from "../sidebar-pins.ts";
-import { Character } from "../office/Character.tsx";
+import { AgentHead } from "./AgentHead.tsx";
 import { formatNumber } from "../../shared/i18n/number.ts";
 import { StatusLight } from "../office/StatusLight.tsx";
 import {
@@ -260,26 +260,6 @@ function RowLight({
       ring
       elapsedMs={working && changedAt ? now - changedAt : undefined}
     />
-  );
-}
-
-function Head({ outfit }: { outfit: AgentInfo["outfit"] }) {
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: HEAD_SIZE,
-        height: HEAD_SIZE,
-        borderRadius: "50%",
-        overflow: "hidden",
-        background: "var(--bg-code)",
-        border: "1px solid var(--border-subtle)",
-      }}
-    >
-      <Character state="idle" outfit={outfit} portrait headCrop={HEAD_SIZE} />
-    </span>
   );
 }
 
@@ -504,7 +484,7 @@ function AgentRow({
               opacity: pinnedInRoom ? 0.55 : undefined,
             }}
           >
-            <Head outfit={agent.outfit} />
+            <AgentHead outfit={agent.outfit} size={HEAD_SIZE} />
           </span>
           <span style={{ position: "absolute", right: -2, bottom: -2 }}>
             <RowLight agent={agent} changedAt={changedAt} />

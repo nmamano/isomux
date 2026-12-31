@@ -10,20 +10,21 @@ import {
   type ReactElement,
 } from "react";
 import { LOBBY_ROOM_ID, type AgentInfo } from "../../shared/types.ts";
+import { groupAgentsByRoom } from "../agent-groups.ts";
 import {
   cancelShare,
   shareToAgent,
   useAppShare,
   type AppShare,
 } from "../app-share.ts";
-import { recentAgentsList, sidebarSearch } from "../chat-sidebar.ts";
+import { sidebarSearch } from "../chat-sidebar.ts";
 import { claimEscape } from "../escape-layer.ts";
 import { useCan } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { useSidebarPins } from "../sidebar-pins.ts";
-import { useAppState, useDispatch } from "../store.tsx";
+import { useAppState, useDispatch, useRoomList } from "../store.tsx";
 import { useVisibleArea } from "../visible-area.ts";
+import { AgentHead } from "./AgentHead.tsx";
 import { filledSecondaryBtn } from "./dialog-styles.ts";
 import { Portal } from "./Portal.tsx";
 
@@ -52,21 +53,37 @@ function Sheet({
   onOpenAgent: (agentId: string) => void;
 }) {
   const { t } = useI18n();
-  const { office, rooms } = useAppState();
+  const { office, agents: all } = useAppState();
+  const { rooms } = useRoomList();
+  const writes = useCan("agents", "write");
+  const agents = writes ? all : NO_AGENTS;
   const dispatch = useDispatch();
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const visible = useVisibleArea(true);
-  const agents = useAgents();
   const [query, setQuery] = useState("");
-  const shown = useMemo(
-    () =>
-      query.trim() === ""
-        ? agents
-        : sidebarSearch(query, agents, []).flatMap((hit) =>
-            hit.kind === "agent" ? [hit.agent] : [],
-          ),
-    [query, agents],
-  );
+  const searching = query.trim() !== "";
+  // The height of the whole list, which the list keeps during a search: the
+  // sheet stands on the bottom edge, so a shorter list moves the search field.
+  const [fullHeight, setFullHeight] = useState(0);
+  const groups = useMemo(() => {
+    const shown = searching
+      ? sidebarSearch(query, agents, []).flatMap((hit) =>
+          hit.kind === "agent" ? [hit.agent] : [],
+        )
+      : agents;
+    return groupAgentsByRoom(shown, [
+      ...rooms,
+      { id: LOBBY_ROOM_ID, name: t("common.lobby") },
+    ]);
+  }, [searching, query, agents, rooms, t]);
+  const search = (next: string) => {
+    if (list.current) {
+      if (!searching) setFullHeight(list.current.scrollHeight);
+      list.current.scrollTop = 0;
+    }
+    setQuery(next);
+  };
   useEffect(() => claimEscape(() => cancelShare(share)), [share]);
   // The focus leaves the text field under the sheet, which closes the
   // keyboard.
@@ -117,35 +134,58 @@ function Sheet({
             type="search"
             data-app-share-search=""
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => search(e.target.value)}
             placeholder={t("appShare.search")}
             aria-label={t("appShare.search")}
             style={SEARCH}
           />
         )}
-        <div style={LIST}>
-          {shown.map((agent) => (
-            <button
-              key={agent.id}
-              type="button"
-              data-app-share-agent={agent.id}
-              onClick={() => {
-                shareToAgent(dispatch, agent.id, share);
-                onOpenAgent(agent.id);
-              }}
-              style={ROW}
-              {...noTranslate()}
+        <div
+          ref={list}
+          style={searching ? { ...LIST, flex: `0 1 ${fullHeight}px` } : LIST}
+        >
+          {groups.map(({ room, agents: inRoom }) => {
+            const headingId = room ? `app-share-room-${room.id}` : undefined;
+            return (
+              <div
+                key={room?.id ?? ""}
+                data-app-share-room={room?.id ?? ""}
+                role={room ? "group" : undefined}
+                aria-labelledby={headingId}
+                style={{ flex: "none" }}
+              >
+                {room && (
+                  <div
+                    id={headingId}
+                    style={ROOM}
+                    {...(room.id !== LOBBY_ROOM_ID ? noTranslate() : {})}
+                  >
+                    {room.name}
+                  </div>
+                )}
+                {inRoom.map((agent) => (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    data-app-share-agent={agent.id}
+                    onClick={() => {
+                      shareToAgent(dispatch, agent.id, share);
+                      onOpenAgent(agent.id);
+                    }}
+                    style={ROW}
+                    {...noTranslate("app-share-row")}
+                  >
+                    <AgentHead outfit={agent.outfit} size={30} />
+                    <span style={NAME}>{agent.name}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+          {groups.length === 0 && (
+            <p
+              style={{ margin: `8px ${ROW_PAD}px`, color: "var(--text-muted)" }}
             >
-              <span style={NAME}>{agent.name}</span>
-              <span style={ROOM}>
-                {agent.roomId === LOBBY_ROOM_ID
-                  ? t("common.lobby")
-                  : rooms.find((room) => room.id === agent.roomId)?.name}
-              </span>
-            </button>
-          ))}
-          {shown.length === 0 && (
-            <p style={{ margin: "8px 0", color: "var(--text-muted)" }}>
               {t(
                 agents.length === 0
                   ? "appShare.noAgents"
@@ -167,26 +207,11 @@ function Sheet({
   );
 }
 
-// The agents that the member may write to: pinned and recent ones first, then
-// by name.
-function useAgents(): AgentInfo[] {
-  const { agents } = useAppState();
-  const { pinned, recent } = useSidebarPins();
-  const writes = useCan("agents", "write");
-  return useMemo(() => {
-    if (!writes) return [];
-    const first = recentAgentsList(
-      [...pinned, ...recent],
-      [],
-      agents,
-      Infinity,
-    );
-    const rest = agents
-      .filter((agent) => !first.includes(agent))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    return [...first, ...rest];
-  }, [agents, pinned, recent, writes]);
-}
+const NO_AGENTS: AgentInfo[] = [];
+
+// The padding beside a row, for its tint. The list reaches out by it, so that
+// the faces and the room names stand under the title.
+const ROW_PAD = 10;
 
 const SHEET: CSSProperties = {
   width: "100%",
@@ -233,23 +258,35 @@ const SEARCH: CSSProperties = {
 const LIST: CSSProperties = {
   display: "flex",
   flexDirection: "column",
-  gap: 8,
-  margin: "12px 0",
+  gap: 10,
+  margin: `12px -${ROW_PAD}px`,
   minHeight: 0,
   overflowY: "auto",
 };
 
+const ROOM: CSSProperties = {
+  padding: `4px ${ROW_PAD}px`,
+  // In px, so that the list's height is a whole number (scrollHeight is one).
+  lineHeight: "18px",
+  fontSize: 13,
+  fontWeight: 700,
+  color: "var(--text-secondary)",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
 const ROW: CSSProperties = {
-  ...filledSecondaryBtn,
-  flex: "none",
-  minHeight: 48,
-  padding: "6px 14px",
-  borderRadius: 12,
+  width: "100%",
+  minHeight: 44,
+  padding: `4px ${ROW_PAD}px`,
+  border: "none",
+  borderRadius: 7,
   display: "flex",
   alignItems: "center",
-  justifyContent: "space-between",
-  gap: 12,
+  gap: 10,
   fontFamily: "var(--font-ui)",
+  cursor: "pointer",
 };
 
 const NAME: CSSProperties = {
@@ -258,17 +295,7 @@ const NAME: CSSProperties = {
   textAlign: "start",
   color: "var(--text-primary)",
   fontSize: 16,
-  fontWeight: 600,
-};
-
-const ROOM: CSSProperties = {
-  flex: "none",
-  maxWidth: "45%",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-  color: "var(--text-muted)",
-  fontSize: 13,
+  lineHeight: "20px",
 };
 
 const CANCEL: CSSProperties = {

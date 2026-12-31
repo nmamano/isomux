@@ -294,10 +294,14 @@ ${emitThemesCss()}
 
   /* The desktop chat sidebar's rows (ui/components/ChatSidebar.tsx): a
      background on hover and on the highlighted search hit, and a filled one
-     on the open agent and page. */
+     on the open agent and page. The rows of the share sheet
+     (ui/components/AppShareSheet.tsx) look the same. */
   .chat-sidebar-row { background: transparent; }
+  .app-share-row { background: transparent; }
   .chat-sidebar-row:hover,
-  .chat-sidebar-row[data-sidebar-search-active] {
+  .chat-sidebar-row[data-sidebar-search-active],
+  .app-share-row:hover,
+  .app-share-row:active {
     background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   }
   /* Tasks 5dac6b9b, c921308f, 4bf1571c. A row's actions (room header:

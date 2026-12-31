@@ -13,7 +13,11 @@ import {
 } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 import { appShell } from "./test-support/app-shell.ts";
-import { MAX_UPLOAD_BYTES } from "../shared/types.ts";
+import {
+  LOBBY_ROOM,
+  LOBBY_ROOM_ID,
+  MAX_UPLOAD_BYTES,
+} from "../shared/types.ts";
 
 setUpDomTestFile();
 setDefaultTimeout(10_000);
@@ -29,6 +33,8 @@ const { runTestFileResets } = await import("./test-file-resets.ts");
 const { useAppState } = await import("./store.tsx");
 type AppState = import("./store-state.ts").AppState;
 type UserRecord = import("../shared/types.ts").UserRecord;
+type RoomWire = import("../shared/types.ts").RoomWire;
+type Seat = { roomId: string; desk: number };
 
 interface Asked {
   id: string;
@@ -66,8 +72,13 @@ afterEach(() => {
   delete window.isomuxApp;
 });
 
-// The office with these agents, inside the app.
-function office(names: string[], self: Partial<UserRecord> = {}) {
+// The office with these agents, inside the app: at desks 0, 1 and so on of one
+// room, or at the given seats.
+function office(
+  names: string[],
+  self: Partial<UserRecord> = {},
+  { rooms = [], seats = [] }: { rooms?: RoomWire[]; seats?: Seat[] } = {},
+) {
   let state!: AppState;
   const opened: string[] = [];
   function Office() {
@@ -86,10 +97,15 @@ function office(names: string[], self: Partial<UserRecord> = {}) {
       type: "users_list",
       users: [{ ...selfUserRecord("en"), ...self }],
     } as never);
+    store.dispatch({ type: "room_order_updated", rooms });
     for (const [desk, name] of names.entries())
       store.dispatch({
         type: "agent_added",
-        agent: { ...ranger, id: name.toLowerCase(), name, desk },
+        agent: {
+          ...ranger,
+          ...{ id: name.toLowerCase(), name, desk },
+          ...seats[desk],
+        },
       });
   });
   const find = (name: string) =>
@@ -279,23 +295,72 @@ it("shows a second share while it reads the first, and reads it after that one",
   ]);
 });
 
-it("offers the pinned agents, then the recent ones, then the others, and finds one by name", async () => {
-  const names = "Zoe Yan Xia Wim Vic Uma Tom Sam Rob".split(" ");
-  const app = office(names, {
-    pinnedAgents: ["tom", "member:u2"],
-    recentAgents: ["vic", "tom", "gone"],
+it("groups the agents by room, also those that a search finds", async () => {
+  const room = (id: string, name: string): RoomWire => ({
+    ...LOBBY_ROOM,
+    ...{ type: "office", id, name },
   });
+  const seats = {
+    Zoe: { roomId: "r1", desk: 9 },
+    Yan: { roomId: LOBBY_ROOM_ID, desk: 0 },
+    Xia: { roomId: "r2", desk: 3 },
+    // The office does not show this member that room.
+    Tim: { roomId: "hidden", desk: 0 },
+    Kim: { roomId: "r1", desk: 2 },
+    Uma: { roomId: "r2", desk: 0 },
+    Tom: { roomId: "r2", desk: 1 },
+    Jim: { roomId: "r1", desk: 0 },
+    Rob: { roomId: "r1", desk: 1 },
+  };
+  const app = office(
+    Object.keys(seats),
+    {},
+    {
+      seats: Object.values(seats),
+      rooms: [
+        LOBBY_ROOM,
+        room("r2", "Workshop"),
+        room("r1", "Attic"),
+        room("r3", "Empty"),
+      ],
+    },
+  );
   await app.say({ type: "share", id: "s1", text: "Hi" });
-  const all = ["tom", "vic", "rob", "sam", "uma", "wim", "xia", "yan", "zoe"];
-  expect(app.agents()).toEqual(all);
+  // Each group: its room, its heading (the Lobby's is copy), what its rows say.
+  const groups = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-app-share-room]")].map(
+      (group) => {
+        const id = group.dataset.appShareRoom!;
+        const label = group.getAttribute("aria-labelledby");
+        const heading = label && document.getElementById(label)?.textContent;
+        const rows = group.querySelectorAll("[data-app-share-agent]");
+        return [
+          id,
+          id === LOBBY_ROOM_ID ? !!heading : heading,
+          [...rows].map((row) => row.textContent).join(" "),
+        ];
+      },
+    );
+  const all = [
+    ["r2", "Workshop", "Uma Tom Xia"],
+    ["r1", "Attic", "Jim Rob Kim Zoe"],
+    [LOBBY_ROOM_ID, true, "Yan"],
+    ["", null, "Tim"],
+  ];
+  expect(groups()).toEqual(all);
   const search = (value: string) =>
     fireEvent.change(app.find("-search")!, { target: { value } });
   search("im");
-  expect(app.agents()).toEqual(["wim"]);
+  expect(groups()).toEqual([
+    ["r1", "Attic", "Jim Kim"],
+    ["", null, "Tim"],
+  ]);
   search("nobody");
   expect(app.agents()).toEqual([]);
   search(" ");
-  expect(app.agents()).toEqual(all);
+  expect(groups()).toEqual(all);
+  await app.pick("kim");
+  expect(app.opened).toEqual(["kim"]);
 });
 
 it("offers no agent to a member who may not write to one", async () => {
