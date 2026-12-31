@@ -23,7 +23,14 @@ import {
   dialogSaveBtn,
   armedConfirmLook,
 } from "../components/dialog-styles.ts";
-import { Btn, Placeholder, card, hintText, input } from "./kit.tsx";
+import {
+  Btn,
+  Placeholder,
+  card,
+  hintText,
+  hintWithBtn,
+  input,
+} from "./kit.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import {
   ordinaryRooms,
@@ -43,11 +50,12 @@ function defaultSecret(usable: string[]): string {
   return usable.length === 1 ? usable[0] : "";
 }
 
-// The missing secret's line links the Secrets tab, so it is drawn apart.
+// The missing secret's line has a button to the Secrets tab.
 const MISSING = "paused:missing";
 const STATUS_TEXT: Record<string, PlainMessageKey> = {
   pending: "integrations.github.status.pending",
   ok: "integrations.github.status.ok",
+  [MISSING]: "integrations.github.status.missing",
   "paused:host": "integrations.github.status.host",
   "paused:refused": "integrations.github.status.refused",
   "paused:no_access": "integrations.github.status.noAccess",
@@ -62,6 +70,14 @@ function statusKey(status: GithubLinkStatus): PlainMessageKey {
     STATUS_TEXT.error
   );
 }
+
+// A line that can end in a small button. It has the button's height without
+// one too, so the status that loads moves nothing below it.
+const hintLine: React.CSSProperties = {
+  ...dialogHint,
+  ...hintWithBtn,
+  minHeight: 22,
+};
 
 // What a held card's form shows for a linked room: no repo, labels or secret
 // it does not know yet.
@@ -281,7 +297,7 @@ export function RoomGithubLink({
   onSecrets: () => void;
   onSaved: (link: GithubLinkWire | null) => void;
 }) {
-  const { t, rich } = useI18n();
+  const { t } = useI18n();
   // Keyed by room: a new room starts a new form from its saved link.
   const [link, setLink] = useState(saved);
   const [repo, setRepo] = useState(saved?.repo ?? "");
@@ -351,6 +367,11 @@ export function RoomGithubLink({
     });
 
   const label: React.CSSProperties = { ...dialogLabel, marginTop: 14 };
+  const openSecrets = (
+    <Btn small onClick={onSecrets} data-go-secrets>
+      {t("integrations.github.openSecrets")}
+    </Btn>
+  );
   return (
     <div data-github-link>
       <label style={label}>{t("integrations.github.repo")}</label>
@@ -415,18 +436,13 @@ export function RoomGithubLink({
           </p>
         </>
       ) : (
-        <p data-github-link-no-secret style={{ ...dialogHint, marginTop: 4 }}>
-          {rich("integrations.github.noSecret", {
-            link: (chunk) => (
-              <Btn kind="link" onClick={onSecrets} data-go-secrets>
-                {chunk}
-              </Btn>
-            ),
-          })}
+        <p data-github-link-no-secret style={{ ...hintLine, marginTop: 4 }}>
+          {t("integrations.github.noSecret")}
+          {openSecrets}
         </p>
       )}
       {link && waiting && (
-        <p data-github-link-status style={{ ...dialogHint, marginTop: 10 }}>
+        <p data-github-link-status style={{ ...hintLine, marginTop: 10 }}>
           <Placeholder width="8em" />
         </p>
       )}
@@ -434,17 +450,11 @@ export function RoomGithubLink({
         <p
           data-github-link-status
           data-kind={link.status.kind}
-          style={{ ...dialogHint, marginTop: 10 }}
+          style={{ ...hintLine, marginTop: 10 }}
         >
-          {`${link.status.kind}:${link.status.reason}` === MISSING
-            ? rich("integrations.github.status.missing", {
-                link: (chunk) => (
-                  <Btn kind="link" onClick={onSecrets} data-go-secrets>
-                    {chunk}
-                  </Btn>
-                ),
-              })
-            : t(statusKey(link.status))}
+          {t(statusKey(link.status))}
+          {`${link.status.kind}:${link.status.reason}` === MISSING &&
+            openSecrets}
         </p>
       )}
       {error && (

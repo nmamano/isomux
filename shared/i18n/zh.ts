@@ -1984,12 +1984,11 @@ export const zh: Catalog = {
   "integrations.github.secretHint":
     "仅列出允许用于 api.github.com 的办公室密钥。该令牌必须能读取此仓库的议题。",
   "integrations.github.pickSecret": "选择一个密钥",
-  "integrations.github.noSecret":
-    "没有允许用于 api.github.com 的办公室密钥。请在<link>密钥</link>标签页添加。",
+  "integrations.github.noSecret": "没有允许用于 api.github.com 的办公室密钥。",
+  "integrations.github.openSecrets": "打开密钥",
   "integrations.github.status.pending": "尚未检查。",
   "integrations.github.status.ok": "已是最新。",
-  "integrations.github.status.missing":
-    "已暂停：没有使用此名称的办公室密钥。请在<link>密钥</link>标签页添加。",
+  "integrations.github.status.missing": "已暂停：没有使用此名称的办公室密钥。",
   "integrations.github.status.host":
     "已暂停：该密钥未被允许用于 api.github.com。",
   "integrations.github.status.refused":

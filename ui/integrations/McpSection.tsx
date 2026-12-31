@@ -940,7 +940,7 @@ function McpEditor({
           {editing?.oauth && !editing.oauth.signInNeeded && (
             <div style={{ marginTop: 6 }}>
               <Btn
-                kind="link"
+                small
                 onClick={() => onSignIn(editing.name)}
                 data-mcp-sign-in-again
               >

@@ -13,7 +13,6 @@ import type { ConfirmBindings } from "../hooks/useConfirmStep.ts";
 import { useI18n } from "../i18n.tsx";
 import {
   filledDangerBtn,
-  ownDisabledLook,
   secondaryBorder,
   secondaryFill,
 } from "../components/dialog-styles.ts";
@@ -29,6 +28,15 @@ export const hintText: CSSProperties = {
   fontSize: 12,
   color: "var(--text-muted)",
   lineHeight: 1.45,
+};
+
+// A line of text with a small button beside it; the button wraps under the
+// text where both do not fit.
+export const hintWithBtn: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: "4px 8px",
 };
 
 export const card: CSSProperties = {
@@ -78,7 +86,7 @@ const btnBase: CSSProperties = {
   fontFamily: "inherit",
 };
 
-export type BtnKind = "primary" | "secondary" | "link" | "danger";
+export type BtnKind = "primary" | "secondary" | "danger";
 
 export function Btn({
   kind = "secondary",
@@ -111,33 +119,21 @@ export function Btn({
           color: "var(--bg-base)",
           fontWeight: 600,
         }
-      : kind === "link"
+      : kind === "danger"
         ? {
-            border: "none",
-            background: "none",
-            color: "var(--accent-text)",
-            padding: 0,
-            fontSize: 12,
+            border: filledDangerBtn.border,
+            background: filledDangerBtn.background,
+            color: filledDangerBtn.color,
           }
-        : kind === "danger"
-          ? {
-              border: filledDangerBtn.border,
-              background: filledDangerBtn.background,
-              color: filledDangerBtn.color,
-            }
-          : {
-              border: secondaryBorder,
-              background: secondaryFill,
-              color: "var(--text-dim)",
-            };
+        : {
+            border: secondaryBorder,
+            background: secondaryFill,
+            color: "var(--text-dim)",
+          };
   const full: CSSProperties = {
     ...btnBase,
-    ...(small && kind !== "link" ? { padding: "3px 9px", fontSize: 11 } : {}),
+    ...(small ? { padding: "3px 9px", fontSize: 11 } : {}),
     ...look,
-    // A link has no box for the disabled rule to grey: its text dims.
-    ...(disabled && kind === "link"
-      ? { color: "var(--text-hint)", cursor: "not-allowed" }
-      : {}),
     ...style,
   };
   if (href !== undefined) {
@@ -158,7 +154,6 @@ export function Btn({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      {...(kind === "link" ? ownDisabledLook : null)}
       {...data}
       {...confirmProps}
       style={full}
@@ -413,7 +408,7 @@ export function Choice<T extends string>({
               ...btnBase,
               padding: "5px 11px",
               border: `1px solid ${on ? "var(--accent)" : "var(--border)"}`,
-              background: on ? "var(--accent-bg)" : "transparent",
+              background: on ? "var(--accent-bg)" : secondaryFill,
               color: on ? "var(--accent-text)" : "var(--text-dim)",
               fontWeight: on ? 600 : 400,
             }}

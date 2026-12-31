@@ -131,11 +131,7 @@ export function WhatsAppLinkForm({ again }: { again?: boolean }) {
             : t("integrations.whatsapp.link")}
         </Btn>
         {!codeForm && (
-          <Btn
-            kind="link"
-            onClick={() => setCodeForm(true)}
-            data-whatsapp-code-form=""
-          >
+          <Btn onClick={() => setCodeForm(true)} data-whatsapp-code-form="">
             {t("integrations.whatsapp.useCode")}
           </Btn>
         )}

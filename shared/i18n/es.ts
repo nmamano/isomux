@@ -2224,11 +2224,12 @@ Cosas que puedes hacer por él:
     "Solo se muestran los secretos de la oficina permitidos para api.github.com. El token debe poder leer las incidencias de este repositorio.",
   "integrations.github.pickSecret": "Elige un secreto",
   "integrations.github.noSecret":
-    "Ningún secreto de la oficina está permitido para api.github.com. Añade uno en la pestaña <link>Secretos</link>.",
+    "Ningún secreto de la oficina está permitido para api.github.com.",
+  "integrations.github.openSecrets": "Abrir Secretos",
   "integrations.github.status.pending": "Aún no se ha comprobado.",
   "integrations.github.status.ok": "Al día.",
   "integrations.github.status.missing":
-    "En pausa: ningún secreto de la oficina tiene este nombre. Añádelo en la pestaña <link>Secretos</link>.",
+    "En pausa: ningún secreto de la oficina tiene este nombre.",
   "integrations.github.status.host":
     "En pausa: el secreto no está permitido para api.github.com.",
   "integrations.github.status.refused":

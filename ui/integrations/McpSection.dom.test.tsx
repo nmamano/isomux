@@ -259,7 +259,7 @@ it("offers a sign-in for a server whose old one is refused, on its row and at it
   expect(assign).toHaveBeenCalledWith("https://auth.example.com/authorize");
 
   // Its editor saves and signs in; the other one only saves, and offers the
-  // sign-in as a link.
+  // sign-in with a button.
   const editor = async (name: string) => {
     await click(row(name).querySelector("[data-mcp-edit]"));
     const seen = {

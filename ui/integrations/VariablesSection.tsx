@@ -291,11 +291,10 @@ function VariableItem({
               {shown && variable.value !== null ? variable.value : "••••••••"}
             </code>
             <Btn
-              kind="link"
+              small
               disabled={variable.value === null}
               onClick={() => setShown(!shown)}
               data-env-show
-              style={{ fontSize: 11.5 }}
             >
               {shown ? t("integrations.hide") : t("integrations.show")}
             </Btn>

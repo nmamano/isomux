@@ -2167,11 +2167,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Only office secrets allowed for api.github.com are listed. The token must be able to read this repo's issues.",
   "integrations.github.pickSecret": "Pick a secret",
   "integrations.github.noSecret":
-    "No office secret is allowed for api.github.com. Add one on the <link>Secrets</link> tab.",
+    "No office secret is allowed for api.github.com.",
+  "integrations.github.openSecrets": "Open Secrets",
   "integrations.github.status.pending": "Not checked yet.",
   "integrations.github.status.ok": "Up to date.",
   "integrations.github.status.missing":
-    "Paused: no office secret has this name. Add it on the <link>Secrets</link> tab.",
+    "Paused: no office secret has this name.",
   "integrations.github.status.host":
     "Paused: the secret is not allowed for api.github.com.",
   "integrations.github.status.refused":

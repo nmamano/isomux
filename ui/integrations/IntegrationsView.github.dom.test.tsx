@@ -285,9 +285,9 @@ it("the picked room's form saves and unlinks that room's link", async () => {
   ]);
 });
 
-// The token is an office secret: the link opens Office-wide, also where the
+// The token is an office secret: the button opens Office-wide, also where the
 // page would open on the member picked before.
-it("a missing secret's status links to the office's secrets", async () => {
+it("a missing secret's status has a button to the office's secrets", async () => {
   links = { r1: saved("r1", "Acme/Widgets") };
   const view = await open(withRooms(OWNER), { request: { tab: "secrets" } });
   await pick(view, "Stephen");
@@ -363,7 +363,7 @@ it("a new link picks the only allowed secret, and with several and no GITHUB_SYN
   ).toEqual(["BOT_READER"]);
 });
 
-it("with no secret allowed for api.github.com, a line links to the Secrets tab and Link stays disabled", async () => {
+it("with no secret allowed for api.github.com, a button opens the Secrets tab and Link stays disabled", async () => {
   officeSecrets(secret("WEB_LOGIN", { hosts: ["github.com"] }));
   const view = await open(withRooms(OWNER), { request: { tab: "github" } });
   expect(view.container.querySelector("[data-github-link-secret]")).toBeNull();

@@ -2226,11 +2226,12 @@ Coses que pots fer per ell:
     "Només es mostren els secrets de l'oficina permesos per a api.github.com. El token ha de poder llegir les incidències d'aquest repositori.",
   "integrations.github.pickSecret": "Tria un secret",
   "integrations.github.noSecret":
-    "Cap secret de l'oficina està permès per a api.github.com. Afegeix-ne un a la pestanya <link>Secrets</link>.",
+    "Cap secret de l'oficina està permès per a api.github.com.",
+  "integrations.github.openSecrets": "Obre Secrets",
   "integrations.github.status.pending": "Encara no s'ha comprovat.",
   "integrations.github.status.ok": "Al dia.",
   "integrations.github.status.missing":
-    "En pausa: cap secret de l'oficina té aquest nom. Afegeix-lo a la pestanya <link>Secrets</link>.",
+    "En pausa: cap secret de l'oficina té aquest nom.",
   "integrations.github.status.host":
     "En pausa: el secret no està permès per a api.github.com.",
   "integrations.github.status.refused":

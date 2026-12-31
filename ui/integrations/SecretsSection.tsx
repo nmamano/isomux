@@ -42,6 +42,7 @@ import {
   Pill,
   errorText,
   hintText,
+  hintWithBtn,
   input,
   mono,
   type Heading,
@@ -603,7 +604,7 @@ function SecretValue({ path, locked }: { path: string; locked: boolean }) {
         {value ?? "••••••••••••••••"}
       </code>
       <Btn
-        kind="link"
+        small
         disabled={locked || loading}
         onClick={value === null ? () => void show() : hide}
         data-secret-show
@@ -922,12 +923,7 @@ function MoreOptions({ children }: { children: React.ReactNode }) {
   return (
     <>
       <div style={{ marginTop: 10 }}>
-        <Btn
-          kind="link"
-          onClick={() => setOpen(!open)}
-          data-more-options
-          style={{ fontSize: 12 }}
-        >
+        <Btn small onClick={() => setOpen(!open)} data-more-options>
           {open ? "▾" : "▸"} {t("integrations.moreOptions")}
         </Btn>
       </div>
@@ -1099,16 +1095,18 @@ function AddSecret({
       </Field>
       {preset ? (
         <div style={{ ...hintText, marginTop: 8 }}>
-          {t("integrations.secrets.presetGoesTo", { service: preset.label })}{" "}
-          <Btn
-            kind="link"
-            onClick={() => setShowHosts(!showHosts)}
-            data-show-addresses
-          >
-            {showHosts
-              ? t("integrations.secrets.hideAddresses")
-              : t("integrations.secrets.showAddresses")}
-          </Btn>
+          <div style={hintWithBtn}>
+            {t("integrations.secrets.presetGoesTo", { service: preset.label })}
+            <Btn
+              small
+              onClick={() => setShowHosts(!showHosts)}
+              data-show-addresses
+            >
+              {showHosts
+                ? t("integrations.secrets.hideAddresses")
+                : t("integrations.secrets.showAddresses")}
+            </Btn>
+          </div>
           {showHosts && (
             <div
               data-preset-hosts
@@ -1223,11 +1221,10 @@ function EditSecret({
       <div style={{ marginTop: 4 }}>
         <ConnectionNoteField value={note} onChange={setNote} />
       </div>
-      <div style={{ ...hintText, marginTop: 4 }}>
-        <Btn kind="link" onClick={onReissue} data-secret-reissue>
+      <div style={{ ...hintText, ...hintWithBtn, marginTop: 8 }}>
+        <Btn small onClick={onReissue} data-secret-reissue>
           {t("settings.secrets.reissue")}
         </Btn>
-        {" · "}
         {t("integrations.secrets.reissueHint")}
       </div>
       {!hasTarget && <SaveNeedsTarget />}
