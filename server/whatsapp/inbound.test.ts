@@ -655,7 +655,6 @@ describe("whatsapp inbound: the reply mode", () => {
     const headOf = (direct: boolean) =>
       buildWhatsAppBlock({
         routeId: "r-mom",
-        routeName: "Mom",
         memberName: "Morgan",
         direct,
         lines: [],
@@ -670,6 +669,19 @@ describe("whatsapp inbound: the reply mode", () => {
     inbound.onMessage(U, msg());
     h.clock.advance(WHATSAPP_BURST_QUIET_MS);
     expect(h.heads).toEqual([headOf(false), headOf(true)]);
+  });
+
+  it("the head names the row's prefix, as the row is at delivery", () => {
+    const { h, inbound, msg } = harness();
+    inbound.onMessage(U, msg());
+    h.clock.advance(WHATSAPP_BURST_QUIET_MS);
+    inbound.onMessage(U, msg());
+    h.routes[MOM] = { ...ROUTES[MOM], prefix: "Zed:" };
+    h.clock.advance(WHATSAPP_BURST_QUIET_MS);
+    expect(h.heads.map((head) => head.includes('"Zed:"'))).toEqual([
+      false,
+      true,
+    ]);
   });
 
   // Task eea114cc: as on a Read only Discord route, the one way out is the

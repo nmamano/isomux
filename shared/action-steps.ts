@@ -167,7 +167,7 @@ export type ActionStepRequest =
       prefix?: string;
     }
   // Some settings of one existing route of the member, in any messaging
-  // app (task 2ff2729f). The agent names the route by its id (the head line
+  // app (task 2ff2729f). The agent names the route by its id (the head
   // of each delivery gives it); the server finds its app at the create. Only
   // the keys of `set` change: the rest of the route keeps its values.
   | MessagingRouteStep

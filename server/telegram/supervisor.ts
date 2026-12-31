@@ -339,9 +339,9 @@ export function createTelegramSupervisor(
           route,
           buildTelegramBlock({
             routeId: route.id,
-            routeName: route.name,
             memberName: deps.memberName?.(userId) ?? userId,
             replyMode: route.replyMode,
+            prefix: route.prefix,
             lines: [line],
             reservedChars:
               formatMessagingSenderPrefix(TELEGRAM_APP, route.name).length + 1,

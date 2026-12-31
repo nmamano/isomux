@@ -403,10 +403,10 @@ export function createWhatsAppInbound(
     }
     const text = buildWhatsAppBlock({
       routeId: route.id,
-      routeName: route.name,
       memberName: deps.memberName(p.userId),
       direct: route.sendDirect === true,
       readOnly: route.readOnly === true,
+      prefix: route.prefix,
       lines: lines.map((l) => ({
         from: l.from,
         text: l.text,

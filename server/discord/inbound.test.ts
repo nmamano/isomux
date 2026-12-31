@@ -304,7 +304,6 @@ function harness() {
   const headOf = (r: DiscordRoute, gap: boolean, channelRequired = false) =>
     buildDiscordBlock({
       routeId: r.id,
-      routeName: r.name,
       memberName: "Morgan",
       replyMode: r.replyMode,
       ...(gap ? { gap: true } : {}),
@@ -800,6 +799,19 @@ function texts(h: { deliveries: { lines: Line[] }[] }) {
 }
 
 describe("discord inbound: what a reply needs to know (slice 2)", () => {
+  it("the head names the route's prefix, as the route is at delivery", () => {
+    const { h, inbound, msg } = harness();
+    inbound.onMessage(U, BOT, msg());
+    h.clock.advance(DISCORD_BURST_QUIET_MS);
+    inbound.onMessage(U, BOT, msg());
+    h.routes = { [GENERAL]: route({ prefix: "Zed:" }) };
+    h.clock.advance(DISCORD_BURST_QUIET_MS);
+    expect(h.deliveries.map((d) => d.head.includes('"Zed:"'))).toEqual([
+      false,
+      true,
+    ]);
+  });
+
   it("the head says a reply needs a channel for a forum, category or server route, and not for a channel route on a text channel", () => {
     const cases: [DiscordRoute, string, boolean][] = [
       [route(), GENERAL, false],

@@ -54,13 +54,13 @@
     {
       "path": "server/whatsapp/inbound.ts",
       "symbols": {
-        "createWhatsAppInbound": "b8f66bf4029061cabc9c5b6564059bcca43a2cca12b4584e76856c456b56a256"
+        "createWhatsAppInbound": "e3bdad5234f954fe68d2362088eeea1fc8a77deaf56684f4fd3923c5d148527b"
       }
     },
     {
       "path": "server/discord/inbound.ts",
       "symbols": {
-        "createDiscordInbound": "574183c74e4fa4bcf1b6a75482b78210d2f0c92165f627148540cb305e9dbf4e"
+        "createDiscordInbound": "7f1f3a7bb60a3844c3936ae4a2926cabcaa7d36bf80ebb3213b786f9e26e62d0"
       }
     },
     {
@@ -91,7 +91,7 @@
     {
       "path": "server/telegram/supervisor.ts",
       "symbols": {
-        "createTelegramSupervisor": "3e6d859d2dce9b2a8092a035eb9b49250764b2a4aca7707ef8bedbc19d3440ae"
+        "createTelegramSupervisor": "0f5607cd71da01753431b81ab8cabddb80d40ab5037d30790cc9a8b64af2d2cc"
       }
     },
     {

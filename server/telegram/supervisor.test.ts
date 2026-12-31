@@ -5,7 +5,15 @@
 // one poller per bot).
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -13,7 +21,7 @@ import {
   type TelegramSupervisorDeps,
 } from "./supervisor.ts";
 import { MemberClosedError, beginMemberRemoval } from "../member-removal.ts";
-import { readBot, telegramRoot, writeBot } from "./store.ts";
+import { readBot, telegramMemberDir, telegramRoot, writeBot } from "./store.ts";
 import {
   TelegramApiError,
   type TelegramApi,
@@ -586,6 +594,31 @@ describe("telegram supervisor: what arrives", () => {
         });
   });
 
+  test("the head names the prefix of the row that delivers, and none for a row without one", async () => {
+    const fake = fakeBot();
+    const h = harness(fake, {
+      routes: [
+        ROUTE,
+        { ...ROUTE, id: "t_2", chat: String(DM), prefix: "Zed:" },
+      ],
+    });
+    fake.queue([
+      { update_id: 20, message: message(GROUP, 51, "one") },
+      { update_id: 21, message: message(DM, 52, "two") },
+    ]);
+    await h.supervisor.connect("u1", TOKEN_A);
+    await waitUntil(() => h.delivered.length === 2, "two deliveries");
+    expect(
+      h.delivered.map((d) => [
+        d.route.id,
+        d.text.split(OPEN)[0].includes('"Zed:"'),
+      ]),
+    ).toEqual([
+      ["t_1", false],
+      ["t_2", true],
+    ]);
+  });
+
   test("an edit is delivered as its own line, marked edited", async () => {
     const fake = fakeBot();
     const h = harness(fake);
@@ -632,13 +665,26 @@ describe("telegram supervisor: what arrives", () => {
   test("a stranger's chats deliver nothing and are kept for the member across a restart, newest first, capped, with only what the card shows", async () => {
     const fake = fakeBot();
     const h = harness(fake, { routes: [] });
-    const count = TELEGRAM_CHATS_SEEN_MAX + 10;
-    fake.queue(
-      Array.from({ length: count }, (_, i) => ({
-        update_id: 100 + i,
-        message: message(1000 + i, 1, `hello ${i}`),
-      })),
+    // The list is full before the bot connects. Each chat that writes costs a
+    // synced write of the file, so only two come through the bot.
+    const dir = telegramMemberDir(h.stateRoot, "u1");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "chats.json"),
+      JSON.stringify(
+        Array.from({ length: TELEGRAM_CHATS_SEEN_MAX }, (_, i) => ({
+          chat: String(1000 - i),
+          type: "private",
+          title: "Dmitri",
+          lastAt: 1000 - i,
+        })),
+      ),
     );
+    expect(h.supervisor.chatsSeen("u1").length).toBe(TELEGRAM_CHATS_SEEN_MAX);
+    fake.queue([
+      { update_id: 100, message: message(2000, 1, "hello") },
+      { update_id: 101, message: message(2001, 1, "hello again") },
+    ]);
     await h.supervisor.connect("u1", TOKEN_A);
     await waitUntil(() => fake.open() === 1, "the batch is handled");
     expect(h.delivered).toEqual([]);
@@ -648,10 +694,13 @@ describe("telegram supervisor: what arrives", () => {
     const again = harness(fakeBot(), { stateRoot: h.stateRoot, routes: [] });
     const seen = again.supervisor.chatsSeen("u1");
     expect(seen.length).toBe(TELEGRAM_CHATS_SEEN_MAX);
-    expect(seen[0].chat).toBe(String(1000 + count - 1));
-    expect(seen.at(-1)?.chat).toBe(
-      String(1000 + count - TELEGRAM_CHATS_SEEN_MAX),
-    );
+    // The two oldest rows made room.
+    expect(seen.slice(0, 3).map((c) => c.chat)).toEqual([
+      "2001",
+      "2000",
+      "1000",
+    ]);
+    expect(seen.at(-1)?.chat).toBe(String(1000 - TELEGRAM_CHATS_SEEN_MAX + 3));
     expect(Object.keys(seen[0]).sort()).toEqual(
       ["chat", "lastAt", "title", "type"].sort(),
     );

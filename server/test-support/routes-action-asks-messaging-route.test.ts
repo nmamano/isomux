@@ -1,6 +1,6 @@
 // A messaging-route ask (task 2ff2729f), through the real server: an agent
 // asks the member to change some settings of one existing route of theirs,
-// in Discord or WhatsApp, named by its id (the head line of each delivery
+// in Discord or WhatsApp, named by its id (the head of each delivery
 // gives it). The server finds the route's app at the create and stores it.
 // Apply sends one PATCH of that route with `set`, as the member: only the
 // keys of `set` change. The ask closes when the route is live and has every

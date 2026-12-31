@@ -457,9 +457,9 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
       );
       const text = buildDiscordBlock({
         routeId: route.id,
-        routeName: route.name,
         memberName: deps.memberName(p.userId),
         replyMode: route.replyMode,
+        prefix: route.prefix,
         ...(p.gap ? { gap: true } : {}),
         ...(channelRequired ? { channelRequired: true } : {}),
         lines: lines.map((l) => l.line),

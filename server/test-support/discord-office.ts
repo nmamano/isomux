@@ -94,7 +94,6 @@ const NOTE = (() => {
   const head = (gap: boolean) =>
     buildDiscordBlock({
       routeId: "r",
-      routeName: "r",
       memberName: "m",
       replyMode: "bot",
       gap,
