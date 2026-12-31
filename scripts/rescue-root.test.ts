@@ -27,7 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Subprocess } from "bun";
 import { createAppRegistry } from "../server/app-registry.ts";
 import { MEMBER_OS_USERS_FILE } from "../server/member-os-users.ts";
@@ -770,6 +770,7 @@ test("lockdown without --stop: the locked boot that follows records the isolated
   const stopped: string[] = [];
   applyLockEffects({
     stateRoot: r.stateRoot,
+    home: dirname(r.stateRoot),
     apps: {
       list: () => ["board", "iso"],
       isActive: (name) => !stopped.includes(name),

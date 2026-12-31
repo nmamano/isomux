@@ -401,7 +401,12 @@ async function staged(o: Old, n: NewOffice): Promise<void> {
 }
 
 const swap = (n: NewOffice, onStep?: (step: string) => void) =>
-  runMoveInSwapAtBoot({ home: n.home, now: () => SWAP_NOW, onStep });
+  runMoveInSwapAtBoot({
+    home: n.home,
+    stateRoot: n.root,
+    now: () => SWAP_NOW,
+    onStep,
+  });
 const jsonOf = (n: NewOffice, rel: string) =>
   JSON.parse(readFileSync(join(n.root, rel), "utf8")) as unknown;
 

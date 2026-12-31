@@ -7,6 +7,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +21,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createAppRegistry } from "../server/app-registry.ts";
+import {
+  createAuditStore,
+  OFFICE_DATABASE,
+  openOfficeDatabase,
+} from "../server/audit-store.ts";
+import { RESCUE_ACTOR } from "../server/lockdown-audit.ts";
 import {
   LOCK_MARKER_FILE,
   LOCKDOWN_APPS_FILE,
@@ -41,12 +48,22 @@ import {
   markMoveLocked,
   mintMoveCode,
   MOVE_CANCELLED_FILE,
+  MOVE_IN_DIR,
+  MOVE_IN_STATE_FILE,
   MOVE_LOCK_MARKER,
   MOVE_STATE_FILE,
   moveBootMode,
   parseMoveCode,
   redeemMoveCode,
 } from "../server/office-move.ts";
+import {
+  MOVE_IN_STAGE,
+  MOVE_IN_SWAP_FILE,
+} from "../server/office-move-stage.ts";
+import {
+  runMoveInSwapAtBoot,
+  writeMoveInSwapFile,
+} from "../server/office-move-swap.ts";
 import { unitNameFor, unitPrefixFor } from "../server/office-units.ts";
 import {
   INSTRUCTION_FILE_NAMES,
@@ -1093,6 +1110,223 @@ describe("unlock moves aside the credentials a lock left", () => {
       ),
       verbs: [],
     });
+  });
+});
+
+// A move INTO the locked office (task 471fe723). What the lock does to it at
+// each phase: server/office-move-in-lock.test.ts. Here: what the command does,
+// and when.
+describe("lockdown and unlock with a move into this office", () => {
+  const swapFile = () => join(dir, MOVE_IN_DIR, MOVE_IN_SWAP_FILE);
+  const stateFile = (b: Bed) => join(b.stateRoot, MOVE_IN_STATE_FILE);
+  const stageRoot = () => join(dir, MOVE_IN_DIR, MOVE_IN_STAGE, "state");
+
+  /** The old office answered done, and the restart did not come yet. */
+  function swapWaits(b: Bed): void {
+    const owner = (id: string, name: string) =>
+      JSON.stringify({ [id]: { id, name, role: "owner", createdAt: 1 } });
+    writeFileSync(join(b.stateRoot, "users.json"), owner("u-new", "Morgan"));
+    writeFileSync(join(b.stateRoot, "office-id"), "aaaaaaaaaaaa");
+    writeFileSync(
+      stateFile(b),
+      JSON.stringify({ phase: "swapping", session: "s", key: "k" }),
+    );
+    writeCredentials(stageRoot(), (name) => `old ${name}`);
+    writeFileSync(join(stageRoot(), "users.json"), owner("u-old", "Riley"));
+    writeMoveInSwapFile(dir, {
+      inputs: {
+        version: 1,
+        home: dir,
+        stateRoot: b.stateRoot,
+        codeDir: null,
+        backupDir: null,
+        newOfficeUnit: null,
+        oldOfficeUnit: null,
+        ownerId: "u-new",
+        units: [],
+        report: {
+          oldOrigin: "https://old.example.com",
+          office: {
+            release: "v2026.12.30",
+            commit: "a".repeat(40),
+            homePath: dir,
+            stateRoot: b.stateRoot,
+          },
+          finishedAt: +NOW,
+          by: { kind: "member", id: "u-new", name: "Morgan" },
+          excluded: [],
+          secretCount: 0,
+          missing: [],
+        },
+      },
+      ops: null,
+    });
+  }
+
+  /** Each boot runs the swap, as the office does; `kinds` holds the ends. */
+  function swapBed(opts: Parameters<typeof bed>[0] = {}) {
+    const kinds: string[] = [];
+    const b: Bed = bed({
+      ...opts,
+      onStart: () =>
+        kinds.push(
+          runMoveInSwapAtBoot({
+            home: dir,
+            stateRoot: b.stateRoot,
+            rootMarkerDir: b.config.rootMarkerDir,
+            now: () => NOW,
+          }).kind,
+        ),
+    });
+    swapWaits(b);
+    return { b, kinds };
+  }
+
+  const live = (b: Bed) => ({
+    // Of the old office: this bed's server writes its own sessions.json at a
+    // stop.
+    signIns: QUARANTINED_FILES.filter(
+      (n) =>
+        existsSync(join(b.stateRoot, n)) &&
+        readFileSync(join(b.stateRoot, n), "utf8") === `old ${n}`,
+    ),
+    users: Object.keys(
+      JSON.parse(readFileSync(join(b.stateRoot, "users.json"), "utf8")),
+    ).sort(),
+  });
+  const WHOLE = { signIns: [], users: ["u-new", "u-old"] };
+
+  for (const args of [[], ["--stop"]])
+    test(`lockdown ${args.join("")}, then unlock: the copy goes in at the boot after the unlock, with no sign-in of the old office`, async () => {
+      const { b, kinds } = swapBed();
+      expect(await b.run(["lockdown", ...args, "--reason", "x"])).toBe(0);
+      expect({
+        kinds: [...kinds],
+        session: existsSync(stateFile(b)),
+        swapFile: existsSync(swapFile()),
+        inCopy: QUARANTINED_FILES.filter((n) =>
+          existsSync(join(stageRoot(), n)),
+        ),
+        // The home is still the fresh office's: the row is written.
+        audits: lockdownAudits(b.stateRoot),
+      }).toEqual({
+        kinds: args.length > 0 ? [] : ["none"],
+        session: false,
+        swapFile: true,
+        inCopy: [],
+        audits: 1,
+      });
+      kinds.length = 0;
+      expect(await b.run(["unlock"])).toBe(0);
+      expect({ kinds, ...live(b) }).toEqual({ kinds: ["swapped"], ...WHOLE });
+    });
+
+  test("a lock whose effects did not run: the unlock ends the move first, in the full flow and in the root step", async () => {
+    for (const flow of [["unlock"], ["_step", "remove-state-marker"]]) {
+      const { b } = swapBed({ active: false });
+      writeStateMarker(b.stateRoot, { reason: "x", by: "Ann", now: NOW });
+      const code = await b.run(flow);
+      if (flow[0] === "_step") b.host.systemctl(["start", "isomux"]);
+      expect({ flow, code, ...live(b) }).toEqual({ flow, code: 0, ...WHOLE });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a move that cannot be ended keeps the lock: no start, exit non-zero", async () => {
+    for (const flow of [["unlock"], ["_step", "remove-state-marker"]]) {
+      const b = bed({ active: false });
+      // A folder in the place of the state file: it cannot be deleted.
+      mkdirSync(join(stateFile(b), "x"), { recursive: true });
+      writeStateMarker(b.stateRoot, { reason: "x", by: "Ann", now: NOW });
+      const code = await b.run(flow);
+      expect({
+        flow,
+        failed: code !== 0,
+        told: b.out.err.length > 0,
+        marker: existsSync(join(b.stateRoot, LOCK_MARKER_FILE)),
+        verbs: b.verbs(),
+      }).toEqual({ flow, failed: true, told: true, marker: true, verbs: [] });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("on an office with no lock marker, unlock leaves the move alone", async () => {
+    const b = bed({ active: false });
+    swapWaits(b);
+    const session = readFileSync(stateFile(b), "utf8");
+    expect(await b.run(["unlock"])).toBe(0);
+    expect({
+      started: b.seen.start.length,
+      session: readFileSync(stateFile(b), "utf8"),
+      inCopy: QUARANTINED_FILES.filter((n) => existsSync(join(stageRoot(), n))),
+    }).toEqual({ started: 1, session, inCopy: [...QUARANTINED_FILES] });
+  });
+
+  // A swap that stopped after it put the old office.sqlite in place leaves
+  // the fresh office's -wal beside it. SQLite puts that -wal into the
+  // database at the next write: the old office's rows would be gone.
+  test("on a half-swapped home, the lock and the unlock never open the office's database, and still exit 0", async () => {
+    const database = (root: string) => join(root, OFFICE_DATABASE);
+    for (const swapText of ["ops stored", "unreadable"])
+      for (const there of ["old, with the fresh -wal", "none"])
+        for (const flows of [
+          [["lockdown", "--stop", "--reason", "x"], ["unlock"]],
+          [
+            ["_step", "audit", "lockdown", "--reason", "x"],
+            ["_step", "audit", "unlock"],
+          ],
+        ]) {
+          // The unit is down: the bed reads the audit rows at each stop.
+          const b = bed({ active: false });
+          swapWaits(b);
+          const text = JSON.parse(readFileSync(swapFile(), "utf8"));
+          writeFileSync(
+            swapFile(),
+            swapText === "unreadable"
+              ? "{not json"
+              : JSON.stringify({ ...text, ops: [] }),
+          );
+          if (there !== "none") {
+            const old = openOfficeDatabase(database(b.stateRoot));
+            old.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+            old.close(true);
+            const fresh = openOfficeDatabase(database(dir));
+            createAuditStore(fresh).append({
+              operation: "office.lockdown",
+              actor: RESCUE_ACTOR,
+              targets: ["office"],
+              fields: [],
+              time: 1,
+            });
+            copyFileSync(
+              `${database(dir)}-wal`,
+              `${database(b.stateRoot)}-wal`,
+            );
+            fresh.close(true);
+          }
+          const files = () =>
+            Object.fromEntries(
+              ["", "-wal"].map((end) => {
+                const p = `${database(b.stateRoot)}${end}`;
+                return [
+                  end,
+                  existsSync(p) ? readFileSync(p).toString("base64") : null,
+                ];
+              }),
+            );
+          const before = files();
+          // The condition of the -wal case.
+          expect((before["-wal"] ?? "").length > 0).toBe(there !== "none");
+          const codes: number[] = [];
+          for (const argv of flows) codes.push(await b.run(argv));
+          const at = { swapText, there, flow: flows[0][0] };
+          expect({
+            ...at,
+            codes,
+            same: Bun.deepEquals(files(), before),
+          }).toEqual({ ...at, codes: [0, 0], same: true });
+          rmSync(dir, { recursive: true, force: true });
+        }
   });
 });
 

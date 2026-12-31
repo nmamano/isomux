@@ -152,6 +152,10 @@ export function endOfficeMovePull(): void {
   officeMoveFrontDoor?.endPull();
   rmSync(join(STATE_ROOT, MOVE_SCRATCH_DIR), { recursive: true, force: true });
 }
+/** A lock ends a move into this office, when one was ever used here. */
+export function endOfficeMoveInForLock(): void {
+  officeMoveIn?.endForLock();
+}
 /** The cancel of a pairing: its preflights go, then the live pass. */
 export function clearOfficeMovePairing(): void {
   officeMovePreflights?.clear();

@@ -775,6 +775,7 @@ import {
 } from "./office-managers.ts";
 import {
   type MoveSeams,
+  endOfficeMoveInForLock,
   endOfficeMovePull,
   clearOfficeMovePairing,
   resetOfficeMove,
@@ -3593,6 +3594,7 @@ function buildExecutorDeps(
         stateRoot: STATE_ROOT,
         closeSockets: closeOfficeSockets,
         endMovePull: endOfficeMovePull,
+        endMoveIn: endOfficeMoveInForLock,
         audit: ({ actor, reason }) =>
           recordAudit({
             actor,
@@ -7741,6 +7743,7 @@ async function startLockedOfficeFromBoot(): Promise<void> {
   const loopback = cfg.networkBind === "loopback" || !external;
   await startLockedOffice({
     stateRoot: STATE_ROOT,
+    home: homedir(),
     exportBaseDir: lockExportBaseDir(),
     port: PORT,
     ...(loopback ? { hostname: "127.0.0.1" } : {}),
@@ -7753,6 +7756,7 @@ async function startLockedOfficeFromBoot(): Promise<void> {
 function applyOfficeLockEffects(): void {
   applyLockEffects({
     stateRoot: STATE_ROOT,
+    home: homedir(),
     apps: lockdownApps(appSupervisor),
     exportBaseDir: lockExportBaseDir(),
     now: new Date(),
@@ -7816,9 +7820,14 @@ export async function runOfficeMain(): Promise<void> {
   // A move into this office (task 78733adf, slice 2c-1): the swap of the old
   // office's copy runs before anything reads the state root. A swap that
   // fails serves the swap-failed page and nothing else: a normal boot would
-  // write over a state root that holds parts of two offices.
+  // write over a state root that holds parts of two offices. A locked office
+  // does not swap: the copy waits for the boot after the unlock.
   const swap = bootStep("runMoveInSwapAtBoot", () =>
-    runMoveInSwapAtBoot({ home: homedir(), now: () => new Date() }),
+    runMoveInSwapAtBoot({
+      home: homedir(),
+      stateRoot: STATE_ROOT,
+      now: () => new Date(),
+    }),
   );
   if (swap.kind === "failed") {
     startSwapFailedOfficeFromBoot(swap);

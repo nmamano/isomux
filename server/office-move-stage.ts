@@ -54,6 +54,13 @@ import type { MoveStageCheck } from "../shared/office-move.ts";
 export { MOVE_IN_DIR };
 /** The stage, under MOVE_IN_DIR. */
 export const MOVE_IN_STAGE = "stage";
+/** The swap file, in the move-in folder (MOVE_IN_DIR). */
+export const MOVE_IN_SWAP_FILE = "swap.json";
+/** The fresh office's entries that the swap replaced, in the move-in folder. */
+export const MOVE_IN_ASIDE = "aside";
+/** In the aside folder: stage entries the swap did not put in place (a kept
+ *  path, the old office's own unit). */
+export const MOVE_IN_FROM_STAGE = ".from-stage";
 
 /** A manifest or a record stream the stage refuses. A batch that throws it
  *  fails as a whole (the pull runs it again); a manifest that throws it

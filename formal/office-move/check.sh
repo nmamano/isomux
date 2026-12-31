@@ -176,11 +176,9 @@ for p in CancelHolds SwapWhole; do
 done
 
 # The code as it is: the rules that it does not have yet (README, Known gaps).
-TODAY=${TODAY:-'{"gateFirst", "lockEndsIn", "stripStage", "appsOff"}'}
-for p in OneLive LockHolds NoWorkingCode LockEndsCopy; do
-  q "today-$p" $p "$TODAY" $p "$S"
-done
-q today-holds holds "$TODAY" "WayBack FewSteps FinishLands Agree CopyWhole NoHalfHome RecordWins SwapWhole CancelHolds StageAtRest KnownState" "$S"
+TODAY=${TODAY:-'{"appsOff"}'}
+q today-OneLive OneLive "$TODAY" OneLive "$S"
+q today-holds holds "$TODAY" "WayBack FewSteps FinishLands Agree CopyWhole NoHalfHome RecordWins LockHolds NoWorkingCode LockEndsCopy SwapWhole CancelHolds StageAtRest KnownState" "$S"
 
 # Each witness must be reachable.
 w() { q "w-${1#W_}" "$1" '{}' "$1" "${2:-$S}"; }

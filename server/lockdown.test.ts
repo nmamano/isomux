@@ -43,6 +43,7 @@ import {
   writeCredentials,
 } from "./test-support/credential-files.ts";
 import { EXPORTS_SUBDIR } from "./office-export-jobs.ts";
+import { MOVE_IN_DIR, MOVE_IN_STATE_FILE } from "./office-move.ts";
 
 const NOW = new Date("2026-11-06T10:00:00.000Z");
 let dir = "";
@@ -675,6 +676,7 @@ describe("applyLockEffects", () => {
     const b = lockBed();
     const result = applyLockEffects({
       stateRoot: b.stateRoot,
+      home: dir,
       apps: b.apps,
       exportBaseDir: b.backup,
       now: NOW,
@@ -714,6 +716,7 @@ describe("applyLockEffects", () => {
     );
     const result = applyLockEffects({
       stateRoot: b.stateRoot,
+      home: dir,
       apps: b.apps,
       exportBaseDir: b.backup,
       now: NOW,
@@ -736,6 +739,7 @@ describe("applyLockEffects", () => {
     const b = lockBed();
     applyLockEffects({
       stateRoot: b.stateRoot,
+      home: dir,
       apps: {
         ...b.apps,
         list: () => {
@@ -756,6 +760,7 @@ describe("applyLockEffects", () => {
     const b = lockBed();
     const result = applyLockEffects({
       stateRoot: b.stateRoot,
+      home: dir,
       apps: {
         ...b.apps,
         stop: () => {
@@ -781,6 +786,64 @@ describe("applyLockEffects", () => {
       inRoot: [],
       exports: [],
       enabled: ["idle"],
+    });
+  });
+
+  // What it does to the move itself: office-move-in-lock.test.ts.
+  test("ends a move into this office before it stops the apps, and removes the copy after them", () => {
+    const b = lockBed();
+    const session = join(b.stateRoot, MOVE_IN_STATE_FILE);
+    const copy = join(dir, MOVE_IN_DIR);
+    writeFileSync(session, '{"phase":"staged"}');
+    mkdirSync(join(copy, "stage"), { recursive: true });
+    const seen: { session: boolean; copy: boolean }[] = [];
+    const look = () => ({
+      session: existsSync(session),
+      copy: existsSync(copy),
+    });
+    applyLockEffects({
+      stateRoot: b.stateRoot,
+      home: dir,
+      apps: {
+        ...b.apps,
+        stop: (name) => {
+          seen.push(look());
+          b.apps.stop(name);
+        },
+      },
+      exportBaseDir: b.backup,
+      now: NOW,
+    });
+    expect({ seen, after: look() }).toEqual({
+      seen: [{ session: false, copy: true }],
+      after: { session: false, copy: false },
+    });
+  });
+
+  test("a move into this office that cannot be ended does not stop the rest, and does not throw", () => {
+    const b = lockBed();
+    // A folder in the place of the state file: it cannot be deleted.
+    mkdirSync(join(b.stateRoot, MOVE_IN_STATE_FILE, "x"), { recursive: true });
+    const result = applyLockEffects({
+      stateRoot: b.stateRoot,
+      home: dir,
+      apps: b.apps,
+      exportBaseDir: b.backup,
+      now: NOW,
+    });
+    expect({
+      // The condition of this test: it is still there.
+      stays: existsSync(join(b.stateRoot, MOVE_IN_STATE_FILE)),
+      inRoot: inRoot(b.stateRoot),
+      exports: readdirSync(join(b.backup, EXPORTS_SUBDIR)),
+      appCalls: [...b.fake.calls].sort(),
+      result,
+    }).toEqual({
+      stays: true,
+      inRoot: [],
+      exports: [],
+      appCalls: ["disable board", "disable idle", "stop board"],
+      result: { revoked: true, appsLeft: [] },
     });
   });
 });

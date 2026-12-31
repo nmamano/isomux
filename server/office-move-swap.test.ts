@@ -438,7 +438,12 @@ function stageLeft(f: Fixture): string[] {
 }
 
 function swap(f: Fixture, onStep?: (step: string) => void) {
-  return runMoveInSwapAtBoot({ home: f.home, now: () => NOW, onStep });
+  return runMoveInSwapAtBoot({
+    home: f.home,
+    stateRoot: f.root,
+    now: () => NOW,
+    onStep,
+  });
 }
 
 describe("the swap at boot", () => {

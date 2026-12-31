@@ -141,6 +141,38 @@ test("an audit write that throws does not undo or hold the lock: the answer is o
   expect(b.stops()).toBe(1);
 });
 
+test("a move into this office ends as soon as the lock holds, long before the stop; one that cannot end does not hold the lock", async () => {
+  for (const fails of [false, true]) {
+    const b = bed();
+    b.deps.endMoveIn = () => {
+      b.events.push(
+        `move-in marker=${existsSync(join(b.stateRoot, LOCK_MARKER_FILE))} locked=${officeLockedNow()}`,
+      );
+      if (fails) throw new Error("no");
+    };
+    const result = lockOfficeFromRoute(b.deps, {
+      reason: "intrusion",
+      by: "Ann",
+      actor: ACTOR,
+    });
+    // Before the function returns: a Finish must not tell the old office that
+    // the move is done after the owner locked.
+    expect({ fails, result, events: b.events.toSorted() }).toEqual({
+      fails,
+      result: { ok: true },
+      events: [
+        "audit",
+        "move-in marker=true locked=true",
+        "sockets marker=true locked=true",
+      ],
+    });
+    await waitForStops(b, 1);
+    expect({ fails, stops: b.stops() }).toEqual({ fails, stops: 1 });
+    resetOfficeLockGate();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the reason: trimmed, 1 to LOCKDOWN_REASON_MAX characters, a string; anything else is 422 and changes nothing", async () => {
   // The longest reason passes, with spaces around it.
   const longest = bed();

@@ -388,6 +388,8 @@ describe("the new office", () => {
     const swap = (cut: boolean) =>
       runMoveInSwapAtBoot({
         home: n.home,
+        stateRoot: n.root,
+        ...NO_ROOT_MARKER,
         now: () => T0,
         onStep: (step) => {
           if (cut && step === seqOf("SWAP_END").at(-1)) throw new Error("cut");

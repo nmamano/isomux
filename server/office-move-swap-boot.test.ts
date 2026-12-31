@@ -9,6 +9,7 @@
 //   the report and audits the swap.
 // - A swap that fails boots the swap-failed server: no normal boot, swap.json
 //   stays, and its retry ends the process.
+// - A locked office does not swap (the rules: office-move-in-lock.test.ts).
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
@@ -26,6 +27,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
+import {
+  LOCK_MARKER_FILE,
+  LOCKED_READY_BODY,
+  writeStateMarker,
+} from "./lockdown.ts";
 import { MOVE_IN_DIR, MOVE_IN_STATE_FILE } from "./office-move.ts";
 import { MOVE_IN_STAGE } from "./office-move-stage.ts";
 import {
@@ -356,6 +362,7 @@ describe("the swap through the real entry", () => {
     expect(() =>
       runMoveInSwapAtBoot({
         home,
+        stateRoot: inputs.stateRoot,
         now: () => new Date(),
         onStep: () => {
           const stored = JSON.parse(
@@ -400,5 +407,38 @@ describe("the swap through the real entry", () => {
       Bun.sleep(10_000).then(() => false),
     ]);
     expect(exited).toBe(true);
+  }, 60_000);
+
+  it("a locked office with a swap that waits: the locked page and no swap; the lock's effects reach the copy in the home", async () => {
+    const home = freshHome();
+    const inputs = pendingSwap(home);
+    const copy = join(home, MOVE_IN_DIR, MOVE_IN_STAGE, ".isomux");
+    put(copy, "api-tokens.json", "old tokens");
+    writeStateMarker(inputs.stateRoot, {
+      reason: "a test",
+      by: "host",
+      now: new Date(),
+    });
+    const o = await bootEntry(home);
+    const ready = await o.get("/readyz");
+    if (!ready) console.error(o.log().slice(-3000));
+    expect(await ready?.text()).toBe(LOCKED_READY_BODY);
+    expect({
+      swapFile: existsSync(join(home, MOVE_IN_DIR, MOVE_IN_SWAP_FILE)),
+      marker: existsSync(join(inputs.stateRoot, LOCK_MARKER_FILE)),
+      users: Object.keys(
+        JSON.parse(readFileSync(join(inputs.stateRoot, "users.json"), "utf8")),
+      ),
+      copyUsers: existsSync(join(copy, "users.json")),
+      copyTokens: existsSync(join(copy, "api-tokens.json")),
+      state: existsSync(join(inputs.stateRoot, MOVE_IN_STATE_FILE)),
+    }).toEqual({
+      swapFile: true,
+      marker: true,
+      users: ["u-fresh"],
+      copyUsers: true,
+      copyTokens: false,
+      state: false,
+    });
   }, 60_000);
 });

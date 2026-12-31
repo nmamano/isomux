@@ -683,6 +683,7 @@ const appsOf = (o: Office) => lockdownApps(o.srv.appSupervisor, appRegistry);
 const effects = (o: Office) =>
   void applyLockEffects({
     stateRoot: STATE_ROOT,
+    home: dirname(STATE_ROOT),
     apps: appsOf(o),
     exportBaseDir: null,
     now: new Date(),

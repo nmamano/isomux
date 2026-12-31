@@ -42,6 +42,7 @@ import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import {
   MOVE_CANCELLED_FILE,
+  MOVE_IN_STATE_FILE,
   MOVE_STATE_FILE,
   parseMoveCode,
 } from "../office-move.ts";
@@ -1215,6 +1216,51 @@ describe("the move routes", () => {
   // owner's browser session starts a move-in, and the office's real
   // freshness read (users, agents, apps, tasks) refuses this office, which
   // has members, agents and an app, before any request to the old office.
+  it("a lockdown ends the request of a move into this office that runs, before the office stops", async () => {
+    const asked: AbortSignal[] = [];
+    const b = await boot({
+      move: {
+        ...moveSeams(),
+        moveIn: {
+          fetch: (_url: string, init: RequestInit) => {
+            asked.push(init.signal!);
+            return new Promise<Response>(() => {});
+          },
+        },
+      },
+    });
+    const c = await cast(b.srv);
+    // A move-in whose copy failed: Try again asks the old office first.
+    writeFileSync(
+      join(b.srv.stateRoot, MOVE_IN_STATE_FILE),
+      JSON.stringify({
+        phase: "failed",
+        oldOrigin: "https://old.example.com",
+        session: "s",
+        key: "k",
+        lockedAt: 1,
+        error: { code: "interrupted", message: "x" },
+        retryable: true,
+        failedAt: 1,
+      }),
+    );
+    const again = await call(
+      b.srv,
+      "POST",
+      "/api/office/move-in/pull",
+      c.owner,
+      {},
+    );
+    expect(outcome(again)).toEqual({ status: 202, code: null });
+    expect(asked.map((s) => s.aborted)).toEqual([false]);
+
+    const res = await call(b.srv, "POST", "/api/office/lockdown", c.owner, {
+      reason: "test",
+    });
+    expect(res.status).toBe(202);
+    expect(asked.map((s) => s.aborted)).toEqual([true]);
+  });
+
   it("a move-in: only an owner's session starts it; an office with members, agents and apps gets 409 office_not_fresh and the old office is never called", async () => {
     const fetched: string[] = [];
     const seams = {

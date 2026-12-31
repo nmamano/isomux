@@ -36,10 +36,9 @@ It needs Java 11 or newer and fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## Known gaps
 
-| Rule that the code does not have yet                                                                          | What breaks without it                       | Task     |
-| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | -------- |
-| `gateFirst`, `lockEndsIn`, `stripStage`: a lock of the new office stops a move into it (with `lockKeepsSwap`) | `LockHolds`, `NoWorkingCode`, `LockEndsCopy` | 471fe723 |
-| `appsOff`: the apps of the old machine stay off after a reboot                                                | `OneLive`                                    | e10bd17f |
+| Rule that the code does not have yet                           | What breaks without it | Task     |
+| -------------------------------------------------------------- | ---------------------- | -------- |
+| `appsOff`: the apps of the old machine stay off after a reboot | `OneLive`              | e10bd17f |
 
 A read-only folder in the old home (task adfa41cf) is not in the model: a test shows it.
 
@@ -70,3 +69,5 @@ A failed write stops the lock, `finishing`, swap.json, `swapping`, the cancel an
 ## Left out
 
 What is in the copy, folders outside the home, members' OS users, agent units, who may mint a code (formal/sign-in), sealing, the live pass, the copy of an office (it never locks), and a state file that cannot be read: the `move-locked` marker matters only then.
+
+A lock from inside the running office does not end the process at once, so a `done` that was out already can still be answered and write swap.json before the lock effects run. `LockNew` ends the process at once. `server/office-move-in-lock.test.ts` covers this case on the code.

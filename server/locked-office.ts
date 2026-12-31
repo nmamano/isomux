@@ -22,9 +22,15 @@ import {
 } from "./lockdown.ts";
 import { sweepExportFiles } from "./office-export-jobs.ts";
 import { killMoveForLockdown } from "./office-move.ts";
+import {
+  endMoveInForLockdown,
+  removeEndedMoveIn,
+} from "./office-move-in-lock.ts";
 
 export interface LockedOfficeOpts {
   stateRoot: string;
+  /** The office user's home, where a move into this office keeps its copy. */
+  home: string;
   port: number;
   /** "127.0.0.1" for a loopback bind; undefined binds every interface. */
   hostname?: string;
@@ -116,11 +122,14 @@ export interface LockEffectsResult {
 
 /** What a lock does to the state, at the lockdown route's stop, at the host
  *  command's lock and at every locked boot: moves the credential files aside,
- *  ends an office move, deletes owner exports, stops apps and disables their
- *  units (so a reboot does not start them), in that order. Synchronous; each
+ *  ends an office move from or into this office, deletes owner exports, stops
+ *  apps and disables their units (so a reboot does not start them), removes
+ *  the copy of a move into this office, in that order. Synchronous; each
  *  step logs its own failure and does not skip the next. */
 export function applyLockEffects(opts: {
   stateRoot: string;
+  /** The office user's home, where a move into this office keeps its copy. */
+  home: string;
   apps: LockdownApps;
   /** The backup folder, whose exports/ the lock empties; null when it cannot
    *  be read. */
@@ -147,6 +156,17 @@ export function applyLockEffects(opts: {
       console.log("[lockdown] ended the office move");
   } catch (err) {
     console.error("[lockdown] could not end the office move:", err);
+  }
+  try {
+    const moveIn = endMoveInForLockdown(opts);
+    if (moveIn === "ended")
+      console.log("[lockdown] ended the move into this office");
+    else if (moveIn === "waits")
+      console.log(
+        "[lockdown] the move into this office waits for the unlock, without the sign-ins of the old office",
+      );
+  } catch (err) {
+    console.error("[lockdown] could not end the move into this office:", err);
   }
   // No owner export survives a lock (task cdd7883d, slice 4).
   try {
@@ -177,6 +197,14 @@ export function applyLockEffects(opts: {
     appsUnknown = true;
     console.error("[lockdown] could not disable the apps:", err);
   }
+  try {
+    removeEndedMoveIn(opts);
+  } catch (err) {
+    console.error(
+      "[lockdown] could not remove the copy of the old office:",
+      err,
+    );
+  }
   return {
     revoked,
     appsLeft: [...appsLeft],
@@ -193,6 +221,7 @@ export async function startLockedOffice(
   // Journal only: the host command or the lockdown route audited the lock.
   applyLockEffects({
     stateRoot: opts.stateRoot,
+    home: opts.home,
     apps: opts.apps,
     exportBaseDir: opts.exportBaseDir,
     now: new Date(),

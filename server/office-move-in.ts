@@ -309,6 +309,10 @@ export interface MoveIn {
   /** At boot: a phase from `locking` on with no job -> `failed`
    *  (interrupted, retryable). */
   recoverAtBoot(): void;
+  /** The office is locked: the jobs end, and from here no write of the state
+   *  file and no `done`. A finish whose `done` is out already still writes
+   *  swap.json, when the copy is there. */
+  endForLock(): void;
   /** Resolves when no job runs (tests). */
   settled(): Promise<void>;
 }
@@ -680,11 +684,16 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   /** The lock stops the live pass: it ends `stopped`, not `failed`. */
   let liveStopping = false;
   let liveProgress: MoveInProgress | null = null;
+  /** The office is locked (endForLock): memory reaches the disk no more. */
+  let endedByLock = false;
+  const lockedFail = () =>
+    new MoveInFail("office_locked", "This office is locked.", false, 409);
   /** A cancel bumps it; a job of an older generation writes nothing. */
   let generation = 0;
 
   /** The file first: a write that fails leaves the move as it was. */
   const writeState = (next: MoveInState) => {
+    if (endedByLock) throw lockedFail();
     saveMoveInState(stateFile, next);
     state = next;
   };
@@ -694,6 +703,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
    *  holds that phase, which a boot recovers from. */
   const landState = (next: MoveInState) => {
     state = next;
+    if (endedByLock) return;
     try {
       saveMoveInState(stateFile, next);
     } catch (err) {
@@ -2374,6 +2384,8 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             swapRefusalMessage(refusals[0]),
             { refusals },
           );
+        // No `done` after a lock: the old office stays as it is.
+        if (endedByLock) throw lockedFail();
         const { error: _lastError, ...back } = s;
         // A finish that went back can have left it. With it, a boot swaps.
         deleteMoveInFile(swapFile);
@@ -2445,6 +2457,15 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           }
         }
         // The old office is MOVED: from here, only writes.
+        if (endedByLock) {
+          // A lock while `done` was out. swap.json keeps the copy for the
+          // boot after the unlock, unless the lock removed the copy already.
+          if (existsSync(join(moveInDir, MOVE_IN_STAGE)))
+            ownWrite(() =>
+              writeMoveInSwapFile(deps.home, { inputs, ops: null }),
+            );
+          throw lockedFail();
+        }
         try {
           ownWrite(() => writeMoveInSwapFile(deps.home, { inputs, ops: null }));
           writeState({
@@ -2704,6 +2725,13 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         retryable: true,
         failedAt: deps.now().getTime(),
       });
+    },
+
+    endForLock() {
+      endedByLock = true;
+      generation++;
+      jobAbort?.abort();
+      liveAbort?.abort();
     },
 
     async settled() {

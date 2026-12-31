@@ -38,20 +38,27 @@
     {
       "path": "server/locked-office.ts",
       "symbols": {
-        "applyLockEffects": "714364de3491a79015fd444ee2b123cb27870e39ff09a86e79e9f03c41633bbb"
+        "applyLockEffects": "12ffc64e1c7130116b299d498860cf1358e6140ea37afa80916b4826f070bc3c"
+      }
+    },
+    {
+      "path": "server/office-move-in-lock.ts",
+      "symbols": {
+        "endMoveInForLockdown": "2d43c7f2a35eee94967b35f7969ae62732a21fca1a2d45a139e475c17fbbda21",
+        "removeEndedMoveIn": "fe2b1daf91018cde0cad8b2bc8bb08992cb4cce6f2ecc1fa3724ac1f5cd48643"
       }
     },
     {
       "path": "server/office-move-in.ts",
       "symbols": {
-        "createMoveIn.writeState": "a3693658d214671cb676d29aa05a136c060ea07b7997ce8c112dda8b1c5e9400",
-        "createMoveIn.landState": "c2fe5f85455486dfa1624af752595bc3688d9c8f39612c0c67a89f1b734f7ddf",
+        "createMoveIn.writeState": "c208458f1b62f233b644c9e767d38b0ed982cc056319e3cab28cabc08a211721",
+        "createMoveIn.landState": "95f0381551416dca97ea2d7445033cbc5b28a0c2ff611bf9db3466254e353397",
         "createMoveIn.landFailed": "3002ba07e89a2580f1035b1df1373cd8c752096fc2b458736bd99ea6c7c99d07",
         "createMoveIn.fail": "d35702f1e5f5dc8d588eb1a0d823cb40c625e42de45d68758e68ccb4c2674811",
         "createMoveIn.waitForLockedOffice": "324f83f5076f53bcb3736f849ab33ea7e9d20d5718687b3d3ff222a36026bdc4",
         "createMoveIn.pull": "7c67ef1eaa9a43d397f4c4c6761d2818d2b7faec83b35762eb322f3c3163609f",
         "createMoveIn.oldStateAfterDone": "0270356013d0275268416755b83df42a32102b5292177fabc5b023a3fecaaea8",
-        "createMoveIn.api": "ec57ff9eb547a81f4b9cdeb5cf4f6757c2cbe4d6ff05514e1481dd0852dc84f6"
+        "createMoveIn.api": "2b2f27590b755cd37ed8e1c839d519466c560095d6d7bd71efebfd39b8c16c50"
       }
     },
     {
@@ -72,7 +79,7 @@
       "symbols": {
         "writeMoveInSwapFile": "a7c4a73eabd4e61dcaf89a97bdf91b0041016c11d8645fd2801d26dc35c9900b",
         "readMoveInSwapFile": "861dec6575548e399a2ef24fbfecebcfe3cd721ec739f4009eb0176be7d56b01",
-        "runMoveInSwapAtBoot": "4f0343e8e38ecfb0c6249fbd41e9b03b6a588ddf286293587c15dd3a5de54875"
+        "runMoveInSwapAtBoot": "6b57d47f0c0470af8df6944623cb695340662e028abcba9b4acb8920aca084a3"
       }
     }
   ]

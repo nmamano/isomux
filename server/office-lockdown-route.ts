@@ -39,6 +39,9 @@ export interface OfficeLockdownDeps {
   /** Slice 4 of the office move: stops a live pull in flight and deletes
    *  the move scratch (a lock wins over a move). */
   endMovePull?(): void;
+  /** Stops a move into this office that runs in this process
+   *  (MoveIn.endForLock). */
+  endMoveIn?(): void;
   /** Writes the audit row. */
   audit(input: { actor: AuditActor; reason: string }): void;
   /** Stops the process after the response is sent. Production:
@@ -90,6 +93,11 @@ export function lockOfficeFromRoute(
     deps.endMovePull?.();
   } catch (err) {
     console.error("[lockdown] could not end the office move's pull:", err);
+  }
+  try {
+    deps.endMoveIn?.();
+  } catch (err) {
+    console.error("[lockdown] could not stop the move into this office:", err);
   }
   try {
     deps.audit({ actor: input.actor, reason });

@@ -76,6 +76,10 @@ import {
   moveBootMode,
   readMoveState,
 } from "../server/office-move.ts";
+import {
+  endMoveInForLockdown,
+  moveInHalfSwapped,
+} from "../server/office-move-in-lock.ts";
 import { createAppRegistry } from "../server/app-registry.ts";
 import { memberOsUserStateAt } from "../server/member-os-users.ts";
 import {
@@ -547,11 +551,7 @@ class Rescue {
       );
       return 1;
     }
-    recordLockAudit(stateRoot, "lockdown", {
-      actor: RESCUE_ACTOR,
-      reason,
-      now: this.host.now(),
-    });
+    this.audit("lockdown", reason);
     const killed = await this.killLeftovers();
     if (killed.length > 0)
       this.out.log(`Ended ${killed.length} office process(es) left running.`);
@@ -593,11 +593,7 @@ class Rescue {
       return 1;
     }
     if (!this.unlockState()) return 1;
-    recordLockAudit(stateRoot, "unlock", {
-      actor: RESCUE_ACTOR,
-      reason: "",
-      now: this.host.now(),
-    });
+    this.audit("unlock", "");
     if (!this.unitEnabled()) this.svc("enable", "--now", serviceName);
     else if (this.unitState() === "active") this.svc("restart", serviceName);
     else this.svc("start", serviceName);
@@ -613,11 +609,31 @@ class Rescue {
     return ready ? 0 : 1;
   }
 
-  // Moves the credentials aside, then removes the state marker
+  // The audit row of the lock or the unlock. None on a half-swapped home:
+  // opening its database can destroy the old office's rows.
+  private audit(kind: "lockdown" | "unlock", reason: string): void {
+    if (moveInHalfSwapped(this.host.home)) {
+      this.out.log(
+        "Not written to the audit log: a move into this office stopped halfway.",
+      );
+      return;
+    }
+    recordLockAudit(this.config.stateRoot, kind, {
+      actor: RESCUE_ACTOR,
+      reason,
+      now: this.host.now(),
+    });
+  }
+
+  // Ends a move into this office and moves the credentials aside, again for a
+  // lock whose effects did not run, then removes the state marker
   // (unlockStateMarker). A failure keeps the marker: the office stays locked.
   private unlockState(): boolean {
+    const { stateRoot } = this.config;
     try {
-      unlockStateMarker(this.config.stateRoot, this.host.now());
+      if (existsSync(join(stateRoot, LOCK_MARKER_FILE)))
+        endMoveInForLockdown({ stateRoot, home: this.host.home });
+      unlockStateMarker(stateRoot, this.host.now());
     } catch (err) {
       this.out.err(
         `Could not revoke the sign-ins from before the lock, so the office stays locked: ${err instanceof Error ? err.message : String(err)}`,
@@ -957,6 +973,7 @@ class Rescue {
     const { stateRoot } = this.config;
     const result = applyLockEffects({
       stateRoot,
+      home: this.host.home,
       apps: hostLockdownApps(stateRoot, this.host.home, this.host),
       exportBaseDir: backupDirOf(stateRoot),
       now: this.host.now(),
@@ -992,11 +1009,7 @@ class Rescue {
         return this.unlockState() ? 0 : 1;
       case "audit":
         if (rest[1] !== "lockdown" && rest[1] !== "unlock") break;
-        recordLockAudit(stateRoot, rest[1], {
-          actor: RESCUE_ACTOR,
-          reason: args.reason,
-          now,
-        });
+        this.audit(rest[1], args.reason);
         return 0;
       case "lock-effects":
         this.lockEffects();

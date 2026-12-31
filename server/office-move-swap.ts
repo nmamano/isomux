@@ -7,8 +7,8 @@
 // - keep: every path of the home that the new box's move scope leaves out
 //   (out or bound: its code folder, caches, the files bound to its origin,
 //   its SSH login keys, the move's own files, the move-in folder), the office id, the
-//   new office's own user unit, and its mail settings unless the old office
-//   brings an SMTP account. The kept paths stay where they are.
+//   lock marker, the new office's own user unit, and its mail settings unless
+//   the old office brings an SMTP account. The kept paths stay where they are.
 // - ops: renames one level at a time ("a swap with holes"). A folder with a
 //   kept path inside is entered; any other entry moves whole. The first swap
 //   boot computes the ops from the home as it is then and writes them to
@@ -37,6 +37,11 @@ import { errMessage } from "../shared/errors.ts";
 import { lowercaseKey } from "../shared/identity.ts";
 import { isBackupEntryName } from "./backup.ts";
 import {
+  LOCK_MARKER_FILE,
+  readLockState,
+  ROOT_MARKER_DIR,
+} from "./lockdown.ts";
+import {
   MOVE_IN_DIR,
   MOVE_IN_STATE_FILE,
   MOVE_MEMBERS_DIR,
@@ -48,7 +53,13 @@ import {
   moveScope,
   type MoveEntryKind,
 } from "./office-move-scope.ts";
-import { MOVE_IN_STAGE, removeMoveTree } from "./office-move-stage.ts";
+import {
+  MOVE_IN_ASIDE,
+  MOVE_IN_FROM_STAGE,
+  MOVE_IN_STAGE,
+  MOVE_IN_SWAP_FILE,
+  removeMoveTree,
+} from "./office-move-stage.ts";
 import { clearMoveInOutside } from "./office-move-outside.ts";
 import { writeUnitsRecord, type AgentUnit } from "./office-move-units.ts";
 import { OFFICE_CONFIG_BOX_KEYS } from "./persistence.ts";
@@ -62,13 +73,7 @@ import type { CopySetup } from "./office-copy-setup.ts";
 import type { MoveInReport, MoveInReportInput } from "../shared/office-move.ts";
 import { atomicWriteFileSync } from "./persistence/base.ts";
 
-/** The swap file, in the move-in folder (MOVE_IN_DIR). */
-export const MOVE_IN_SWAP_FILE = "swap.json";
-/** The fresh office's entries that the swap replaced, in the move-in folder. */
-export const MOVE_IN_ASIDE = "aside";
-/** In the aside folder: stage entries the swap did not put in place (a kept
- *  path, the old office's own unit). */
-export const MOVE_IN_FROM_STAGE = ".from-stage";
+export { MOVE_IN_ASIDE, MOVE_IN_FROM_STAGE, MOVE_IN_SWAP_FILE };
 
 /** The most entries the walk of the fresh home reads before it refuses (a
  *  fresh home is small). */
@@ -376,10 +381,13 @@ function* keepWalk(inputs: MoveInSwapInputs): Generator<void, string[]> {
       }
     }
   }
-  if (scope.stateRootRel !== null) {
-    const id = `${scope.stateRootRel}/office-id`;
-    if (exists(join(home, id))) keep.add(id);
-  }
+  // The lock marker too: it can be written after the boot read the lock and
+  // before this plan. One written after the plan is in no op, so it stays.
+  if (scope.stateRootRel !== null)
+    for (const name of ["office-id", LOCK_MARKER_FILE]) {
+      const p = `${scope.stateRootRel}/${name}`;
+      if (exists(join(home, p))) keep.add(p);
+    }
   for (const p of unitPaths(home, home, inputs.newOfficeUnit)) keep.add(p);
   return [...keep].sort();
 }
@@ -942,9 +950,13 @@ function pauseCopy(
 }
 
 /** At boot, before moveBootMode and before any state module reads the disk.
- *  No swap.json: nothing. */
+ *  No swap.json, or a locked office: nothing. The swap then waits for the
+ *  boot after the unlock. */
 export function runMoveInSwapAtBoot(input: {
   home: string;
+  stateRoot: string;
+  /** Where the root marker is (default ROOT_MARKER_DIR). */
+  rootMarkerDir?: string;
   now(): Date;
   /** Test seam: called with a name before each op and each step (the plan's
    *  write included). A throw from it stands for a crash at that point: it
@@ -952,6 +964,11 @@ export function runMoveInSwapAtBoot(input: {
   onStep?: (step: string) => void;
 }): MoveInSwapBoot {
   const { home } = input;
+  if (
+    readLockState(input.stateRoot, input.rootMarkerDir ?? ROOT_MARKER_DIR)
+      .locked
+  )
+    return { kind: "none" };
   const at = (step: string) => input.onStep?.(step);
   const run = (step: string, fn: () => void) => {
     at(step);

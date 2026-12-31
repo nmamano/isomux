@@ -109,7 +109,7 @@ Step == [g EXCEPT !.steps = IF g.calm /\ @ <= MaxSteps THEN @ + 1 ELSE @]
 Tell(h, m) == IF m.pair = 0 THEN h ELSE [h EXCEPT !.told[m.pair] = m.lk]
 
 \* `must`: a ready copy whose old office knows it, or a swap that waits for a
-\* boot, also behind a lock.
+\* boot, also behind a lock (the lock leaves the phase none).
 Calm(goal) ==
   /\ ~g.calm
   /\ g' = [g EXCEPT !.calm = TRUE, !.goal = goal,
@@ -117,7 +117,7 @@ Calm(goal) ==
                 /\ \/ /\ n.d.ph \in {"staged", "incomplete", "finishing"}
                       /\ o.st \in {"move", "moved"} /\ o.pair = n.d.pair /\ o.sess
                       /\ ~o.rec /\ ~o.lockd /\ ~n.lockd
-                   \/ n.swap /\ n.proc # "normal" /\ n.d.ph \in {"finishing", "swapping"}]
+                   \/ n.swap /\ n.proc # "normal" /\ n.d.ph \in {"finishing", "swapping", "none"}]
   /\ UNCHANGED <<o, n, net>>
 
 (* ---- the old office ----------------------------------------------------- *)
@@ -482,28 +482,35 @@ NewCrash ==
   /\ g' = [g EXCEPT !.crash = @ + 1]
   /\ UNCHANGED o
 
+\* `taint`: the stage holds sign-ins that a lock found there.
 LockNew ==
   /\ ~g.calm /\ g.act < MaxAct /\ ~n.lockd
   /\ n' = [n EXCEPT !.lockd = TRUE, !.proc = "down", !.m = NoPairing,
                     !.wait = "none", !.ans = "none", !.pc = "none",
-                    !.taint = @ \/ (n.stage.there /\ "stripStage" \in Off)]
+                    !.taint = @ \/ n.stage.there]
   /\ net' = {[r EXCEPT !.live = FALSE] : r \in net}
   /\ g' = [g EXCEPT !.act = @ + 1, !.lockN = TRUE]
   /\ UNCHANGED o
 
+\* The sign-ins leave the stage, at the lock effects and again at the unlock.
+\* code: server/office-move-in-lock.ts endMoveInForLockdown
+Strip(x) == [x EXCEPT !.taint = @ /\ "stripStage" \in Off]
+
 UnlockNew ==
   /\ n.proc = "lockdown"
-  /\ n' = [n EXCEPT !.lockd = FALSE, !.proc = "down"]
+  /\ n' = [Strip(n) EXCEPT !.lockd = FALSE, !.proc = "down"]
   /\ g' = [g EXCEPT !.lockN = FALSE]
   /\ UNCHANGED <<o, net>>
 
-\* What the lock leaves of a move into this office. After `done` the copy
-\* stays: the old office is MOVED.
+\* What the lock effects leave of a move into this office. With swap.json the
+\* copy stays: the old office is MOVED. The state goes also then: the swap
+\* needs swap.json only.
+\* code: server/office-move-in-lock.ts endMoveInForLockdown, removeEndedMoveIn
 Locked(x) ==
   IF "lockEndsIn" \in Off THEN x
   ELSE IF x.home.st = "moved" THEN x
-  ELSE IF x.swap /\ On("lockKeepsSwap") THEN [x EXCEPT !.d = [NoPairing EXCEPT !.ph = "swapping"]]
-  ELSE [x EXCEPT !.d = NoPairing, !.stage = NoStage, !.swap = FALSE]
+  ELSE IF x.swap /\ On("lockKeepsSwap") THEN [x EXCEPT !.d = NoPairing]
+  ELSE [x EXCEPT !.d = NoPairing, !.stage = NoStage, !.swap = FALSE, !.taint = FALSE]
 
 \* code: server/office-move-in.ts recoverAtBoot
 Recovered ==
@@ -519,7 +526,7 @@ SwapWaits == n.swap /\ ~("wholeHome" \in Off /\ n.home.st = "half")
 NewBoot ==
   /\ n.proc = "down"
   /\ IF n.lockd /\ (On("gateFirst") \/ ~SwapWaits)
-     THEN n' = [Locked(n) EXCEPT !.proc = "lockdown"] /\ g' = g
+     THEN n' = [Strip(Locked(n)) EXCEPT !.proc = "lockdown"] /\ g' = g
      ELSE IF SwapWaits THEN n' = [n EXCEPT !.proc = "swap"] /\ g' = g
      ELSE Lands([n EXCEPT !.proc = "normal"], Recovered, Tell(g, Recovered))
   /\ UNCHANGED <<o, net>>
