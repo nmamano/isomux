@@ -63,10 +63,15 @@
         "createMoveIn.landState": "95f0381551416dca97ea2d7445033cbc5b28a0c2ff611bf9db3466254e353397",
         "createMoveIn.landFailed": "3002ba07e89a2580f1035b1df1373cd8c752096fc2b458736bd99ea6c7c99d07",
         "createMoveIn.fail": "d35702f1e5f5dc8d588eb1a0d823cb40c625e42de45d68758e68ccb4c2674811",
-        "createMoveIn.waitForLockedOffice": "324f83f5076f53bcb3736f849ab33ea7e9d20d5718687b3d3ff222a36026bdc4",
         "createMoveIn.pull": "7630cc860def8c47c145931b7360e221cfeca3645d8a8d73dc7e21e88c9a71c8",
-        "createMoveIn.oldStateAfterDone": "0270356013d0275268416755b83df42a32102b5292177fabc5b023a3fecaaea8",
         "createMoveIn.api": "d30467a214958cca03c80817de5123cc56017654ce30890054f08b35b3c730a0"
+      }
+    },
+    {
+      "path": "server/office-move-in-client.ts",
+      "symbols": {
+        "createOldOfficeClient.waitForLockedOffice": "324f83f5076f53bcb3736f849ab33ea7e9d20d5718687b3d3ff222a36026bdc4",
+        "createOldOfficeClient.oldStateAfterDone": "0270356013d0275268416755b83df42a32102b5292177fabc5b023a3fecaaea8"
       }
     },
     {

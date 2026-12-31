@@ -123,7 +123,7 @@ AES-256-GCM. Each response starts with a fresh random 32-byte salt. The response
 
 ## The new office (slice 2b)
 
-`server/office-move-in.ts` runs the move on the new office, with its state file in `server/office-move-in-state.ts` and its request helpers in `server/office-move-in-client.ts`; `server/office-move-stage.ts` writes the stage.
+`server/office-move-in.ts` runs the move on the new office, with its state file in `server/office-move-in-state.ts` and its requests to the old office in `server/office-move-in-client.ts`. `server/office-move-in-places.ts` says where each part of the copy lands, `server/office-move-in-pass.ts` runs one pass of the copy, and `server/office-move-stage.ts` writes the stage.
 
 ### Owner routes
 

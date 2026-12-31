@@ -270,7 +270,7 @@ export function sweepMovedHomes(
   return removed;
 }
 
-// ---- the move-in (office-move-in.ts) ----
+// ---- the move-in ----
 
 type JsonObject = Record<string, unknown>;
 

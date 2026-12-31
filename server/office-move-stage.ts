@@ -19,7 +19,7 @@
 //   manifest order, for the next pass; `keep` moves such a file from the
 //   last pass's stage in place of `prepare`.
 //
-// Pure fs, no network: the pull job (office-move-in.ts) drives it.
+// Pure fs, no network: a pass (office-move-in-pass.ts) drives it.
 
 import {
   closeSync,

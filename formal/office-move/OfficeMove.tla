@@ -334,7 +334,8 @@ Retry ==
   /\ UNCHANGED <<o, net>>
 
 \* The manifest of a pull. The last stage goes.
-\* code: server/office-move-in.ts waitForLockedOffice, pull
+\* code: server/office-move-in-client.ts waitForLockedOffice
+\* code: server/office-move-in.ts pull
 PullStart ==
   /\ NewIdle /\ n.m.ph = "waiting" /\ g.mids < ManifestMax
   /\ OldSays(n.m.pair) = "move" /\ o.proc = "movelocked"
@@ -411,7 +412,8 @@ Lost(a) == \/ <<a, "manifest_not_served">> \in DONE_ANSWERS
            \/ "lostByCode" \in Off /\ <<a, "not_locked">> \in DONE_ANSWERS
 
 \* No 200: the old office's state says whether it got `done`.
-\* code: server/office-move-in.ts finish, oldStateAfterDone
+\* code: server/office-move-in.ts finish
+\* code: server/office-move-in-client.ts oldStateAfterDone
 DoneAnswered ==
   /\ n.proc = "normal" /\ n.wait = "done" /\ n.ans # "none"
   /\ LET s == IF n.ans = "ok" THEN "moved" ELSE OldSays(n.m.pair)

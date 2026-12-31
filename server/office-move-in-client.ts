@@ -1,9 +1,18 @@
-// The requests of a move into this office to the old office: one failure type
-// with what the owner sees, the time and size limits of an answer, and the
-// reading of an error answer. office-move-in.ts sends them.
+// The client of the old office, for a move into this office: its requests, one
+// failure type with what the owner sees, the time and size limits of an answer,
+// and the reading of an answer. office-move-in.ts and office-move-in-pass.ts
+// call it.
 
+import { isAbsolute, normalize } from "node:path";
 import { errMessage } from "../shared/errors.ts";
-import { MoveSealError } from "./office-move-pull.ts";
+import type { MoveInDeps } from "./office-move-in.ts";
+import type { MoveInPairing } from "./office-move-in-state.ts";
+import {
+  MoveSealError,
+  openMoveStream,
+  type MoveSealContext,
+} from "./office-move-pull.ts";
+import type { MoveBoxInfo, MoveOfficeUnit } from "./office-move.ts";
 
 /** A failure of the move-in with what the owner sees. */
 export class MoveInFail extends Error {
@@ -182,4 +191,276 @@ export function answerFail(status: number, body: unknown): MoveInFail {
     status,
     Object.keys(extra).length > 0 ? extra : undefined,
   );
+}
+
+/** A service unit's file name. */
+const UNIT_NAME_RE = /^[A-Za-z0-9:_.@\\-]+\.service$/;
+
+/** A box in an answer of the old office, or null when it does not parse. */
+export function asBox(v: unknown): MoveBoxInfo | null {
+  if (!isObject(v)) return null;
+  const nullable = (x: unknown) => x === null || typeof x === "string";
+  if (
+    !nullable(v.release) ||
+    !nullable(v.commit) ||
+    typeof v.homePath !== "string" ||
+    typeof v.stateRoot !== "string"
+  )
+    return null;
+  // Slice 2c-1: the old office's own unit (null: a system unit or none). An
+  // answer without the key comes from an older release.
+  const u = v.officeUnit;
+  let officeUnit: MoveOfficeUnit | null;
+  if (u === null) officeUnit = null;
+  // The swap renames by these: a unit file name, and an absolute path with
+  // no "." or ".." in it, never a path that leaves the stage.
+  else if (
+    isObject(u) &&
+    typeof u.name === "string" &&
+    UNIT_NAME_RE.test(u.name) &&
+    (u.fragmentPath === null ||
+      (typeof u.fragmentPath === "string" &&
+        isAbsolute(u.fragmentPath) &&
+        normalize(u.fragmentPath) === u.fragmentPath))
+  )
+    officeUnit = { name: u.name, fragmentPath: u.fragmentPath };
+  else return null;
+  return {
+    release: v.release,
+    commit: v.commit,
+    homePath: v.homePath,
+    stateRoot: v.stateRoot,
+    officeUnit,
+  };
+}
+
+export type OldOfficeClient = ReturnType<typeof createOldOfficeClient>;
+
+/** The requests to the old office. They keep no state of the move. */
+export function createOldOfficeClient(
+  deps: Pick<MoveInDeps, "fetch" | "timing" | "limits">,
+) {
+  const signalFor = (job: AbortSignal | null, ms: number) => {
+    const t = AbortSignal.timeout(ms);
+    return job ? AbortSignal.any([job, t]) : t;
+  };
+
+  /** One JSON request to the old office. */
+  const requestJson = async (
+    origin: string,
+    method: "GET" | "POST",
+    path: string,
+    opts: { session?: string; body?: unknown; signal?: AbortSignal | null },
+  ): Promise<{ status: number; body: unknown }> => {
+    const signal = signalFor(opts.signal ?? null, deps.timing.requestMs);
+    const headers: Record<string, string> = {};
+    if (opts.session) headers.Authorization = `Bearer ${opts.session}`;
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    const run = async () => {
+      let res: Response;
+      try {
+        res = await deps.fetch(`${origin}${path}`, {
+          method,
+          headers,
+          ...(opts.body !== undefined
+            ? { body: JSON.stringify(opts.body) }
+            : {}),
+          redirect: "error",
+          signal,
+        });
+      } catch (err) {
+        throw unreachable(err);
+      }
+      const text = await readCapped(res, deps.limits.jsonMaxBytes);
+      let body: unknown = null;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        body = null;
+      }
+      return { status: res.status, body };
+    };
+    return withTimeout(run(), deps.timing.requestMs, `${method} ${path}`);
+  };
+
+  /** A sealed stream of the old office, opened and idle-limited. */
+  const requestSealed = async (
+    s: MoveInPairing,
+    method: "GET" | "POST",
+    path: string,
+    body: unknown,
+    ctx: MoveSealContext,
+    signal: AbortSignal,
+  ): Promise<AsyncGenerator<Uint8Array>> => {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${s.session}`,
+    };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    // Aborted when the headers do not come in time; after them the body's
+    // idle limit takes over (a time limit would cut a long batch).
+    const request = new AbortController();
+    const requestSignal = AbortSignal.any([signal, request.signal]);
+    const run = async () => {
+      try {
+        return await deps.fetch(`${s.oldOrigin}${path}`, {
+          method,
+          headers,
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          redirect: "error",
+          signal: requestSignal,
+        });
+      } catch (err) {
+        throw unreachable(err);
+      }
+    };
+    const res = await withTimeout(
+      run(),
+      deps.timing.requestMs,
+      `${method} ${path}`,
+      () => request.abort(),
+    );
+    if (res.status !== 200) {
+      const text = await readCapped(res, deps.limits.jsonMaxBytes).catch(
+        () => "",
+      );
+      let b: unknown = null;
+      try {
+        b = JSON.parse(text);
+      } catch {
+        b = null;
+      }
+      throw answerFail(res.status, b);
+    }
+    if (!res.body)
+      throw new MoveInFail("old_office_empty", "The old office sent no body.");
+    return openMoveStream(
+      Buffer.from(s.key, "base64url"),
+      ctx,
+      idleLimited(res.body, deps.timing.idleMs, requestSignal),
+    );
+  };
+
+  /** Polls a job route of the old office until `done` gives a value. */
+  const poll = async <T>(
+    s: MoveInPairing,
+    path: string,
+    waitMs: number,
+    what: string,
+    signal: AbortSignal,
+    done: (body: JsonObject) => T | null,
+  ): Promise<T> => {
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      const r = await requestJson(s.oldOrigin, "GET", path, {
+        session: s.session,
+        signal,
+      });
+      if (r.status !== 200) throw answerFail(r.status, r.body);
+      if (!isObject(r.body))
+        throw new MoveInFail(
+          "old_office_answer",
+          "The old office's answer does not parse.",
+        );
+      if (r.body.state === "failed")
+        throw new MoveInFail(
+          `${what}_failed`,
+          typeof r.body.error === "string"
+            ? r.body.error
+            : `The old office's ${what} failed.`,
+        );
+      const v = done(r.body);
+      if (v !== null) return v;
+      if (Date.now() > deadline)
+        throw new MoveInFail(
+          `${what}_timeout`,
+          `The old office's ${what} took too long.`,
+        );
+      await sleep(deps.timing.pollMs, signal);
+    }
+  };
+
+  const startPreflight = async (
+    pair: MoveInPairing,
+    signal: AbortSignal | null,
+  ): Promise<string> => {
+    const r = await requestJson(pair.oldOrigin, "POST", "/api/move/preflight", {
+      session: pair.session,
+      signal,
+    });
+    if (r.status !== 202 || !isObject(r.body) || typeof r.body.id !== "string")
+      throw answerFail(r.status, r.body);
+    return r.body.id;
+  };
+
+  /** The old office restarts into the MOVE-locked server. */
+  const waitForLockedOffice = async (
+    pair: MoveInPairing,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const back = Date.now() + deps.timing.restartWaitMs;
+    for (;;) {
+      let st: string | null = null;
+      try {
+        const r = await requestJson(pair.oldOrigin, "GET", "/api/move/status", {
+          session: pair.session,
+          signal,
+        });
+        if (
+          r.status === 200 &&
+          isObject(r.body) &&
+          typeof r.body.state === "string"
+        )
+          st = r.body.state;
+        else if (r.status === 401) throw answerFail(r.status, r.body);
+      } catch (err) {
+        if (err instanceof MoveInFail && err.status === 401) throw err;
+        if (signal.aborted) throw err;
+        // Down while it restarts.
+      }
+      if (st === "move") break;
+      if (st !== null && st !== "paired")
+        throw new MoveInFail(
+          "old_office_state",
+          `The old office is in the state "${st}", not locked for the move.`,
+          false,
+        );
+      if (Date.now() > back)
+        throw new MoveInFail(
+          "old_office_not_back",
+          "The old office did not come back locked for the move.",
+        );
+      await sleep(deps.timing.pollMs, signal);
+    }
+  };
+
+  /** The old office's state after a `done` that did not answer 200: its
+   *  state, "gone" (it no longer knows the session), or null (no answer). */
+  const oldStateAfterDone = async (
+    pair: MoveInPairing,
+  ): Promise<string | null> => {
+    try {
+      const r = await requestJson(pair.oldOrigin, "GET", "/api/move/status", {
+        session: pair.session,
+      });
+      if (r.status === 401) return "gone";
+      if (
+        r.status === 200 &&
+        isObject(r.body) &&
+        typeof r.body.state === "string"
+      )
+        return r.body.state;
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    requestJson,
+    requestSealed,
+    poll,
+    startPreflight,
+    waitForLockedOffice,
+    oldStateAfterDone,
+  };
 }

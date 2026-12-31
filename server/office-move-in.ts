@@ -5,57 +5,32 @@
 // stage (office-move-stage.ts) and checks the copy. Slice 2b ends at
 // `staged`: it does not send `done` (2c sends it, with the swap at boot).
 //
+// This file has the state, the jobs and the answers of the routes.
+// office-move-in-client.ts asks the old office, office-move-in-places.ts says
+// where each part lands here, and office-move-in-pass.ts copies.
+//
 // The state file (office-move-in-state.ts) keeps the old office's origin, the
 // move session and the key. Nothing of them goes in a status answer. The pull
 // job lives in this process only: a boot that finds a phase from `locking` on
 // sets `failed` (interrupted).
 
 import {
-  checkMoveInFolder,
-  createMoveOutsideScope,
   dropMoveInOutside,
-  readMoveInOutside,
-  writeMoveInOutside,
   type MoveInFolderFs,
 } from "./office-move-outside.ts";
 import {
-  memberHomesHere,
   membersBlockedMessage,
   membersOfSummary,
-  MOVED_MEMBER_ID,
   preflightMembers,
-  readUseraddHomeBase,
   type MemberHere,
-  type MemberListed,
   type MemberToMove,
 } from "./office-move-members-in.ts";
-import {
-  memberUserCommands,
-  memberUserSupport,
-} from "./member-os-user-view.ts";
-import { passwdEntry } from "./office-move-member-wiring.ts";
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from "node:fs";
-import { userInfo } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { AuditActor } from "../shared/audit.ts";
 import { errMessage } from "../shared/errors.ts";
 import type {
-  MoveInFolderCheck,
   MoveInLive,
-  MoveOutsideFolder,
-  MoveOutsideLeft,
   MoveInPreflight,
   MoveInProgress,
   MoveInStartBlocker,
@@ -63,7 +38,6 @@ import type {
 } from "../shared/office-move.ts";
 import { MOVE_COPY_OUTDATED } from "../shared/office-move.ts";
 import {
-  MOVE_IN_DIR,
   MOVE_IN_STATE_FILE,
   moveStateRootRefusal,
   parseMoveCode,
@@ -84,45 +58,32 @@ import {
   type MoveInSwapRefusal,
 } from "./office-move-swap.ts";
 import type { AgentUnit } from "./office-move-units.ts";
+import { type MoveExcludedUnit } from "./office-move-pull.ts";
 import {
-  compareMoveWalkOrder,
-  moveItemsHash,
-  openMoveStream,
-  readMoveRecords,
-  type MoveExcludedUnit,
-  type MoveManifestEntry,
-  type MoveSealContext,
-} from "./office-move-pull.ts";
-import {
-  createMoveScope,
-  moveAlwaysFetch,
-  type MoveScope,
-} from "./office-move-scope.ts";
-import {
-  createMoveStage,
   removeMoveTree,
-  MOVE_IN_LEDGER,
   MOVE_IN_STAGE,
-  MoveStageError,
-  readMoveLedger,
-  type MoveLedgerRow,
-  type MoveStage,
-  type MoveStageBatch,
   type MoveStageCheck,
-  type MoveStageItem,
 } from "./office-move-stage.ts";
 import {
   answerFail,
+  asBox,
   asFail,
-  idleLimited,
+  createOldOfficeClient,
   isObject,
   MoveInFail,
-  readCapped,
-  sleep,
-  unreachable,
   withTimeout,
-  type JsonObject,
 } from "./office-move-in-client.ts";
+import {
+  createMoveInPass,
+  manifestEntries,
+  outsideOfSummary,
+} from "./office-move-in-pass.ts";
+import {
+  blockedMessage,
+  createMoveInPlaces,
+  preflightOutside,
+  type PassTarget,
+} from "./office-move-in-places.ts";
 import {
   deleteMoveInFile,
   JOB_PHASES,
@@ -255,8 +216,7 @@ export interface MoveInDeps {
   /** Slice 5c-2: each member of the old office's preflight, checked on this
    *  box (office-move-members-in.ts memberHomesHere), at the status in
    *  `confirm`, at the lock and at each pass. Also gives the report's
-   *  enable command. Default: memberHomesHere with this box's reads. STUB:
-   *  not called yet. */
+   *  enable command. Default: memberHomesHere with this box's reads. */
   membersHere?(members: MemberToMove[]): MemberHere[];
   /** Slice 5c-2: the enable command for a member here, for the report;
    *  null when this office cannot name it. */
@@ -317,349 +277,23 @@ export interface MoveIn {
   settled(): Promise<void>;
 }
 
-// ---- the client of the old office ----
+// ---- the move-in ----
 
 const STATE_ROOT_REFUSAL_MESSAGE =
   "This office's data folder is not a real folder inside the office user's home.";
 
-/** A service unit's file name. */
-const UNIT_NAME_RE = /^[A-Za-z0-9:_.@\\-]+\.service$/;
-
-function asBox(v: unknown): MoveBoxInfo | null {
-  if (!isObject(v)) return null;
-  const nullable = (x: unknown) => x === null || typeof x === "string";
-  if (
-    !nullable(v.release) ||
-    !nullable(v.commit) ||
-    typeof v.homePath !== "string" ||
-    typeof v.stateRoot !== "string"
-  )
-    return null;
-  // Slice 2c-1: the old office's own unit (null: a system unit or none). An
-  // answer without the key comes from an older release.
-  const u = v.officeUnit;
-  let officeUnit: MoveOfficeUnit | null;
-  if (u === null) officeUnit = null;
-  // The swap renames by these: a unit file name, and an absolute path with
-  // no "." or ".." in it, never a path that leaves the stage.
-  else if (
-    isObject(u) &&
-    typeof u.name === "string" &&
-    UNIT_NAME_RE.test(u.name) &&
-    (u.fragmentPath === null ||
-      (typeof u.fragmentPath === "string" &&
-        isAbsolute(u.fragmentPath) &&
-        normalize(u.fragmentPath) === u.fragmentPath))
-  )
-    officeUnit = { name: u.name, fragmentPath: u.fragmentPath };
-  else return null;
-  return {
-    release: v.release,
-    commit: v.commit,
-    homePath: v.homePath,
-    stateRoot: v.stateRoot,
-    officeUnit,
-  };
-}
-
-function asManifestEntry(v: unknown): MoveManifestEntry | null {
-  if (!isObject(v)) return null;
-  const num = (x: unknown) => typeof x === "number" && Number.isFinite(x);
-  if (
-    typeof v.p !== "string" ||
-    (v.t !== "f" && v.t !== "d" && v.t !== "l") ||
-    !num(v.s) ||
-    (v.s as number) < 0 ||
-    !num(v.m) ||
-    !num(v.mode) ||
-    (v.t === "l" && typeof v.l !== "string") ||
-    (v.q !== undefined && v.q !== 1)
-  )
-    return null;
-  return {
-    p: v.p,
-    t: v.t,
-    s: v.s as number,
-    m: v.m as number,
-    mode: v.mode as number,
-    ...(v.t === "l" ? { l: v.l as string } : {}),
-    ...(v.q === 1 ? { q: 1 as const } : {}),
-  };
-}
-
-/** The entries of a manifest file, line by line. */
-async function* manifestEntries(
-  file: string,
-): AsyncGenerator<MoveManifestEntry> {
-  const decoder = new TextDecoder();
-  let rest = "";
-  const parse = (line: string) => {
-    let v: unknown;
-    try {
-      v = JSON.parse(line);
-    } catch {
-      v = null;
-    }
-    const e = asManifestEntry(v);
-    if (!e)
-      throw new MoveInFail(
-        "manifest_malformed",
-        "The old office's manifest has an entry that does not parse.",
-        true,
-      );
-    return e;
-  };
-  for await (const chunk of Bun.file(file).stream()) {
-    rest += decoder.decode(chunk, { stream: true });
-    let nl: number;
-    while ((nl = rest.indexOf("\n")) >= 0) {
-      const line = rest.slice(0, nl);
-      rest = rest.slice(nl + 1);
-      if (line) yield parse(line);
-    }
-  }
-  rest += decoder.decode();
-  if (rest) yield parse(rest);
-}
-
-const GIB = 1024 ** 3;
-// ---- the move-in ----
-
-/** Slice 5b: one stage of a pass: the home, or a folder outside it. */
-interface PassTarget {
-  /** The index in the manifest's outside list; null for the home. */
-  outside: number | null;
-  /** Slice 5c-2: a member's home: her id, her index in this manifest's
-   *  member list, and her home on the old machine. */
-  member?: { userId: string; index: number; oldHome: string };
-  /** The old office's path of the folder; null for the home. */
-  oldPath: string | null;
-  /** Where it lands here (the home, or the folder). */
-  local: string;
-  dir: string;
-  stageDir: string;
-  manifestFile: string;
-  ledgerFile: string;
-  prevStageDir: string;
-  prevLedgerFile: string;
-  fetchScope: MoveScope;
-}
-
-/** Slice 5b: a folder of a ready manifest answer. */
-interface OutsideListed {
-  path: string;
-  mode: number;
-  mtime: number;
-  totalBytes?: number;
-  unreadable?: unknown;
-}
-
-/** The office OS user of this process, for the folder checks. */
-function processOsUser(): {
-  uid: number;
-  gid: number;
-  user: string;
-  group: string;
-} {
-  const uid = process.getuid?.() ?? 0;
-  const gid = process.getgid?.() ?? 0;
-  const user = userInfo().username;
-  let group = String(gid);
-  try {
-    for (const line of readFileSync("/etc/group", "utf8").split("\n")) {
-      const [name, , id] = line.split(":");
-      if (id !== undefined && Number(id) === gid && name) {
-        group = name;
-        break;
-      }
-    }
-  } catch {
-    // No group file: the command names the group by its number.
-  }
-  return { uid, gid, user, group };
-}
-
-/** Slice 5b: the old office's folders outside its home, as its preflight
- *  answered (an older release sends none). */
-function preflightOutside(pf: MoveInPreflight | undefined): {
-  move: MoveOutsideFolder[];
-  left: MoveOutsideLeft[];
-} {
-  const o = pf?.outsideFolders;
-  if (!isObject(o)) return { move: [], left: [] };
-  const move = Array.isArray(o.move)
-    ? o.move
-        .filter(
-          (f): f is MoveOutsideFolder =>
-            isObject(f) &&
-            typeof f.path === "string" &&
-            typeof f.mode === "number",
-        )
-        .map((f) => ({ path: f.path, mode: f.mode }))
-    : [];
-  const left = Array.isArray(o.left)
-    ? o.left
-        .filter(
-          (f): f is MoveOutsideLeft =>
-            isObject(f) &&
-            typeof f.path === "string" &&
-            typeof f.reason === "string",
-        )
-        .map((f) => ({ path: f.path, reason: f.reason }))
-    : [];
-  return { move, left };
-}
-
-/** Slice 5b: why a folder cannot land here, in plain words. */
-function blockedWhy(c: MoveInFolderCheck): string {
-  if (c.ok) return "";
-  switch (c.reason) {
-    case "in_home":
-      return "it would be inside this office's home";
-    case "link":
-      return `${c.at} is a link`;
-    case "not_dir":
-      return `${c.at} is not a folder`;
-    case "owner":
-      return `another user owns ${c.at}`;
-    case "unsafe_parent":
-      return `other users can write to ${c.at}`;
-    case "not_empty":
-      return `${c.at} is not empty`;
-    case "no_write":
-      return `this office cannot make folders in ${c.at}`;
-  }
-}
-
-function blockedMessage(blocked: MoveInFolderCheck[]): string {
-  return `These folders of the old office cannot be copied to this machine: ${blocked
-    .map((c) => `${c.path} (${blockedWhy(c)})`)
-    .join("; ")}. Fix them, then try again.`;
-}
-
 export function createMoveIn(deps: MoveInDeps): MoveIn {
   const stateFile = join(deps.stateRoot, MOVE_IN_STATE_FILE);
-  const moveInDir = join(deps.home, MOVE_IN_DIR);
+  const places = createMoveInPlaces(deps);
+  const {
+    moveInDir,
+    localOf,
+    outsideTarget,
+    membersHere,
+    enableCommand,
+    checkFolder,
+  } = places;
   const swapFile = join(moveInDir, MOVE_IN_SWAP_FILE);
-  // Slice 5b: the old office's folder outside its home, at its place here.
-  const localOf = (p: string) =>
-    deps.outsideRoot === undefined ? p : join(deps.outsideRoot, p);
-  // Slice 4: every pass builds on the last one. Its ledger lists what came
-  // whole and clean; a new pass moves the last stage and ledger aside, keeps
-  // what still matches, and removes the rest.
-  const targetOf = (
-    local: string,
-    outside: number | null,
-    oldPath: string | null,
-    fetchScope: MoveScope,
-  ): PassTarget => {
-    const dir = join(local, MOVE_IN_DIR);
-    return {
-      outside,
-      oldPath,
-      local,
-      dir,
-      stageDir: join(dir, MOVE_IN_STAGE),
-      manifestFile: join(dir, "manifest.ndjson"),
-      ledgerFile: join(dir, MOVE_IN_LEDGER),
-      prevStageDir: join(dir, `${MOVE_IN_STAGE}.prev`),
-      prevLedgerFile: join(dir, "ledger.prev.ndjson"),
-      fetchScope,
-    };
-  };
-  // Only the state root's place matters to moveAlwaysFetch; it is the same
-  // path on both boxes (the redeem refuses otherwise).
-  const homeTarget = targetOf(
-    deps.home,
-    null,
-    null,
-    createMoveScope({
-      home: deps.home,
-      stateRoot: deps.stateRoot,
-      codeDir: null,
-      backupDir: null,
-    }),
-  );
-  // Task 63490736: a copy holds the state root only, and its manifest's paths
-  // are relative to it. Its files land in the same stage, at their place in
-  // the home.
-  const copyTarget: PassTarget = {
-    ...homeTarget,
-    stageDir: join(homeTarget.stageDir, relative(deps.home, deps.stateRoot)),
-  };
-  // Slice 5c-2: each member's stage, keyed by her id (N3), in
-  // <home>/.isomux-move-in/members/<userId>/.
-  const membersDir = join(moveInDir, "members");
-  const memberTarget = (m: MemberListed, index: number): PassTarget => {
-    const dir = join(membersDir, m.userId);
-    return {
-      outside: null,
-      member: { userId: m.userId, index, oldHome: m.home },
-      oldPath: m.home,
-      local: dir,
-      dir,
-      stageDir: join(dir, MOVE_IN_STAGE),
-      manifestFile: join(dir, "manifest.ndjson"),
-      ledgerFile: join(dir, MOVE_IN_LEDGER),
-      prevStageDir: join(dir, `${MOVE_IN_STAGE}.prev`),
-      prevLedgerFile: join(dir, "ledger.prev.ndjson"),
-      fetchScope: createMoveOutsideScope(dir),
-    };
-  };
-  const membersHere = (members: MemberToMove[]): MemberHere[] => {
-    if (members.length === 0) return [];
-    if (deps.membersHere) return deps.membersHere(members);
-    const support = memberUserSupport();
-    return memberHomesHere(members, {
-      support,
-      passwd: passwdEntry,
-      exists: (path) => {
-        try {
-          lstatSync(path);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      homeBase: readUseraddHomeBase,
-    });
-  };
-  const enableCommand = (userId: string): string | null =>
-    deps.enableCommand
-      ? deps.enableCommand(userId)
-      : (memberUserCommands(userId, memberUserSupport())?.enable ?? null);
-  const outsideTarget = (f: OutsideListed, i: number): PassTarget => {
-    const local = localOf(f.path);
-    return targetOf(local, i, f.path, createMoveOutsideScope(local));
-  };
-  const deviceOf = (path: string): number => {
-    if (deps.deviceOf) return deps.deviceOf(path);
-    for (let p = path; ; p = dirname(p)) {
-      try {
-        return lstatSync(p).dev;
-      } catch {
-        if (p === dirname(p)) return 0;
-      }
-    }
-  };
-  /** Slice 5b: where the old office's folder `path` lands here, checked. The
-   *  answer names the old office's path; `at`, `create` and `command` name
-   *  this box's. */
-  const checkFolder = (path: string, mode: number): MoveInFolderCheck => {
-    const own = deps.box().osUser ?? processOsUser();
-    return {
-      ...checkMoveInFolder(localOf(path), {
-        home: deps.home,
-        uid: own.uid,
-        gid: own.gid,
-        user: own.user,
-        group: own.group,
-        mode,
-        ...(deps.folderFs ? { fs: deps.folderFs } : {}),
-      }),
-      path,
-    };
-  };
 
   /** A finish runs (from its first line): a cancel waits for its end. */
   let finishRunning = false;
@@ -741,146 +375,20 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     landState({ ...state, live });
   };
 
-  // ---- requests ----
-
-  const signalFor = (job: AbortSignal | null, ms: number) => {
-    const t = AbortSignal.timeout(ms);
-    return job ? AbortSignal.any([job, t]) : t;
-  };
-
-  /** One JSON request to the old office. */
-  const requestJson = async (
-    origin: string,
-    method: "GET" | "POST",
-    path: string,
-    opts: { session?: string; body?: unknown; signal?: AbortSignal | null },
-  ): Promise<{ status: number; body: unknown }> => {
-    const signal = signalFor(opts.signal ?? null, deps.timing.requestMs);
-    const headers: Record<string, string> = {};
-    if (opts.session) headers.Authorization = `Bearer ${opts.session}`;
-    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-    const run = async () => {
-      let res: Response;
-      try {
-        res = await deps.fetch(`${origin}${path}`, {
-          method,
-          headers,
-          ...(opts.body !== undefined
-            ? { body: JSON.stringify(opts.body) }
-            : {}),
-          redirect: "error",
-          signal,
-        });
-      } catch (err) {
-        throw unreachable(err);
-      }
-      const text = await readCapped(res, deps.limits.jsonMaxBytes);
-      let body: unknown = null;
-      try {
-        body = text ? JSON.parse(text) : null;
-      } catch {
-        body = null;
-      }
-      return { status: res.status, body };
-    };
-    return withTimeout(run(), deps.timing.requestMs, `${method} ${path}`);
-  };
-
-  /** A sealed stream of the old office, opened and idle-limited. */
-  const requestSealed = async (
-    s: MoveInPairing,
-    method: "GET" | "POST",
-    path: string,
-    body: unknown,
-    ctx: MoveSealContext,
-    signal: AbortSignal,
-  ): Promise<AsyncGenerator<Uint8Array>> => {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${s.session}`,
-    };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    // Aborted when the headers do not come in time; after them the body's
-    // idle limit takes over (a time limit would cut a long batch).
-    const request = new AbortController();
-    const requestSignal = AbortSignal.any([signal, request.signal]);
-    const run = async () => {
-      try {
-        return await deps.fetch(`${s.oldOrigin}${path}`, {
-          method,
-          headers,
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          redirect: "error",
-          signal: requestSignal,
-        });
-      } catch (err) {
-        throw unreachable(err);
-      }
-    };
-    const res = await withTimeout(
-      run(),
-      deps.timing.requestMs,
-      `${method} ${path}`,
-      () => request.abort(),
-    );
-    if (res.status !== 200) {
-      const text = await readCapped(res, deps.limits.jsonMaxBytes).catch(
-        () => "",
-      );
-      let b: unknown = null;
-      try {
-        b = JSON.parse(text);
-      } catch {
-        b = null;
-      }
-      throw answerFail(res.status, b);
-    }
-    if (!res.body)
-      throw new MoveInFail("old_office_empty", "The old office sent no body.");
-    return openMoveStream(
-      Buffer.from(s.key, "base64url"),
-      ctx,
-      idleLimited(res.body, deps.timing.idleMs, requestSignal),
-    );
-  };
-
-  /** Polls a job route of the old office until `done` gives a value. */
-  const poll = async <T>(
-    s: MoveInPairing,
-    path: string,
-    waitMs: number,
-    what: string,
-    signal: AbortSignal,
-    done: (body: JsonObject) => T | null,
-  ): Promise<T> => {
-    const deadline = Date.now() + waitMs;
-    for (;;) {
-      const r = await requestJson(s.oldOrigin, "GET", path, {
-        session: s.session,
-        signal,
-      });
-      if (r.status !== 200) throw answerFail(r.status, r.body);
-      if (!isObject(r.body))
-        throw new MoveInFail(
-          "old_office_answer",
-          "The old office's answer does not parse.",
-        );
-      if (r.body.state === "failed")
-        throw new MoveInFail(
-          `${what}_failed`,
-          typeof r.body.error === "string"
-            ? r.body.error
-            : `The old office's ${what} failed.`,
-        );
-      const v = done(r.body);
-      if (v !== null) return v;
-      if (Date.now() > deadline)
-        throw new MoveInFail(
-          `${what}_timeout`,
-          `The old office's ${what} took too long.`,
-        );
-      await sleep(deps.timing.pollMs, signal);
-    }
-  };
+  const {
+    requestJson,
+    requestSealed,
+    poll,
+    startPreflight,
+    waitForLockedOffice,
+    oldStateAfterDone,
+  } = createOldOfficeClient(deps);
+  const { runPass } = createMoveInPass({
+    deps,
+    places,
+    requestSealed,
+    generation: () => generation,
+  });
 
   // ---- jobs ----
 
@@ -1109,63 +617,9 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     liveJob = p;
   };
 
-  const startPreflight = async (
-    pair: MoveInPairing,
-    signal: AbortSignal | null,
-  ): Promise<string> => {
-    const r = await requestJson(pair.oldOrigin, "POST", "/api/move/preflight", {
-      session: pair.session,
-      signal,
-    });
-    if (r.status !== 202 || !isObject(r.body) || typeof r.body.id !== "string")
-      throw answerFail(r.status, r.body);
-    return r.body.id;
-  };
-
   /** From the lock's answer to `staged` (or `incomplete`). */
   const pullJob = (pair: MoveInPairing, lockedAt: number | null) =>
     runJob((signal, gen) => pull(pair, lockedAt, signal, gen));
-
-  /** The old office restarts into the MOVE-locked server. */
-  const waitForLockedOffice = async (
-    pair: MoveInPairing,
-    signal: AbortSignal,
-  ): Promise<void> => {
-    const back = Date.now() + deps.timing.restartWaitMs;
-    for (;;) {
-      let st: string | null = null;
-      try {
-        const r = await requestJson(pair.oldOrigin, "GET", "/api/move/status", {
-          session: pair.session,
-          signal,
-        });
-        if (
-          r.status === 200 &&
-          isObject(r.body) &&
-          typeof r.body.state === "string"
-        )
-          st = r.body.state;
-        else if (r.status === 401) throw answerFail(r.status, r.body);
-      } catch (err) {
-        if (err instanceof MoveInFail && err.status === 401) throw err;
-        if (signal.aborted) throw err;
-        // Down while it restarts.
-      }
-      if (st === "move") break;
-      if (st !== null && st !== "paired")
-        throw new MoveInFail(
-          "old_office_state",
-          `The old office is in the state "${st}", not locked for the move.`,
-          false,
-        );
-      if (Date.now() > back)
-        throw new MoveInFail(
-          "old_office_not_back",
-          "The old office did not come back locked for the move.",
-        );
-      await sleep(deps.timing.pollMs, signal);
-    }
-  };
 
   const pull = async (
     pair: MoveInPairing,
@@ -1348,587 +802,6 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     }
   };
 
-  /** A ledger read in step with a manifest (both in walk order): the row of
-   *  a path, or null. Flat memory: one row at a time. */
-  const ledgerJoin = (file: string) => {
-    const it = readMoveLedger(file)[Symbol.asyncIterator]();
-    let cur: MoveLedgerRow | null | undefined;
-    return async (path: string): Promise<MoveLedgerRow | null> => {
-      for (;;) {
-        if (cur === undefined) {
-          const r = await it.next();
-          cur = r.done ? null : r.value;
-        }
-        if (cur === null) return null;
-        const c = compareMoveWalkOrder(cur.p, path);
-        if (c > 0) return null;
-        const row = cur;
-        cur = undefined;
-        if (c === 0) return row;
-      }
-    };
-  };
-
-  /** Whether an earlier pass's copy of a file may stay ([R]: the manifest
-   *  values that pass recorded against this manifest's, never a stat). */
-  const keepable = (
-    t: PassTarget,
-    e: MoveManifestEntry,
-    row: MoveLedgerRow | null,
-  ) =>
-    row !== null &&
-    e.t === "f" &&
-    e.q !== 1 &&
-    row.s === e.s &&
-    row.m === e.m &&
-    !moveAlwaysFetch(t.fetchScope, e.p);
-
-  /** Slice 5b: the outside folders of a ready manifest answer, as listed. */
-  const outsideOfSummary = (summary: JsonObject): OutsideListed[] =>
-    Array.isArray(summary.outside)
-      ? summary.outside.filter(
-          (f): f is OutsideListed =>
-            isObject(f) &&
-            typeof f.path === "string" &&
-            typeof f.mode === "number" &&
-            typeof f.mtime === "number",
-        )
-      : [];
-
-  /** Slice 5c-2: which part of the manifest a request asks for. */
-  const whichOf = (t: PassTarget): { outside?: number; member?: number } =>
-    t.member
-      ? { member: t.member.index }
-      : t.outside === null
-        ? {}
-        : { outside: t.outside };
-
-  /** Slice 5c-2: the manifest's members are the checked ones (C4), each
-   *  one's home can land here (E1), and the folder of a member this pass
-   *  does not list goes (C5). Returns the manifest's members. */
-  const prepareMembers = (
-    listed: MemberListed[],
-    checked: MemberToMove[],
-  ): MemberListed[] => {
-    const a = listed.map((m) => m.userId).sort();
-    const b = checked.map((m) => m.userId).sort();
-    if (a.length !== b.length || a.some((id, i) => id !== b[i]))
-      throw new MoveInFail(
-        "members_changed",
-        "The old office lists other members with their own OS user than the ones checked. Try again.",
-        true,
-      );
-    for (const m of listed)
-      if (!MOVED_MEMBER_ID.test(m.userId))
-        throw new MoveInFail(
-          "members_changed",
-          "The old office lists a member id this office cannot use.",
-          false,
-        );
-    const here = membersHere(
-      listed.map((m) => ({
-        ...checked.find((c) => c.userId === m.userId)!,
-        osUser: m.osUser,
-        home: m.home,
-      })),
-    );
-    const blocked = here.filter((m) => m.block !== null);
-    if (blocked.length > 0)
-      throw new MoveInFail(
-        "member_homes_blocked",
-        membersBlockedMessage(blocked),
-        true,
-        502,
-        { members: here },
-      );
-    const keep = new Set(listed.map((m) => m.userId));
-    let names: string[] = [];
-    try {
-      names = readdirSync(membersDir);
-    } catch {
-      // None yet.
-    }
-    for (const name of names)
-      if (!keep.has(name)) removeMoveTree(join(membersDir, name));
-    if (listed.length > 0) {
-      mkdirSync(membersDir, { recursive: true, mode: 0o700 });
-      chmodSync(membersDir, 0o700);
-    }
-    return listed;
-  };
-
-  /** Slice 5b: before a pass writes anything: the manifest's folders are the
-   *  checked ones (C4), each one can land here, the stage of a folder this
-   *  pass does not list goes (C5), and the folders to make are recorded,
-   *  then made. */
-  const prepareOutside = (
-    listed: OutsideListed[],
-    checked: { path: string; mode: number }[],
-  ): void => {
-    const a = listed.map((f) => f.path).sort();
-    const b = checked.map((f) => f.path).sort();
-    if (a.length !== b.length || a.some((p, i) => p !== b[i]))
-      throw new MoveInFail(
-        "outside_folders_changed",
-        "The old office lists other folders outside its home than the ones checked. Try again.",
-        true,
-      );
-    const checks = listed.map((f) => checkFolder(f.path, f.mode));
-    const blocked = checks.filter((c) => !c.ok);
-    if (blocked.length > 0)
-      throw new MoveInFail(
-        "outside_folders_blocked",
-        blockedMessage(blocked),
-        true,
-        502,
-        { checks },
-      );
-    dropMoveInOutside(
-      deps.home,
-      listed.map((f) => localOf(f.path)),
-    );
-    const rec = readMoveInOutside(deps.home);
-    const created = new Set(rec.created);
-    const staged = new Set(rec.staged);
-    const toMake: string[] = [];
-    for (const c of checks)
-      if (c.ok) {
-        // `create` names this box's paths already.
-        for (const part of c.create) {
-          created.add(part);
-          toMake.push(part);
-        }
-      }
-    for (const f of listed) staged.add(localOf(f.path));
-    // The record first: a cancel then removes what a crash left.
-    writeMoveInOutside(deps.home, {
-      staged: [...staged],
-      created: [...created],
-    });
-    // Two folders can share the parts to make; each is made once, top down.
-    for (const part of new Set(toMake)) mkdirSync(part, { mode: 0o755 });
-  };
-
-  /** One pass (slice 4: the live pass, or the final pass after the lock):
-   *  the manifest data, the free space, then pass 1 and the batches on a
-   *  new stage that keeps what the last pass copied whole and still
-   *  matches. Writes the ledger whatever the end, unless cancelled. Slice
-   *  5b: the home, then each folder outside it, each with its own stage. */
-  const runPass = async (
-    pair: MoveInPairing,
-    manifestId: string,
-    summary: JsonObject,
-    opts: {
-      live: boolean;
-      /** The folders the owner's check covered (C4). */
-      checked: { path: string; mode: number }[];
-      /** Slice 5c-2: the members the owner's check covered (C4). */
-      checkedMembers: MemberToMove[];
-      signal: AbortSignal;
-      gen: number;
-      started(prog: MoveInProgress): void;
-    },
-  ): Promise<{
-    stages: { target: PassTarget; stage: MoveStage }[];
-    prog: MoveInProgress;
-  }> => {
-    const { signal, gen } = opts;
-    if (gen !== generation) throw new MoveInFail("cancelled", "Cancelled.");
-    // Slice 5c-2: before any write, the members are the checked ones (C4)
-    // and each one's home can still land here; the folder of a member this
-    // pass does not list goes (C5).
-    const members = prepareMembers(
-      membersOfSummary(summary),
-      opts.checkedMembers,
-    );
-    const listed = outsideOfSummary(summary);
-    prepareOutside(listed, opts.checked);
-    const targets: PassTarget[] = [
-      pair.kind === "copy" ? copyTarget : homeTarget,
-      ...listed.map((f, i) => outsideTarget(f, i)),
-      ...members.map((m, i) => memberTarget(m, i)),
-    ];
-    for (const t of targets) {
-      mkdirSync(t.dir, { recursive: true, mode: 0o700 });
-      // A pass a crash cut left these.
-      removeMoveTree(t.prevStageDir);
-      rmSync(t.prevLedgerFile, { force: true });
-      const fd = openSync(t.manifestFile, "w", 0o600);
-      const q = t.member
-        ? `?member=${t.member.index}`
-        : t.outside === null
-          ? ""
-          : `?outside=${t.outside}`;
-      try {
-        for await (const chunk of await requestSealed(
-          pair,
-          "GET",
-          `/api/move/manifest/${encodeURIComponent(manifestId)}/data${q}`,
-          undefined,
-          {
-            route: "manifest",
-            manifestId,
-            batch: 0,
-            itemsHash: "",
-            ...whichOf(t),
-          },
-          signal,
-        )) {
-          let off = 0;
-          while (off < chunk.byteLength)
-            off += writeSync(fd, chunk, off, chunk.byteLength - off);
-        }
-      } finally {
-        closeSync(fd);
-      }
-      if (gen !== generation) throw new MoveInFail("cancelled", "Cancelled.");
-    }
-
-    // D5: whole blocks and inodes, before the first batch, per device (the
-    // home's first); a file the last pass copied and that stays needs
-    // neither.
-    const devices = new Map<
-      number,
-      { fs: MoveInStatfs; blocks: number; entries: number }
-    >();
-    const reuse = new Map<PassTarget, boolean>();
-    let entries = 0;
-    for (const t of targets) {
-      const dev = deviceOf(t.local);
-      let d = devices.get(dev);
-      if (!d) {
-        d = { fs: deps.statfs(t.local), blocks: 0, entries: 0 };
-        devices.set(dev, d);
-      }
-      const bsize = Math.max(1, d.fs.bsize);
-      // The last pass's stage and ledger, when both are there.
-      const again = existsSync(t.ledgerFile) && existsSync(t.stageDir);
-      reuse.set(t, again);
-      const spaceJoin = again ? ledgerJoin(t.ledgerFile) : null;
-      for await (const e of manifestEntries(t.manifestFile)) {
-        entries++;
-        if (e.t === "f") {
-          if (spaceJoin && keepable(t, e, await spaceJoin(e.p))) continue;
-          d.blocks += Math.ceil(e.s / bsize) * bsize;
-        } else if (e.t === "d") d.blocks += bsize;
-        d.entries++;
-      }
-    }
-    for (const d of devices.values()) {
-      const bsize = Math.max(1, d.fs.bsize);
-      const needBytes = d.blocks + Math.max(d.blocks * 0.1, GIB);
-      const haveBytes = d.fs.bavail * bsize;
-      const needInodes = d.entries + Math.ceil(d.entries * 0.1);
-      if (haveBytes < needBytes)
-        throw new MoveInFail(
-          "no_space",
-          `Not enough disk space: the copy needs ${Math.ceil(needBytes)} bytes, and ${haveBytes} are free. Free some space, then pull again.`,
-          true,
-        );
-      if (d.fs.ffree < needInodes)
-        throw new MoveInFail(
-          "no_space",
-          `The disk can hold ${d.fs.ffree} more files, and the copy needs ${needInodes}. Free some, then pull again.`,
-          true,
-        );
-    }
-    if (gen !== generation) throw new MoveInFail("cancelled", "Cancelled.");
-
-    const totalBytes =
-      (typeof summary.totalBytes === "number" ? summary.totalBytes : 0) +
-      [...listed, ...members].reduce(
-        (n, f) => n + (typeof f.totalBytes === "number" ? f.totalBytes : 0),
-        0,
-      );
-    const prog: MoveInProgress = {
-      entries,
-      totalBytes,
-      filesDone: 0,
-      bytesDone: 0,
-      batchesDone: 0,
-      batchesTotal: 0,
-      retries: 0,
-      filesKept: 0,
-      bytesKept: 0,
-    };
-    const stages: { target: PassTarget; stage: MoveStage }[] = [];
-    opts.started(prog);
-    for (const t of targets) {
-      const again = reuse.get(t) === true;
-      if (again) {
-        renameSync(t.stageDir, t.prevStageDir);
-        renameSync(t.ledgerFile, t.prevLedgerFile);
-      } else {
-        rmSync(t.ledgerFile, { force: true });
-        removeMoveTree(t.stageDir);
-      }
-      const stage = createMoveStage(t.stageDir);
-      stages.push({ target: t, stage });
-      try {
-        const batches = await pullBatches(
-          pair,
-          manifestId,
-          t,
-          stage,
-          signal,
-          gen,
-          {
-            live: opts.live,
-            prev: again
-              ? { root: t.prevStageDir, ledger: t.prevLedgerFile }
-              : null,
-            prog,
-          },
-        );
-        // Something else still wrote there. One time only: a log that never
-        // rests must not keep the move here. After a live pass, the lock's
-        // pass fetches these files.
-        if (!opts.live) {
-          // Not in the progress: these files count already.
-          const uncounted = { ...prog };
-          await pullBatches(pair, manifestId, t, stage, signal, gen, {
-            live: false,
-            prev: null,
-            prog: uncounted,
-            againFrom: batches,
-          });
-          prog.retries = uncounted.retries;
-        }
-      } finally {
-        // What the batches wrote stays usable for the next pass, also after
-        // a failure or a stop; never after a cancel (its folder is gone).
-        if (gen === generation)
-          try {
-            await stage.writeLedger(
-              manifestEntries(t.manifestFile),
-              t.ledgerFile,
-            );
-          } catch (err) {
-            console.error(
-              "[move-in] could not write the ledger:",
-              errMessage(err),
-            );
-            rmSync(t.ledgerFile, { force: true });
-          }
-        removeMoveTree(t.prevStageDir);
-        rmSync(t.prevLedgerFile, { force: true });
-      }
-    }
-    return { stages, prog };
-  };
-
-  /** Pass 1 over the manifest, and the batches it plans; or, with
-   *  `againFrom`, the second fetch of the files that did not come as listed.
-   *  Returns the next batch number. */
-  const pullBatches = async (
-    pair: MoveInPairing,
-    manifestId: string,
-    t: PassTarget,
-    stage: MoveStage,
-    signal: AbortSignal,
-    gen: number,
-    opts: {
-      /** The live pass asks for no SQLite file. */
-      live: boolean;
-      prev: { root: string; ledger: string } | null;
-      prog: MoveInProgress;
-      /** The first batch number of the second fetch. */
-      againFrom?: number;
-    },
-  ): Promise<number> => {
-    const again = opts.againFrom !== undefined;
-    const { batchBytes, batchItemsJsonBytes, concurrency } = deps.limits;
-    let n = opts.againFrom ?? 0;
-    let active = 0;
-    let firstError: unknown = null;
-    const slots: (() => void)[] = [];
-    const running = new Set<Promise<void>>();
-
-    const launch = async (batch: MoveStageBatch) => {
-      while (active >= concurrency && firstError === null)
-        await new Promise<void>((r) => slots.push(r));
-      if (firstError !== null) return;
-      active++;
-      const p = runBatch(pair, manifestId, t, stage, batch, signal, opts.prog)
-        .catch((err) => {
-          if (firstError === null) firstError = err;
-        })
-        .finally(() => {
-          active--;
-          running.delete(p);
-          slots.shift()?.();
-        });
-      running.add(p);
-    };
-
-    let items: MoveStageItem[] = [];
-    let bytes = 0;
-    let json = 2;
-    const flush = async () => {
-      if (items.length === 0) return;
-      const batch: MoveStageBatch = {
-        n: n++,
-        items,
-        ...(again ? { again: true as const } : {}),
-      };
-      items = [];
-      bytes = 0;
-      json = 2;
-      opts.prog.batchesTotal++;
-      await launch(batch);
-    };
-    const itemJson = (i: { path: string; offset?: number; length?: number }) =>
-      JSON.stringify(i).length + 1;
-
-    const prevJoin = opts.prev ? ledgerJoin(opts.prev.ledger) : null;
-    try {
-      for await (const e of manifestEntries(t.manifestFile)) {
-        if (gen !== generation) break;
-        // A failed or stopped pass still carries what the last pass copied,
-        // so the next one does not fetch it again: the walk goes on with no
-        // batch, making folders and keeping files.
-        const ended = firstError !== null || signal.aborted;
-        if (ended && !prevJoin) break;
-        if (e.t === "f" && prevJoin && opts.prev) {
-          const row = await prevJoin(e.p);
-          if (
-            row &&
-            keepable(t, e, row) &&
-            stage.keep(e, opts.prev.root, row)
-          ) {
-            opts.prog.filesKept = (opts.prog.filesKept ?? 0) + 1;
-            opts.prog.bytesKept = (opts.prog.bytesKept ?? 0) + e.s;
-            continue;
-          }
-        }
-        if (ended) {
-          if (e.t !== "d") continue;
-          try {
-            stage.prepare(e);
-          } catch {
-            break; // The pass's own error stands.
-          }
-          continue;
-        }
-        if (again) {
-          if (!stage.notAsListed(e)) continue;
-        } else stage.prepare(e);
-        if (e.t !== "f") continue;
-        // The running office takes no snapshot: the final pass fetches every
-        // SQLite file.
-        if (opts.live && e.q === 1) continue;
-        if (!again && e.q !== 1 && e.s > batchBytes) {
-          // A big file: one range per batch. The second fetch reads it whole:
-          // a write between two ranges would tear it again.
-          await flush();
-          for (let offset = 0; offset < e.s; offset += batchBytes) {
-            items = [
-              {
-                path: e.p,
-                offset,
-                length: Math.min(batchBytes, e.s - offset),
-                entry: e,
-              },
-            ];
-            await flush();
-            if (firstError !== null) break;
-          }
-          continue;
-        }
-        const size = itemJson({ path: e.p });
-        if (
-          items.length > 0 &&
-          (bytes + e.s > batchBytes || json + size > batchItemsJsonBytes)
-        )
-          await flush();
-        items.push({ path: e.p, entry: e });
-        bytes += e.s;
-        json += size;
-      }
-      if (firstError === null) await flush();
-    } catch (err) {
-      // A manifest the stage refuses: the batches in flight end first.
-      if (firstError === null) firstError = err;
-    }
-    while (running.size > 0) await Promise.all([...running]);
-    if (gen !== generation || (signal.aborted && firstError === null))
-      throw new MoveInFail("cancelled", "Cancelled.");
-    if (firstError instanceof MoveStageError)
-      throw new MoveInFail("manifest_refused", firstError.message, true);
-    if (firstError !== null) throw asFail(firstError);
-    return n;
-  };
-
-  /** One batch, run again on a failure up to batchAttempts. */
-  const runBatch = async (
-    pair: MoveInPairing,
-    manifestId: string,
-    t: PassTarget,
-    stage: MoveStage,
-    batch: MoveStageBatch,
-    signal: AbortSignal,
-    progress: MoveInProgress,
-  ): Promise<void> => {
-    const items = batch.items.map((i) => ({
-      path: i.path,
-      ...(i.offset !== undefined ? { offset: i.offset } : {}),
-      ...(i.length !== undefined ? { length: i.length } : {}),
-    }));
-    const ctx: MoveSealContext = {
-      route: "batch",
-      manifestId,
-      batch: batch.n,
-      itemsHash: moveItemsHash(items),
-      ...whichOf(t),
-    };
-    let last: unknown = null;
-    for (let attempt = 1; attempt <= deps.limits.batchAttempts; attempt++) {
-      if (signal.aborted) throw new MoveInFail("cancelled", "Cancelled.");
-      try {
-        const plain = await requestSealed(
-          pair,
-          "POST",
-          "/api/move/batch",
-          {
-            manifestId,
-            batch: batch.n,
-            items,
-            ...whichOf(t),
-          },
-          ctx,
-          signal,
-        );
-        const results = await stage.writeBatch(batch, readMoveRecords(plain));
-        progress.batchesDone++;
-        for (const r of results)
-          if (!("error" in r)) {
-            progress.bytesDone += r.bytes;
-            if ((r.offset ?? 0) === 0) progress.filesDone++;
-          }
-        return;
-      } catch (err) {
-        last = err;
-        // A refusal of the session or the state does not get better.
-        if (
-          err instanceof MoveInFail &&
-          (err.status === 401 || err.status === 409)
-        )
-          throw err;
-        if (signal.aborted) throw err;
-        progress.retries++;
-        console.warn(
-          `[move-in] batch ${batch.n} attempt ${attempt} failed:`,
-          errMessage(err),
-        );
-      }
-    }
-    throw new MoveInFail(
-      "batch_failed",
-      `A part of the copy failed ${deps.limits.batchAttempts} times: ${errMessage(last)}`,
-      true,
-    );
-  };
-
   // ---- answers ----
 
   const okStatus = (status: 200 | 202): MoveInAnswer => ({
@@ -2016,28 +889,6 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         return `The move cannot read this machine's files: ${r.message}`;
       case "outside_folder_not_empty":
         return `${r.path} holds files that are not the move's copy. Move them away, then finish again.`;
-    }
-  };
-
-  /** The old office's state after a `done` that did not answer 200: its
-   *  state, "gone" (it no longer knows the session), or null (no answer). */
-  const oldStateAfterDone = async (
-    pair: MoveInPairing,
-  ): Promise<string | null> => {
-    try {
-      const r = await requestJson(pair.oldOrigin, "GET", "/api/move/status", {
-        session: pair.session,
-      });
-      if (r.status === 401) return "gone";
-      if (
-        r.status === 200 &&
-        isObject(r.body) &&
-        typeof r.body.state === "string"
-      )
-        return r.body.state;
-      return null;
-    } catch {
-      return null;
     }
   };
 
