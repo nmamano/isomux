@@ -87,6 +87,8 @@ public class OfficeActivity extends AppCompatActivity {
     private WebView webView;
     /** The first page of this web view arrived. */
     private boolean opened;
+    /** The last page that said hello was the office itself, not a sign-in page. */
+    private boolean entered;
     /** Where the main frame was last told to go. */
     private String next;
     private final Handler clock = new Handler(Looper.getMainLooper());
@@ -175,6 +177,9 @@ public class OfficeActivity extends AppCompatActivity {
                 @Override
                 public void onHello() {
                     locked = false;
+                    // Back must not lead to the sign-in page: the new load would end a call.
+                    if (channel.isSignedIn() && !entered) webView.clearHistory();
+                    entered = channel.isSignedIn();
                     Share.restart(shares);
                     share();
                 }
@@ -248,6 +253,7 @@ public class OfficeActivity extends AppCompatActivity {
     /** A new web view that loads the address. */
     private void show(String address) {
         opened = false;
+        entered = false;
         webView = new WebView(this);
         webView.setBackgroundColor(Color.TRANSPARENT);
         setUp(webView);

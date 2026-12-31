@@ -399,6 +399,18 @@ async function signInByLink() {
   // "Copy the link and open it in your browser" is for another app's view.
   assert.equal(await office.locator("[data-in-app-notice]").count(), 0);
   await entersOffice(office, "3-office", () => accept.click());
+
+  // Back closes the chat, and from the office's first page it leads to the list of
+  // offices. The page with the button, loaded again, would end a call.
+  const chat = office.locator("[data-members-chat-list]");
+  await office.locator("[data-lobby-chat-fab]").click();
+  await chat.waitFor();
+  await goBack();
+  await chat.waitFor({ state: "detached" });
+  await isSignedIn(office);
+  await goBack();
+  await atStep(await app.firstScreen(), "offices");
+  assert.equal(await inFront(), ".MainActivity");
 }
 
 // What another app shares while the office asks for a sign-in waits for its page.

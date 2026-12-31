@@ -208,6 +208,47 @@ final class SignInByLink: PhoneTest {
   }
 }
 
+/// Back from the office's first page leads nowhere: the sign-in page, loaded again,
+/// would end a call. The page asks for the step itself: in the simulator, WebKit gives
+/// up a swipe from the edge at its end, on every page. The app decides on both in one
+/// place.
+final class StepsBack: OfficeTest {
+  private let steps = "http://localhost:4181"
+
+  func testStepsBack() {
+    startApp()
+    look(steps)
+    see("Steps office")
+    press("mobile.open")
+    consent()
+    let signIn = app.webViews.buttons["Sign in"].firstMatch
+    XCTAssertTrue(signIn.waitForExistence(timeout: 90), "no sign-in page")
+    waitUntilStill(signIn)
+    signIn.tap()
+    hears("heard hello")
+    waitUntilStill(app.webViews.buttons["Back"].firstMatch)
+
+    // A step inside the office does lead back.
+    tap("Step")
+    hears("step 1")
+    tap("Back")
+    hears("went back")
+    let asked = app.webViews.staticTexts.matching(
+      NSPredicate(format: "label == %@", "asks for a step back"))
+    XCTAssertEqual(asked.count, 1)
+
+    tap("Back")
+    // As long as a page needs to load.
+    Thread.sleep(forTimeInterval: 10)
+    screenshot("12-steps")
+    XCTAssertFalse(signIn.exists, "the sign-in page is back")
+    // The same page: a new one would not know the first step.
+    XCTAssertEqual(asked.count, 2)
+    tap("Step")
+    hears("step 2")
+  }
+}
+
 /// The app asks before an office first uses the microphone. Removed, the office
 /// has no yes any more.
 final class MicrophoneQuestion: PhoneTest {

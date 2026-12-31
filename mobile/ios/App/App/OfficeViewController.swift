@@ -65,6 +65,9 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// page does not reach it.
   private let offices = UIButton(type: .system)
   private var pageColour: AnyCancellable?
+  /// The addresses that came before the office itself: its sign-in pages. Nil when no
+  /// signed-in page has said hello since the last one of them.
+  private var signInPages: Set<URL>?
   private var shareClock: Task<Void, Never>?
   private let shareReader = DispatchQueue(label: "com.isomux.app.share")
   /// The page of a locked office has no script, so it says no hello.
@@ -118,6 +121,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     downloads.show = { [weak self] in self?.show(over: $0) }
     channel.onCall = { [weak self] in self?.call(isOn: $0) }
     channel.onHello = { [weak self] in
+      self?.keepSignInPages()
       Share.restart()
       self?.share()
     }
@@ -260,6 +264,11 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     // A frame inside the page, or a new window (createWebViewWith).
     guard action.targetFrame?.isMainFrame == true, let url = action.request.url
     else { return decisionHandler(.allow) }
+    // A swipe back to the sign-in page: the new load would end a call. A step inside
+    // the office does not come here.
+    if action.navigationType == .backForward, signInPages?.contains(url) == true {
+      return decisionHandler(.cancel)
+    }
     if Origin(url) == origin || ["about", "blob"].contains(url.scheme) {
       return decisionHandler(.allow)
     }
@@ -288,6 +297,18 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private func leave(to url: URL, tapped: Bool) {
     let isContact = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased())
     if Origin(url) != nil || (isContact && tapped) { UIApplication.shared.open(url) }
+  }
+
+  private func keepSignInPages() {
+    guard channel.isSignedIn else {
+      signInPages = nil
+      return
+    }
+    guard signInPages == nil else { return }
+    let history = webView.backForwardList
+    var before = Set(history.backList.map(\.url))
+    if let office = history.currentItem?.url { before.remove(office) }
+    signInPages = before
   }
 
   // MARK: Pages that load, and pages that do not

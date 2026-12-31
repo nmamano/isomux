@@ -43,8 +43,11 @@
 // /share/<open|locked|silent> says how it answers from then on: as a locked office
 // does, or with a page that says nothing to the app.
 //
-// The page of the last one saves files and attaches some. Its server gives the
+// The page of the next one saves files and attaches some. Its server gives the
 // files only to the browser that has the page's cookie.
+//
+// The last one has a sign-in page before its own page, whose buttons take a step in
+// the browser's history and go one back.
 
 import {
   existsSync,
@@ -839,6 +842,59 @@ Bun.serve({
         "Content-Disposition":
           "attachment; filename=\"r_port.txt\"; filename*=UTF-8''r%C3%A9port.txt",
       },
+    });
+  },
+});
+const SIGN_IN_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Sign in</title>
+<form method="post"><button>Sign in</button></form>`;
+const STEPS_PAGE = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Steps</title>
+<button>Step</button>
+<button>Back</button>
+<script>
+  const say = (text) => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    document.body.append(line);
+  };
+  const tell = (message) => window.isomuxApp.postMessage(JSON.stringify(message));
+  window.isomuxApp.onmessage = ({ data }) => say("heard " + JSON.parse(data).type);
+  const [step, back] = document.querySelectorAll("button");
+  let steps = 0;
+  step.onclick = () => {
+    history.pushState(++steps, "");
+    say("step " + steps);
+  };
+  back.onclick = () => {
+    say("asks for a step back");
+    history.back();
+  };
+  onpopstate = () => say("went back");
+  tell({ type: "hello", signedIn: true, takes: ["call-end"] });
+</script>`;
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 11,
+  fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === OFFICE_CARD_PATH)
+      return Response.json({ isomux: 1, name: "Steps office" });
+    if (pathname === "/sign-in" && req.method === "POST")
+      return new Response(null, {
+        status: 303,
+        headers: { Location: "/", "Set-Cookie": "steps=ana; Path=/; HttpOnly" },
+      });
+    const isIn = req.headers.get("cookie")?.includes("steps=ana");
+    if (pathname === "/" && !isIn)
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "/sign-in" },
+      });
+    return new Response(pathname === "/" ? STEPS_PAGE : SIGN_IN_PAGE, {
+      headers: { "Content-Type": "text/html" },
     });
   },
 });
