@@ -5851,7 +5851,7 @@ Coses que pots fer per ell:
   "systemEntries.usageNotSaved":
     "No es pot llegir ni desar l'ús d'aquesta conversa: {error}",
   "systemEntries.sessionListRebuilt":
-    "La llista de converses d'aquest agent estava malmesa. Isomux l'ha reconstruïda i ha conservat els missatges, però s'han perdut els títols, els resums, l'ús, els enllaços entre branques i les carpetes. Les converses anteriors s'obren ara a la carpeta actual de l'agent.",
+    "La llista de converses d'aquest agent estava malmesa, així que Isomux l'ha reconstruïda. Els missatges es conserven. S'han perdut els títols, els resums i les xifres d'ús de les converses anteriors.",
   "systemEntries.folderNotAllowed":
     "Aquest agent no es pot iniciar a la seva carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":

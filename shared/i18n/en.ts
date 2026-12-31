@@ -5685,7 +5685,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.usageNotSaved":
     "Cannot read or save the usage of this conversation: {error}",
   "systemEntries.sessionListRebuilt":
-    "This agent's conversation list was damaged. Isomux rebuilt it and kept the messages, but titles, summaries, usage, branch links and folders are lost. Older conversations now open in the agent's current folder.",
+    "This agent's conversation list was damaged, so Isomux rebuilt it. The messages are kept. Titles, summaries and usage numbers of older conversations are lost.",
   "systemEntries.folderNotAllowed":
     "This agent cannot start in its folder. {reason}",
   "systemEntries.resumeFolderNotAllowed":

@@ -5207,7 +5207,7 @@ export const zh: Catalog = {
     "无法从此智能体的文件夹读取项目技能 /{name}。",
   "systemEntries.usageNotSaved": "无法读取或保存此对话的用量：{error}",
   "systemEntries.sessionListRebuilt":
-    "此智能体的对话列表已损坏。Isomux 已重建列表并保留了消息，但标题、摘要、用量、分支关联和文件夹已丢失。较早的对话现在会在此智能体的当前文件夹中打开。",
+    "此智能体的对话列表已损坏，因此 Isomux 重建了列表。消息已保留。较早对话的标题、摘要和用量数据已丢失。",
   "systemEntries.folderNotAllowed": "此智能体无法在其文件夹中启动。{reason}",
   "systemEntries.resumeFolderNotAllowed":
     "不允许使用此对话的文件夹 {path}。{reason}",
