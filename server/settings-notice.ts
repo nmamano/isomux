@@ -3,8 +3,8 @@
 // agent) tells the agent, on its next turn, what changed and who changed it.
 // An access change or the queue watchdog's recovery that stopped a turn arms
 // it too, with a cause line instead. The chat shows the same text to members.
-// Armed in agent-manager (editAgent, the /model and /effort swaps, the access
-// changes, the watchdog), delivered once by runAgentTurn as its own
+// Armed in agent-edit (editAgent) and agent-manager (the /model and /effort
+// swaps, the access changes, the watchdog), delivered once by runAgentTurn as its own
 // settings-notice block.
 //
 // The arm keeps raw values and renders as message parts, like

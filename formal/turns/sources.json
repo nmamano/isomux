@@ -28,7 +28,6 @@
         "createAgentManager.tryHotAbort": "a229e9d918b29f8b877657d38f0035230a2da96bf1a35c884b2611d8439c2561",
         "createAgentManager.updateState": "4a0d13482584cb731bc4823a121eb5a4f1fc15846ca18db85bf0624baddd96e0",
         "createAgentManager.armSettingsNotice": "bf770bfde9c30aa2ee587b74f27055559468e40c70bb279cbd83cd4261b523f9",
-        "createAgentManager.editAgent": "f09696193e9e8bebf75ba72f566039a57fdd24efa3ecb580654b1f447ab2f10b",
         "createAgentManager.recoverStalled": "618bd4d33f05d2fc9e30f18e6c4cf90309d09a5aa017544c92caaf17973092b1",
         "createAgentManager.restartCut": "1e42c4971aa6274c963e7ed2d9a4428e44eec922f222cba8de76bc7578dec0fd",
         "createAgentManager.restartWithNotice": "75466cdc21c172d77f3f05692db09d016307062ffdb090dd1db6e7b1bdc7d81c",
@@ -39,6 +38,12 @@
         "createAgentManager.clearStaleAutoResumeState": "1c123c59d570952e501dafcad052a6bcdb6765423dc0df3030c2378ea7b853f9",
         "createAgentManager.trackEngineTurn": "02d9ee7255ff94668796fd1fa09770d2ad1476a1fcf4bbbcb98d5f1935f87be9",
         "createAgentManager.releaseQueueHold": "c8528ab7e53a306c1235e828e2b50afa3a18c6a958ab6ef0240c6c081fb96103"
+      }
+    },
+    {
+      "path": "server/agent-edit.ts",
+      "symbols": {
+        "createAgentEdit.editAgent": "84079601abc6967c042bec05dcf5408f495dfd70271471a443ceb970b36237c4"
       }
     },
     {

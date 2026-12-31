@@ -15,8 +15,9 @@
 //   A: uses this module, or skips the office stat for a member:
 //   - office-agents-routes.ts spawn (validate; the state-folder, home and
 //     overlap compares) and edit (folder rules compare, validate).
-//   - agent-manager.ts spawn (the stored cwd, the lazy check), editAgent
-//     (the stored cwd), revive (the home fallback and both checks).
+//   - agent-manager.ts spawn (the stored cwd, the lazy check), revive (the
+//     home fallback and both checks).
+//   - agent-edit.ts editAgent (the stored cwd).
 //   - routes/handlers/agents.ts pack spawn and pack edit compares.
 //   - routes/handlers/rooms.ts room folder: the office check, then each
 //     isolated manager of an agent in the room through their host

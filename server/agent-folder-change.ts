@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { errMessage } from "../shared/errors.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import type { OfficeState } from "../shared/office-state.ts";
+import type { AgentInfo } from "../shared/types.ts";
 import {
   agentCwdProblem,
   memberFolderHost,
@@ -164,6 +165,12 @@ export function createAgentFolderChange(deps: AgentFolderChangeDeps) {
   }
 
   return { leaveFolder, tellNewFolder, sessionFilesEnv };
+}
+
+export function backendSessionHasFixedCwd(
+  agentType: AgentInfo["agentType"],
+): boolean {
+  return agentType === "codex" || agentType === "opencode";
 }
 
 // The folder a killed agent comes back in, and the session it resumes. A

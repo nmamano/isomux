@@ -239,7 +239,7 @@ export default tseslint.config(
     rules: {
       "max-lines": [
         "error",
-        { max: 12000, skipBlankLines: false, skipComments: false },
+        { max: 11600, skipBlankLines: false, skipComments: false },
       ],
     },
   },
