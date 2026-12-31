@@ -6504,6 +6504,7 @@ Cosas que puedes hacer por él:
   "mobile.share.tooOld":
     "Esta oficina necesita una actualización de Isomux antes de que puedas compartir con ella.",
   "mobile.share.waits": "Lo que has compartido irá a la oficina que abras.",
+  "mobile.share.openApp": "Abre Isomux para elegir el agente.",
   "mobile.addOffice": "Añadir una oficina",
   "mobile.remove": "Quitar",
   "mobile.removeAsk": "¿Quitar esta oficina?",

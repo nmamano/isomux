@@ -6326,7 +6326,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.push.allow": "Allow",
   "mobile.push.channel": "Messages",
   "mobile.push.unreadable": "New message in Isomux",
-  // What the person shares from another app (mobile/android ShareActivity).
+  // What the person shares from another app (ShareActivity on Android, ShareExtension on the iPhone).
   "mobile.share.copying": "Preparing…",
   "mobile.share.office": "Choose an office",
   "mobile.share.failed": "This could not be shared.",
@@ -6334,6 +6334,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.share.tooOld":
     "This office needs an Isomux update before you can share with it.",
   "mobile.share.waits": "What you shared goes to the office that you open.",
+  "mobile.share.openApp": "Open Isomux to choose the agent.",
   "mobile.addOffice": "Add an office",
   "mobile.remove": "Remove",
   "mobile.removeAsk": "Remove this office?",

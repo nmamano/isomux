@@ -31,7 +31,7 @@ final class SignInByCode: PhoneTest {
     look(slow)
     see("Slow office")
     press("mobile.open")
-    consent()
+    consent(comes: false)
     see(words("mobile.opening"))
     screenshot("1-opening")
     press("mobile.offices")
@@ -451,6 +451,11 @@ class PhoneTest: XCTestCase {
       XCTFail("the icon does not offer the offices")
     }
     entry.tap()
+    // A home screen that stands still loses the tap, and its menu stays open.
+    if !app.wait(for: .runningForeground, timeout: 30), entry.exists {
+      print("TAP AGAIN the menu of the icon")
+      entry.tap()
+    }
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "the app does not come")
   }
 
@@ -485,10 +490,22 @@ class PhoneTest: XCTestCase {
   }
 
   /// The app asks before the first office of an install.
-  func consent() {
+  /// comes: the office answers. A Mac with much to do can need longer for its first page
+  /// than the app waits. Then this opens it once more, as a person does.
+  func consent(comes: Bool = true) {
     see(words("mobile.consent.office.title"))
     screenshot("1-consent")
     press("mobile.consent.agree")
+    guard comes else { return }
+    let failed = app.webViews.staticTexts[words("mobile.error.unreachable")].firstMatch
+    for _ in 1...30 where !officesButton.exists {
+      if failed.exists {
+        print("OPEN AGAIN")
+        press("mobile.continue")
+        return press("mobile.open")
+      }
+      Thread.sleep(forTimeInterval: 1)
+    }
   }
 
   func openOffice(_ address: String) {

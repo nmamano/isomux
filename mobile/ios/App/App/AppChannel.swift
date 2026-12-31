@@ -2,17 +2,27 @@ import WebKit
 
 /// The messages between the office's page and the app
 /// (internal-docs/mobile-apps.md, section 7).
-final class AppChannel: NSObject, WKScriptMessageHandler {
+@MainActor final class AppChannel: NSObject, WKScriptMessageHandler {
   /// Whether a call of the page has the microphone.
   var onCall: (Bool) -> Void = { _ in }
+  /// The page said hello: it can take what waits for it.
+  var onHello: () -> Void = {}
+  /// The id, the file and the offset.
+  var onShareRead: (String, Int, Int) -> Void = { _, _, _ in }
+  var onShareEnd: (String) -> Void = { _ in }
 
   private static let name = "isomuxApp"
+  private static let takes = ["call", "share"]
+  /// A page that says nothing for this long has no channel.
+  static let helloTime: Duration = .seconds(20)
   private let office: Origin
   /// The office's origin as a page writes it: without the port of its scheme.
   private let written: String
   private weak var webView: WKWebView?
   /// What the page takes, from its hello. Nil before it: then nothing goes there.
   private var pageTakes: [String]?
+  /// An office's own page, and no page of the sign-in.
+  private(set) var isSignedIn = false
 
   init(office: Origin, written: String) {
     self.office = office
@@ -52,13 +62,27 @@ final class AppChannel: NSObject, WKScriptMessageHandler {
     switch fields["type"] as? String {
     case "hello":
       pageTakes = (fields["takes"] as? [Any])?.compactMap { $0 as? String } ?? []
+      isSignedIn = fields["signedIn"] as? Bool ?? false
       onCall(false)
-      send(["type": "hello", "phone": "ios", "takes": ["call"]])
+      send(["type": "hello", "phone": "ios", "takes": Self.takes])
+      onHello()
     case "call":
       if pageTakes != nil { onCall(fields["on"] as? Bool ?? false) }
+    case "share-read":
+      guard pageTakes != nil, let id = fields["id"] as? String else { return }
+      onShareRead(id, fields["file"] as? Int ?? -1, fields["offset"] as? Int ?? -1)
+    case "share-end":
+      if pageTakes != nil, let id = fields["id"] as? String { onShareEnd(id) }
     default: break
     }
   }
+
+  var isHeard: Bool { pageTakes != nil }
+
+  var takesShare: Bool { pageTakes?.contains("share") == true }
+
+  /// message: Share.message, or a part of its files.
+  func share(_ message: [String: Any]) { if isHeard { send(message) } }
 
   /// False when the page does not hear it.
   func endCall() -> Bool {
@@ -70,7 +94,13 @@ final class AppChannel: NSObject, WKScriptMessageHandler {
   /// The page is gone, or another one took its place.
   func forgetPage() {
     pageTakes = nil
+    isSignedIn = false
     onCall(false)
+  }
+
+  /// The office is gone from the screen.
+  func end() {
+    pageTakes = nil
   }
 
   private func send(_ message: [String: Any]) {

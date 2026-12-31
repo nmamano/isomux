@@ -16,6 +16,10 @@ One Capacitor project for iPhone and Android. The plan and its reasons:
   values of our Firebase project, which are not in git:
   `src/release/res/values/firebase.xml` with `google_app_id`,
   `gcm_defaultSenderId`, `google_api_key` and `project_id`.
+- `ios/App/ShareExtension/`: Isomux in the share sheet of other apps. It puts what
+  the person shares into the app group's folder (`ios/App/Share/`), and the app
+  gives it to the office's page. A build for a real iPhone needs the app group at
+  Apple for both bundle ids.
 - `test/office.ts`: a scratch office for the phone tests. Its first lines say
   how a test gets a sign-in code or link.
 - `test/`, `ios-ui-test/`: the phone tests. They run on GitHub's emulator and

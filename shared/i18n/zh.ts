@@ -5795,6 +5795,7 @@ export const zh: Catalog = {
   "mobile.share.many": "一次最多可以分享 {count} 个文件。",
   "mobile.share.tooOld": "这个办公室需要更新 Isomux，之后才能向它分享内容。",
   "mobile.share.waits": "你分享的内容会发送到你打开的办公室。",
+  "mobile.share.openApp": "打开 Isomux，选择智能体。",
   "mobile.addOffice": "添加办公室",
   "mobile.remove": "移除",
   "mobile.removeAsk": "要移除这个办公室吗？",

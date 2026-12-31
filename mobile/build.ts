@@ -27,19 +27,61 @@ if (!result.success) throw new AggregateError(result.logs, "build failed");
 for (const file of ["index.html", "style.css", "mark.svg"])
   copyFileSync(join(WEB, file), join(DIST, file));
 
-// Android's own words for what the person shares (ShareActivity). That can come
-// before the first screen ever ran, so the build puts them into the app.
-for (const code of Object.keys(CATALOGS) as SupportedLanguageCode[]) {
+// The phone's own words for a share: it can come before the first screen ever ran.
+const LANGUAGES = Object.keys(CATALOGS) as SupportedLanguageCode[];
+const MOST_FILES = 20;
+
+function shareTexts(code: SupportedLanguageCode) {
   const { t } = translatorFor(code);
-  const texts = {
+  return {
     share_copying: t("mobile.share.copying"),
     share_office: t("mobile.share.office"),
     share_failed: t("mobile.share.failed"),
-    // Share.MOST_FILES.
-    share_many: t("mobile.share.many", { count: 20 }),
+    share_many: t("mobile.share.many", { count: MOST_FILES }),
     share_too_old: t("mobile.share.tooOld"),
-    cancel: t("mobile.cancel"),
     close: t("mobile.report.close"),
+  };
+}
+
+const APPLE_LANGUAGE: Record<SupportedLanguageCode, string> = {
+  en: "en",
+  ca: "ca",
+  es: "es",
+  zh: "zh-Hans",
+};
+
+function writeApple(
+  file: string,
+  texts: (code: SupportedLanguageCode) => Record<string, string>,
+): void {
+  const localizations = (name: string) =>
+    Object.fromEntries(
+      LANGUAGES.map((code) => [
+        APPLE_LANGUAGE[code],
+        { stringUnit: { state: "translated", value: texts(code)[name] } },
+      ]),
+    );
+  const strings = Object.fromEntries(
+    Object.keys(texts("en")).map((name) => [
+      name,
+      { extractionState: "manual", localizations: localizations(name) },
+    ]),
+  );
+  writeFileSync(
+    join(import.meta.dir, "ios/App", file),
+    JSON.stringify({ sourceLanguage: "en", strings, version: "1.0" }),
+  );
+}
+
+writeApple("Share/Share.xcstrings", (code) => ({
+  ...shareTexts(code),
+  share_open: CATALOGS[code]["mobile.share.openApp"],
+}));
+
+for (const code of LANGUAGES) {
+  const texts = {
+    ...shareTexts(code),
+    cancel: CATALOGS[code]["mobile.cancel"],
   };
   const folder = join(
     import.meta.dir,

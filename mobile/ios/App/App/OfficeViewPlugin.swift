@@ -40,6 +40,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
 
   /// The page gets the event "leave", or the answer of its next start().
   @MainActor private static func showOffices() {
+    wanted = nil
     // Capacitor drops the listeners when the page's process ends.
     if let current, current.hasListeners("leave") {
       current.notifyListeners("leave", data: [:])
@@ -47,6 +48,37 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       wantsToLeave = true
     }
     current?.end("closed")
+  }
+
+  /// The last share that the app knows of.
+  private static var announced: String?
+
+  /// The person can have shared something while the app was behind.
+  @MainActor static func lookForShare() {
+    guard let share = Share.newest(), share.id != announced else { return }
+    announced = share.id
+    if let office = share.office { return open(office) }
+    // The first screen says that it waits.
+    current?.notifyListeners("tap", data: [:])
+  }
+
+  /// The office that the person shared something to, until a page takes it.
+  private static var wanted: String?
+
+  @MainActor private static func open(_ office: String) {
+    guard let plugin = current, let open = plugin.office else {
+      wanted = office
+      // Before the page is there, its takeTap() finds it.
+      current?.notifyListeners("tap", data: [:])
+      return
+    }
+    if open.shows(office) { return open.share() }
+    // The first screen opens the other one.
+    let go = {
+      wanted = office
+      plugin.end("closed") { plugin.notifyListeners("tap", data: [:]) }
+    }
+    open.askToLeave(ifItEnds: go, go)
   }
 
   /// start() resolves with {as: "open" | "stay" | "leave"} (PageStart in
@@ -82,6 +114,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       self.office = office
       self.opening = call
       self.isNewStart = false
+      Share.give(to: origin.text)
       UIApplication.shared.shortcutItems = [
         UIApplicationShortcutItem(type: "leave", localizedTitle: word)
       ]
@@ -116,15 +149,18 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   }
 
   /// forget({origin, signOut}) deletes the person's yes for the microphone in that
-  /// office, and with signOut the cookies of its host. An iPhone's other website
-  /// data goes only for a whole site, and that can hold a second office.
+  /// office and what waits to be shared to it, and with signOut the cookies of its
+  /// host. An iPhone's other website data goes only for a whole site, and that can
+  /// hold a second office.
   @objc func forget(_ call: CAPPluginCall) {
     guard let url = call.getString("origin").flatMap(URL.init(string:)),
       let origin = Origin(url), let host = url.host?.lowercased()
     else { return call.reject("bad address") }
     VoiceConsent.forget(origin)
-    guard call.getBool("signOut", false) else { return call.resolve() }
+    let signOut = call.getBool("signOut", false)
     DispatchQueue.main.async {
+      Share.forget(origin.text)
+      guard signOut else { return call.resolve() }
       if !Self.forgottenHosts.contains(host) { Self.forgottenHosts.append(host) }
       Self.deleteCookies(of: host) { call.resolve() }
     }
@@ -151,13 +187,38 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
   }
 
-  /// Notifications come later on the iPhone. A call of a method that a plugin
-  /// does not have never ends.
-  @objc func keepOffices(_ call: CAPPluginCall) { call.resolve() }
+  /// keepOffices({offices: [{origin, name}]}): for the share sheet's extension.
+  @objc func keepOffices(_ call: CAPPluginCall) {
+    let offices = (call.getArray("offices") ?? []).compactMap { entry -> OfficeStore.Office? in
+      guard let entry = entry as? [String: Any], let address = entry["origin"] as? String,
+        let origin = URL(string: address).flatMap(Origin.init)
+      else { return nil }
+      return OfficeStore.Office(
+        office: origin.text, address: address, name: entry["name"] as? String)
+    }
+    DispatchQueue.main.async {
+      try? OfficeStore.write(offices)
+      call.resolve()
+    }
+  }
 
-  @objc func takeTap(_ call: CAPPluginCall) { call.resolve() }
+  /// The page hears "tap" when the person shared something, and takes the office here:
+  /// {origin, path}, or {}.
+  @objc func takeTap(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      let office = Self.wanted
+      Self.wanted = nil
+      call.resolve(office.map { ["origin": $0, "path": "/"] } ?? [:])
+    }
+  }
 
-  @objc func hasShare(_ call: CAPPluginCall) { call.resolve(["waits": false]) }
+  /// {waits}: whether something shared waits for the first office.
+  @objc func hasShare(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      let newest = Share.newest()
+      call.resolve(["waits": newest != nil && newest?.office == nil])
+    }
+  }
 
   @objc func openOutside(_ call: CAPPluginCall) {
     guard let url = call.getString("url").flatMap(URL.init(string:)), url.scheme == "https"

@@ -77,7 +77,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 5. Notifications: open (section 3).
 6. "Open in the Isomux app", `isomux.com/open`, company sign-in. On Android, a first screen that is not the task's root ends itself: with a link it must pass the address on first.
 7. Share to an agent ("Sharing" in section 7): the page, Android, iPhone.
-8. (Built: consent, Report.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review, and the iPhone's privacy manifest, which must give a reason for UserDefaults.
+8. (Built: consent, Report, the iPhone's privacy manifest.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review.
 
 ## 7. The messages
 
@@ -113,7 +113,7 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 
 The person picks Isomux in the share sheet of another app, then the office when the app has several, then in the page the agent. The page puts the text at the end of that agent's draft and attaches the files. The person presses Send.
 
-- **iPhone:** Apple lets no share extension open its app. So the extension keeps the share in the app group's folder and says to open Isomux, which then opens that office.
+- **iPhone:** Apple lets no share extension open its app. So the extension keeps the share in the app group's folder and says to open Isomux, which then opens that office. An agent does not read HEIC, Apple's format for photos: the app takes the JPEG that Photos offers, or makes one of at most 4,096 pixels.
 - **Android:** a screen of its own takes the share, because the other app can start it inside its own task, and it stays until the files are copied: the right to read them ends with it. It takes only `content:` addresses, and none of our own app, else another app could make us attach our own files. The name, type and size that the sender gives are only hints.
 - **Limits:** 20 files, each at most `MAX_UPLOAD_BYTES`. A larger one is in `files` with its `size` but is not kept: the page says so and does not ask for it. When a copy fails, the app deletes the share and says so.
 - **How long:** the app keeps at most two shares. One is the share that the page reads, from its first `share-read` to its `share-end` or the next `hello` of the page. The other waits: a new share takes its place, and the app sends it when the first one ends. Both go after 24 hours, and when their office leaves the app.

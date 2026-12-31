@@ -95,7 +95,7 @@ jobs:
   ios:
     runs-on: macos-26
     # This Mac's speed changes.
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,18 +108,26 @@ jobs:
           node-version: 24
       - run: sh mobile/test/build-app.sh ios
         timeout-minutes: 5
+      - name: Keep shares with the app's own code
+        timeout-minutes: 5
+        run: |
+          swiftc -o share-test mobile/ios/App/Share/*.swift mobile/test/ios-share.swift
+          ./share-test
       - name: Build the office's pages
         timeout-minutes: 5
         run: bun run build:ui
       - name: Build the app
         timeout-minutes: 25
         run: |
+          # The test's office on this computer has no https. Before the build: a
+          # change after it breaks the signature.
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
+            mobile/ios/App/App/Info.plist
+          # "-" signs for the simulator only, with no account. Without it, the app
+          # and its extension share no folder.
           xcodebuild build -project mobile/ios/App/App.xcodeproj -scheme App \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO -quiet
-          # The test's office on this computer has no https.
-          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
-            build-ios/Build/Products/Debug-iphonesimulator/App.app/Info.plist
+            -derivedDataPath build-ios CODE_SIGN_IDENTITY=- -quiet
       - name: Start a simulator
         timeout-minutes: 12
         run: |
@@ -137,7 +145,7 @@ jobs:
           xcrun simctl launch "$phone" com.isomux.app
           for _ in $(seq 1 90); do pgrep -f com.apple.WebKit.WebContent && break; sleep 2; done
       - name: Sign in to an office
-        timeout-minutes: 60
+        timeout-minutes: 70
         run: |
           bun mobile/test/office.ts > office.log 2>&1 &
           for _ in $(seq 1 120); do grep -q ^ready office.log && break; sleep 1; done
@@ -161,7 +169,7 @@ jobs:
         timeout-minutes: 8
         continue-on-error: true
         run: |
-          xcrun simctl spawn "$phone" log show --last 30m --info --style compact --predicate \
+          xcrun simctl spawn "$phone" log show --last 60m --info --style compact --predicate \
             '(category == "ProcessSuspension") OR (category == "AVAudioSession") OR (process == "runningboardd" AND eventMessage CONTAINS "com.isomux.app")' \
             > phone.log
       - name: Take the screenshots out of the test results

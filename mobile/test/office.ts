@@ -16,6 +16,8 @@
 //   GET /iphone/app   what iOS made of the app: "running-active",
 //                     "running-suspended" (asleep) or "none" (ended)
 //   GET /iphone/look[/<light|dark>]   sets it; the look that the iPhone has
+//   GET /iphone/photo   puts a photo in the iPhone's own format into its Photos
+//   GET /to-share   a page for another app: its buttons share a text, a link, files
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
 //   GET /relay   what the relay below registered, as JSON; /relay/silent and
@@ -274,6 +276,18 @@ async function iphone(question: string): Promise<string | undefined> {
     );
     return [...states].at(-1)?.[1];
   }
+  if (question === "photo") {
+    const photo = join(run, "photo.heic");
+    const picture =
+      "mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png";
+    const made = Bun.spawn(
+      ["sips", "-s", "format", "heic", join(ROOT, picture), "--out", photo],
+      { stdout: "inherit", stderr: "inherit" },
+    );
+    if ((await made.exited) !== 0) throw new Error("no photo");
+    await simctl("addmedia", "booted", photo);
+    return "added";
+  }
   const [, look] = question.split("/");
   if (look) await simctl("ui", "booted", "appearance", look);
   return simctl("ui", "booted", "appearance");
@@ -301,6 +315,29 @@ try {
   console.error(error);
   await stop(1);
 }
+
+// "small.txt" is longer than two parts of a share.
+const OTHER_APP = `
+<meta name="viewport" content="width=device-width">
+<button>Text</button>
+<button>Link</button>
+<button>Files</button>
+<script>
+  const small = Uint8Array.from({ length: 600_000 }, (_, at) => at % 251);
+  const what = {
+    "Text": { text: "Look at this" },
+    "Link": { url: location.href },
+    "Files": {
+      files: [
+        new File([small], "small.txt", { type: "text/plain" }),
+        new File(["{}"], "notes.json", { type: "application/json" }),
+        new File(["%PDF-1.4"], "paper.pdf", { type: "application/pdf" }),
+      ],
+    },
+  };
+  for (const button of document.querySelectorAll("button"))
+    button.onclick = () => navigator.share(what[button.textContent]);
+</script>`;
 
 let lastWords = 0;
 let relayAnswers = true;
@@ -374,7 +411,8 @@ Bun.serve({
       const text = texts[pathname.slice("/text/".length)];
       return new Response(text, { status: text ? 200 : 404 });
     }
-    return new Response("<!doctype html><title>A website</title>", {
+    const page = pathname === "/to-share" ? OTHER_APP : "";
+    return new Response(`<!doctype html><title>A website</title>${page}`, {
       headers: { "Content-Type": "text/html" },
     });
   },

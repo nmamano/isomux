@@ -55,6 +55,9 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   private let callWords: CallQuestion
   private var isInCall = false
   private weak var leaveDialog: UIAlertController?
+  /// What a share to another office waits for, while the question stands: it goes on
+  /// when the call ends by itself.
+  private var shared: (() -> Void)?
   /// The person hung up to leave: this runs when the page has ended its call.
   private var leaving: (() -> Void)?
   private let webView: WKWebView
@@ -62,6 +65,10 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// page does not reach it.
   private let offices = UIButton(type: .system)
   private var pageColour: AnyCancellable?
+  private var shareClock: Task<Void, Never>?
+  private let shareReader = DispatchQueue(label: "com.isomux.app.share")
+  /// The page of a locked office has no script, so it says no hello.
+  private var isLocked = false
   private var isLight = false
 
   /// offices: the word on the button.
@@ -83,7 +90,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     webView = WKWebView(frame: .zero, configuration: settings)
     super.init(nibName: nil, bundle: nil)
     channel.speak(to: webView)
-    channel.onCall = { [weak self] in self?.call(isOn: $0) }
+    listen()
     modalPresentationStyle = .fullScreen
     webView.navigationDelegate = self
     webView.uiDelegate = self
@@ -103,6 +110,20 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     #if DEBUG
       webView.isInspectable = true
     #endif
+  }
+
+  private func listen() {
+    let office = origin
+    channel.onCall = { [weak self] in self?.call(isOn: $0) }
+    channel.onHello = { [weak self] in
+      Share.restart()
+      self?.share()
+    }
+    channel.onShareRead = { [weak self] in self?.readShare($0, file: $1, offset: $2) }
+    channel.onShareEnd = { [weak self] in
+      Share.end($0, of: office.text)
+      self?.share()
+    }
   }
 
   required init?(coder: NSCoder) { fatalError("not made from a storyboard") }
@@ -208,10 +229,13 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   /// Nothing comes from this controller after it.
   func close() {
     stage = .ended
+    shareClock?.cancel()
     answer(.deny)
     isInCall = false
     leaving = nil
+    shared = nil
     channel.onCall = { _ in }
+    channel.end()
     webView.stopLoading()
     // The first closure holds this controller: without it the controller ends,
     // with its page.
@@ -266,11 +290,12 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
   ) {
     // A proxy answers for an office that is down. A locked office has a page.
-    if response.isForMainFrame, let answer = response.response as? HTTPURLResponse,
-      answer.statusCode >= 500, answer.value(forHTTPHeaderField: "X-Isomux-Locked") == nil
-    {
-      decisionHandler(.cancel)
-      return failIfNothingShows()
+    if response.isForMainFrame, let answer = response.response as? HTTPURLResponse {
+      isLocked = answer.value(forHTTPHeaderField: "X-Isomux-Locked") != nil
+      if answer.statusCode >= 500, !isLocked {
+        decisionHandler(.cancel)
+        return failIfNothingShows()
+      }
     }
     decisionHandler(response.canShowMIMEType ? .allow : .cancel)
   }
@@ -283,6 +308,11 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     guard stage == .opening else { return }
     stage = .open
     onFirstPage()
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    // A page that said hello has it already.
+    if !channel.isHeard { share() }
   }
 
   func webView(
@@ -312,22 +342,44 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   // MARK: Leaving with a call
 
   /// Runs `leave`, at once without a call. With one, it asks the person first, and
-  /// nothing outside this controller knows of it before their yes.
-  func askToLeave(_ leave: @escaping () -> Void) {
+  /// nothing outside this controller knows of it before their yes. ifItEnds: what
+  /// comes when the call ends by itself under the question.
+  func askToLeave(ifItEnds: (() -> Void)? = nil, _ leave: @escaping () -> Void) {
     guard isInCall else { return leave() }
-    guard leaveDialog == nil, leaving == nil else { return }
+    guard leaving == nil else { return }
+    if let old = leaveDialog {
+      // The newest wish counts: a share can come while the question stands.
+      leaveDialog = nil
+      return old.dismiss(animated: false) { [weak self] in
+        self?.askToLeave(ifItEnds: ifItEnds, leave)
+      }
+    }
+    shared = ifItEnds
     let question = UIAlertController(
       title: callWords.leave, message: nil, preferredStyle: .alert)
     question.addAction(
       UIAlertAction(title: callWords.end, style: .destructive) { [weak self] _ in
+        self?.questionEnds()
         self?.hangUp(then: leave)
       })
-    question.addAction(UIAlertAction(title: callWords.stay, style: .cancel))
+    question.addAction(
+      UIAlertAction(title: callWords.stay, style: .cancel) { [weak self] _ in
+        self?.questionEnds()
+      })
     leaveDialog = question
-    // A file picker can stand over the office.
+    top.present(question, animated: true)
+  }
+
+  /// A file picker can stand over the office.
+  private var top: UIViewController {
     var top: UIViewController = self
     while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-    top.present(question, animated: true)
+    return top
+  }
+
+  private func questionEnds() {
+    leaveDialog = nil
+    shared = nil
   }
 
   /// The page first sends what the person said last.
@@ -347,7 +399,49 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     isInCall = isOn
     if isOn { return }
     if leaving != nil { return leaveNow() }
-    leaveDialog?.dismiss(animated: false)
+    let goesOn = shared
+    shared = nil
+    guard let question = leaveDialog else { return }
+    leaveDialog = nil
+    // iOS takes no screen away while it takes the question away.
+    question.dismiss(animated: false) { goesOn?() }
+  }
+
+  // MARK: What the person shared
+
+  func shows(_ office: String) -> Bool { origin.text == office }
+
+  /// Gives the page what the person shared to this office, now or when it says hello.
+  func share() {
+    shareClock?.cancel()
+    guard stage == .open, let share = Share.waiting(for: origin.text) else { return }
+    if channel.isSignedIn {
+      if channel.takesShare { channel.share(share.message) } else { refuse(share) }
+    } else if !channel.isHeard && !isLocked && !webView.isLoading {
+      shareClock = Task { [weak self] in
+        try? await Task.sleep(for: AppChannel.helloTime)
+        guard !Task.isCancelled, let self, !channel.isHeard else { return }
+        refuse(share)
+      }
+    }
+  }
+
+  private func readShare(_ id: String, file: Int, offset: Int) {
+    let office = origin.text
+    Share.begin(id, of: office)
+    shareReader.async { [weak self] in
+      let part = Share.read(id, of: office, file: file, offset: offset)
+      DispatchQueue.main.async { self?.channel.share(part) }
+    }
+  }
+
+  /// The office is older than this.
+  private func refuse(_ share: Share) {
+    Share.end(share.id, of: origin.text)
+    let words = UIAlertController(
+      title: nil, message: Share.word("share_too_old"), preferredStyle: .alert)
+    words.addAction(UIAlertAction(title: Share.word("close"), style: .cancel))
+    top.present(words, animated: true)
   }
 
   // MARK: Microphone and camera
