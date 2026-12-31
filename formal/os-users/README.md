@@ -169,7 +169,7 @@ Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisro
 
 Witnesses: `W_FdKeepsOwn` (after a disable, the agent keeps a folder of its manager's own former user), `W_FdKeepsMember` (a move to a member keeps the folder), `W_FdAppStays`, `W_FdKilledPassed`, `W_FdHeirIsolated`, `W_FdGivenBack`, `W_FdBrokenTakes`.
 
-Left out: a folder that a person chooses by hand, a part of a path that the office cannot read, write access by ACL, a repair of the tie file (while it cannot be read, every change takes the folder, so nothing foreign passes in that time), and a stop of the server inside a step.
+Left out: a folder that a person chooses by hand, the folder of an ended run of a schedule (a follow-up into it asks the rule: `runHostRefusal`, `server/cronjob-manager.ts`), a part of a path that the office cannot read, write access by ACL, a repair of the tie file (while it cannot be read, every change takes the folder, so nothing foreign passes in that time), and a stop of the server inside a step.
 
 ### Attackers and other notes
 

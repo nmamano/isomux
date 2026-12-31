@@ -5,8 +5,10 @@
 (* schedule. The owner of a folder can change what is in it, so nothing     *)
 (* that runs as the office user may have a folder of another member's OS    *)
 (* user (server/office-folder-rule.ts). The rule is asked at each change    *)
-(* that puts the agent or the record on the office user, never at a start.  *)
-(* A folder that a person chooses by hand is outside the model.             *)
+(* that puts the agent or the record on the office user, at a resume of an  *)
+(* old conversation and at a follow-up into an ended run of a schedule,     *)
+(* never at a start. A folder that a person chooses by hand and the folder  *)
+(* of an ended run are outside the model.                                   *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 

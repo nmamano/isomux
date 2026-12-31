@@ -2,7 +2,8 @@
 // internal-docs/member-os-user-design.md 2.3, 2.4 and 3.2) at each change that
 // leaves an agent, an app or a schedule on the office's host, or puts it
 // there: a manager change on one host, the end of a member's OS user, a
-// revive, a removal and a restore, and the resume of an old conversation.
+// revive, a removal and a restore, the resume of an old conversation, and a
+// follow-up or an edit into an old run of a schedule.
 // Through the real server: the routes, the disable verb and the managers.
 // The verdict itself is in office-folder-rule.test.ts, and the move between
 // two hosts in agent-host-move.test.ts.
@@ -31,6 +32,7 @@ import { appRegistry } from "../app-registry.ts";
 import { STATE_ROOT } from "../config.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { memberUsageCap } from "../member-usage-cap.ts";
 import { applyMemberMovePins, type PinChange } from "../member-move.ts";
 import type { MoveOutResult } from "../member-move-out.ts";
 import {
@@ -50,6 +52,8 @@ import { setMarkedProcessDepsForTests } from "../marked-process-end.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import { getSessionCwd } from "../persistence.ts";
 import { getUserByName } from "../users.ts";
+import { grantAt } from "../../shared/agent-access.ts";
+import { failedEditText } from "../../shared/failed-edit.ts";
 import type { AgentInfo, Cronjob } from "../../shared/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import {
@@ -352,6 +356,127 @@ const counts = (w: Office, ids: string[], keys: string[]) =>
 const MADE_OFF = "systemEntries.officeFolder.madeOff";
 const MADE_OFF_UNCHECKED = "systemEntries.officeFolder.madeOffUnchecked";
 const REFUSED = "systemEntries.resumeFolderNotAllowed";
+const OLD_RUN = "systemEntries.scheduleRun.oldHost";
+
+// Follow-ups and edits into old runs of schedules, and each step that the
+// engine takes for one, with its folder.
+function oldRuns(w: Office) {
+  const { cm } = w;
+  const engine = w.srv.fakeBackend;
+  const steps: string[] = [];
+  // Called once, while the named step runs.
+  let during: { step: string; then: () => void } | null = null;
+  const labels = new Map([
+    [w.hers, "hers"],
+    [w.locked, "locked"],
+    [w.fine, "fine"],
+  ]);
+  const step = (name: string, cwd?: string) => {
+    steps.push(cwd === undefined ? name : `${name} in ${labels.get(cwd)}`);
+    if (during?.step !== name) return;
+    const { then } = during;
+    during = null;
+    then();
+  };
+  const resume = engine.resumeSession.bind(engine);
+  let forks = 0;
+  spies.push(
+    spyOn(engine, "getSessionMessages").mockImplementation(async (_id, cwd) => {
+      step("read", cwd);
+      return [];
+    }),
+    spyOn(engine, "forkSessionBeforeMessage").mockImplementation(
+      async (id, _target, access) => {
+        step("fork", access!.cwd);
+        return {
+          kind: "fork",
+          sessionId: `old-run-fork-${++forks}`,
+          forkedFromSessionId: id,
+        };
+      },
+    ),
+    spyOn(engine, "resumeSession").mockImplementation((id, opts) => {
+      step("turn", opts.cwd);
+      return resume(id, opts);
+    }),
+  );
+  type OldRun = { job: string; id: string; first: string };
+  const ended = (job: string, id: string) =>
+    until(() => cm.findRun(job, id)?.status !== "running", "the turn ended");
+  const entries = (run: Pick<OldRun, "job" | "id">) =>
+    cm.getRunTranscript(run.job, run.id).entries;
+  // The engine's steps of one follow-up or edit, and why it was refused.
+  const seen = async (run: OldRun, act: () => Promise<unknown>) => {
+    const had = new Set(entries(run).map((e) => e.id));
+    const from = steps.length;
+    await act();
+    await ended(run.job, run.id);
+    const errors = entries(run).filter(
+      (e) => e.kind === "error" && !had.has(e.id),
+    );
+    return {
+      steps: steps.slice(from),
+      refused: errors.map(
+        (e) => (e.message as { key?: string }[] | undefined)?.[0]?.key,
+      ),
+      kept: errors.flatMap((e) => failedEditText(e.metadata) ?? []),
+    };
+  };
+  const send = (run: OldRun, by: Person) =>
+    seen(run, () => cm.sendRunMessage(run.job, run.id, "AGAIN", by.name));
+  // The edit of the first follow-up: before any other one is sent.
+  const edit = (run: OldRun, by: Person) =>
+    seen(run, () =>
+      cm.editRunMessage(run.job, run.id, run.first, "EDITED", by.name),
+    );
+  return {
+    send,
+    edit,
+    both: async (run: OldRun, by: Person) => ({
+      edit: await edit(run, by),
+      send: await send(run, by),
+    }),
+    // A run that ended, with one follow-up in it.
+    make: async (job: Cronjob, by: Person): Promise<OldRun> => {
+      // A run needs the full access of the agent that made its schedule.
+      const maker = job.createdByAgentId;
+      if (maker) await w.am.setAccess(maker, grantAt("privileged"));
+      const { id } = cm.runCronjobNow(job.id, by.name)!;
+      await ended(job.id, id);
+      const run = { job: job.id, id, first: "" };
+      expect(cm.findRun(job.id, id)?.status).toBe("completed");
+      await cm.sendRunMessage(job.id, id, "FIRST", by.name);
+      await ended(job.id, id);
+      const first = entries(run).find((e) => e.kind === "user_message");
+      expect(first?.content).toBe("FIRST");
+      return { ...run, first: first!.id };
+    },
+    during: (name: string, then: () => void) => {
+      during = { step: name, then };
+    },
+    // The usage check before a turn asks its reader, and has room.
+    capAsks: () =>
+      spies.push(
+        spyOn(memberUsageCap(), "isEnabled").mockReturnValue(true),
+        spyOn(memberUsageCap(), "admit").mockImplementation(async () => {
+          step("cap");
+          return { kind: "admitted" };
+        }),
+      ),
+  };
+}
+const refusedAll = {
+  edit: { steps: [], refused: [OLD_RUN], kept: ["EDITED"] },
+  send: { steps: [], refused: [OLD_RUN], kept: [] },
+};
+const goesOnIn = (folder: string) => ({
+  edit: {
+    steps: ["read", "fork", "turn"].map((name) => `${name} in ${folder}`),
+    refused: [],
+    kept: [],
+  },
+  send: { steps: [`turn in ${folder}`], refused: [], kept: [] },
+});
 
 describe("a manager change on the office's host", () => {
   it("moves the agent out of a folder of another member's OS user, and ends its terminal", async () => {
@@ -770,6 +895,29 @@ describe("the end of a member's OS user", () => {
     ]);
   }, 30_000);
 
+  it("asks the folder rule for the old runs of the schedules", async () => {
+    const w = await bobsWorld();
+    await w.isolateBob();
+    const runs = oldRuns(w);
+    const hers = await runs.make(w.hersJob, w.bob);
+    const fine = await runs.make(w.fineJob, w.bob);
+    w.cm.updateCronjob(w.hersJob.id, { cwd: w.fine });
+    w.cm.updateCronjob(w.fineJob.id, { cwd: newFolder() });
+    // His own OS user may share a folder with her.
+    expect(await runs.send(hers, w.bob)).toEqual(goesOnIn("hers").send);
+
+    expect((await w.disable()).ok).toBe(true);
+    // The folder of now is fine, so the schedule did not change.
+    expect(w.jobSeen(w.hersJob.id)).toEqual({
+      owner: w.bob.id,
+      cwd: w.fine,
+      enabled: true,
+      changes: 0,
+    });
+    expect(await runs.both(hers, w.bob)).toEqual(refusedAll);
+    expect(await runs.both(fine, w.bob)).toEqual(goesOnIn("fine"));
+  }, 30_000);
+
   it("holds for a member whose moved home is deleted too", async () => {
     const w = await bobsWorld();
     // His record came with an office move; there is no runner here.
@@ -1032,5 +1180,97 @@ describe("the resume of a conversation from a folder of another member's OS user
     await w.isolateBob();
     const { id, first } = await movedOut(w, w.bob);
     expect(await resume(w, id, first)).toEqual({ cwd: w.hers, refused: false });
+  }, 30_000);
+});
+
+describe("an old run of a schedule on the office's host", () => {
+  it("follows the folder rule after a manager change", async () => {
+    const w = await office();
+    const runs = oldRuns(w);
+    const id = await w.spawn("Maker", w.alice, w.fine);
+    const jobs = {
+      hers: w.schedule("Hers", w.alice, w.hers, { createdByAgentId: id }),
+      locked: w.schedule("Locked", w.alice, w.locked, { createdByAgentId: id }),
+      fine: w.schedule("Fine", w.alice, w.fine, { createdByAgentId: id }),
+      stays: w.schedule("Stays", w.alice, w.hers),
+    };
+    const old = {
+      hers: await runs.make(jobs.hers, w.alice),
+      locked: await runs.make(jobs.locked, w.alice),
+      fine: await runs.make(jobs.fine, w.alice),
+      stays: await runs.make(jobs.stays, w.alice),
+    };
+    // Each schedule leaves the folder of its run.
+    const next = newFolder();
+    for (const job of Object.values(jobs))
+      w.cm.updateCronjob(job.id, { cwd: next });
+    expect((await w.setManager(id, w.carol)).status).toBe(200);
+    for (const job of [jobs.hers, jobs.locked, jobs.fine])
+      expect(w.jobSeen(job.id)).toEqual({
+        owner: w.carol.id,
+        cwd: next,
+        enabled: true,
+        changes: 0,
+      });
+
+    expect({
+      hers: await runs.both(old.hers, w.carol),
+      locked: await runs.both(old.locked, w.carol),
+      fine: await runs.both(old.fine, w.carol),
+      // Still hers, in the folder of her own former OS user.
+      stays: await runs.both(old.stays, w.alice),
+    }).toEqual({
+      hers: refusedAll,
+      locked: goesOnIn("locked"),
+      fine: goesOnIn("fine"),
+      stays: goesOnIn("hers"),
+    });
+    // A person chooses the folder for the schedule by hand.
+    w.cm.updateCronjob(jobs.hers.id, { cwd: w.hers });
+    expect(await runs.both(old.hers, w.carol)).toEqual(goesOnIn("hers"));
+  }, 30_000);
+
+  it("follows the folder rule after a delete of the schedule", async () => {
+    const w = await office();
+    const runs = oldRuns(w);
+    const hers = w.schedule("Hers", w.alice, w.hers);
+    const fine = w.schedule("Fine", w.alice, w.fine);
+    const old = {
+      hers: await runs.make(hers, w.alice),
+      fine: await runs.make(fine, w.alice),
+    };
+    for (const job of [hers, fine])
+      expect(w.cm.deleteCronjob(job.id)).toBe(true);
+    // The turn runs for no member.
+    expect({
+      hers: await runs.both(old.hers, w.olga),
+      fine: await runs.both(old.fine, w.olga),
+    }).toEqual({ hers: refusedAll, fine: goesOnIn("fine") });
+  }, 30_000);
+
+  it("asks the folder rule before each step of a send and an edit", async () => {
+    const w = await office();
+    const runs = oldRuns(w);
+    runs.capAsks();
+    for (const [what, at, steps] of [
+      ["send", "cap", ["cap"]],
+      ["edit", "cap", ["cap"]],
+      ["edit", "read", ["cap", "read in hers"]],
+      ["edit", "fork", ["cap", "read in hers", "fork in hers"]],
+    ] as const) {
+      const job = w.schedule(`${what} ${at}`, w.alice, w.hers);
+      const old = await runs.make(job, w.alice);
+      w.cm.updateCronjob(job.id, { cwd: w.fine });
+      runs.during(at, () => {
+        w.cm.setCronjobOwner(job.id, w.carol.id, w.carol.name);
+      });
+      const seen = await runs[what](old, w.alice);
+      expect([what, at, w.jobSeen(job.id), seen]).toEqual([
+        what,
+        at,
+        { owner: w.carol.id, cwd: w.fine, enabled: true, changes: 0 },
+        { ...refusedAll[what], steps: [...steps] },
+      ]);
+    }
   }, 30_000);
 });
