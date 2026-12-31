@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A finger hits all 48dp of its height. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="?attr/colorControlHighlight">
+    <item android:id="@android:id/mask">
+        <inset
+            android:insetTop="4dp"
+            android:insetBottom="4dp">
+            <shape>
+                <corners android:radius="20dp" />
+                <solid android:color="#FFFFFF" />
+            </shape>
+        </inset>
+    </item>
+    <item>
+        <inset
+            android:insetTop="4dp"
+            android:insetBottom="4dp">
+            <shape>
+                <corners android:radius="20dp" />
+                <solid android:color="?attr/colorControlHighlight" />
+            </shape>
+        </inset>
+    </item>
+</ripple>
