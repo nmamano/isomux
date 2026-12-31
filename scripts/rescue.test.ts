@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createAppRegistry } from "../server/app-registry.ts";
 import {
   LOCK_MARKER_FILE,
@@ -279,8 +279,11 @@ function bed(
     });
     unit.active = true;
   };
+  // As the root wrapper starts it: ISOMUX_HOME names the state root.
   const config: RescueConfig = {
     stateRoot,
+    envStateRoot: stateRoot,
+    confStateRoot: null,
     serviceName: "isomux",
     serviceKind: "user",
     deploymentKind: "git",
@@ -1221,6 +1224,8 @@ describe("loadRescueConfig", () => {
     );
     expect(config).toEqual({
       stateRoot: "/home/isomux/.isomux",
+      envStateRoot: null,
+      confStateRoot: { path: "/home/isomux/.isomux", file: CONF },
       serviceName: "isomux",
       serviceKind: "system",
       deploymentKind: "git",
@@ -1246,6 +1251,7 @@ describe("loadRescueConfig", () => {
       "/root",
     );
     expect(config).toMatchObject({
+      confStateRoot: null,
       serviceName: "isomux-container",
       serviceKind: "system",
       deploymentKind: "container",
@@ -1259,6 +1265,8 @@ describe("loadRescueConfig", () => {
       loadRescueConfig({ ISOMUX_HOME: "/srv/office" }, none, "/home/ann"),
     ).toEqual({
       stateRoot: "/srv/office",
+      envStateRoot: "/srv/office",
+      confStateRoot: null,
       serviceName: "isomux",
       serviceKind: "user",
       deploymentKind: "git",
@@ -1270,6 +1278,307 @@ describe("loadRescueConfig", () => {
     expect(loadRescueConfig({}, none, "/home/ann").stateRoot).toBe(
       "/home/ann/.isomux",
     );
+  });
+
+  // The folder that is compared is the folder that is used.
+  const homes: [string, string, string | null][] = [
+    ["empty", "", null],
+    ["blank", "  ", null],
+    ["with spaces around it", " /srv/office ", "/srv/office"],
+    ["relative", "some/office", resolve("some/office")],
+  ];
+  for (const [name, value, folder] of homes) {
+    test(`ISOMUX_HOME ${name}: read as the office reads it`, () => {
+      const { stateRoot, envStateRoot } = loadRescueConfig(
+        { ISOMUX_HOME: value },
+        () => null,
+        "/home/ann",
+      );
+      expect({ stateRoot, envStateRoot }).toEqual({
+        stateRoot: folder ?? "/home/ann/.isomux",
+        envStateRoot: folder,
+      });
+    });
+  }
+
+  test("ISOMUX_HOME and a conf with STATE_ROOT: both are kept, with the conf file that was read, and the conf's folder is the state root", () => {
+    const { stateRoot, envStateRoot, confStateRoot } = loadRescueConfig(
+      { ISOMUX_HOME: "/srv/other", ISOMUX_RESCUE_CONF: "/srv/rescue.conf" },
+      (path) =>
+        path === "/srv/rescue.conf" ? "STATE_ROOT=/srv/office\n" : null,
+      "/home/ann",
+    );
+    expect({ stateRoot, envStateRoot, confStateRoot }).toEqual({
+      stateRoot: "/srv/office",
+      envStateRoot: "/srv/other",
+      confStateRoot: { path: "/srv/office", file: "/srv/rescue.conf" },
+    });
+  });
+
+  // The conf an office container has (deploy/install.sh, client-update.conf).
+  test("inside an office container: the conf names no state root, so ISOMUX_HOME does", () => {
+    const { stateRoot, envStateRoot, confStateRoot } = loadRescueConfig(
+      { ISOMUX_HOME: "/var/data/home/.isomux" },
+      (path) =>
+        path === CONF
+          ? "DEPLOYMENT_KIND=container\nSERVICE_KIND=system\nREPO_URL=https://example.com/isomux.git\n"
+          : null,
+      "/var/data/home",
+    );
+    expect({ stateRoot, envStateRoot, confStateRoot }).toEqual({
+      stateRoot: "/var/data/home/.isomux",
+      envStateRoot: "/var/data/home/.isomux",
+      confStateRoot: null,
+    });
+  });
+});
+
+// ISOMUX_HOME and the conf can name two offices. On 2026-12-31 a step meant
+// for a scratch folder took the conf's folder without a word and moved the
+// credentials of a live office aside (task b97f0b22).
+describe("which office", () => {
+  const CONF = "/etc/isomux/update.conf";
+  const REFUSED = 64;
+
+  /** Keeps every file under the test's folder; the function it returns names
+   *  the files that are new, gone or different since. */
+  const watchFiles = () => {
+    const read = () =>
+      new Map(
+        filesUnder(dir).map((f) => [f, readFileSync(join(dir, f), "latin1")]),
+      );
+    const before = read();
+    return () => {
+      const after = read();
+      return [...new Set([...before.keys(), ...after.keys()])].filter(
+        (f) => before.get(f) !== after.get(f),
+      );
+    };
+  };
+
+  /** A bed that counts what a command reads or starts on the host. */
+  function officeBed(setup: { locked?: boolean } = {}) {
+    const b = bed();
+    seedCredentials(b.stateRoot);
+    if (setup.locked)
+      writeStateMarker(b.stateRoot, { reason: "x", by: "host", now: NOW });
+    b.config.confStateRoot = { path: b.stateRoot, file: CONF };
+    const touched: string[] = [];
+    const { systemctl, journal, readyz, processes } = b.host;
+    b.host.systemctl = (args) => {
+      touched.push("systemctl");
+      return systemctl(args);
+    };
+    b.host.journal = (lines) => {
+      touched.push("journal");
+      return journal(lines);
+    };
+    b.host.readyz = (url) => {
+      touched.push("readyz");
+      return readyz(url);
+    };
+    b.host.processes = () => {
+      touched.push("processes");
+      return processes();
+    };
+    b.host.isTty = () => true;
+    b.host.which = (name) => `/fake/bin/${name}`;
+    b.host.spawnCli = async () => {
+      touched.push("cli");
+      return 0;
+    };
+    return { b, touched };
+  }
+
+  interface Case {
+    argv: string[];
+    /** The exit code when it runs (default 0). */
+    code?: number;
+    locked?: boolean;
+  }
+  // The steps of the root wrapper that change the state.
+  const CHANGING_STEPS: Case[] = [
+    { argv: ["_step", "state-marker", "--reason", "x"] },
+    { argv: ["_step", "remove-state-marker"], locked: true },
+    { argv: ["_step", "audit", "lockdown"] },
+    { argv: ["_step", "lock-effects"] },
+    { argv: ["_step", "quarantine"] },
+  ];
+  const COMMANDS: Case[] = [
+    { argv: ["status"] },
+    { argv: ["lockdown"] },
+    { argv: ["lockdown", "--stop"] },
+    { argv: ["unlock"], locked: true },
+    { argv: ["restart"] },
+    { argv: ["export"] },
+    { argv: ["rollback"], code: 1 },
+    { argv: ["report"] },
+    { argv: ["agent"] },
+    { argv: ["_step", "export"] },
+    { argv: ["_step", "report", "-"] },
+  ];
+
+  for (const { argv, code = 0, locked } of [...COMMANDS, ...CHANGING_STEPS]) {
+    const step = CHANGING_STEPS.some((s) => s.argv === argv);
+    test(`${argv.join(" ")}: refused when ISOMUX_HOME and the conf name two folders, with both and their sources, before it touches anything; else it runs`, async () => {
+      const { b, touched } = officeBed({ locked });
+      const other = join(dir, "other");
+      b.config.envStateRoot = other;
+      const changed = watchFiles();
+      const refused = await b.run(argv);
+      const said = b.out.err.join("\n");
+      expect({
+        code: refused,
+        missing: [other, b.stateRoot, CONF, "ISOMUX_HOME", "STATE_ROOT"].filter(
+          (name) => !said.includes(name),
+        ),
+        log: b.out.log,
+        touched,
+        changed: changed(),
+      }).toEqual({
+        code: REFUSED,
+        missing: [],
+        log: [],
+        touched: [],
+        changed: [],
+      });
+      // The wrapper sets ISOMUX_HOME for a step; a person does not.
+      b.config.envStateRoot = step ? b.stateRoot : null;
+      expect(await b.run(argv)).toBe(code);
+    });
+  }
+
+  for (const argv of [[], ["help"], ["--help"], ["no-such-command"]]) {
+    test(`"${argv.join(" ")}" prints the usage also when the two folders differ`, async () => {
+      const { b } = officeBed();
+      const code = await b.run(argv);
+      const usage = [...b.out.err];
+      expect(usage.length).toBeGreaterThan(1);
+      b.out.err.length = 0;
+      b.config.envStateRoot = join(dir, "other");
+      expect({ code: await b.run(argv), err: b.out.err }).toEqual({
+        code,
+        err: usage,
+      });
+    });
+  }
+
+  // `link` is a link to the test's folder: link/state is the state root.
+  type Paths = (at: { root: string; link: string; dir: string }) => {
+    env: string;
+    conf: string;
+  };
+  const pairs: [string, Paths, "runs" | "refused"][] = [
+    ["the same path", ({ root }) => ({ env: root, conf: root }), "runs"],
+    [
+      "a slash at the end of the conf's path",
+      ({ root }) => ({ env: root, conf: `${root}/` }),
+      "runs",
+    ],
+    [
+      "ISOMUX_HOME through a link",
+      ({ root, link }) => ({ env: join(link, "state"), conf: root }),
+      "runs",
+    ],
+    [
+      "the conf's path through a link",
+      ({ root, link }) => ({ env: root, conf: join(link, "state") }),
+      "runs",
+    ],
+    [
+      "one folder that does not exist, once through a link",
+      ({ dir: at, link }) => ({
+        env: join(link, "a", "new"),
+        conf: join(at, "a", "new"),
+      }),
+      "runs",
+    ],
+    [
+      "two folders that do not exist, in one folder",
+      ({ dir: at, link }) => ({
+        env: join(link, "new-1"),
+        conf: join(at, "new-2"),
+      }),
+      "refused",
+    ],
+    [
+      "a folder inside the other",
+      ({ root }) => ({ env: join(root, "state"), conf: root }),
+      "refused",
+    ],
+  ];
+  for (const [name, paths, expected] of pairs) {
+    test(`${name}: ${expected}`, async () => {
+      const { b } = officeBed();
+      const link = join(dir, "link");
+      symlinkSync(dir, link);
+      const { env, conf } = paths({ root: b.stateRoot, link, dir });
+      b.config.envStateRoot = env;
+      b.config.confStateRoot = { path: conf, file: CONF };
+      b.config.stateRoot = conf;
+      expect(await b.run(["status"])).toBe(expected === "runs" ? 0 : REFUSED);
+    });
+  }
+
+  // Only the root wrapper runs the steps, and it always names the folder.
+  for (const { argv, locked } of CHANGING_STEPS)
+    for (const conf of [true, false])
+      test(`${argv.join(" ")} without ISOMUX_HOME, ${conf ? "with" : "without"} a conf: refused, and nothing changes`, async () => {
+        const { b, touched } = officeBed({ locked });
+        b.config.envStateRoot = null;
+        if (!conf) b.config.confStateRoot = null;
+        const changed = watchFiles();
+        expect({
+          code: await b.run(argv),
+          named: b.out.err.join("\n").includes("ISOMUX_HOME"),
+          touched,
+          changed: changed(),
+        }).toEqual({ code: REFUSED, named: true, touched: [], changed: [] });
+      });
+
+  // The incident, with the real script. The conf is a scratch file, PATH has
+  // no systemctl, and no variable of this shell is passed on.
+  test("the script itself: _step lock-effects with ISOMUX_HOME on another folder than the conf leaves both offices as they were", () => {
+    dir = mkdtempSync(join(tmpdir(), "rescue-test-"));
+    const live = join(dir, "live");
+    const scratch = join(dir, "scratch");
+    for (const root of [live, scratch]) {
+      mkdirSync(root);
+      seedCredentials(root);
+    }
+    const conf = join(dir, "update.conf");
+    writeFileSync(conf, `SERVICE_KIND=system\nSTATE_ROOT=${live}\n`);
+    mkdirSync(join(dir, "bin"));
+    const changed = watchFiles();
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "rescue.ts"),
+        "_step",
+        "lock-effects",
+      ],
+      {
+        cwd: dir,
+        env: {
+          PATH: join(dir, "bin"),
+          HOME: dir,
+          ISOMUX_HOME: scratch,
+          ISOMUX_RESCUE_CONF: conf,
+          ISOMUX_RESCUE_ROOT_MARKER_DIR: join(dir, "etc"),
+          ISOMUX_BACKUP_DIR: join(dir, "backup"),
+          // Else bun writes its compile cache into HOME.
+          BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const said = run.stderr.toString();
+    expect({
+      code: run.exitCode,
+      missing: [live, scratch, conf].filter((name) => !said.includes(name)),
+      changed: changed(),
+    }).toEqual({ code: REFUSED, missing: [], changed: [] });
   });
 });
 

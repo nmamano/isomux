@@ -11,6 +11,9 @@
 //   bun run rescue report [file] [--note <text>]
 //   bun run rescue agent [--cli claude|codex] [dir]   a coding agent on a fresh export
 //
+// Exit 64: wrong usage, or it is not clear which office is meant
+// (stateRootRefusal, and a _step that changes the office without ISOMUX_HOME).
+//
 // Self-hosted user-unit installs run it as the office's own user, and it does
 // every step itself. Root installs run the root-owned wrapper
 // /usr/local/sbin/isomux-rescue (scripts/rescue-root.sh) instead: no code from
@@ -79,7 +82,7 @@ import {
   createAppSupervisor,
   createSystemdHost,
 } from "../server/app-supervisor.ts";
-import { resolveBackupDir } from "../server/backup.ts";
+import { prospectiveRealPath, resolveBackupDir } from "../server/backup.ts";
 import { unitPrefixFor } from "../server/office-units.ts";
 import { exportOffice } from "../server/office-export.ts";
 import { buildIncidentReport } from "../server/office-report.ts";
@@ -210,6 +213,10 @@ const REPORT_JOURNAL_LINES = 200;
 
 export interface RescueConfig {
   stateRoot: string;
+  /** The folder ISOMUX_HOME names, absolute; null when unset or blank. */
+  envStateRoot: string | null;
+  /** STATE_ROOT and the conf file that sets it; null when none does. */
+  confStateRoot: { path: string; file: string } | null;
   serviceName: string;
   serviceKind: "system" | "user";
   deploymentKind: "git" | "container";
@@ -237,11 +244,18 @@ export function loadRescueConfig(
   readFile: (path: string) => string | null,
   home: string,
 ): RescueConfig {
-  const text = readFile(env.ISOMUX_RESCUE_CONF || UPDATE_CONF);
+  const file = env.ISOMUX_RESCUE_CONF || UPDATE_CONF;
+  const text = readFile(file);
   const conf = text === null ? null : parseConf(text);
   const get = (key: string) => conf?.get(key) || null;
+  // Read as the office reads it (resolveStateRoot in server/config.ts).
+  const envHome = env.ISOMUX_HOME?.trim();
+  const envStateRoot = envHome ? resolve(envHome) : null;
+  const confRoot = get("STATE_ROOT");
   return {
-    stateRoot: get("STATE_ROOT") ?? (env.ISOMUX_HOME || join(home, ".isomux")),
+    stateRoot: confRoot ?? envStateRoot ?? join(home, ".isomux"),
+    envStateRoot,
+    confStateRoot: confRoot === null ? null : { path: confRoot, file },
     serviceName: get("SERVICE_NAME") ?? "isomux",
     serviceKind: conf
       ? get("SERVICE_KIND") === "user"
@@ -373,6 +387,18 @@ const USAGE = [
   "  agent [--cli claude|codex] [dir]   start a coding agent on a fresh export and incident report",
 ];
 
+/** Why no command may run: ISOMUX_HOME and the conf name different folders,
+ *  so a command would act on another office than the caller named. Null when
+ *  they agree or only one is set. */
+function stateRootRefusal(config: RescueConfig): string | null {
+  const { envStateRoot, confStateRoot } = config;
+  if (envStateRoot === null || confStateRoot === null) return null;
+  const { path, file } = confStateRoot;
+  if (prospectiveRealPath(envStateRoot) === prospectiveRealPath(resolve(path)))
+    return null;
+  return `Nothing was done: ISOMUX_HOME is ${envStateRoot}, but STATE_ROOT in ${file} is ${path}. To act on the office at ${path}, unset ISOMUX_HOME.`;
+}
+
 /** Runs one subcommand. Returns the exit code. */
 export async function runRescue(
   argv: string[],
@@ -383,32 +409,36 @@ export async function runRescue(
   const args = parseArgs(argv);
   const [command, ...rest] = args.positional;
   const r = new Rescue(config, host, out);
-  switch (command) {
-    case "status":
-      return await r.status(args);
-    case "lockdown":
-      return await r.lockdown(args);
-    case "unlock":
-      return await r.unlock();
-    case "restart":
-      return await r.restart();
-    case "export":
-      return await r.export(rest[0] ?? null);
-    case "rollback":
-      return r.rollback();
-    case "report":
-      return await r.report(rest[0] ?? null, args);
-    case "agent":
-      return await r.agent(rest[0] ?? null, args);
-    case "_step":
-      // The root wrapper names the dir it made for the service user.
-      if (rest[0] === "export") return await r.export(rest[1] ?? null);
-      if (rest[0] === "report") return await r.report(rest[1] ?? null, args);
-      return r.step(rest, args);
-    default:
-      for (const line of USAGE) out.err(line);
-      return command === undefined || command === "help" ? 0 : 64;
+  const commands = new Map<string, () => number | Promise<number>>([
+    ["status", () => r.status(args)],
+    ["lockdown", () => r.lockdown(args)],
+    ["unlock", () => r.unlock()],
+    ["restart", () => r.restart()],
+    ["export", () => r.export(rest[0] ?? null)],
+    ["rollback", () => r.rollback()],
+    ["report", () => r.report(rest[0] ?? null, args)],
+    ["agent", () => r.agent(rest[0] ?? null, args)],
+    [
+      "_step",
+      () => {
+        // The root wrapper names the dir it made for the service user.
+        if (rest[0] === "export") return r.export(rest[1] ?? null);
+        if (rest[0] === "report") return r.report(rest[1] ?? null, args);
+        return r.step(rest, args);
+      },
+    ],
+  ]);
+  const run = commands.get(command ?? "");
+  if (run === undefined) {
+    for (const line of USAGE) out.err(line);
+    return command === undefined || command === "help" ? 0 : 64;
   }
+  const refusal = stateRootRefusal(config);
+  if (refusal !== null) {
+    out.err(refusal);
+    return 64;
+  }
+  return await run();
 }
 
 class Rescue {
@@ -944,6 +974,14 @@ class Rescue {
 
   // The root wrapper's steps, run as the service user.
   step(rest: string[], args: Args): number {
+    // The wrapper always names the state folder: without it, the step came
+    // from somewhere else, and may be meant for another office.
+    if (this.config.envStateRoot === null) {
+      this.out.err(
+        "Nothing was done: ISOMUX_HOME is not set. This step is only for isomux-rescue, which sets it.",
+      );
+      return 64;
+    }
     const { stateRoot } = this.config;
     const now = this.host.now();
     switch (rest[0]) {

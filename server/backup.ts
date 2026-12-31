@@ -243,7 +243,7 @@ function isInside(child: string, parent: string): boolean {
 
 // The real path `dir` has or will have once created: the real path of its
 // nearest existing ancestor plus the rest.
-function prospectiveRealPath(dir: string): string {
+export function prospectiveRealPath(dir: string): string {
   let existing = dir;
   const rest: string[] = [];
   while (!existsSync(existing)) {
