@@ -65,7 +65,7 @@ The model takes these as given. Where a box may differ, the model has a flag, an
 Other assumptions:
 
 - **A1.** Root and the root command are honest. Root's command is not run while the office is locked (the locked office answers no admin verb).
-- **A2.** The office ends the office-user processes of a removed member, and a member that ran as the office user before its enable left no code running as the office user: isolation binds from then on.
+- **A2.** The office ends the office-user processes of a removed member, and a member that ran as the office user before its enable left no code running as the office user: isolation binds from then on. [host-change](../host-change/README.md) models that enable step by step.
 - **A3.** Every runner reply is member data (design 1.1): the office never opens a path or signals a pid that a runner sent, except through the mutants that say so.
 - **A4.** The second stop of the apps succeeds. When it does not, the command names the app and exits 1; the model does not follow it further.
 - **A5.** When the runner's unit is down, its cgroup is gone (K5). So what goes on after a disable that keeps the files was started outside the unit: by cron, a login or the user manager. When the unit is up but the member's own listener at `runner.sock` (`fake`) does not answer, the cgroup stays, and what outlives the hold there is what `Fork` already gives. The model lets both kinds of disable pass in that case; the code refuses the one that moves the files, so the model has more behaviours than the code.

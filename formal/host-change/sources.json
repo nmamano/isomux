@@ -1,0 +1,136 @@
+{
+  "sources": [
+    {
+      "path": "server/agent-host-work.ts",
+      "file": "6719ae02ce113d06e26f5308a5641fcffdda2a98ca26c7c7547896222cc4e219"
+    },
+    {
+      "path": "server/agent-host-move.ts",
+      "file": "cee1972cae7257f88e98ac1027884fde1403e6316980430cbcc5198dbd19750c"
+    },
+    {
+      "path": "server/agent-host-move-wiring.ts",
+      "file": "b44d3fae9f0030fb700c611ac13c272434677f8b21678715662ac554f64ad89b"
+    },
+    {
+      "path": "server/member-app-move.ts",
+      "file": "703a4ef3c5d930a9a589fd5ceeca1e6e89daa80f0472fcbdff89bf74f702d7b9"
+    },
+    {
+      "path": "server/cronjob-host-hold.ts",
+      "file": "ef87689941f4c2dafe4fd0f162e675bc9991393dc65c65c3d2ad897df5125490"
+    },
+    {
+      "path": "server/member-user-admin.ts",
+      "symbols": {
+        "claimMemberMoves": "103ee516961a6c388b8496c8cc04cac4cfe0c1ccf3c9216a444900d89c58b6ff",
+        "releaseMemberMoves": "7e15369227de56095546882f924dce801b25b18554e841cf1a065677624a8102",
+        "withNoMemberSwitch": "e581c756ab30bc2e29aab473668df9fd981094618208afd810bd7ef9a4c4537a",
+        "holdAgents": "368f105e7875500e9ed808604f06e0fd8455c48af7e80e5a77101178f646c967",
+        "releaseAgents": "85ccf667ffcabcab5069fb4919d5a0bd0ed3c22290e849b438a325c0ef331f15",
+        "disableMove": "de503815c01237673312481e246aa07be2108f442c8c508855d997d0d51e1412",
+        "goOn": "71300df638bf91623bf102c180123ba5e37a708c99ecb5b76fc2de00c41e8d5f",
+        "holdOrRefusal": "3d0b3d857af2bec3904e91546585d59eda2f3ad4942fb425c174c2808480ed43",
+        "endCall": "c4d51716dd103562ce94617fcce7a3b8be5f8e3660ceaba24d5f668851b07f0d"
+      }
+    },
+    {
+      "path": "server/member-move.ts",
+      "symbols": {
+        "stageMemberMove": "37a8b71f7bf63b36ca02173e1c6d902558b9fedd77085a478825ed9525b49e11"
+      }
+    },
+    {
+      "path": "server/ask-command-runner.ts",
+      "symbols": {
+        "startAskRunOn": "e08fdc5412fa3a053503f610bfd1a92cb29b40443f26cd064daa50a83d6edbc7"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
+        "createAgentManager.kill": "5c12ee2e54b8ad7bf83433abd99dd111cd129bdfd1f947c060da48c0926fdcb8",
+        "createAgentManager.revive": "472107ef7eccb251911d58bc7552c6688267f811ffbb3b54a99721f2bc0b12d8"
+      }
+    },
+    {
+      "path": "server/agent-move-holds.ts",
+      "symbols": {
+        "createAgentMoveHolds.holdMember": "13cd6a86598fdfdb6e228a205a398eb86cc00e42158fa676af19ba39d568a50a",
+        "createAgentMoveHolds.holdForMemberSwitch": "becc6ef0361f3fb00249dc6705548693622b20fe261fec4ac76f477d971360d9",
+        "createAgentMoveHolds.nothingRunsFor": "d893012d1b8d52267ffc2eef60681f2bf9ab0f353d0baa97035d59288545a1e6",
+        "createAgentMoveHolds.endHostWork": "68b7d8e5175751f4c98003f07f801daed98c39e65eb8f26d7bec2681e843ce48",
+        "createAgentMoveHolds.endAgentForMove": "04feafccf1fa731371911733a119d51ef340385f238f0798b51640b642a4b190",
+        "createAgentMoveHolds.releaseMember": "871e0d9912724a657926ef918ec7346ce8bde9f16ebb8ed98ef9ce4a4ac0031e",
+        "createAgentMoveHolds.holdAgentForMove": "8cd2f55810e15c73eae90360e26aa8e0814551bdcba5b42ed6a99f9b0fe27bf4",
+        "createAgentMoveHolds.releaseAgentMove": "2c75658cc1df622e5ea02ba8eb00c36788aa6be5b63ee2184489363f6dde6610"
+      }
+    },
+    {
+      "path": "server/session-manager.ts",
+      "symbols": {
+        "SessionManager.replaceSession": "09cf0021a0103331591e9279de4775331eed31ae611f66c9ea75e8e25c3ee955",
+        "SessionManager.currentReplacement": "0b514973a2d892b229ec377f455dc4495776970e79845c9eb40b12ecf79c8c8d"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "transferAgentManager": "eced9439aff1da3949ed298797b59defd1a37112a539bc46ed25d18495c876b0",
+        "transferOnOneHost": "93f4e56b6ba4807ee3195b4d3d55979b25ba601f37853f12551d4a2509e94a7a",
+        "madeRecordsMove": "8660dd74434b9374f79d83ad00f7b2abd6538b76026ff114cd8a6dfb6747e562"
+      }
+    },
+    {
+      "path": "server/left-processes.ts",
+      "file": "6628b154bcd2049b4c774f08dd54b81622cefffb6048b68a22d501379171bb96"
+    },
+    {
+      "path": "server/left-commands.ts",
+      "file": "f338d1112d92c30c4a34fda7748c4907c4e715bcafc2e0a60cd7114c2a4353c3"
+    },
+    {
+      "path": "server/process-session-end.ts",
+      "file": "c625c529701a124b89ec47de819f371491b74fe8fb640c537ed4f66197a6f67a"
+    },
+    {
+      "path": "server/marked-process-end.ts",
+      "file": "8eb8b940fc3e76786b4fb3c0a813fde7c145c4e703a3f92facbb762d7009ff38"
+    },
+    {
+      "path": "server/office-folder-rule.ts",
+      "file": "13873f608d6cf40a06971ee1887836ed558c51ba55a15698ddeb351d49894376"
+    },
+    {
+      "path": "server/office-folder-leave.ts",
+      "file": "0ff6c1290b0438d75af383359f03201db863082452bd37dce981e957694b9218"
+    },
+    {
+      "path": "server/cronjob-manager.ts",
+      "symbols": {
+        "createCronjobManager.startRefusal": "7dbd6ae67cf811f9ac2cebbc0b3041763baa5997964c3e909d01919de9396f10",
+        "createCronjobManager.runHostRefusal": "540be621deeb9d50f3dba50157c79e93e1003b8aa64e1250e7d9fc708df04000",
+        "createCronjobManager.setCronjobOwner": "b526a2c5b68360e36829b8a98a211b4ca0e6f8f6db4f24151522cbe0e6eb9d04",
+        "createCronjobManager.moveCronjobsToHost": "ba1e615ddb606165de7dc81156cbbba15330e4634f4fe6283769cc61763cdaef",
+        "createCronjobManager.leaveFolders": "068fef91a80213f255313e4e94a560396e9dd7ffabdb4bbda1a4032b04247145",
+        "createCronjobManager.onNewHost": "59009cff9c078014920100d8f6ef28415e8e2ebbd9428b926336f64e829142a6",
+        "createCronjobManager.deleteCronjob": "997afb3808f6b77d1e6b2b7a71672f6063434edf852804970c937eebddb41045"
+      }
+    },
+    {
+      "path": "server/cronjob-run-follow-ups.ts",
+      "symbols": {
+        "createRunFollowUps.sendIntoRun": "51b767dad2352b0e6b2dc48bef184f08b8850141f259b3aa894c7fcf629006cc",
+        "createRunFollowUps.editInRun": "df9161dcbf146b28c0fddd2dbef3a56603423ac6d0328c0f39634f4997c5ad65",
+        "createRunFollowUps.editRunMessageImpl": "19c4d27268d96d1a2050460b14e791f448d96181f6b0f68aaa9e3a49af518693"
+      }
+    },
+    {
+      "path": "server/app-run-intent.ts",
+      "symbols": {
+        "putBackMovedApps": "243688f2621bd822fa2ee3aaf28d479087d78cdd232053d61e340178b66914b9"
+      }
+    }
+  ]
+}
