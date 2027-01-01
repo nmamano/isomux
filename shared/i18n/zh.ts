@@ -3678,7 +3678,7 @@ export const zh: Catalog = {
   "logView.voice.noWords":
     "内置麦克风没有听到任何话。请重试，或选择 Google 或 OpenAI。",
   "logView.voice.waiting":
-    "正在等待内置麦克风启动。请查看是否有询问或下载提示。",
+    "正在等待内置麦克风启动。请查看浏览器或手机是否有询问或下载提示。",
   "logView.voice.needsDownload":
     "内置麦克风需要通过浏览器下载文件。请按麦克风重试，或选择 Google 或 OpenAI。",
   "logView.voice.failed": "语音输入失败。",

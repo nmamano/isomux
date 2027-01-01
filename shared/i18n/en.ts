@@ -3993,7 +3993,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.voice.noWords":
     "The built-in mic heard no words. Try again, or pick Google or OpenAI.",
   "logView.voice.waiting":
-    "Waiting for the built-in mic to start. Check for a question or a download.",
+    "Waiting for the built-in mic to start. Check for a question or a download from your browser or phone.",
   "logView.voice.needsDownload":
     "The built-in mic needs a download from your browser. Press the mic to try again, or pick Google or OpenAI.",
   "logView.voice.failed": "Voice input failed.",

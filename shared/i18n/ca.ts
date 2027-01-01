@@ -4131,7 +4131,7 @@ Coses que pots fer per ell:
   "logView.voice.noWords":
     "El micròfon integrat no ha sentit cap paraula. Torna-ho a provar, o tria Google o OpenAI.",
   "logView.voice.waiting":
-    "Esperant que arrenqui el micròfon integrat. Mira si hi ha una pregunta o una descàrrega.",
+    "Esperant que arrenqui el micròfon integrat. Mira si hi ha una pregunta o una descàrrega del teu navegador o telèfon.",
   "logView.voice.needsDownload":
     "El micròfon integrat necessita una descàrrega del teu navegador. Prem el micròfon per tornar-ho a provar, o tria Google o OpenAI.",
   "logView.voice.failed": "L'entrada de veu ha fallat.",

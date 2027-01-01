@@ -4132,7 +4132,7 @@ Cosas que puedes hacer por él:
   "logView.voice.noWords":
     "El micrófono integrado no ha oído ninguna palabra. Vuelve a intentarlo, o elige Google u OpenAI.",
   "logView.voice.waiting":
-    "Esperando a que arranque el micrófono integrado. Mira si hay una pregunta o una descarga.",
+    "Esperando a que arranque el micrófono integrado. Mira si hay una pregunta o una descarga de tu navegador o teléfono.",
   "logView.voice.needsDownload":
     "El micrófono integrado necesita una descarga de tu navegador. Pulsa el micrófono para volver a intentarlo, o elige Google u OpenAI.",
   "logView.voice.failed": "La entrada de voz ha fallado.",
