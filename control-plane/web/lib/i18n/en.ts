@@ -275,7 +275,7 @@ export const en = {
   "office.attention.restartFailed":
     "The restart did not bring it back. One more will probably not help.",
   "office.attention.downOpens":
-    "If your office opens for you, ignore this message: only our checks do not get through.",
+    "If you can open your office, ignore this message: only our checks are failing.",
   "office.attention.downWait":
     "We check your office again every minute. If this message is still here after that time, email <mail>{address}</mail>.",
   "office.attention.downEmail":
