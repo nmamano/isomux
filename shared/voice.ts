@@ -381,12 +381,18 @@ export const GOOGLE_CALL_MODEL = "gemini-live-1";
 // A browser's offer for one audio track and one data channel is about 3 KB.
 export const MAX_OFFER_SDP_CHARS = 64 * 1024;
 
+// AgentCallReq.language. A longer one is no language tag.
+export const MAX_CALL_LANGUAGE_CHARS = 35;
+
 // SendMessageReq.callHeard.
 export const MAX_CALL_HEARD_CHARS = 200;
 
 // POST /api/agents/:id/call (agents.call).
 export interface AgentCallReq {
   offerSdp: string;
+  // The language the member speaks (BCP 47). Without it, Google guesses one for
+  // each turn.
+  language?: string;
 }
 export interface AgentCallRes {
   answerSdp: string;

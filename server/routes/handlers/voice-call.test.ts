@@ -12,6 +12,7 @@ import type { Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
   GOOGLE_CALL_MODEL,
+  MAX_CALL_LANGUAGE_CHARS,
   MAX_CALL_REPORT_EVENTS,
   MAX_CALL_REPORT_SECONDS,
   MAX_OFFER_SDP_CHARS,
@@ -266,6 +267,82 @@ describe("agents.call: the call at Google", () => {
     expectNoSecrets(res);
   });
 
+  // The member's words come out in this language (task 9c3f2999).
+  it("gives Google the member's language, and a call without a usable one starts as if it had none", async () => {
+    const createOf = async (body: object) => {
+      const { run, steps } = setup();
+      expect(await run({ offerSdp: OFFER, ...body })).toMatchObject({
+        kind: "json",
+      });
+      expect(steps.map(({ name }) => name)).toEqual([
+        "create",
+        "token",
+        "webrtc",
+      ]);
+      return steps[0].body;
+    };
+    const plain = await createOf({});
+    expect(plain).not.toHaveProperty("generation_config");
+    const longest = "x".repeat(MAX_CALL_LANGUAGE_CHARS);
+    for (const [language, sent] of [
+      ["ca-ES", "ca-ES"],
+      [" en-US ", "en-US"],
+      [longest, longest],
+    ])
+      expect(await createOf({ language })).toEqual({
+        ...plain,
+        generation_config: {
+          transcription_config: { language_codes: [sent] },
+        },
+      });
+    for (const language of ["", "  ", `${longest}x`, 5, null, ["ca-ES"]])
+      expect({ language, create: await createOf({ language }) }).toEqual({
+        language,
+        create: plain,
+      });
+  });
+
+  it("a language that Google refuses does not stop the call, and the log says so once", async () => {
+    lines = captureConsole();
+    const { run, steps } = setup({
+      reply: {
+        create: ({ body }) =>
+          String(body).includes("ca-ES") ? refusal(400)() : good.create(),
+      },
+    });
+    const res = await run({ offerSdp: OFFER, language: "ca-ES" });
+    expect(res).toMatchObject({ kind: "json", body: { answerSdp: ANSWER } });
+    expect(steps.map(({ name }) => name)).toEqual([
+      "create",
+      "create",
+      "token",
+      "webrtc",
+    ]);
+    // All but the language is the same.
+    const { generation_config: hint, ...rest } = steps[0].body;
+    expect(hint).toBeDefined();
+    expect(steps[1].body).toEqual(rest);
+    const own = linesOf(lines, "[voice]");
+    expect(own).toEqual([expect.stringContaining("400")]);
+    expect(own[0]).not.toContain("ca-ES");
+    expectNoSecrets(res);
+  });
+
+  it("when the create without the language fails too, its failure is the answer", async () => {
+    lines = captureConsole();
+    const replies = [refusal(400), refusal(429)];
+    const { run, steps } = setup({
+      reply: { create: () => replies[steps.length - 1]() },
+    });
+    expect(await run({ offerSdp: OFFER, language: "ca-ES" })).toMatchObject({
+      kind: "error",
+      status: 502,
+      code: "voice_provider_failed",
+      detail: { quotaReached: true },
+    });
+    expect(steps.map(({ name }) => name)).toEqual(["create", "create"]);
+  });
+
   const refusal = (status: number, reason?: string) => () =>
     Response.json(
       { error: { message: GOOGLE_WORDS, details: [{ reason }] } },
@@ -300,7 +377,10 @@ describe("agents.call: the call at Google", () => {
       ["not JSON", () => new Response(`<html>${GOOGLE_WORDS}`), failed],
       ["an answer with nothing in it", () => Response.json({}), failed],
     ];
-    for (const step of ["create", "token", "webrtc"] as const)
+    const cases = (["create", "token", "webrtc"] as const).flatMap((step) =>
+      [undefined, "ca-ES"].map((language) => ({ step, language })),
+    );
+    for (const { step, language } of cases)
       for (const [what, reply, expected] of rows) {
         // The last request carries the session's token, not the member's key:
         // Google refuses the token there, and the key is good.
@@ -308,7 +388,7 @@ describe("agents.call: the call at Google", () => {
         const wantedRes = step === "webrtc" && aboutKey ? failed : expected;
         lines.length = 0;
         const { run, steps } = setup({ reply: { [step]: reply } });
-        const res = await run();
+        const res = await run({ offerSdp: OFFER, language });
         expect({ step, what, res }).toMatchObject({
           step,
           what,
@@ -329,19 +409,34 @@ describe("agents.call: the call at Google", () => {
         });
         // Nothing goes on after the step that failed.
         expect(steps.at(-1)!.name).toBe(step);
+        // Only a refused request can be about the language.
+        const again = step === "create" && what === "400" && language;
+        const creates = steps.filter(({ name }) => name === "create").length;
+        expect({ step, what, language, creates }).toEqual({
+          step,
+          what,
+          language,
+          creates: again ? 2 : 1,
+        });
         expectNoSecrets(res);
       }
   });
 
   it("stops the request at Google when the member's browser goes away", async () => {
     lines = captureConsole();
-    for (const step of ["create", "webrtc"] as const) {
+    for (const [step, at] of [
+      ["create", 1],
+      // Google refused the language.
+      ["create", 2],
+      ["webrtc", 3],
+    ] as const) {
       const gone = new AbortController();
       const reached = Promise.withResolvers<void>();
-      const { run } = setup({
+      const { run, steps } = setup({
         reply: {
           [step]: (init: RequestInit) =>
-            new Promise<Response>((_, reject) => {
+            new Promise<Response>((resolve, reject) => {
+              if (steps.length < at) return resolve(refusal(400)());
               init.signal!.addEventListener("abort", () =>
                 reject(new Error("aborted")),
               );
@@ -350,13 +445,14 @@ describe("agents.call: the call at Google", () => {
         },
       });
       const res = run(undefined, {
-        body: { offerSdp: OFFER },
+        body: { offerSdp: OFFER, language: "ca-ES" },
         req: new Request("http://localhost/api/agents/agent-1/call", {
           method: "POST",
           signal: gone.signal,
         }),
       });
-      await reached.promise;
+      await Promise.race([reached.promise, res]);
+      expect(steps).toHaveLength(at);
       gone.abort();
       expect(await res).toMatchObject({ kind: "error", status: 502 });
     }

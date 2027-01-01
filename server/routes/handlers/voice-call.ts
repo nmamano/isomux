@@ -10,6 +10,7 @@ import {
   CALL_EVENTS,
   CALL_NUMBERS,
   GOOGLE_VOICE_KEY_NAME,
+  MAX_CALL_LANGUAGE_CHARS,
   MAX_CALL_REPORT_EVENTS,
   MAX_CALL_REPORT_SECONDS,
   MAX_OFFER_SDP_CHARS,
@@ -26,6 +27,12 @@ export interface VoiceCallDeps extends Pick<VoiceDeps, "keyFor" | "fetch"> {
 
 function hasOnly(value: object, keys: readonly string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
+}
+
+// The member's language. One that cannot be a tag must not stop the call.
+function languageOf(value: unknown): string | undefined {
+  const tag = typeof value === "string" ? value.trim() : "";
+  return tag && tag.length <= MAX_CALL_LANGUAGE_CHARS ? tag : undefined;
 }
 
 function isNumber(value: unknown, max: number): value is number {
@@ -109,8 +116,10 @@ export function voiceCallHandlers(
           "call_not_supported",
           "Only a member can call an agent, from the office page.",
         );
-      const offerSdp = (ctx.body as { offerSdp?: unknown } | undefined)
-        ?.offerSdp;
+      const { offerSdp, language } = (ctx.body ?? {}) as {
+        offerSdp?: unknown;
+        language?: unknown;
+      };
       if (
         typeof offerSdp !== "string" ||
         !offerSdp.trim() ||
@@ -131,6 +140,7 @@ export function voiceCallHandlers(
           key,
           offerSdp,
           agentName,
+          language: languageOf(language),
           signal: ctx.req.signal,
         },
         deps,

@@ -28,6 +28,7 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 
 - **The member hears only the agent's text, word for word, and the office's own lines.** The live model answers each turn too, and its sound is never played. As a reader it left out up to 83% of a text, also when told to read word for word, and it answered a text that asked a question. By itself it talked into short pauses and made things up.
 - **The agent's own Google voice reads**, else the member's, else the office's (`useAgentVoice`, which read aloud in the chat uses too).
+- **Google writes down the member's own language** (task 9c3f2999, Nil's choice): their language setting, else the browser's (`useSpeechLocale`). It goes with each session, so a new setting counts from the next one. With no language, Google guesses one for each turn, and short English turns came out as Catalan. The price is that the member's other languages come out worse when their language is Catalan or Spanish. When Google refuses the language, the call starts without it.
 - **Nothing sounds until the member has been quiet for `MEMBER_DONE_MS`**, because people pause for 1 to 2 s inside a paragraph. Their words go to the agent earlier, after about 1 s, so an answer comes no later.
 - **A call starts the agent's released session at once** (task b8ae3a53), so the first words do not wait for it. In small test conversations (2026-12-29) the first text came 0.4 s sooner on Claude, 1.5 s on Codex and 2.3 s on OpenCode, whose shared server had stopped (`BackendSession.startEarly`). No message goes to the agent, so a call with no words costs nothing at the model, and the idle sweep releases the session again. For the same reason the call does not warm the prompt cache. Only a conversation that can resume starts, after an idle release, a restart or an environment change; all else waits for the first message, which also starts the session when the early start failed. After a restart, the early start waits for the first access token of the agent's MCP servers, as a message does (`mcpWaitOf`). An engine that dies after the early start shows its error in the chat, as it would later, and the next message still gets its answer. What a wake tells the agent waits for that message.
 - **A soft tone says that they were heard**, when no answer is ready yet. **It comes back every `TONE_EVERY_MS` while the agent works on their words** (task 8297f70b), also after a first line was read. It does not come for work that the member did not ask for, or while the bar says something else than "working" (a prompt, a dead microphone). It ends at once when the member speaks, a reading starts or the call ends.
@@ -63,6 +64,16 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - Google bills the whole session again on each turn, so the page opens a new session after 4 exchanges and switches at a quiet moment.
 - `output.transcript.start` comes 0.15 to 0.3 s after the member begins, and their words about 1 s after they stop.
 - A session can stay deaf with no error.
+- The language (`transcription_config.language_codes`), with synthetic voices, turns of about 1 s and an English with a Catalan accent, exact words right (2026-12-29):
+
+  | Language | English | Catalan | Spanish |
+  | --- | --- | --- | --- |
+  | none | 39 of 48 | 6 of 16 | 13 of 16 |
+  | `en-US` | 44 of 48 | 6 of 16 | 14 of 16 |
+  | `ca-ES` | 31 of 48 | 16 of 16 | 5 of 16 |
+  | `es-ES`, `en-US` | 33 of 48 | 7 of 16 | 16 of 16 |
+
+  Only the first language of a list has a clear effect. Google takes any code, also one that does not exist, and then guesses as with none. This was measured over Google's WebSocket, not over WebRTC, which calls use. Chinese was not measured.
 - In 30 s of speech with no pause, the start came after 0.2 s and the first words after 31 s. Speech in the noise of a shower gave its start after 0.5 s; the noise alone gave none in 40 s. Voices in the background can keep one turn open for 20 s.
 - The meter takes a new noise for sound for about 9 s, until its level has learned it. So there is one level for the whole call.
 - When the sound stops in the middle of a word, Google ends the turn after 1 s.

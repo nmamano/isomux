@@ -55,7 +55,8 @@ export interface CallPage {
   line(kind: OfficeLine): string;
   // "Call with Ana's agent", for our phone app's notification.
   withAgent(agentName: string): string;
-  // The member's voice at Google, and the language for the browser's voice.
+  // The member's voice at Google, and their language: for the words that Google
+  // writes down, and for the browser's voice.
   voice(): VoiceName;
   locale(): string;
   appendDraft(agentId: string, text: string): void;
@@ -142,6 +143,10 @@ function statusOf(
   };
 }
 
+function callLocale(): string {
+  return page?.locale() ?? navigator.language;
+}
+
 async function answerOf(
   agentId: string,
   offerSdp: string,
@@ -152,7 +157,10 @@ async function answerOf(
     res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/call`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ offerSdp } satisfies AgentCallReq),
+      body: JSON.stringify({
+        offerSdp,
+        language: callLocale(),
+      } satisfies AgentCallReq),
       credentials: "same-origin",
       signal,
     });
@@ -241,7 +249,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     fetch: (url, init) => fetch(url, init),
     speech: typeof speechSynthesis === "undefined" ? null : speechSynthesis,
     voice: () => page?.voice() ?? DEFAULT_VOICE_NAMES.google,
-    locale: () => page?.locale() ?? navigator.language,
+    locale: callLocale,
   });
   speaker.prime();
   const waitTone = createWaitTone({

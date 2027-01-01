@@ -30,6 +30,7 @@ const {
   world,
 } = await import("../test-support/call-fixture.tsx");
 const { REPORT_EVERY_MS } = await import("./call-report.ts");
+const { NO_WORDS_MS } = await import("./call.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { withOfficeVoice } =
   await import("../test-support/language-fixture.tsx");
@@ -115,6 +116,21 @@ it("an answer is read in the member's own voice of Google, or else in the office
     "Zephyr",
     "Zephyr",
     "Leda",
+  ]);
+});
+
+it("Google gets the member's language at each session, so a new pick counts from the next one", async () => {
+  const { container, pick } = await openChat({ language: "ca" });
+  await call(container);
+  await pick({ language: "es" });
+  expect(world.offers).toHaveLength(1);
+  // A session that hears nothing is replaced.
+  world.loud = LOUD;
+  await pass(2 * NO_WORDS_MS);
+  expect(bar(container)?.getAttribute("data-call-bar")).toBe("live");
+  expect(world.offers).toMatchObject([
+    { body: { language: "ca-ES" } },
+    { body: { language: "es-ES" } },
   ]);
 });
 

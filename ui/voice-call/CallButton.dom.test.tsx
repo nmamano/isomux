@@ -307,7 +307,11 @@ it("a call offers its session to the office for this agent, and hides the mic an
   expect(composer()).toEqual({ mic: true, call: true });
   await call(container);
   expect(world.offers).toEqual([
-    { url: `/api/agents/${AGENT_ID}/call`, body: { offerSdp: "v=0 offer" } },
+    {
+      url: `/api/agents/${AGENT_ID}/call`,
+      // This member picked no language.
+      body: { offerSdp: "v=0 offer", language: navigator.language },
+    },
   ]);
   expect(composer()).toEqual({ mic: false, call: false });
   await openOther();

@@ -14,6 +14,8 @@ export interface GoogleCallRequest {
   key: string;
   offerSdp: string;
   agentName: string;
+  // The language the member speaks (BCP 47), when known.
+  language?: string;
   signal: AbortSignal;
 }
 
@@ -28,7 +30,7 @@ export function callInstructions(agentName: string): string {
 }
 
 export async function startGoogleCall(
-  { key, offerSdp, agentName, signal }: GoogleCallRequest,
+  { key, offerSdp, agentName, language, signal }: GoogleCallRequest,
   // Google is reached only through this, so tests stub it.
   deps: { fetch(url: string, init: RequestInit): Promise<Response> },
 ): Promise<GoogleCallResult> {
@@ -61,18 +63,38 @@ export async function startGoogleCall(
       throw new SpeechError("failed", res.status);
     return value;
   };
-  try {
-    const id = encodeURIComponent(
-      await post(
+  const session = {
+    model: GOOGLE_CALL_MODEL,
+    store: false,
+    system_instruction: callInstructions(agentName),
+  };
+  // Without a language, Google guesses one for each turn, and short English
+  // turns came out as Catalan or German (task 9c3f2999). Google can refuse the
+  // field, or the language; the call then starts without it.
+  const create = async (): Promise<string> => {
+    if (!language) return post("", session, "id");
+    try {
+      return await post(
         "",
         {
-          model: GOOGLE_CALL_MODEL,
-          store: false,
-          system_instruction: callInstructions(agentName),
+          ...session,
+          generation_config: {
+            transcription_config: { language_codes: [language] },
+          },
         },
         "id",
-      ),
-    );
+      );
+    } catch (caught) {
+      if (!(caught instanceof SpeechError) || caught.failure !== "rejected")
+        throw caught;
+      console.error(
+        `[voice] Google refused a call with the member's language (HTTP ${caught.status}), asking without it`,
+      );
+      return post("", session, "id");
+    }
+  };
+  try {
+    const id = encodeURIComponent(await create());
     const token = await post(`/${id}/auth_tokens`, {}, "auth_token");
     const answerSdp = await post(
       `/${id}:webrtc?auth_token=${encodeURIComponent(token)}`,
