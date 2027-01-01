@@ -38,6 +38,7 @@ import {
   type JumpTarget,
 } from "./load-rest.ts";
 import { jumpToLogEntry } from "./jump-to-entry.ts";
+import { secondaryEdge, secondaryFill } from "../components/dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 
 // The settled secret requests, from the system entries that close them.
@@ -408,8 +409,8 @@ export function ChatTranscript({
                           onClick={() => rest?.loadRest()}
                           style={{
                             ...REST_ROW_BOX,
-                            background: "none",
-                            borderColor: "var(--border-light)",
+                            background: secondaryFill,
+                            borderColor: secondaryEdge,
                             borderRadius: 12,
                             font: "inherit",
                             color: "var(--text-secondary)",
