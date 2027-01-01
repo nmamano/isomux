@@ -176,6 +176,7 @@ function lintRoot(drift: boolean): string {
     "eslint.config.js",
     "control-plane/web/eslint.config.mjs",
     "scripts/installed-packages.mjs",
+    "scripts/lint-parts.mjs",
     "scripts/lint.ts",
     "scripts/heap-report.ts",
     "scripts/heap-preload.cjs",

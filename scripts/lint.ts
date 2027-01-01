@@ -3,6 +3,12 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { crashMarker, heapEnv, readHeapReport, runMarker } from "./heap-report";
 import { installedPackagesProblem } from "./installed-packages.mjs";
+import {
+  MODEL_FILES,
+  SCRIPT_FILES,
+  TEST_FILES,
+  TYPED_TESTS,
+} from "./lint-parts.mjs";
 
 const ESLINT_HEAP_MB = 4_096;
 
@@ -11,10 +17,12 @@ const GIB = 1024 ** 3;
 // agents on a busy box. Peak RSS on the whole tree, 2026-11-12 (task
 // 6a872fe1): no threads 3.4 GiB, two 6.7 GiB, three 9.5 GiB (each thread
 // builds its own TypeScript program); a desktop `bun run ci` with no lint
-// threads peaked at 8.1 GiB, its whole cgroup (task 2f5db5ea). Since then the
-// lint runs in two parts (LintPart), which lowered the peak on a desktop from
-// 3.8 to 3.4 GiB with no threads and from 6.7 to 6.1 GiB with two, in the same
-// time (task e183e6d1).
+// threads peaked at 8.1 GiB, its whole cgroup (task 2f5db5ea).
+//
+// Since then the lint runs in parts (LintPart), and the largest, main, sets
+// the peak: 3.2 GiB with no threads, 6.4 GiB with two. The step after it, ui
+// beside untyped, peaked at 4.8 GiB with two threads for ui (memory of the
+// processes without the file cache, task 3b0298a4).
 //
 // Two threads have their own limit. In one `bun run ci` with two threads,
 // beside two gate runs (task fb1018bd), available memory fell by 10.8 GiB:
@@ -62,33 +70,44 @@ export function lintConcurrency(available: number | undefined): string {
 export type LintTarget = "repo" | "web";
 
 /**
- * What one ESLint process checks. The repository is two parts, one after the
- * other: ui/ and the rest. Each part has its own TypeScript program
- * (eslint.config.js), so no process holds the types of the whole tree: 1.92
- * GiB of heap for the larger part against 2.78 GiB for one process (task
- * e183e6d1).
+ * What one ESLint process checks. The repository is three parts: `main` and
+ * `ui` hold the files linted with types, and each has its own TypeScript
+ * program (eslint.config.js), so no process holds the types of the whole tree:
+ * 1.92 GiB of heap for the larger part against 2.78 GiB for one process (task
+ * e183e6d1). `untyped` holds the tests and scripts, and builds no program.
  */
-type LintPart = "main" | "ui" | "web";
+type LintPart = "main" | "ui" | "untyped" | "web";
 
+const ignore = (globs: string[]) =>
+  globs.flatMap((glob) => ["--ignore-pattern", glob]);
+const UNTYPED = [...TEST_FILES, ...MODEL_FILES, ...SCRIPT_FILES];
+
+// The typed parts are all that `untyped` leaves, so a new folder is linted
+// with types.
 const PART_ARGS: Record<LintPart, string[]> = {
-  main: [".", "--ignore-pattern", "ui/"],
-  ui: ["ui"],
+  main: [
+    ".",
+    ...ignore(["ui/", ...UNTYPED, ...TYPED_TESTS.map((glob) => `!${glob}`)]),
+  ],
+  ui: ["ui", ...ignore(UNTYPED)],
+  untyped: [...UNTYPED, ...ignore(TYPED_TESTS)],
   web: ["--config", "control-plane/web/eslint.config.mjs", "control-plane/web"],
 };
 
+type LintProcess = { part: LintPart; args: string[] };
+
 /**
- * The ESLint processes of a lint, in run order, each with its path arguments.
- * Named paths go to the part that holds them, and a part with no path does not
+ * The ESLint processes of a lint, each with its path arguments: the steps run
+ * one after the other, and the processes of a step side by side. `main` has
+ * the largest program, so it runs alone, and `untyped` runs beside `ui`. Named
+ * paths go to the typed part that holds them, and a part with no path does not
  * run. The root as a path means the whole tree.
  */
-function lintParts(
-  target: LintTarget,
-  paths: string[],
-): { part: LintPart; args: string[] }[] {
+function lintSteps(target: LintTarget, paths: string[]): LintProcess[][] {
   const whole = (part: LintPart) => ({ part, args: PART_ARGS[part] });
-  if (target === "web") return [whole("web")];
+  if (target === "web") return [[whole("web")]];
   if (paths.length === 0 || paths.some((path) => resolve(path) === resolve()))
-    return [whole("main"), whole("ui")];
+    return [[whole("main")], [whole("ui"), whole("untyped")]];
   const ui = resolve("ui");
   // A glob that starts above ui/ stays whole in main, ui files included.
   const inUi = (path: string) =>
@@ -98,11 +117,10 @@ function lintParts(
     { part: "ui" as const, named: paths.filter(inUi) },
   ]
     .filter(({ named }) => named.length > 0)
-    .map(({ part, named }) => ({
-      part,
+    .map(({ part, named }) => [
       // A path the config ignores is no finding.
-      args: ["--no-warn-ignored", ...named],
-    }));
+      { part, args: ["--no-warn-ignored", ...named] },
+    ]);
 }
 
 export function eslintCommand(
@@ -187,7 +205,7 @@ function exitText(result: { code: number; signal: string | null }): string {
 
 function spawnEslint(
   fix: boolean,
-  selfReport: string | undefined,
+  report: { path: string; self: boolean },
   args: string[],
   quiet: boolean,
 ): EslintRun {
@@ -196,7 +214,11 @@ function spawnEslint(
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",
-      env: eslintEnv(process.env, selfReport),
+      env: {
+        // The caller's NODE_OPTIONS already load the preload.
+        ...eslintEnv(process.env, report.self ? report.path : undefined),
+        ISOMUX_HEAP_REPORT: report.path,
+      },
     });
     const code = await child.exited;
     const signal = child.signalCode;
@@ -209,23 +231,30 @@ function spawnEslint(
  * heap of a clean run reported means every thread left its file loop, so
  * ESLint linted every file; a heap that did not report fails the lint.
  */
-function heapVerdict(code: number, text: string, self: boolean): number {
+function heapVerdict(
+  code: number,
+  text: string,
+  self: boolean,
+  name: string,
+): number {
   if (code !== 0) return code;
   const use = readHeapReport(text);
   if (use === undefined) {
     if (self) {
       // ESLint under Bun (no Node on the machine) loads no preload.
-      console.log("eslint heap: no report; ESLint may not have run under Node");
+      console.log(
+        `${name}eslint heap: no report; ESLint may not have run under Node`,
+      );
       return 0;
     }
     console.error(
-      "eslint heap: no heap reported, so this lint cannot show it checked every file",
+      `${name}eslint heap: no heap reported, so this lint cannot show it checked every file`,
     );
     return 1;
   }
   if (use.lost === 0) return 0;
   console.error(
-    `eslint heap: ${use.lost} ${use.lost === 1 ? "heap" : "heaps"} did not report, so ESLint may not have checked every file`,
+    `${name}eslint heap: ${use.lost} ${use.lost === 1 ? "heap" : "heaps"} did not report, so ESLint may not have checked every file`,
   );
   return 1;
 }
@@ -239,7 +268,10 @@ export async function runLint(
   report?: LintReport,
   target: LintTarget = "repo",
   paths: string[] = [],
+  part?: LintPart,
 ): Promise<number> {
+  // Two parts can run at once, so each line names its part.
+  const name = part ? `${part}: ` : "";
   // Markers go in only between ESLint runs, so no write races a heap's.
   let runStart = 0;
   const marked: EslintRun = async (threads) => {
@@ -249,19 +281,25 @@ export async function runLint(
   };
   const verdict = (code: number) =>
     report
-      ? heapVerdict(code, report.read().slice(runStart), report.self)
+      ? heapVerdict(code, report.read().slice(runStart), report.self, name)
       : code;
   // The web app is linted by ci:web on a remote gate slot of about 4 GiB
   // (scripts/ci-remote.sh), and each thread builds its own TypeScript program:
   // no threads there, whatever this machine has. The same for named paths:
   // the gate lints the files a diff touches.
   const single =
-    target === "web" ? "web app" : paths.length > 0 ? "named paths" : undefined;
+    target === "web"
+      ? "web app"
+      : paths.length > 0
+        ? "named paths"
+        : part === "untyped"
+          ? "no types"
+          : undefined;
   const concurrency = single ? "off" : lintConcurrency(available);
   console.log(
     single
-      ? `eslint threads: off (${single})`
-      : `eslint threads: ${concurrency}` +
+      ? `${name}eslint threads: off (${single})`
+      : `${name}eslint threads: ${concurrency}` +
           (available === undefined
             ? " (available memory unknown)"
             : ` (${(available / GIB).toFixed(1)} GiB available)`),
@@ -269,18 +307,19 @@ export async function runLint(
   const first = await marked(concurrency);
   if (!retryable(first.code)) return verdict(first.code);
   console.error(
-    (first.code >= CRASH_EXIT
-      ? `eslint crashed (${exitText(first)})`
-      : `eslint ended with an internal error or a config problem (${exitText(first)})`) +
+    name +
+      (first.code >= CRASH_EXIT
+        ? `eslint crashed (${exitText(first)})`
+        : `eslint ended with an internal error or a config problem (${exitText(first)})`) +
       ", not a lint finding; running it again" +
       (concurrency === "off" ? "" : " with threads off"),
   );
   report?.append(crashMarker(exitText(first)));
   const second = await marked("off");
   if (second.code >= CRASH_EXIT)
-    console.error(`eslint crashed again (${exitText(second)})`);
+    console.error(`${name}eslint crashed again (${exitText(second)})`);
   else if (second.code === INTERNAL_ERROR_EXIT)
-    console.error(`eslint failed again (${exitText(second)})`);
+    console.error(`${name}eslint failed again (${exitText(second)})`);
   return verdict(second.code);
 }
 
@@ -347,26 +386,45 @@ if (import.meta.main) {
   }
   const { fix, target, quiet, paths } = args;
   // CI (scripts/ci.ts) sets the report and loads the preload; otherwise, as
-  // on GitHub, lint.ts loads it itself into a report of its own.
+  // on GitHub, lint.ts loads it itself. Each part reports to a file of its
+  // own, because run markers split a report by position; the caller's report
+  // gets them one after the other.
   const given = process.env.ISOMUX_HEAP_REPORT;
-  const dir = given ? undefined : mkdtempSync(join(tmpdir(), "isomux-lint-"));
-  const path = given ?? join(dir!, "heap.jsonl");
+  const dir = mkdtempSync(join(tmpdir(), "isomux-lint-"));
+  const lintPart = async ({ part, args }: LintProcess, available?: number) => {
+    const report = { path: join(dir, `${part}.jsonl`), self: !given };
+    return runLint(
+      spawnEslint(fix, report, args, quiet),
+      available,
+      fileReport(report.path, report.self),
+      target,
+      paths,
+      part,
+    );
+  };
   try {
     let failed = 0;
     // Every part runs, also after one failed, so one run names every finding.
-    for (const { part, args } of lintParts(target, paths)) {
-      console.log(`lint: ${part}`);
-      const code = await runLint(
-        spawnEslint(fix, given ? undefined : path, args, quiet),
-        availableMemory(),
-        fileReport(path, !given),
-        target,
-        paths,
+    for (const step of lintSteps(target, paths)) {
+      console.log(`lint: ${step.map(({ part }) => part).join(" and ")}`);
+      const available = availableMemory();
+      // Settled: a part that could not start leaves no ESLint process behind.
+      const ends = await Promise.allSettled(
+        step.map((process) => lintPart(process, available)),
       );
-      if (failed === 0) failed = code;
+      if (given)
+        for (const { part } of step)
+          appendFileSync(
+            given,
+            fileReport(join(dir, `${part}.jsonl`), false).read(),
+          );
+      for (const end of ends) {
+        if (end.status === "rejected") throw end.reason;
+        if (failed === 0) failed = end.value;
+      }
     }
     process.exitCode = failed;
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 }

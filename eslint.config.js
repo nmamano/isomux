@@ -3,6 +3,11 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import { requireInstalledPackages } from "./scripts/installed-packages.mjs";
+import {
+  MODEL_FILES,
+  SCRIPT_FILES,
+  TEST_FILES,
+} from "./scripts/lint-parts.mjs";
 
 // Here, not only in scripts/lint.ts: `bunx eslint <file>` skips that script.
 requireInstalledPackages();
@@ -108,23 +113,18 @@ export default tseslint.config(
     },
   },
   {
-    // Type-aware lint is off on test code. Typing the tests cost about 1 GB of
-    // ESLint's 3 GB heap (task abf51744, 2026-11-02), and any one type-aware
-    // rule left on them brings most of it back. They are out of the lint
-    // tsconfigs too. tsc still checks the tests, and a wrong shape there fails
-    // the test itself.
-    files: [
-      "**/*.test.{ts,tsx}",
-      "server/test-support/**",
-      "ui/test-support/**",
-    ],
+    // Type-aware lint is off on test code. It is out of the lint tsconfigs
+    // too. tsc still checks the tests, and a wrong shape there fails the test
+    // itself. A block that turns typed rules on or off changes the lists in
+    // scripts/lint-parts.mjs, which scripts/lint.ts lints by.
+    files: TEST_FILES,
     ...tseslint.configs.disableTypeChecked,
   },
   {
     // The models that run the server's own code, and their search, which reads
     // the compiler's inner tree. The models are out of tsconfig.json, which says
     // why.
-    files: ["formal/server-code/**"],
+    files: MODEL_FILES,
     ...tseslint.configs.disableTypeChecked,
     rules: {
       ...tseslint.configs.disableTypeChecked.rules,
@@ -140,7 +140,7 @@ export default tseslint.config(
     // The same block exists in control-plane/web/eslint.config.mjs, because
     // this config ignores that directory. It turns type information back on
     // for control-plane tests too, which the test block above turned off, so
-    // tsconfig.eslint.json keeps them.
+    // tsconfig.eslint.json and TYPED_TESTS in scripts/lint-parts.mjs keep them.
     files: ["control-plane/**/*.{ts,tsx}"],
     languageOptions: {
       parserOptions: { project: "./tsconfig.eslint.json" },
@@ -244,7 +244,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.cjs", "scripts/**/*", "deploy/**/*", "eslint.config.js"],
+    files: SCRIPT_FILES,
     languageOptions: {
       globals: {
         ...globals.node,
@@ -252,11 +252,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.cjs", "scripts/**/*", "deploy/**/*", "eslint.config.js"],
+    files: SCRIPT_FILES,
     ...tseslint.configs.disableTypeChecked,
   },
   {
-    files: ["**/*.cjs", "scripts/**/*", "deploy/**/*", "eslint.config.js"],
+    files: SCRIPT_FILES,
     rules: {
       "@typescript-eslint/no-require-imports": "off",
     },

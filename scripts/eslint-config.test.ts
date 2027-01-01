@@ -3,6 +3,12 @@ import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
+import {
+  type Part,
+  callPart,
+  eslintCall,
+  lintShell,
+} from "./lint-shell-fixture";
 
 // Type-aware lint is off on test code: checking the types of the tests
 // costs about 1 GB of ESLint heap (task abf51744), and ESLint builds its
@@ -202,22 +208,6 @@ it("keeps the line limit of server/agent-manager.ts an error", async () => {
   expect(config?.rules["max-lines"]).toEqual([2, expect.anything()]);
 }, 20_000);
 
-// `bun run lint` lints the tree without ui/, then ui/ (scripts/lint.test.ts
-// pins the two calls): the pattern must leave out that folder and no other.
-it("leaves out only the root's ui folder with the ignore pattern of lint's first run", async () => {
-  const main = new ESLint({
-    cwd: root,
-    overrideConfigFile: resolve(root, "eslint.config.js"),
-    ignorePatterns: ["ui/"],
-  });
-  const files = ["ui/store.tsx", "ui/office/x.ts", "server/ui/x.ts", "uix.ts"];
-  const ignored = await Promise.all(files.map((f) => main.isPathIgnored(f)));
-  expect(files.filter((_, index) => ignored[index])).toEqual([
-    "ui/store.tsx",
-    "ui/office/x.ts",
-  ]);
-});
-
 /** The root files of a tsconfig, read by the TypeScript the parser uses. */
 function rootFiles(tsconfig: string): string[] {
   const parser = createRequire(import.meta.url).resolve(
@@ -237,12 +227,13 @@ function rootFiles(tsconfig: string): string[] {
   return parsed.fileNames.map((file) => relative(root, file));
 }
 
-it("builds each lint program from exactly the files typed lint checks with it", async () => {
-  const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: root })
-    .stdout.toString()
-    .split("\n")
-    .filter((file) => /\.(ts|tsx|js|mjs|cjs)$/.test(file));
+/** The tracked files with an extension ESLint may lint. */
+const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: root })
+  .stdout.toString()
+  .split("\n")
+  .filter((file) => /\.([mc]?[jt]s|[jt]sx)$/.test(file));
 
+it("builds each lint program from exactly the files typed lint checks with it", async () => {
   const typed: string[] = [];
   const untyped = new Set<string>();
   const misplaced: { file: string; project: unknown }[] = [];
@@ -288,4 +279,69 @@ it("builds each lint program from exactly the files typed lint checks with it", 
       extra: [],
     });
   }
+}, 60_000);
+
+// `bun run lint` lints the repository in parts, each an ESLint process of its
+// own (scripts/lint.ts). Lint stays green on a file that no part holds. A file
+// linted without types in a part with a program costs that part time, and one
+// file with a program in the untyped part costs it the memory of that program.
+it("lints each file in one part, by its program", async () => {
+  // The calls that lint really makes, so the check sees what ESLint gets.
+  const { calls, stderr } = await lintShell("bun run lint", {});
+  // ESLint matches the patterns itself: as ignore patterns, which it reads as
+  // --ignore-pattern, for the ones it is given and the ones it leaves out.
+  const ignoring = (ignorePatterns: string[]) =>
+    new ESLint({
+      cwd: root,
+      overrideConfigFile: resolve(root, "eslint.config.js"),
+      ignorePatterns,
+    });
+  const parts = calls.map((call) => {
+    const { paths, ignored } = eslintCall(call);
+    const left = ignoring(ignored);
+    // "" is the root, which holds every file. ui is a folder, which as a
+    // pattern ends with a slash.
+    const named = paths.includes("")
+      ? undefined
+      : ignoring(paths.map((path) => (path === "ui" ? "ui/" : path)));
+    return {
+      part: callPart(call),
+      holds: async (file: string) =>
+        !(await left.isPathIgnored(file)) &&
+        (named === undefined || (await named.isPathIgnored(file))),
+    };
+  });
+  expect(parts.map(({ part }) => part).sort(), stderr).toEqual([
+    "main",
+    "ui",
+    "untyped",
+  ]);
+
+  const seen: Record<Part | "none", number> = {
+    main: 0,
+    ui: 0,
+    untyped: 0,
+    none: 0,
+  };
+  const wrong: unknown[] = [];
+  for (const file of tracked) {
+    const result = await typeAware(file);
+    const expected =
+      result === undefined
+        ? "none"
+        : result.on.length === 0 && result.project === null
+          ? "untyped"
+          : lintTsconfig(file) === LINT_UI_TSCONFIG
+            ? "ui"
+            : "main";
+    seen[expected]++;
+    const held: string[] = [];
+    for (const { part, holds } of parts) if (await holds(file)) held.push(part);
+    if (held.join() !== (expected === "none" ? "" : expected))
+      wrong.push({ file, expected, held });
+  }
+  expect(wrong).toEqual([]);
+  // Every kind was checked: control-plane/web, for one, is in no part.
+  for (const [kind, count] of Object.entries(seen))
+    expect(count, kind).toBeGreaterThan(100);
 }, 60_000);

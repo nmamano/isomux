@@ -1,15 +1,7 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import { stages } from "./ci";
 import { crashMarker, heapEnv, heapLines, readHeapReport } from "./heap-report";
 import {
@@ -27,6 +19,15 @@ import {
   lintConcurrency,
   runLint,
 } from "./lint";
+import {
+  type Part,
+  type Script,
+  type Step,
+  PARTS,
+  callPart,
+  eslintCall,
+  lintShell,
+} from "./lint-shell-fixture";
 
 const roots: string[] = [];
 
@@ -562,151 +563,218 @@ describe("the ESLint environment in a real Node run", () => {
   });
 });
 
-// `bun run lint:web` as ci:web runs it (task 3a48aba3): the package script,
-// through lint.ts, with ESLint replaced by a `bun x` that ends as told.
-/**
- * Runs `command` in the repository through sh, with a fake `bun x` on PATH:
- * each `bun x` call exits the next of `codes` and is recorded in `calls`.
- */
-async function lintShell(command: string, codes: number[]) {
-  const repoRoot = join(import.meta.dirname, "..");
-  const dir = mkdtempSync(join(tmpdir(), "lint-shell-test-"));
-  roots.push(dir);
-  writeFileSync(join(dir, "codes"), codes.join("\n") + "\n");
-  writeFileSync(join(dir, "calls"), "");
-  const fake = join(dir, "bin");
-  mkdirSync(fake);
-  writeFileSync(
-    join(fake, "bun"),
-    [
-      "#!/bin/sh",
-      'if [ "$1" = x ]; then',
-      '  echo "$*" >> "$LINT_FAKE/calls"',
-      '  n=$(wc -l < "$LINT_FAKE/calls")',
-      '  exit "$(sed -n "${n}p" "$LINT_FAKE/codes")"',
-      "fi",
-      'exec "$LINT_REAL_BUN" "$@"',
-      "",
-    ].join("\n"),
-  );
-  chmodSync(join(fake, "bun"), 0o755);
-  // `bun run` puts a node shim of its own, which holds the real bun, first on
-  // the PATH when it finds no node. A node here keeps the fake bun first.
-  writeFileSync(
-    join(fake, "node"),
-    "#!/bin/sh\necho 'lint test: no node in this test' >&2\nexit 127\n",
-  );
-  chmodSync(join(fake, "node"), 0o755);
-  // Only the host tools the shell and the fake need, so the PATH holds no
-  // host node on any machine.
-  const tools = join(dir, "tools");
-  mkdirSync(tools);
-  for (const name of ["sh", "bash", "git", "wc", "sed"]) {
-    const path = Bun.which(name, { PATH: "/usr/bin:/bin" });
-    if (!path) throw new Error(`lintShell: no ${name} in /usr/bin or /bin`);
-    symlinkSync(path, join(tools, name));
-  }
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (
-      value !== undefined &&
-      key !== "ISOMUX_HEAP_REPORT" &&
-      key !== "NODE" &&
-      !key.startsWith("npm_")
-    )
-      env[key] = value;
-  env.PATH = `${fake}:${tools}`;
-  env.LINT_FAKE = dir;
-  // The clone can limit its heavy runs (scripts/box-slot.sh): no wait here.
-  env.ISOMUX_BOX_SLOT = "1";
-  env.LINT_REAL_BUN = process.execPath;
-  const child = Bun.spawn(["sh", "-c", command], {
-    cwd: repoRoot,
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  const calls = readFileSync(join(dir, "calls"), "utf8")
-    .split("\n")
-    .filter(Boolean);
-  return { code, calls, stdout, stderr };
-}
-
-/**
- * One recorded ESLint call: its paths from the repository's root ("" is the
- * root), the patterns it ignores, its threads, and its other flags.
- */
-function eslintCall(call: string) {
-  const [x, eslint, ...args] = call.split(" ");
-  expect([x, eslint]).toEqual(["x", "eslint"]);
-  const root = join(import.meta.dirname, "..");
-  const parsed = {
-    paths: [] as string[],
-    ignored: [] as string[],
-    threads: "",
-    flags: [] as string[],
-  };
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--ignore-pattern") parsed.ignored.push(args[++i]);
-    else if (arg.startsWith("--concurrency="))
-      parsed.threads = arg.slice("--concurrency=".length);
-    else if (arg.startsWith("-")) parsed.flags.push(arg);
-    else parsed.paths.push(relative(root, resolve(root, arg)));
-  }
-  parsed.paths.sort();
-  parsed.flags.sort();
-  return parsed;
-}
-
-const MAIN = { paths: [""], ignored: ["ui/"] };
-const UI = { paths: ["ui"], ignored: [] };
-
 /** The paths and ignore patterns of each ESLint call of a run, in order. */
 const targets = (calls: string[]) =>
   calls.map(eslintCall).map(({ paths, ignored }) => ({ paths, ignored }));
 
-// One program for the whole tree grew with every merge, so ESLint runs twice,
-// each time with a program of its own (task e183e6d1).
+/** How often each part ran. */
+const runs = (calls: string[]) =>
+  PARTS.map((part) => calls.filter((call) => callPart(call) === part).length);
+
+/**
+ * Each of the two last parts ends only when the other one has started, and
+ * main is slow, so a part that does not wait for it starts before its end.
+ */
+const TOGETHER: Script = {
+  main: [{ code: 0, slow: true }],
+  ui: [{ code: 0, after: "start untyped" }],
+  untyped: [{ code: 0, after: "start ui" }],
+};
+
+/** The run did `main` alone, then the other two parts at the same time. */
+function expectMainThenTogether(events: string[]) {
+  expect(events.slice(0, 2)).toEqual(["start main", "end main"]);
+  expect(events.slice(2, 4).sort()).toEqual(["start ui", "start untyped"]);
+  expect(events.slice(4).sort()).toEqual(["end ui", "end untyped"]);
+}
+
+// One program for the whole tree grew with every merge, so ESLint has one for
+// ui/ and one for the rest (task e183e6d1). The files linted without types
+// need none: their process runs beside the smaller program (task 3b0298a4).
+// scripts/eslint-config.test.ts checks which file each part lints.
 describe("a lint of the whole tree", () => {
   it.each([
     ["", []],
     ["--quiet", ["--quiet"]],
     ["--fix", ["--fix"]],
-  ])("lints all but ui/, then ui/, with option %p", async (option, flags) => {
-    const run = await lintShell(`bun run lint ${option}`, [0, 0]);
-    expect(targets(run.calls), run.stderr).toEqual([MAIN, UI]);
-    expect(run.calls.map((call) => eslintCall(call).flags)).toEqual([
-      flags,
-      flags,
-    ]);
-    expect(run.code).toBe(0);
-  });
-
-  // Codes: how each ESLint process ends, in order. A crash or an exit 2 runs
-  // that part again, and no other.
-  it.each([
-    ["a finding in the first", [1, 0], [MAIN, UI], 1],
-    ["a finding in the second", [0, 1], [MAIN, UI], 1],
-    ["a finding, then an error twice", [1, 2, 2], [MAIN, UI, UI], 1],
-    ["an error twice, then a finding", [2, 2, 1], [MAIN, MAIN, UI], 2],
-    ["one crash of the first", [134, 0, 0], [MAIN, MAIN, UI], 0],
-    ["one crash of the second", [0, 134, 0], [MAIN, UI, UI], 0],
   ])(
-    "runs both parts and exits with the first failure: %s",
-    async (_, codes, parts, code) => {
-      const run = await lintShell("bun run lint", codes);
-      expect(targets(run.calls), run.stderr).toEqual(parts);
+    "lints main alone, then ui and untyped at once, with option %p",
+    async (option, flags) => {
+      const run = await lintShell(`bun run lint ${option}`, TOGETHER);
+      expectMainThenTogether(run.events);
+      expect(runs(run.calls)).toEqual([1, 1, 1]);
+      expect(run.calls.map((call) => eslintCall(call).flags)).toEqual([
+        flags,
+        flags,
+        flags,
+      ]);
+      // A thread saves the untyped files little and costs memory beside ui.
+      // This can fail only where the memory gives the other parts threads.
+      const untyped = run.calls.find((call) => callPart(call) === "untyped")!;
+      expect(eslintCall(untyped).threads).toBe("off");
+      expect(run.code).toBe(0);
+    },
+  );
+
+  // A crash or an exit 2 runs that part again, and no other.
+  it.each<[string, Script, number[], number]>([
+    ["a finding in main", { main: [{ code: 1 }] }, [1, 1, 1], 1],
+    ["a finding in ui", { ui: [{ code: 1 }] }, [1, 1, 1], 1],
+    ["a finding in untyped", { untyped: [{ code: 1 }] }, [1, 1, 1], 1],
+    [
+      "a finding in main, then an error twice",
+      { main: [{ code: 1 }], untyped: [{ code: 2 }, { code: 2 }] },
+      [1, 1, 2],
+      1,
+    ],
+    [
+      "an error twice in ui, after a finding in untyped",
+      {
+        ui: [{ code: 2, after: "end untyped" }, { code: 2 }],
+        untyped: [{ code: 1 }],
+      },
+      [1, 2, 1],
+      2,
+    ],
+    [
+      "an error twice in untyped, before a finding in ui",
+      {
+        ui: [{ code: 1, after: "end untyped" }],
+        untyped: [{ code: 2 }, { code: 2 }],
+      },
+      [1, 1, 2],
+      1,
+    ],
+    ["one crash of main", { main: [{ code: 134 }, { code: 0 }] }, [2, 1, 1], 0],
+    ["one crash of ui", { ui: [{ code: 134 }, { code: 0 }] }, [1, 2, 1], 0],
+    [
+      "one crash of untyped",
+      { untyped: [{ code: 134 }, { code: 0 }] },
+      [1, 1, 2],
+      0,
+    ],
+  ])(
+    "runs every part and exits with the first failure in part order: %s",
+    async (_, script, count, code) => {
+      const run = await lintShell("bun run lint", script);
+      expect(runs(run.calls), run.stderr).toEqual(count);
+      expect(run.events.filter((event) => event.startsWith("no "))).toEqual([]);
       expect(run.code).toBe(code);
+    },
+  );
+
+  // Side by side, the order of the lines no longer tells which part crashed.
+  it.each(["ui", "untyped"] as const)(
+    "names %s when it crashes twice beside the other",
+    async (part) => {
+      const run = await lintShell("bun run lint", {
+        [part]: [{ code: 134 }, { code: 133 }],
+      });
+      expect(run.code).toBe(133);
+      for (const code of ["134", "133"])
+        expect(partsNamed(run.stderr, code)).toEqual([part]);
     },
   );
 });
 
+/** The parts that the lines with `word` name. */
+const partsNamed = (output: string, word: string) =>
+  PARTS.filter((part) =>
+    output
+      .split("\n")
+      .some(
+        (line) => line.includes(word) && new RegExp(`\\b${part}\\b`).test(line),
+      ),
+  );
+
+// Two processes write heaps at the same time, and a run marker in the report
+// splits it by position (scripts/heap-report.ts).
+describe("the heap report of a lint of the whole tree", () => {
+  const PID = { main: 101, ui: 102, untyped: 103 };
+  const start = (pid: number) =>
+    JSON.stringify({ start: true, pid, threadId: 0 });
+  const end = (pid: number) =>
+    JSON.stringify({ end: true, pid, threadId: 0, peak: 1e8, limit: 4e9 });
+  const whole = (part: Part) => [start(PID[part]), end(PID[part])];
+  const clean = (): Record<Part, Step[]> => ({
+    main: [{ code: 0, heaps: whole("main") }],
+    // Ends last, so the order of the report is not the order of the ends.
+    ui: [{ code: 0, heaps: whole("ui"), after: "end untyped" }],
+    untyped: [{ code: 0, heaps: whole("untyped") }],
+  });
+
+  type Line = { run?: boolean; pid?: number; crashed?: string };
+  /** The report as one list per run marker: its pids and its crash markers. */
+  function sections(report: string): (number | string)[][] {
+    const found: (number | string)[][] = [];
+    for (const text of report.split("\n").filter(Boolean)) {
+      const line = JSON.parse(text) as Line;
+      if (line.run) found.push([]);
+      else found.at(-1)!.push(line.crashed ?? line.pid!);
+    }
+    return found;
+  }
+
+  it("gives the caller each part's runs in part order", async () => {
+    const run = await lintShell("bun run lint", clean(), { caller: true });
+    expect(run.code, run.stderr).toBe(0);
+    expect(sections(run.report)).toEqual([
+      [PID.main, PID.main],
+      [PID.ui, PID.ui],
+      [PID.untyped, PID.untyped],
+    ]);
+    expect(readHeapReport(run.report)).toMatchObject({
+      heaps: 3,
+      lost: 0,
+      crashes: [],
+    });
+    expect(run.left).toEqual([]);
+  });
+
+  it("keeps a crash and its retry in the part that crashed", async () => {
+    const script = clean();
+    // ui crashes with a heap that never ends, after untyped has ended.
+    script.ui = [
+      { code: 134, heaps: [start(202)], after: "end untyped" },
+      { code: 0, heaps: whole("ui") },
+    ];
+    const run = await lintShell("bun run lint", script, { caller: true });
+    expect(run.code, run.stderr).toBe(0);
+    expect(sections(run.report)).toEqual([
+      [PID.main, PID.main],
+      [202, expect.stringContaining("134")],
+      [PID.ui, PID.ui],
+      [PID.untyped, PID.untyped],
+    ]);
+    expect(readHeapReport(run.report)).toMatchObject({ heaps: 3, lost: 0 });
+  });
+
+  // The other part's heaps must not stand in for the missing one.
+  it.each(["main", "ui", "untyped"] as const)(
+    "fails and names %s when a heap of it did not report",
+    async (part) => {
+      const lose = clean();
+      lose[part][0].heaps = [start(PID[part])];
+      const none = clean();
+      delete none[part][0].heaps;
+      const [asked, self, absent] = await Promise.all([
+        lintShell("bun run lint", lose, { caller: true }),
+        lintShell("bun run lint", lose),
+        lintShell("bun run lint", none, { caller: true }),
+      ]);
+      for (const lost of [asked, self]) {
+        expect(lost.code).toBe(1);
+        expect(partsNamed(lost.stderr, "heap")).toEqual([part]);
+        expect(lost.left).toEqual([]);
+      }
+      expect(absent.code).toBe(1);
+      expect(partsNamed(absent.stderr, "heap")).toEqual([part]);
+    },
+  );
+});
+
+// `bun run lint:web` as ci:web runs it (task 3a48aba3): the package script,
+// through lint.ts, with ESLint replaced by a `bun x` that ends as told.
 describe("lint:web", () => {
   const repoRoot = join(import.meta.dirname, "..");
   const script = (
@@ -795,25 +863,35 @@ describe("a lint of given paths", () => {
   // scripts/ci-remote.sh --gate sends the root as ./. when a diff has too many
   // files to name. A gate slot has room for no threads.
   it("splits the root as a path like a lint of the whole tree, but unthreaded", async () => {
-    const run = await lintShell("bun run lint ./.", [0, 0]);
-    expect(targets(run.calls), run.stderr).toEqual([MAIN, UI]);
+    const run = await lintShell("bun run lint ./.", TOGETHER);
+    expectMainThenTogether(run.events);
+    expect(runs(run.calls)).toEqual([1, 1, 1]);
     expect(run.calls.map((call) => eslintCall(call).threads)).toEqual([
+      "off",
       "off",
       "off",
     ]);
     // On a machine with little memory every lint is unthreaded; the reason
-    // the lint prints shows it did not come from the memory.
+    // the lint prints shows it did not come from the memory. The untyped part
+    // never has threads, so only the other two have this reason.
     const reasons = (out: string) =>
-      out.split("\n").filter((line) => line.startsWith("eslint threads:"));
+      out
+        .split("\n")
+        .filter(
+          (line) =>
+            line.includes("eslint threads:") && !/\buntyped\b/.test(line),
+        )
+        .map((line) => line.slice(line.indexOf("eslint threads:")));
     const named = await lintShell(`bun run lint ${files.join(" ")}`, [0, 0]);
     expect(reasons(run.stdout)).toHaveLength(2);
     expect(reasons(run.stdout)).toEqual(reasons(named.stdout));
     expect(run.code).toBe(0);
   });
 
-  it("lints ui/ once when the root and a ui file are given", async () => {
-    const run = await lintShell("bun run lint . ui/b.tsx", [0, 0]);
-    expect(targets(run.calls), run.stderr).toEqual([MAIN, UI]);
+  it("lints each part once when the root and a ui file are given", async () => {
+    const run = await lintShell("bun run lint . ui/b.tsx", {});
+    expect(runs(run.calls), run.stderr).toEqual([1, 1, 1]);
+    expect(run.code).toBe(0);
   });
 
   it("uses no threads, whatever the memory", async () => {
@@ -851,16 +929,21 @@ describe("the CI lint stage", () => {
   const quiet = (call: string) => call.split(" ").includes("--quiet");
 
   it("runs ESLint with --quiet, on the crash retry too", async () => {
-    const run = await lintShell(lint.command.join(" "), [134, 0, 134, 0]);
+    const crash = [{ code: 134 }, { code: 0 }];
+    const run = await lintShell(lint.command.join(" "), {
+      main: crash,
+      ui: crash,
+      untyped: crash,
+    });
     // The condition the check rests on: every ESLint run reached the fake.
-    expect(run.calls).toHaveLength(4);
+    expect(runs(run.calls)).toEqual([2, 2, 2]);
     expect(run.calls.every(quiet)).toBe(true);
     expect(run.code).toBe(0);
   });
 
   it("leaves --quiet off a lint by hand", async () => {
-    const run = await lintShell("bun run lint", [0, 0]);
-    expect(run.calls).toHaveLength(2);
+    const run = await lintShell("bun run lint", {});
+    expect(runs(run.calls)).toEqual([1, 1, 1]);
     expect(run.calls.some(quiet)).toBe(false);
     expect(run.code).toBe(0);
   });
