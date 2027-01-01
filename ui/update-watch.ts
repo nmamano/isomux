@@ -206,16 +206,31 @@ export function updateScreen(
   return { kind: "running", step: stepOf(rec.phase) };
 }
 
+function watchedRecord(
+  w: UpdateWatch,
+  s: UpdateStatusWire | null,
+): UpdateProgressWire | null {
+  if (w.key === null || w.key === REQUESTED) return null;
+  const p = progressOf(s);
+  return p === null ? w.last : p.attempt === w.key ? p : null;
+}
+
 // When the updater started the watched attempt (epoch ms), from the same
 // record updateScreen reads; null while requested or from an older updater.
 export function watchedStart(
   w: UpdateWatch,
   s: UpdateStatusWire | null,
 ): number | null {
-  if (w.key === null || w.key === REQUESTED) return null;
-  const p = progressOf(s);
-  const rec = p === null ? w.last : p.attempt === w.key ? p : null;
-  return rec?.started ?? null;
+  return watchedRecord(w, s)?.started ?? null;
+}
+
+// Whether that record says that a restart of the server is safe now. A tab that
+// lost its connection keeps the last answer.
+export function watchedRestartSafe(
+  w: UpdateWatch,
+  s: UpdateStatusWire | null,
+): boolean {
+  return watchedRecord(w, s)?.restartSafe === true;
 }
 
 export function visibleScreen(

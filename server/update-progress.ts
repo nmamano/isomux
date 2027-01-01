@@ -21,6 +21,11 @@
 // sends the start to the tabs and writes one audit entry per finished attempt
 // (server/update-checker.ts auditFinishedUpdate).
 //
+// A running record can also say that a restart of the server is safe now
+// (restartSafe). The server sends it on, and the tabs offer a restart when the
+// update takes very long. An older updater never says it, and there a restart
+// can break the office.
+//
 // Where the file is, from update.conf: a container office reads
 // /run/isomux-update, which the host mounts into it read only; system kind
 // uses a fixed directory the service user can read and not write
@@ -80,6 +85,9 @@ export interface ProgressRecord {
   started?: number;
   phases?: [UpdatePhase, number][];
   ended?: number;
+  // Running records only: a restart of the server is safe now
+  // (scripts/update.sh restart_safe). An older updater writes none.
+  restartSafe?: boolean;
   // Failed records only: the updater's message, sanitized and with URL
   // userinfo removed by the updater.
   message?: string;
@@ -177,7 +185,11 @@ export function parseProgress(raw: string): ProgressRecord | null {
     }
     rec.phases = phases;
   }
-  // The message alone is lenient: a bad one is dropped and the record stays,
+  // Lenient, like the message below: any other value is no mark.
+  if (rec.result === "running" && r.restartSafe === true) {
+    rec.restartSafe = true;
+  }
+  // The message is lenient too: a bad one is dropped and the record stays,
   // so a malformed message never hides a failure.
   if (rec.result === "failed" && isMessage(r.message)) rec.message = r.message;
   return rec;
@@ -273,6 +285,7 @@ function progressWire(
     result,
     started: rec.started === undefined ? null : rec.started * 1000,
     ...(rec.target === undefined ? {} : { target: rec.target }),
+    ...(result === "running" && rec.restartSafe ? { restartSafe: true } : {}),
     // A dead updater's record says running and has no message.
     ...(result === "failed" && rec.message !== undefined
       ? { message: rec.message }

@@ -12,6 +12,7 @@ import {
   REQUESTED,
   updateScreen,
   visibleScreen,
+  watchedRestartSafe,
   watchOnClicked,
   watchOnLaunching,
   watchOnHide,
@@ -505,6 +506,19 @@ describe("while disconnected", () => {
     // The status a disconnected tab holds is the last requested one; no
     // result comes from it.
     expect(updateScreen(w, s, false)).toEqual({ kind: "requested" });
+  });
+});
+
+describe("the updater's word that a restart is safe", () => {
+  const safe = { ...run("stop"), restartSafe: true };
+
+  it("is the one of the watched record, also when the server reports none", () => {
+    let { w, s } = feed([status(OLD), status(OLD, safe)]);
+    expect(watchedRestartSafe(w, s)).toBe(true);
+    ({ w, s } = feed([status(OLD)], w));
+    expect(watchedRestartSafe(w, s)).toBe(true);
+    ({ w, s } = feed([status(OLD, run("stop"))], w));
+    expect(watchedRestartSafe(w, s)).toBe(false);
   });
 });
 

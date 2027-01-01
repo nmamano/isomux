@@ -106,6 +106,9 @@ export interface UpdateProgressWire {
   // When the updater started this attempt, epoch ms. Null or absent while
   // requested, and for a record from an older updater.
   started?: number | null;
+  // A running attempt only: the updater says that a restart of the server ends
+  // in a working office now. Absent: not known, as from an older updater.
+  restartSafe?: boolean;
   // The release tag the attempt goes to. Null or absent while requested and
   // for a record from an older updater.
   target?: string | null;

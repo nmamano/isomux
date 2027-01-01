@@ -9,16 +9,20 @@ import { useEffect, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { elapsedClock } from "../elapsed-clock.ts";
+import { onHostedOrigin } from "../device-settings.ts";
 import { reloadBrowser } from "../reload-browser.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { DISCORD_URL, REPO_URL } from "../repo.ts";
 import {
   updateScreen,
   visibleScreen,
+  watchedRestartSafe,
   watchedStart,
   type UpdateScreen,
 } from "../update-watch.ts";
+import { CLOUD_HOST } from "../../shared/cloud-host.ts";
 import {
+  UPDATE_RESTART_AFTER_SECONDS,
   UPDATE_SLOW_AFTER_SECONDS,
   UPDATE_STEP_KEYS,
 } from "../../shared/update-steps.ts";
@@ -60,28 +64,78 @@ function Dots() {
   );
 }
 
-// The time since the updater started, by this browser's clock, and how long an
-// update takes. A box clock ahead of this one shows 0:00, never a negative
-// time. The page that Caddy shows while the office is stopped says the same
-// (scripts/office-down-page.ts).
-function Elapsed({ started }: { started: number }) {
+// The two lines under the step. First the time since the updater started, by
+// this browser's clock, and how long an update takes. A box clock ahead of this
+// one shows 0:00, never a negative time. Then whether to restart the server: an
+// update that runs for hours offers it, when the updater says that it is safe.
+// With no start there is no time to count. The page that Caddy shows while the
+// office is stopped says the same (scripts/office-down-page.ts).
+function UpdateTimeLines({
+  started,
+  restartSafe,
+}: {
+  started: number | null;
+  restartSafe: boolean;
+}) {
   const { t } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (started === null) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [started]);
+  const ranFor = (seconds: number) =>
+    started !== null && now - started >= seconds * 1000;
   return (
     <>
-      <span style={{ fontVariantNumeric: "tabular-nums" }}>
-        {elapsedClock(now - started)}
-      </span>
-      {" · "}
-      {now - started >= UPDATE_SLOW_AFTER_SECONDS * 1000
-        ? t("update.screen.slow")
-        : t("update.screen.hint")}
+      <p
+        style={{
+          fontSize: 12,
+          color: "var(--text-dim)",
+          lineHeight: 1.6,
+          margin: "4px 0 0",
+        }}
+      >
+        {started !== null && (
+          <>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {elapsedClock(now - started)}
+            </span>
+            {" · "}
+          </>
+        )}
+        {ranFor(UPDATE_SLOW_AFTER_SECONDS)
+          ? t("update.screen.slow")
+          : t("update.screen.hint")}
+      </p>
+      <p style={{ fontSize: 13, lineHeight: 1.6, margin: "8px 0 0" }}>
+        {restartSafe && ranFor(UPDATE_RESTART_AFTER_SECONDS) ? (
+          <RestartWay />
+        ) : (
+          t("update.screen.noRestart")
+        )}
+      </p>
     </>
   );
+}
+
+// How an owner restarts the server: a Hosted one in the customer's account.
+function RestartWay() {
+  const { t, rich } = useI18n();
+  if (!onHostedOrigin()) return t("update.screen.restartSelfHosted");
+  return rich("update.screen.restartHosted", {
+    host: (
+      <a
+        href={`https://${CLOUD_HOST}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "var(--accent-text)" }}
+      >
+        {CLOUD_HOST}
+      </a>
+    ),
+    strong: (chunk) => <strong>{chunk}</strong>,
+  });
 }
 
 // The installer's messages, as written (they come from the box in English).
@@ -281,31 +335,11 @@ export function UpdateOverlay() {
                   })}
         </p>
         {busy && (
-          <>
-            <p
-              style={{
-                fontSize: 12,
-                color: "var(--text-dim)",
-                lineHeight: 1.6,
-                margin: "4px 0 0",
-              }}
-            >
-              {started !== null ? (
-                <Elapsed started={started} />
-              ) : (
-                t("update.screen.hint")
-              )}
-            </p>
-            <p
-              style={{
-                fontSize: 13,
-                lineHeight: 1.6,
-                margin: "8px 0 0",
-              }}
-            >
-              {t("update.screen.noRestart")}
-            </p>
-          </>
+          <UpdateTimeLines
+            key={started}
+            started={started}
+            restartSafe={watchedRestartSafe(updateWatch, updateInfo)}
+          />
         )}
         {shown.kind === "done" && notes && (
           <UpdateOutcomeNotes

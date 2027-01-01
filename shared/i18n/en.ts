@@ -984,6 +984,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "update.screen.hint": "Updates usually take a few minutes.",
   "update.screen.slow": "This update is taking longer than usual.",
   "update.screen.noRestart": "You do not need to restart the server.",
+  "update.screen.restartHosted":
+    "An owner can open the office's page at {host} and select <strong>Restart my server</strong>.",
+  "update.screen.restartSelfHosted":
+    "An owner can restart the server that the office runs on.",
   "update.screen.done": "This office now runs {version}.",
   "update.screen.failed":
     "The update did not finish. This office runs {version}.",

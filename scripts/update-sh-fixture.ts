@@ -519,6 +519,7 @@ export interface Progress {
   started?: number;
   phases?: [string, number][];
   ended?: number;
+  restartSafe?: boolean;
   message?: string;
 }
 

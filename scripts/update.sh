@@ -215,7 +215,8 @@ write_status() {
 # attempt. Every field is generated here: the attempt id, a phase name from
 # this script, the result, pid + start ticks + boot id so the server can tell
 # a dead updater from a running one, the validated target tag, and the times
-# (start, each phase's start, and the end once the result is ok or failed).
+# (start, each phase's start, and the end once the result is ok or failed). A
+# running record also says when a restart of the server is safe (restart_safe).
 # Publication is best effort: it runs in a subshell with no ERR trap, so no
 # failure in it changes the update.
 progress_path() {
@@ -246,6 +247,12 @@ init_progress() {
   PROGRESS_FILE=$(progress_path)
 }
 
+# A restart of the server ends in a working office now: nothing is changed yet, or
+# the boot unit ends this update. After 2 hours the office's screen and the page
+# of a stopped office offer one then. A run that finds the journal of an earlier
+# one says so only once it armed the resume itself.
+restart_safe() { [[ -n $RESUME_ARMED || ! -e $JOURNAL ]]; }
+
 publish_progress() {
   local result=$1 message=${2:-}
   [[ -n $PROGRESS_FILE ]] || return 0
@@ -262,6 +269,8 @@ publish_progress() {
     extra=""
     if [[ $result != running ]]; then
       printf -v extra ',"ended":%(%s)T' -1
+    elif restart_safe; then
+      extra=',"restartSafe":true'
     fi
     # Only a failed record carries the message.
     if [[ $result == failed && -n $message ]]; then
@@ -1745,7 +1754,9 @@ begin_journal() {
     log "warning: could not install $RESUME_SERVICE; if the server restarts during this update, run the update again"
   fi
   [[ $1 != back ]] || own_head || return 1
-  write_update_journal "$1"
+  write_update_journal "$1" || return 1
+  # The record on the disk is from before the journal: restart_safe can differ.
+  publish_progress running
 }
 
 # Git installs keep the state root in place. Only a restore that a cut stopped

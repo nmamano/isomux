@@ -610,12 +610,20 @@ by the office service); a user-kind one to `STATUS_DIR`. The office server
 polls it (`server/update-progress.ts`), turns a running record whose process
 is gone into a failure (in a container only a new boot id proves that: the
 host pid is in another pid namespace), and puts attempt, phase, result and
-start (plus the target and a failure's message) on `update_status`. After an accepted launch the server reports
+start (plus the target, a failure's message and `restartSafe`) on `update_status`. After an accepted launch the server reports
 "requested" until the file names a new attempt. Every open tab follows that
 to a full-screen update screen with the elapsed time (`ui/update-watch.ts`).
 An older container updater writes the file where the container cannot
 see it: the office's tabs show "requested" until the restart,
 and the version they come back to decides done or failed.
+
+A running record says `"restartSafe":true` while a restart of the server ends in
+a working office: before the journal is there, and from then on when the resume
+unit is installed (`restart_safe`). A git update goes on without that unit, with
+a warning, and then has no mark. After 2 hours the update screen and the page
+below offer the restart in place of "You do not need to restart the server."
+Without the mark, as from an older updater, or without a start time, that line
+stays.
 
 While nothing answers on the office's port, Caddy shows a page
 (`handle_errors` in `deploy/caddy/*.caddyfile`) to a browser that asks for

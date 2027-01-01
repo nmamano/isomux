@@ -999,6 +999,10 @@ Cosas que puedes hacer por él:
   "update.screen.hint": "Las actualizaciones suelen tardar unos minutos.",
   "update.screen.slow": "Esta actualización está tardando más de lo habitual.",
   "update.screen.noRestart": "No hace falta reiniciar el servidor.",
+  "update.screen.restartHosted":
+    "Un propietario puede abrir la página de la oficina en {host} y seleccionar <strong>Reiniciar mi servidor</strong>.",
+  "update.screen.restartSelfHosted":
+    "Un propietario puede reiniciar el servidor en el que funciona la oficina.",
   "update.screen.done": "Esta oficina ahora ejecuta {version}.",
   "update.screen.failed":
     "La actualización no terminó. Esta oficina ejecuta {version}.",

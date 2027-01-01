@@ -38,6 +38,7 @@ import {
   type SupportedLanguageCode,
 } from "../shared/languages.ts";
 import {
+  UPDATE_RESTART_AFTER_SECONDS,
   UPDATE_SLOW_AFTER_SECONDS,
   UPDATE_STEP_KEYS,
 } from "../shared/update-steps.ts";
@@ -216,6 +217,22 @@ function expectUpdating(answer: Answer, step: keyof typeof UPDATE_STEP_KEYS) {
   expect(answer.text).toContain(words("update.screen.noRestart"));
   expect(answer.text).not.toContain(words("officeDown.title"));
   expect(answer.text).not.toContain(words("officeDown.hosted"));
+}
+
+// A running update that offers a restart in place of "you do not need to".
+function expectRestartOffer(
+  answer: Answer,
+  kind: "hosted" | "self-hosted",
+  language: SupportedLanguageCode = "en",
+) {
+  expectPage(answer);
+  const hosted = words("update.screen.restartHosted", language);
+  const own = words("update.screen.restartSelfHosted", language);
+  expect(answer.text).toContain(words("update.screen.title", language));
+  expect(answer.text).toContain(kind === "hosted" ? hosted : own);
+  expect(answer.text).not.toContain(kind === "hosted" ? own : hosted);
+  expect(answer.text).toContain(words("officeDown.opens", language));
+  expect(answer.text).not.toContain(words("update.screen.noRestart", language));
 }
 
 function expectNotAnswering(answer: Answer) {
@@ -414,6 +431,67 @@ onCaddy("the page Caddy shows while the office does not answer", () => {
     expectUpdating(long, "install");
     expect(long.text).toContain(words("update.screen.slow"));
     expect(long.text).not.toContain(words("update.screen.hint"));
+  });
+
+  // After 2 hours, and only on the word of the updater that runs: with an older
+  // one, a restart in the middle of its update can break the office.
+  describe("the offer to restart the server", () => {
+    const LONG = UPDATE_RESTART_AFTER_SECONDS;
+    const offered = { started: now() - LONG - 60, restartSafe: true };
+
+    it("comes after 2 hours, with the way of each kind of office", async () => {
+      writeRecord(record({ ...offered, started: now() - LONG + 60 }));
+      expectUpdating(await ask("hosted-office"), "install");
+      expectUpdating(await ask("self-hosted-office"), "install");
+      const app = await ask("hosted-app");
+      writeRecord(record(offered));
+      const hosted = await ask("hosted-office");
+      expectRestartOffer(hosted, "hosted");
+      expect(/<main[^]*<a href="([^"]*)"/.exec(hosted.html)?.[1]).toBe(
+        "https://cloud.isomux.com",
+      );
+      expectRestartOffer(await ask("self-hosted-office"), "self-hosted");
+      // An app's visitors learn nothing about the office.
+      expect((await ask("hosted-app")).text).toBe(app.text);
+    });
+
+    it.each([
+      ["no word", {}],
+      ["false", { restartSafe: false }],
+      ["a text", { restartSafe: "true" }],
+      ["a number", { restartSafe: 1 }],
+      ["null", { restartSafe: null }],
+      ["an object", { restartSafe: { a: true } }],
+      ["an array", { restartSafe: [true] }],
+      ["true, and no start time", { restartSafe: true, started: undefined }],
+    ])("does not come with %s", async (_, over) => {
+      writeRecord(record({ started: offered.started, ...over }));
+      expectUpdating(await ask("hosted-office"), "install");
+      expectUpdating(await ask("self-hosted-office"), "install");
+    });
+
+    it("comes from the record of the update that runs, not from the other one", async () => {
+      const old = record({ started: offered.started });
+      writeRecord(old, 0);
+      writeRecord(record(offered), 1);
+      expectUpdating(await ask("hosted-office"), "install");
+      writeRecord(record({ ...offered, result: "failed" }), 0);
+      writeRecord(old, 1);
+      expectUpdating(await ask("hosted-office"), "install");
+      writeRecord(record(offered), 1);
+      expectRestartOffer(await ask("hosted-office"), "hosted");
+    });
+
+    it.each(["ca", "es", "zh"] as const)("speaks %s", async (language) => {
+      writeRecord(record(offered));
+      const headers = { "Accept-Language": language };
+      for (const kind of ["hosted", "self-hosted"] as const)
+        expectRestartOffer(
+          await ask(`${kind}-office`, { headers }),
+          kind,
+          language,
+        );
+    });
   });
 
   it("counts the time by the server's clock, as the office's own screen writes it", async () => {

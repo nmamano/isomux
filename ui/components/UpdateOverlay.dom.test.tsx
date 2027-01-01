@@ -9,7 +9,7 @@ const { StateCtx, DispatchCtx, initialState, reducer } =
 const browser = await import("../reload-browser.ts");
 const { UpdateOverlay } = await import("./UpdateOverlay.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { UPDATE_SLOW_AFTER_SECONDS } =
+const { UPDATE_RESTART_AFTER_SECONDS, UPDATE_SLOW_AFTER_SECONDS } =
   await import("../../shared/update-steps.ts");
 const { REPO_URL } = await import("../repo.ts");
 const { initialUpdateWatch, watchOnClicked, watchOnStatus } =
@@ -64,12 +64,18 @@ function watching(clicked: boolean): Watch {
   return clicked ? watchOnClicked(w) : w;
 }
 
+const setURL = (url: string) =>
+  (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM.setURL(url);
+
 let reload: ReturnType<typeof spyOn<typeof browser, "reloadBrowser">> | null =
   null;
 afterEach(() => {
   reload?.mockRestore();
   reload = null;
   jest.useRealTimers();
+  setURL("http://localhost/");
 });
 
 // Renders the overlay over a live reducer, so Hide works end to end.
@@ -413,5 +419,91 @@ describe("update screen elapsed time", () => {
     // The screen is up, with its step.
     expect(view.queryByText(t("update.screen.install"))).not.toBeNull();
     expect(anyTime(view)).toBe(false);
+  });
+});
+
+// After 2 hours, and only on the word of the updater that runs, the screen
+// offers a restart of the server (task 4c57a02f). The page that Caddy shows
+// says the same (scripts/office-down-page.test.ts).
+describe("the offer to restart the server", () => {
+  const NOW = Date.UTC(2026, 11, 31, 12, 0, 0);
+  const LIMIT = UPDATE_RESTART_AFTER_SECONDS * 1000;
+  const HOSTED = "https://acme.isomux.app/";
+  const OWN = "https://office.example/";
+  const LINES = {
+    noRestart: t("update.screen.noRestart"),
+    hosted: t("update.screen.restartHosted", {
+      host: "cloud.isomux.com",
+    }).replace(/<\/?strong>/g, ""),
+    own: t("update.screen.restartSelfHosted"),
+  };
+  // Which of the three lines the screen shows.
+  const lines = (view: ReturnType<typeof show>) => {
+    const text = view.getByRole("dialog").textContent ?? "";
+    return Object.entries(LINES)
+      .filter(([, line]) => text.includes(line))
+      .map(([name]) => name);
+  };
+  function open(url: string, over: Partial<Progress>, role: Role = "owner") {
+    setURL(url);
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(NOW));
+    return show(
+      watching(false),
+      status(OLD, { ...running("stop"), ...over }),
+      role,
+    );
+  }
+
+  for (const [kind, url, role] of [
+    ["hosted", HOSTED, "owner"],
+    ["own", OWN, "member"],
+  ] as const)
+    it(`replaces the line on an open tab (${kind}, ${role})`, async () => {
+      const view = open(
+        url,
+        { started: NOW - LIMIT + 1000, restartSafe: true },
+        role,
+      );
+      expect(lines(view)).toEqual(["noRestart"]);
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(lines(view)).toEqual([kind]);
+      // Hosted: the way there, in a new tab, so the office tab stays.
+      expect(
+        Array.from(view.container.querySelectorAll("a"), (a) => [
+          a.getAttribute("href"),
+          a.getAttribute("target"),
+          /noopener/.test(a.getAttribute("rel") ?? ""),
+        ]),
+      ).toEqual(
+        kind === "hosted" ? [["https://cloud.isomux.com", "_blank", true]] : [],
+      );
+    });
+
+  it("does not come without the updater's word, a start or a running update", () => {
+    const long = NOW - 2 * LIMIT;
+    for (const over of [
+      { started: long },
+      { started: null, restartSafe: true },
+      { restartSafe: true },
+      {
+        attempt: null,
+        phase: null,
+        result: "requested" as const,
+        started: long,
+        restartSafe: true,
+      },
+    ]) {
+      const view = open(OWN, over);
+      expect([over, lines(view)]).toEqual([over, ["noRestart"]]);
+      view.unmount();
+      reload?.mockRestore();
+    }
+    // The same screen with all of them.
+    expect(lines(open(OWN, { started: long, restartSafe: true }))).toEqual([
+      "own",
+    ]);
   });
 });

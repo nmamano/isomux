@@ -3,7 +3,8 @@
 // is scripts/update-container-boot.ts. Each cut asserts the journal's phase, so
 // a cut that missed its step fails.
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   LATER,
   Machine,
@@ -118,6 +119,32 @@ describe("a container update", () => {
       );
       expect((await m.resume())?.code).toBe(0);
       expectNew(m);
+    },
+  );
+
+  // The page that Caddy shows and the office's own screen read it from the
+  // record (scripts/update-sh-restart-safe.test.ts has a server's install).
+  it.concurrent(
+    "says that a restart of the server is safe, before the stop and in it",
+    async () => {
+      const m = new Machine();
+      // The updater publishes only into root's folder.
+      const dir = m.at("run/isomux-update");
+      writeFileSync(
+        m.at("bin/stat"),
+        `#!/usr/bin/env bash\n[[ "$*" != "-c %u ${dir}" ]] || { echo 0; exit; }\nexec /usr/bin/stat "$@"\n`,
+        { mode: 0o755 },
+      );
+      for (const [at, phase, journal] of [
+        ["docker pull *", "image", null],
+        ["systemctl stop isomux-container", "stop", "deps"],
+      ] as const) {
+        expect((await m.update({ at })).held).toBe(true);
+        expect(m.phase()).toBe(journal);
+        expect(
+          JSON.parse(readFileSync(join(dir, "progress.json"), "utf8")),
+        ).toMatchObject({ phase, result: "running", restartSafe: true });
+      }
     },
   );
 });

@@ -995,6 +995,10 @@ Coses que pots fer per ell:
   "update.screen.hint": "Les actualitzacions solen trigar uns minuts.",
   "update.screen.slow": "Aquesta actualització triga més de l'habitual.",
   "update.screen.noRestart": "No cal reiniciar el servidor.",
+  "update.screen.restartHosted":
+    "Un propietari pot obrir la pàgina de l'oficina a {host} i seleccionar <strong>Reinicia el meu servidor</strong>.",
+  "update.screen.restartSelfHosted":
+    "Un propietari pot reiniciar el servidor on funciona l'oficina.",
   "update.screen.done": "Aquesta oficina ara executa {version}.",
   "update.screen.failed":
     "L'actualització no ha acabat. Aquesta oficina executa {version}.",

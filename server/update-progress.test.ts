@@ -210,6 +210,20 @@ describe("parseProgress message", () => {
   });
 });
 
+// The updater's word that a restart of the server is safe now (task 4c57a02f).
+// Lenient like the message: a bad one must not hide a running update.
+describe("parseProgress restartSafe", () => {
+  it("keeps true, and drops any other value with the record kept", () => {
+    const safe = rec({ restartSafe: true });
+    expect(parseProgress(JSON.stringify(safe))).toEqual(safe);
+    for (const bad of [false, "true", 1, null, [true], { a: true }]) {
+      const out = parseProgress(JSON.stringify({ ...rec(), restartSafe: bad }));
+      expect([bad, out]).toEqual([bad, rec()]);
+      expect([bad, out && "restartSafe" in out]).toEqual([bad, false]);
+    }
+  });
+});
+
 describe("UpdateProgressWatcher", () => {
   function watcher(files: Record<string, string | { code: string }>) {
     const seen: (UpdateProgressWire | null)[] = [];
@@ -393,6 +407,28 @@ describe("UpdateProgressWatcher", () => {
     const requested = w.current();
     expect(requested?.result).toBe("requested");
     expect(requested?.started ?? null).toBeNull();
+  });
+
+  it("sends that a restart is safe only while the attempt runs", () => {
+    const files = liveFs(JSON.stringify(rec()));
+    const { w, seen } = watcher(files);
+    const sent = (p: ProgressRecord) => {
+      files[PATH] = JSON.stringify(p);
+      w.poll();
+      return [w.current()?.result, w.current()?.restartSafe ?? "none"];
+    };
+    expect(sent(rec())).toEqual(["running", "none"]);
+    // The same phase: the word alone reaches the tabs, and goes again.
+    expect(sent(rec({ restartSafe: true }))).toEqual(["running", true]);
+    expect(sent(rec())).toEqual(["running", "none"]);
+    expect(seen).toHaveLength(3);
+    expect(sent(rec({ result: "ok", restartSafe: true }))).toEqual([
+      "ok",
+      "none",
+    ]);
+    // The updater was killed.
+    delete files["/proc/4242/stat"];
+    expect(sent(rec({ restartSafe: true }))).toEqual(["failed", "none"]);
   });
 
   it("sends a failed attempt's target and message to the tabs", () => {
