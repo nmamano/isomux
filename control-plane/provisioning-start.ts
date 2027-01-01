@@ -6,6 +6,7 @@
 // subscription for which no Stripe event ever created a local row.
 
 import { deadlinesFor, type OperationKind } from "./operations.ts";
+import { attemptSuffix } from "./order-attempt.ts";
 import type { Store } from "./store.ts";
 import type { SubscriptionRow } from "./stripe/billing-store.ts";
 
@@ -19,8 +20,10 @@ export function runIdForSignup(instanceId: string): string {
   return `run-${instanceId.replace(/^inst-/, "")}`;
 }
 
-export function createOperationId(instanceId: string): string {
-  return `op-create-${instanceId.replace(/^inst-/, "")}`;
+/** The id of the office's nth order. Every later one is an operator's act
+ * (order-again.ts). */
+export function createOperationId(instanceId: string, attempt = 1): string {
+  return `op-create-${instanceId.replace(/^inst-/, "")}${attemptSuffix(attempt)}`;
 }
 
 /** Called inside the transaction that owns the subscription re-read. */

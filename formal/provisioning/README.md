@@ -22,6 +22,7 @@ One action is one database transaction or one call to Stripe or the provider, ne
 - **Refresh:** the version read and the subscription GET are one action; `applyRefreshedSubscription` (the stale guard, then the webhook's decision with no event claimed) is the next. A snapshot that changes nothing writes nothing.
 - **Stale guard:** every fetch records the row version it read before the GET, and every apply refuses a snapshot whose row moved since (`StaleStripeSnapshot`): nothing is written, and the event stays unclaimed.
 - **Create:** the handler's read of the operation's evidence and the intent under its lease, the arm transaction (intent insert and the CAS fenced on that lease), the provider call, the settle transaction (intent CAS, operation CAS, `adoptAssetIn`), and the tick's finish (operation status and attention). A sign-in to the provider that fails before the arm writes nothing the model keeps, so it is the model's crash before the arm. Each lease has its own worker slot, so a hung holder whose lease ran out goes on beside the next holder.
+- **Order again:** an operator's new order after a refusal (`order-again.ts`) is one action: the checks, the new operation with the next intent id, and the close of the refused order's attention rows. The code plans first, with a find and a fresh Stripe read, and orders in a later transaction. That transaction reads the rows again and refuses when they no longer give the plan's order, so an order never rests on an older check than its own. The checks of the access window and of other live operations only refuse more, and the model leaves them out.
 - **Find:** the provider call, then `adoptAsset`, then the finish.
 - **Dunning:** the end of the retries asks for the power_off in the webhook's transaction; the tick's lease, the provider call and the finish (succeeded and suspended) are one action each. The payment's transaction cancels a power_off that still waits, or asks for the resume of a suspended office. The lifecycle tick's repair is one transaction, and the resume's provider call and finish are one action each.
 - **Storefront:** Stripe's session create, then `recordOrdinaryCheckoutSession`; the web's read of an expired session, then the terminal mark and the advance.
@@ -36,7 +37,7 @@ Of dunning it also leaves out a second episode's own power_off (so the rule that
 
 | Property             | Kind     | Claim                                                                                                          |
 | -------------------- | -------- | -------------------------------------------------------------------------------------------------------------- |
-| `AtMostOneBox`       | safety   | An office has at most one box at the provider, and no box is two offices' asset.                               |
+| `AtMostOneBox`       | safety   | An office has at most one box at the provider, over all its orders, and no box is two offices' asset.          |
 | `NoBoxWithoutCharge` | safety   | Every box belongs to an office whose customer paid.                                                            |
 | `KeysOnlyToOwnBox`   | safety   | An office's key, secrets and invite reach only its own box, and its asset row names only a box with its stamp. |
 | `OneChargePerOffice` | safety   | One office is charged by at most one Checkout session.                                                         |
@@ -53,7 +54,7 @@ Of dunning it also leaves out a second episode's own power_off (so the rule that
 - `NoOrphanBox`: an ambiguous create or find, a deadline, a refused adoption.
 - `NoOrphanCharge`: a create, find, deadline or stall reason, or a refused link for prior-customer data.
 
-Fairness: weak fairness on every server step (the record, the advance, the webhook processors, the poll, the refresh, the provisioning sweep, the create, find and finish steps, the SSH chain, the lifecycle, the dunning power_off, the repair and the resume) and on the provider listing a new box and on the stall sweep; strong fairness on the deadline pass, which looks only at an unleased operation. None on the customer, Stripe's changes, Crash, Drop, Steal, the abandoned-office sweep or a takeover.
+Fairness: weak fairness on every server step (the record, the advance, the webhook processors, the poll, the refresh, the provisioning sweep, the create, find and finish steps, the SSH chain, the lifecycle, the dunning power_off, the repair and the resume) and on the provider listing a new box and on the stall sweep; strong fairness on the deadline pass, which looks only at an unleased operation. None on the customer, Stripe's changes, Crash, Drop, Steal, the abandoned-office sweep, a takeover or an order again.
 
 ## Configs
 
@@ -73,6 +74,7 @@ Fairness: weak fairness on every server step (the record, the advance, the webho
 | `MCTwoProcs`     | Two webhook processes, as in a deploy overlap.                                                      |
 | `MCDunning`      | Stripe may stop its retries; the office is already served at the start (`StartServed`); a crash.    |
 | `MCDunningEarly` | Stripe may stop its retries before the office has its box.                                          |
+| `MCOrderAgain`   | A faulty provider, and an operator orders again after a refusal; a crash, a steal, two boxes.       |
 
 ## Findings
 
@@ -97,6 +99,7 @@ F1 to F3 end the same way: the subscription has ended at Stripe, the box keeps r
 - **A3, the hold covers a session and Stripe's retries** (`TimingHolds`). The margin is zero: 96 h = 24 h + 72 h, and the hold counts from the reservation's `updated_at`, which is before the session exists. It matters only under M7.
 - **A5, a refund ends the subscription.** A refund in the Stripe Dashboard leaves the subscription active; the support runbook (`internal-docs/support-runbook.md`, "Close the office after the refund") makes the immediate cancel a required step, with `cancellation_requested`. `NoOrphanCharge` reads an ended subscription as that refund.
 - **A4, Stripe's facts:** a session lives at most 24 h, an expired session cannot be paid, and one idempotency key returns one session. So a generation moves on only after its session expired, and `OneChargePerOffice` holds. M12 removes the expiry check.
+- **A6, a refused order made no box.** The provider's 4xx answer to an order is final. An order from before task 272f3cd3 can also be `rejected` after a failed sign-in to the provider: nothing was sent then, so it made no box either. `planOrderAgain` also asks `find` about each refused order, and the model leaves that second guard out.
 
 ## Mutants
 
@@ -119,6 +122,7 @@ Each one is a code change written into the spec as a flag; `check.sh` expects it
 | M17 + M18 | No cancel of a waiting power_off at the payment, and no repair (the code before F5's fix). | `PaidComesBack` (`MCDunning`)             |
 | M18       | No repair: a payment while the power_off runs.                                             | `PaidComesBack` (`MCDunning`)             |
 | M19       | A repair that does not check that the subscription is paid up.                             | `ResumeOnlyPaid` (`MCDunning`)            |
+| M20       | An operator's new order for an office whose last order has no clear answer.                | `AtMostOneBox` (`MCOrderAgain`)           |
 
 Mutants that do not die alone, and why. For each, `check.sh` first reaches a state that only the mutated branch makes (`W_FiredM1` and the others), so the hold is not on a mutant that never fired.
 

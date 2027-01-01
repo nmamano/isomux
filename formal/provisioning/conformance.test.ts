@@ -21,7 +21,10 @@ import {
 } from "../../control-plane/lifecycle.ts";
 import { PROVISIONING_STATUSES } from "../../control-plane/provisioning-start.ts";
 import { UNPAID_OPENING_HOLD_MS } from "../../control-plane/reservation-hold.ts";
-import { prepareCreateRun } from "../../control-plane/run-preparation.ts";
+import {
+  createIntentId,
+  prepareCreateRun,
+} from "../../control-plane/run-preparation.ts";
 import { SpawnExec } from "../../control-plane/ssh.ts";
 import type { InstanceRow } from "../../control-plane/store.ts";
 import { NEVER_PAID } from "../../control-plane/stripe/reconcile.ts";
@@ -366,6 +369,10 @@ describe("Provisioning.tla conformance block", () => {
         intents.map((intent) => strOf("INTENT_STAMP_PREFIX") + intent),
       );
       expect(new Set(stamps).size).toBe(ids.length);
+      // A later order of the same office has the number in its id.
+      expect(createIntentId(ids[0], 2)).toBe(
+        intents[0] + strOf("INTENT_ATTEMPT_INFIX") + "2",
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { generateKeyPair } from "./keys.ts";
 import { parseKeyLine } from "./key-lines.ts";
+import { attemptSuffix } from "./order-attempt.ts";
 import type { CreateRequest, LoginUser } from "./provider.ts";
 import { loadAnyRun, saveRun } from "./run-record.ts";
 import type { Exec } from "./ssh.ts";
@@ -14,6 +15,12 @@ export interface RunPreparerDeps {
   keysDir: string;
   exec: Exec;
   loginUser: LoginUser;
+}
+
+/** The intent id of the office's nth order. A refused intent is final, so an
+ * order after it needs its own id (order-again.ts). */
+export function createIntentId(instanceId: string, attempt = 1): string {
+  return `intent-${instanceId.replace(/^inst-/, "")}${attemptSuffix(attempt)}`;
 }
 
 export async function prepareCreateRun(
@@ -93,7 +100,7 @@ export async function prepareCreateRun(
   // provider-side key store is involved. A secretId on an older record is
   // ignored.
   return {
-    intentId: `intent-${instance.id.replace(/^inst-/, "")}`,
+    intentId: createIntentId(instance.id),
     plan: instance.plan,
     region: instance.region,
     publicKeys: [{ algorithm: rec.algorithm, blob: rec.blob }],

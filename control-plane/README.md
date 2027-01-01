@@ -83,6 +83,7 @@ bun control-plane/cli.ts tick                    # one pass
 bun control-plane/cli.ts ops     [--run <runId>] # the operation rows
 bun control-plane/cli.ts attention [--ack <instanceId>] [--resolve <instanceId>] [--resend-payment-notice <instanceId>] [--by <name>]
 bun control-plane/cli.ts signups [--stop [--end-checkouts] | --start] [--reason <text>] [--by <name>]  # "The sign-up stop"
+bun control-plane/cli.ts order-again --office <name> [--order [--reason <text>] [--by <name>]]  # "Order again after a refusal"
 bun control-plane/cli.ts mail-relay-revoke --instance <instanceId> [--by <name>]  # stop an office's mail relay key
 bun control-plane/cli.ts status  --run <runId>
 bun control-plane/cli.ts expiry-test --run <runId> --variant boundary|powered-off [--seconds N]
@@ -124,9 +125,8 @@ run, but it cannot exceed seven days. The driver refuses to rewrite an
 authorized_keys line without an absolute expiry instant, and the CLI refuses to
 start without one: a missing ceiling stops the run at every layer.
 
-There is no create command. The adapter can create a box and the tests exercise
-that path, but no flag reaches it: creating one is latched durably by
-`create-latch.ts` and is a thing a human does on purpose.
+No command creates a box directly. The tick loop sends each order, once per
+intent id (`create-latch.ts`). `order-again` opens a new order for it.
 
 `run`'s two deployment flags default to the operator's shape and are set by the
 Compose file, not by a person: `--bind` moves the invite seam off loopback
@@ -3034,6 +3034,38 @@ A missing row is an error, never "open": sign-ups and refused orders then fail
 until the row is back. `migrate-signup-gate` seeds it, and no runtime role may
 insert or delete it.
 
+### Order again after a refusal
+
+An order that Contabo refused is final: the office is paid, and nothing orders
+for it again by itself. An operator does, on the host, as the provisioner's own
+role:
+
+```
+docker exec isomux-hosted-provisioner-1 bun control-plane/cli.ts order-again --office <name>
+docker exec isomux-hosted-provisioner-1 bun control-plane/cli.ts order-again --office <name> --order --reason "<why>" --by <name>
+```
+
+The first line shows the office, the refused orders and the new one, and
+changes nothing. The second shows the same and opens the order. The tick loop
+sends it, and the setup goes on by itself. The attention of the refused order
+closes, and a new refusal raises its own.
+
+The command never orders a second server. It refuses, with exit code 1, when:
+
+- an earlier order is not exactly refused: no answer, an unclear answer, or a
+  server. An unclear order can have a server: look for it at Contabo.
+- Contabo finds a server for a refused order, or its answer is unclear.
+- the office has a server, is not in setup, or another operation of it runs.
+- the subscription is not paid, or is cancelled, in our records or at Stripe.
+- less than 24 hours are left of the access window. It ends seven days after
+  the sign-up and nothing moves it, so refund the customer instead.
+
+A refund without a cancellation does not show. Check the payment in Stripe
+first.
+
+The refused intent stays as the record. The new order has its own intent id,
+`intent-<uuid>-r2`, then `-r3`. The command does not start sign-ups again.
+
 ### Progress, and what the browser is not told
 
 `progress.ts` projects rows into steps. The ladder is DERIVED by walking
@@ -3175,8 +3207,7 @@ operations; it links both rows, audits and opens `wait_for_ssh` atomically.
 and host, and a succeeded `verify_https` - we do not revoke access to a box we
 never proved was live. A repeat is idempotent: an active revocation is left
 alone (and the attempt audited), a proven one is refused. Neither mode can open
-any other kind of operation, and `create_instance` still has no handler
-anywhere.
+any other kind of operation.
 
 ### The browser transcript
 

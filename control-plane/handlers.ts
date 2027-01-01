@@ -1448,8 +1448,11 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
         };
       }
       const ev = evidenceOf(ctx);
-      const req = await build(ctx.instance);
-      const intentId = str(ev.intentId) || req.intentId;
+      const built = await build(ctx.instance);
+      // An operator's later order (order-again.ts) names its own intent. With
+      // the evidence lost, the first order's id is the safe one: it is latched.
+      const req = { ...built, intentId: str(ev.intentId) || built.intentId };
+      const { intentId } = req;
       const intent = await ctx.store.getIntent(intentId);
 
       // ---- find-only recovery. Reached by every state except "nothing yet".
@@ -1487,7 +1490,7 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
           kind: "fatal",
           reason:
             `the provider rejected the order (${intent?.reason ?? "no reason recorded"}); ` +
-            `a new intent is a human act`,
+            `only an operator can order again (cli.ts order-again)`,
         };
       }
 

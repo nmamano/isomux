@@ -226,6 +226,12 @@ holds=(
   dunning-comes-back:MCDunning:PaidComesBack
   dunning-ended:MCDunning:EndedStops
   dunning-early-type:MCDunningEarly:TypeOK
+  again-type:MCOrderAgain:TypeOK
+  again-one-box:MCOrderAgain:AtMostOneBox
+  again-paid:MCOrderAgain:NoBoxWithoutCharge
+  again-keys:MCOrderAgain:KeysOnlyToOwnBox
+  again-orphan-charge:MCOrderAgain:NoOrphanCharge
+  again-orphan-box:MCOrderAgain:NoOrphanBox
 )
 
 # <base cfg>:<witness> that TLC must reach.
@@ -244,6 +250,8 @@ witnesses=(
   MCDunningEarly:W_DunNoBox
   MCDunning:W_CameBack
   MCDunning:W_FailedAgain
+  MCOrderAgain:W_OrderedAgain
+  MCOrderAgain:W_OldWorkerWakes
 )
 
 # <label>:<base cfg>:<property>: known gaps (README "Known gaps by design").
@@ -269,6 +277,7 @@ mutants=(
   'M17M18:"M17", "M18":MCDunning:PaidComesBack'
   'M18:"M18":MCDunning:PaidComesBack'
   'M19:"M19":MCDunning:ResumeOnlyPaid'
+  'M20:"M20":MCOrderAgain:AtMostOneBox'
 )
 
 # <label>:<mutants>:<base cfg>:<property>:<witness>: the property still

@@ -10,6 +10,7 @@
 //   tick      one pass
 //   ops       the operation rows; attention  the open reasons
 //   signups   stop or start new sign-ups, or show which it is
+//   order-again  a new order for a paid office whose order was refused
 //   status    one tick against the current generation
 //   revoke    revoke, prove, destroy - for the held case and after a failure
 //   expiry-test  the ruling-9 verification, both variants
@@ -19,10 +20,9 @@
 // --stop-after and --handoff-now are the instance's GOAL rather than control
 // flow, and killing this process mid-flight is recoverable from the rows alone.
 //
-// There is deliberately NO create command here. The adapter can create a box and
-// the stub tier exercises that path, but no flag in this file reaches it: the
-// handler that can spend money is not even registered in this process, and the
-// call itself is latched durably by create-latch.ts.
+// NO command here sends an order, except `run` and `tick` through the handler
+// and its latch (create-latch.ts). `order-again` only opens the operation that
+// the tick loop then runs.
 
 import { accessWindowDurationMs } from "./access-window-policy.ts";
 
@@ -129,6 +129,7 @@ import {
   stopSignupsIn,
 } from "./signup-gate-admin.ts";
 import { signupGate, type SignupGate } from "./signup-gate.ts";
+import { orderAgain, planOrderAgain } from "./order-again.ts";
 import { readAndRefreshMarker } from "./state-marker.ts";
 import { Store } from "./store.ts";
 import { PROVISIONER_POOL } from "./roles.ts";
@@ -308,7 +309,8 @@ async function closeOpenStores(): Promise<void> {
 
 /**
  * The same, for the commands that run in the deployed provisioner container:
- * the tick loop, and the operator's `attention`, `ops` and `signups`.
+ * the tick loop, and the operator's `attention`, `ops`, `signups` and
+ * `order-again`.
  *
  * `Store.open` runs the schema statements, and the deployed machine holds a
  * role that is granted rows rather than the schema - measured 2026-08-11, an
@@ -1456,6 +1458,64 @@ async function cmdSignups(args: Map<string, string>): Promise<void> {
   if (unknown.length > 0) process.exitCode = 1;
 }
 
+/** Show the next order of an office whose order was refused, and with --order
+ * open it (README.md, "Order again after a refusal"). */
+async function cmdOrderAgain(args: Map<string, string>): Promise<void> {
+  const officeName = required(args, "office");
+  const order = args.get("order");
+  if (order !== undefined && order !== "true") die("--order takes no value");
+  const change = {
+    by: args.has("by") ? required(args, "by") : "operator",
+    reason: args.has("reason") ? required(args, "reason") : "no reason given",
+  };
+  const adapter = makeAdapter();
+  const mode = resolveStripeMode(process.env);
+  const reader = new LiveStripeReader(
+    new StripeClient({ key: stripeKeyFromEnv(mode, process.env), mode }),
+    mode,
+  );
+  const { store } = await openStoreForRuntime();
+  const refused = ({ code, reason }: { code: string; reason: string }) => {
+    reporter.problem(`no order: ${reason} (${code})`);
+    process.exitCode = 1;
+  };
+
+  const planned = await planOrderAgain(
+    {
+      store,
+      find: (intentId) => adapter.find(intentId),
+      getSubscription: (id) => reader.getSubscription(id),
+    },
+    officeName,
+  );
+  if (planned.kind === "refused") return refused(planned);
+  const { plan } = planned;
+  reporter.line(
+    `office ${plan.officeName} (${plan.hostname}, ${plan.instanceId})`,
+  );
+  for (const old of plan.refused)
+    reporter.line(
+      `refused: ${old.intentId}: ${old.reason ?? "no reason recorded"}`,
+    );
+  reporter.line(
+    `paid: subscription ${plan.subscriptionId}. A refund without a cancellation ` +
+      `does not show here: check the payment in Stripe`,
+  );
+  reporter.line(
+    `setup must end before ${new Date(plan.accessWindowEndsAt).toISOString()}`,
+  );
+  reporter.line(
+    `new order ${plan.intentId}: one server, plan ${plan.plan}, region ${plan.region}`,
+  );
+  if (!order) return reporter.line("nothing ordered: add --order to order it");
+
+  const done = await orderAgain(store, plan, change);
+  if (done.kind === "refused") return refused(done);
+  reporter.line(
+    `opened ${plan.operationId}: the provisioner sends the order within a minute`,
+  );
+}
+
 function gateLine(gate: SignupGate): string {
   const since =
     gate.changedAt === null
@@ -1722,6 +1782,8 @@ async function main(): Promise<void> {
       return cmdAttention(args);
     case "signups":
       return cmdSignups(args);
+    case "order-again":
+      return cmdOrderAgain(args);
     case "enterprise-negotiated":
       return cmdEnterpriseNegotiated(args);
     case "enterprise-release":
@@ -1739,7 +1801,7 @@ async function main(): Promise<void> {
       if (migration) return cmdMigrate(migration);
       reporter.line(
         "usage: bun control-plane/cli.ts <list|recycle|connect|resume|provision|run|tick|ops|" +
-          "attention|signups|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|mail-relay-revoke|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
+          "attention|signups|order-again|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|mail-relay-revoke|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
           `${OWNER_MIGRATIONS.map((m) => m.command).join("|")}> [--flags]`,
       );
       process.exit(2);

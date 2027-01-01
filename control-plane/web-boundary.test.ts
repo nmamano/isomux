@@ -281,6 +281,8 @@ describe("the privileged half of the control plane is unreachable", () => {
     "resume",
     "operator-admin",
     "signup-gate-admin",
+    // It clears attention and opens a paid order: an operator's command only.
+    "order-again",
   ];
 
   test("no app file imports the driver, the provider or the webhook path", async () => {
