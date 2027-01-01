@@ -194,6 +194,7 @@ export function LogView({
     logsOnOpen,
   } = useAppState();
   const portraitTop = PINNED_BAR_HEIGHT + (isMobile ? 2 : 6);
+  const portraitBottom = portraitTop + PORTRAIT_HEIGHT;
   const taskMap: TaskMap = useMemo(
     () => new Map(tasks.map((task) => [task.id, task])),
     [tasks],
@@ -1093,7 +1094,13 @@ export function LogView({
                 flex: 1,
                 overflowY: "auto",
                 overflowX: "hidden",
-                padding: isMobile ? "12px 12px" : "16px 24px",
+                // On a phone the top of the chat starts below the portrait.
+                // The space scrolls away with the entries, so further down
+                // the portrait floats over them. It is there with the
+                // portrait hidden too, so a toggle moves no entry.
+                padding: isMobile
+                  ? `${portraitBottom}px 12px 12px`
+                  : "16px 24px",
                 // Scrolls into view stop below the pinned bar.
                 scrollPaddingTop: PINNED_BAR_HEIGHT,
                 color: "var(--text-secondary)",
@@ -1114,8 +1121,9 @@ export function LogView({
                     color: "var(--text-ghost)",
                     textAlign: "center",
                     // Below the portrait and the heads beside it, which the
-                    // centered text would run under on a narrow screen.
-                    marginTop: portraitTop + PORTRAIT_HEIGHT,
+                    // centered text would run under on a narrow screen. On a
+                    // phone the list's padding already clears them.
+                    marginTop: isMobile ? 12 : portraitBottom,
                   }}
                 >
                   {connected ? (

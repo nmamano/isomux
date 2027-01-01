@@ -278,6 +278,15 @@ type EntryOptions = Omit<
   | "isMobile"
 >;
 
+// The top row's button and its loading text take the same height, so the
+// entries below stay in place when one replaces the other.
+const REST_ROW_BOX = {
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "transparent",
+  padding: "3px 12px",
+} as const;
+
 export function ChatTranscript({
   logs,
   view,
@@ -398,10 +407,10 @@ export function ChatTranscript({
                           type="button"
                           onClick={() => rest?.loadRest()}
                           style={{
+                            ...REST_ROW_BOX,
                             background: "none",
-                            border: "1px solid var(--border-light)",
+                            borderColor: "var(--border-light)",
                             borderRadius: 12,
-                            padding: "3px 12px",
                             font: "inherit",
                             color: "var(--text-secondary)",
                             cursor: "pointer",
@@ -410,7 +419,7 @@ export function ChatTranscript({
                           {t("logView.rest.loadOlder")}
                         </button>
                       ) : (
-                        <span>
+                        <span style={REST_ROW_BOX}>
                           {t(
                             level === "loading"
                               ? "common.loading"
