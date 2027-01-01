@@ -276,9 +276,12 @@ publish_progress() {
     elif restart_safe; then
       extra=',"restartSafe":true'
     fi
-    # Only a failed record carries the message.
-    if [[ $result == failed && -n $message ]]; then
-      extra+=",\"message\":\"$(public_message "$message")\""
+    # Only a failed record carries the message, and says that the journal is
+    # still there: the next run goes on with this update, and the checkout's
+    # changes are the updater's.
+    if [[ $result == failed ]]; then
+      if [[ -e $JOURNAL ]]; then extra+=',"unfinished":true'; fi
+      if [[ -n $message ]]; then extra+=",\"message\":\"$(public_message "$message")\""; fi
     fi
     tmp=$(mktemp "$dir/.progress.XXXXXXXXXX") || exit 0
     if printf '{"attempt":"%s","phase":"%s","result":"%s","pid":%s,"pidStart":"%s","boot":"%s","target":"%s","started":%s,"phases":[%s]%s}\n' \

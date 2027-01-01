@@ -5,7 +5,7 @@
 // preview); the others run on the first click. The other kinds'
 // cards are in the other ui/log-view/ask-action*.dom.test.tsx files; this
 // file keeps those under the DOM time cap.
-import { afterAll, beforeEach, expect, it } from "bun:test";
+import { afterAll, beforeEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import {
   asData,
@@ -24,6 +24,7 @@ const { missingWarningLines } =
   await import("../test-support/app-public-warning.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
+const { OWN_CHANGES_POLL_MS } = await import("../components/OwnChanges.tsx");
 const { en } = await import("../../shared/i18n/en.ts");
 const { freezeLook, frozenLook, liveLook } =
   await import("../test-support/ask-freeze.ts");
@@ -689,6 +690,196 @@ it("an office-update card says what the update does with own changes, and asks f
   await show();
   expect(said()).toBeNull();
   view.unmount();
+});
+
+// Task 5371cbf1: as on the Updates page (ui/components/OwnChanges.dom.test.tsx).
+async function ownCard(
+  role: "owner" | "member" = "owner",
+  held: Promise<void> | null = null,
+) {
+  const office = {
+    reads: 0,
+    // While set, a read waits for it.
+    held,
+    ownFiles: { files: [{ path: "a.ts", open: true }], more: 0 },
+  };
+  read = (path) => {
+    if (path !== "/api/office/update") return undefined;
+    office.reads++;
+    const { ownFiles } = office;
+    const info = {
+      managed: true,
+      serviceKind: "user",
+      busyAgents: 0,
+      ownFiles,
+    };
+    return office.held ? office.held.then(() => info) : info;
+  };
+  const m = await mount([
+    memberAsk("upd00010", { kind: "office-update", tag: "v2026.11.2" }),
+  ]);
+  await act(async () => {
+    seeded({
+      type: "session_context",
+      context: {
+        userId: role === "owner" ? "u1" : "u2",
+        username: role,
+        role,
+        currentSessionPrefix: "abcd1234",
+      } as never,
+    });
+  });
+  return {
+    office,
+    view: m.view,
+    apply: () => m.apply("upd00010"),
+    one: (selector: string) =>
+      m.block("upd00010")!.querySelector<HTMLElement>(selector),
+    show: (commits: number, files: number, progress?: object) =>
+      act(async () => {
+        seeded({
+          type: "update_status",
+          mode: "release",
+          updateAvailable: true,
+          current: { release: "v2026.10.1", version: "v2026.10.1" },
+          latest: { tag: "v2026.11.2", publishedAt: null, url: null },
+          securityUpdate: null,
+          apply: { kind: "host" },
+          ownChanges: {
+            commits,
+            files,
+            release: "v2026.10.1",
+            branch: files > 0 ? null : "before-update-0123abc",
+          },
+          ...(progress ? { progress } : {}),
+        } as never);
+      }),
+    click: (el: HTMLElement | null) =>
+      act(async () => {
+        fireEvent.click(el!);
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      }),
+  };
+}
+
+it("an office-update card with files that are not committed holds Apply back, also in the confirm, and not for those of an update that runs or was cut", async () => {
+  const c = await ownCard();
+  await c.show(1, 0);
+  expect(c.apply()?.disabled).toBe(false);
+  await c.click(c.apply());
+  expect(isConfirm(c.apply())).toBe(true);
+  await c.show(1, 1);
+  expect(c.apply()?.disabled).toBe(true);
+  // The commit brings it back, but not armed.
+  await c.show(2, 0);
+  expect(c.apply()?.disabled).toBe(false);
+  expect(isConfirm(c.apply())).toBe(false);
+  expect(posts).toEqual([]);
+  const failed = { attempt: null, phase: "fetch", result: "failed" };
+  for (const updaters of [
+    { ...failed, cut: true },
+    { ...failed, result: "requested" },
+    { ...failed, result: "running" },
+  ]) {
+    await c.show(0, 2, failed);
+    expect(c.apply()?.disabled).toBe(true);
+    await c.show(0, 2, updaters);
+    expect(c.apply()?.disabled).toBe(false);
+    expect(c.one("[data-own-changes]")).toBeNull();
+  }
+  c.view.unmount();
+});
+
+it("an office-update card asks the office again while open files hold it back, and its list follows", async () => {
+  const c = await ownCard();
+  await c.show(1, 0);
+  jest.useFakeTimers();
+  const wait = (ms: number) =>
+    act(async () => {
+      jest.advanceTimersByTime(ms);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+  try {
+    let before = c.office.reads;
+    await wait(3 * OWN_CHANGES_POLL_MS);
+    expect(c.office.reads).toBe(before);
+    await c.show(1, 1);
+    expect(c.one("[data-own-files]")).toBeNull();
+    await c.click(c.one("[data-own-files-toggle]"));
+    expect(c.one("[data-own-file]")?.dataset.ownFile).toBe("a.ts");
+    before = c.office.reads;
+    c.office.ownFiles = { files: [{ path: "b.ts", open: true }], more: 0 };
+    await wait(OWN_CHANGES_POLL_MS);
+    expect(c.office.reads).toBe(before + 1);
+    expect(c.one("[data-own-file]")?.dataset.ownFile).toBe("b.ts");
+  } finally {
+    jest.useRealTimers();
+  }
+  c.view.unmount();
+});
+
+it("an office-update card asks one read at a time, so a slow answer still arrives", async () => {
+  const c = await ownCard();
+  jest.useFakeTimers();
+  const wait = (ms: number) =>
+    act(async () => {
+      jest.advanceTimersByTime(ms);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+  try {
+    await c.show(1, 1);
+    await c.click(c.one("[data-own-files-toggle]"));
+    const before = c.office.reads;
+    let answer = () => {};
+    c.office.held = new Promise<void>((done) => (answer = done));
+    c.office.ownFiles = { files: [{ path: "b.ts", open: true }], more: 0 };
+    for (let i = 0; i < 3; i++) await wait(OWN_CHANGES_POLL_MS);
+    expect(c.office.reads).toBe(before + 1);
+    expect(c.one("[data-own-file]")?.dataset.ownFile).toBe("a.ts");
+    answer();
+    await wait(0);
+    expect(c.one("[data-own-file]")?.dataset.ownFile).toBe("b.ts");
+  } finally {
+    jest.useRealTimers();
+  }
+  c.view.unmount();
+});
+
+// How many agents the restart stops comes with the read. Its line is there
+// before the answer and after a read that failed, so Apply does not move.
+it.each(["is answered", "fails"])(
+  "an office-update card keeps its lines when its read %s",
+  async (end) => {
+    let answer = () => {};
+    let fail = (_: Error) => {};
+    const c = await ownCard(
+      "owner",
+      new Promise<void>((done, no) => {
+        answer = done;
+        fail = no;
+      }),
+    );
+    await c.show(1, 1);
+    expect(c.office.reads).toBe(1);
+    const lines = () =>
+      c.one("[data-own-changes]")!.parentElement!.children.length;
+    const before = lines();
+    await act(async () => {
+      if (end === "fails") fail(new Error("no"));
+      else answer();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(lines()).toBe(before);
+    c.view.unmount();
+  },
+);
+
+it("an office-update card names no files to a viewer who is no owner", async () => {
+  const c = await ownCard("member");
+  await c.show(1, 1);
+  expect(c.one("[data-own-changes]")).not.toBeNull();
+  expect(c.one("[data-own-files-toggle]")).toBeNull();
+  c.view.unmount();
 });
 
 // Task 8891d32a: the member decides here, so the card says it too. A card for

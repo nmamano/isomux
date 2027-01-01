@@ -169,6 +169,15 @@ export function officeRoutes(call: DemoCall): unknown {
         "demo",
         "The demo office cannot move. Install Isomux to move an office.",
       );
+    // office.updateInfo
+    case "GET /api/office/update":
+      return {
+        managed: false,
+        serviceKind: null,
+        busyAgents: 0,
+        status: demoUpdateStatus,
+        ownFiles: null,
+      };
     // office.checkForRelease
     case "POST /api/office/update/check":
       demoUpdateStatus = { ...demoUpdateStatus, checkedAt: Date.now() };

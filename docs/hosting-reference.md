@@ -111,7 +111,7 @@ When the office stops answering for 200 ms or more, its log gets a line that sta
 
 ## Your own code changes
 
-If you change the office's code, check it before you restart. In the checkout, `bun build --target=bun server/isomux-office.ts --outdir=/tmp/isomux-check` finds syntax errors, missing files and missing exports. An update replaces your commits and keeps them in a branch; it stops when a changed file is not committed.
+If you change the office's code, check it before you restart. In the checkout, `bun build --target=bun server/isomux-office.ts --outdir=/tmp/isomux-check` finds syntax errors, missing files and missing exports. An update replaces your commits and keeps them in a branch; it stops when a changed file is not committed. The Updates page lists your changed files for an owner.
 
 ## Locking the office down
 

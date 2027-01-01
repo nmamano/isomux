@@ -877,6 +877,11 @@ export const zh: Catalog = {
     "{count} 个改动的文件尚未提交，更新会因此停止。请先提交。",
   "settings.update.ownOpenFiles.other":
     "{count} 个改动的文件尚未提交，更新会因此停止。请先提交。",
+  "settings.update.ownFiles": "你改动的文件",
+  "settings.update.ownFileOpen": "未提交",
+  "settings.update.ownFilesMore": "还有 {count} 个",
+  "settings.update.ownFilesNone": "没有改动的文件。",
+  "settings.update.ownFilesFailed": "无法加载你改动的文件。",
   "settings.update.latestRelease": "最新版本：<code>{tag}</code>{published}",
   "settings.update.releaseNotes": "版本说明",
   "settings.update.restartWarning": "更新会重启服务器，中断所有智能体。",

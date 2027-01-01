@@ -11,11 +11,13 @@ import { nameValues } from "../components/Data.tsx";
 import { AppPublicWarning } from "../components/AppPublicWarning.tsx";
 import {
   OwnChangesNote,
+  OwnFilesList,
+  openFilesStop,
   ownBase,
   ownCount,
 } from "../components/OwnChanges.tsx";
 import { LoadingDots } from "../components/LoadingDots.tsx";
-import type { AppWire } from "../../shared/types.ts";
+import type { AppWire, OwnFiles } from "../../shared/types.ts";
 import { formatNumber } from "../../shared/i18n/number.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { securityUpdateDue } from "../../shared/update-notice.ts";
@@ -328,17 +330,21 @@ export function officeUpdateView(
   s: Step<"office-update">,
 ): ActionView {
   const { fetched, muted, phase, small, t, tn, updateInfo } = ctx;
+  const info = fetched as
+    { busyAgents?: number; ownFiles?: OwnFiles | null } | undefined;
   const running = updateInfo
     ? (updateInfo.current.release ??
       ("version" in updateInfo.current
         ? updateInfo.current.version
         : updateInfo.current.sha.slice(0, 7)))
     : null;
-  const busy = (fetched as { busyAgents?: number } | undefined)?.busyAgents;
+  const busy = info?.busyAgents;
+  const readOver = ctx.readEnded === ctx.read;
   const latest = updateInfo?.latest?.tag === s.tag ? updateInfo.latest : null;
   const notes = latest?.url;
   const started = phase === "ran";
   const own = updateInfo?.ownChanges;
+  const stopped = openFilesStop(updateInfo);
   const runningLabel =
     updateInfo && own
       ? tn("settings.update.ownVersion", ownCount(own), {
@@ -366,7 +372,7 @@ export function officeUpdateView(
           {t("settings.update.securityLine")}
         </div>
       ),
-      own && !started && (
+      own && !started && (own.files === 0 || stopped) && (
         <OwnChangesNote
           key="own"
           own={own}
@@ -374,16 +380,32 @@ export function officeUpdateView(
           code={(chunk) => <code>{chunk}</code>}
         />
       ),
+      own && !started && ctx.sessionContext?.role === "owner" && (
+        <div key="own-files" style={{ fontSize: small }}>
+          <OwnFilesList
+            own={own}
+            files={info ? (info.ownFiles ?? null) : readOver ? null : undefined}
+            read={ctx.readAgain}
+          />
+        </div>
+      ),
       <div key="restart" style={{ fontSize: small }}>
         {t("settings.update.restartWarning")}
       </div>,
-      typeof busy === "number" && (
-        <div key="busy" style={muted}>
-          {busy === 0
-            ? t("settings.update.busyNone")
-            : tn("settings.update.busy", busy)}
-        </div>
-      ),
+      // There from the start, so the lines below do not move at the answer.
+      <div key="busy" style={muted}>
+        {typeof busy !== "number" ? (
+          info || readOver ? (
+            t("settings.update.busyUnavailable")
+          ) : (
+            <LoadingDots />
+          )
+        ) : busy === 0 ? (
+          t("settings.update.busyNone")
+        ) : (
+          tn("settings.update.busy", busy)
+        )}
+      </div>,
       notes && (
         <div key="notes" style={muted}>
           <a href={notes} target="_blank" rel="noreferrer">
@@ -397,6 +419,8 @@ export function officeUpdateView(
         </div>
       ),
     ],
+    // The line on the own changes says why.
+    waiting: stopped,
     marks: started ? { "data-ask-action-started": "" } : {},
     gone: null,
   };

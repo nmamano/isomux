@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "scripts/update.sh",
-      "file": "e9b8088d40b3f4ccd64690309e5b72cef0beb90b5abf527d88e6d851e236c029"
+      "file": "2e1675ca328a8ad3c38e8c9087dd567bce97535645407dcc70818e26fd22c208"
     },
     {
       "path": "deploy/install.sh",

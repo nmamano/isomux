@@ -2,10 +2,17 @@
 // from real repositories: a bare upstream with two releases and a later main,
 // and a clone of it for each case.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readOwnChanges } from "./own-changes.ts";
+import { readOwnChanges, readOwnWork } from "./own-changes.ts";
 
 const OLD = "v2026.12.29";
 const LATEST = "v2026.12.30";
@@ -29,6 +36,12 @@ const commits = (cwd: string, n: number) => {
   for (let i = 0; i < n; i++)
     git(cwd, "commit", "-q", "--allow-empty", "-m", `change ${made++}`);
 };
+// One commit that writes each of `paths`.
+const commitFiles = (cwd: string, paths: string[]) => {
+  for (const path of paths) writeFileSync(join(cwd, path), `${made++}\n`);
+  git(cwd, "add", "--", ...paths);
+  git(cwd, "commit", "-qm", paths.join(" "));
+};
 // A clone of the upstream, detached at `at`.
 function box(at: string): string {
   const dir = join(base, `box-${boxes++}`);
@@ -46,9 +59,11 @@ beforeAll(() => {
   git(src, "add", ".");
   git(src, "commit", "-qm", "one");
   git(src, "tag", "-a", OLD, "-m", OLD);
-  commits(src, 2);
+  commits(src, 1);
+  commitFiles(src, ["upstream-release.txt"]);
   git(src, "tag", "-a", LATEST, "-m", LATEST);
-  commits(src, 2);
+  commits(src, 1);
+  commitFiles(src, ["upstream-main.txt"]);
   git(base, "clone", "-q", "--bare", src, upstream);
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -193,5 +208,154 @@ describe("open files", () => {
     // The condition: a plain status does rewrite it here.
     git(dir, "status", "--porcelain");
     expect(readFileSync(index).equals(before)).toBe(false);
+  });
+});
+
+// The names behind the counts (task 5371cbf1). "+": not committed.
+describe("the files", () => {
+  const listed = async (dir: string) => {
+    const files = (await readOwnWork(dir, upstream))?.files;
+    return (
+      files && {
+        names: files.files.map((f) => (f.open ? `+${f.path}` : f.path)),
+        more: files.more,
+      }
+    );
+  };
+
+  it("not committed ones first, each group by name, a file in both once", async () => {
+    const dir = box(LATEST);
+    // No setting of the owner changes the names.
+    git(dir, "config", "core.quotePath", "true");
+    git(dir, "config", "diff.renames", "false");
+    git(dir, "config", "diff.noprefix", "true");
+    commitFiles(dir, ["both.txt", "amé.txt", "my own.txt"]);
+    commitFiles(dir, ["both.txt", "my own.txt"]);
+    writeFileSync(join(dir, "both.txt"), "again\n");
+    writeFileSync(join(dir, "abé new.txt"), "new\n");
+    rmSync(join(dir, "app.txt"));
+    mkdirSync(join(dir, "folder"));
+    writeFileSync(join(dir, "folder", "one.txt"), "1\n");
+    writeFileSync(join(dir, "folder", "two.txt"), "2\n");
+    const work = await readOwnWork(dir, upstream);
+    expect(work?.files).toEqual({
+      files: [
+        { path: "abé new.txt", open: true },
+        { path: "app.txt", open: true },
+        { path: "both.txt", open: true },
+        // A new folder is one entry, as in the count.
+        { path: "folder/", open: true },
+        { path: "amé.txt", open: false },
+        { path: "my own.txt", open: false },
+      ],
+      more: 0,
+    });
+    expect(work?.changes).toEqual({
+      commits: 2,
+      files: 4,
+      release: LATEST,
+      branch: null,
+    });
+  });
+
+  // Git writes the old name of a rename as an entry of its own, and the mark
+  // of the rename in either column.
+  it.each([
+    ["staged", (dir: string) => git(dir, "add", "-A")],
+    ["not staged", (dir: string) => git(dir, "add", "-N", "moved.txt")],
+  ])("a rename that is %s is one file, by its new name", async (_n, stage) => {
+    const dir = box(LATEST);
+    commits(dir, 1);
+    renameSync(join(dir, "app.txt"), join(dir, "moved.txt"));
+    stage(dir);
+    writeFileSync(join(dir, "other.txt"), "new\n");
+    // The condition: git reads it as a rename.
+    expect(git(dir, "status", "--porcelain")).toContain("app.txt -> moved.txt");
+    expect(await listed(dir)).toEqual({
+      names: ["+moved.txt", "+other.txt"],
+      more: 0,
+    });
+    expect((await readOwnChanges(dir, upstream))?.files).toBe(2);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "moved");
+    expect(await listed(dir)).toEqual({
+      names: ["moved.txt", "other.txt"],
+      more: 0,
+    });
+  });
+
+  it("a merge of a later release brings none of upstream's files, and alone it lists none", async () => {
+    const dir = box(OLD);
+    git(dir, "merge", "-q", "--no-ff", "-m", "merge", LATEST);
+    const merged = await readOwnWork(dir, upstream);
+    expect(merged?.changes.commits).toBe(1);
+    expect(merged?.files).toEqual({ files: [], more: 0 });
+    commitFiles(dir, ["mine.txt"]);
+    expect(await listed(dir)).toEqual({ names: ["mine.txt"], more: 0 });
+  });
+
+  it("a merge that changes a file itself lists that file, and still none of upstream's", async () => {
+    const dir = box(OLD);
+    git(dir, "merge", "-q", "--no-ff", "--no-commit", LATEST);
+    writeFileSync(join(dir, "mine.txt"), "in the merge\n");
+    git(dir, "add", "mine.txt");
+    git(dir, "commit", "-q", "-m", "merge");
+    expect(await listed(dir)).toEqual({ names: ["mine.txt"], more: 0 });
+  });
+
+  it("on upstream main: only the files of the own commits", async () => {
+    const dir = box("origin/main");
+    commitFiles(dir, ["mine.txt"]);
+    const work = await readOwnWork(dir, upstream);
+    expect(work?.changes.release).toBeNull();
+    expect(work?.files?.files).toEqual([{ path: "mine.txt", open: false }]);
+  });
+
+  it("the first ten, and how many more there are", async () => {
+    const dir = box(LATEST);
+    const named = (c: string, n: number) =>
+      Array.from({ length: n }, (_, i) => `${c}${i}.txt`);
+    commitFiles(dir, named("c", 7));
+    for (const path of [...named("o", 3), "c0.txt"])
+      writeFileSync(join(dir, path), "open\n");
+    const ten = [
+      "+c0.txt",
+      "+o0.txt",
+      "+o1.txt",
+      "+o2.txt",
+      ...named("c", 7).slice(1),
+    ];
+    // c0.txt is in both groups and counts once.
+    expect(await listed(dir)).toEqual({ names: ten, more: 0 });
+    commitFiles(dir, ["o0.txt", "z1.txt", "z2.txt", "z3.txt"]);
+    expect(await listed(dir)).toEqual({
+      names: ["+c0.txt", "+o1.txt", "+o2.txt", ...ten.slice(4), "o0.txt"],
+      more: 3,
+    });
+  });
+
+  // The office reads them every few seconds while a page waits for a commit.
+  it("follows a commit that takes the place of another", async () => {
+    const dir = box(LATEST);
+    commitFiles(dir, ["first.txt"]);
+    expect(await listed(dir)).toEqual({ names: ["first.txt"], more: 0 });
+    git(dir, "reset", "-q", "--hard", "HEAD~1");
+    commitFiles(dir, ["second.txt"]);
+    expect(await listed(dir)).toEqual({ names: ["second.txt"], more: 0 });
+  });
+
+  it("git cannot read an own commit's files: the counts stay", async () => {
+    const dir = box(LATEST);
+    commitFiles(dir, ["first.txt"]);
+    const tree = git(dir, "rev-parse", "HEAD^{tree}");
+    commitFiles(dir, ["second.txt"]);
+    rmSync(join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    const work = await readOwnWork(dir, upstream);
+    expect(work?.changes.commits).toBe(2);
+    expect(work?.files).toBeNull();
+  });
+
+  it("none at a release", async () => {
+    expect(await readOwnWork(box(LATEST), upstream)).toBeNull();
   });
 });

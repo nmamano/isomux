@@ -7,10 +7,11 @@
 
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { OwnChanges } from "../shared/types.ts";
+import type { OwnChanges, OwnFiles } from "../shared/types.ts";
 import { CALVER_RELEASE_RE, newestRelease } from "./version.ts";
 
 const GIT_TIMEOUT_MS = 10_000;
+const LISTED_FILES = 10;
 
 /** The branch in which an update keeps `commit`; the same name as in
  *  scripts/update.sh and deploy/install.sh. */
@@ -74,6 +75,59 @@ async function fetchedFrom(root: string, url: string): Promise<string[]> {
   });
 }
 
+// The names in `git status --porcelain -z`: "XY name", and after a rename or a
+// copy, marked in either column, the old name as an entry of its own.
+function openFiles(status: string): string[] {
+  const entries = status.split("\0").filter(Boolean);
+  const names: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    names.push(entries[i].slice(3));
+    if (/[RC]/.test(entries[i].slice(0, 2))) i++;
+  }
+  return names;
+}
+
+// The files that `commits` (rev-list output) changed, each once. Of a merge,
+// only what differs from every parent: not the files that it brought in. The
+// last answer stays, because a long list takes git a second and a waiting page
+// asks every few seconds.
+let lastCommitted: { root: string; commits: string; files: string[] } | null =
+  null;
+async function committedFiles(
+  root: string,
+  commits: string,
+): Promise<string[] | null> {
+  if (commits === "") return [];
+  if (lastCommitted?.root === root && lastCommitted.commits === commits)
+    return lastCommitted.files;
+  const out = await git(
+    root,
+    "diff-tree --stdin -r -c -M --root --no-commit-id --name-only -z".split(
+      " ",
+    ),
+    `${commits}\n`,
+  );
+  if (out === null) return null;
+  const files = [...new Set(out.split("\0").filter(Boolean))];
+  lastCommitted = { root, commits, files };
+  return files;
+}
+
+function ownFiles(open: string[], committed: string[]): OwnFiles {
+  const isOpen = new Set(open);
+  const all = [
+    ...[...isOpen].sort().map((path) => ({ path, open: true })),
+    ...committed
+      .filter((path) => !isOpen.has(path))
+      .sort()
+      .map((path) => ({ path, open: false })),
+  ];
+  return {
+    files: all.slice(0, LISTED_FILES),
+    more: Math.max(0, all.length - LISTED_FILES),
+  };
+}
+
 /** Null: no own changes, no git checkout, or git could not tell.
  *  `upstreamUrl`: REPO_URL of update.conf. With it, only a remote or a fetch
  *  with that URL is upstream; null (no update.conf): origin and upstream. */
@@ -81,9 +135,18 @@ export async function readOwnChanges(
   root: string,
   upstreamUrl: string | null,
 ): Promise<OwnChanges | null> {
+  return (await readOwnWork(root, upstreamUrl))?.changes ?? null;
+}
+
+/** As readOwnChanges, with the files. `files` is null when git could not list
+ *  those of the commits. */
+export async function readOwnWork(
+  root: string,
+  upstreamUrl: string | null,
+): Promise<{ changes: OwnChanges; files: OwnFiles | null } | null> {
   const [head, status, refs, remotes, merged, fetched] = await Promise.all([
     git(root, ["rev-parse", "HEAD"]),
-    git(root, ["status", "--porcelain"]),
+    git(root, ["status", "--porcelain", "-z"]),
     git(root, [
       "for-each-ref",
       "--format=%(refname)",
@@ -114,10 +177,10 @@ export async function readOwnChanges(
   const [own, past] = await Promise.all([
     // With nothing known of upstream, no commit can be called the owner's.
     upstream.length === 0
-      ? "0"
+      ? ""
       : git(
           root,
-          ["rev-list", "--count", "--ignore-missing", "--stdin"],
+          ["rev-list", "--ignore-missing", "--stdin"],
           [head, ...upstream.map((ref) => `^${ref}`)].join("\n") + "\n",
         ),
     reachable === null
@@ -125,13 +188,18 @@ export async function readOwnChanges(
       : git(root, ["rev-list", "--count", `refs/tags/${reachable}..${head}`]),
   ]);
   if (own === null) return null;
-  const commits = Number(own);
-  const files = linesOf(status).length;
+  const commits = linesOf(own).length;
+  const open = openFiles(status);
+  const files = open.length;
   if (commits === 0 && files === 0) return null;
+  const committed = await committedFiles(root, own);
   return {
-    commits,
-    files,
-    release: past === own ? reachable : null,
-    branch: commits > 0 && files === 0 ? keptBranch(head) : null,
+    changes: {
+      commits,
+      files,
+      release: past !== null && Number(past) === commits ? reachable : null,
+      branch: commits > 0 && files === 0 ? keptBranch(head) : null,
+    },
+    files: committed && ownFiles(open, committed),
   };
 }

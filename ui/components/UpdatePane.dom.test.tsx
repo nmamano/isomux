@@ -219,28 +219,15 @@ describe("own changes to the code", () => {
     expect(f.posts).toEqual([{ tag: "v2026.9.8" }]);
   });
 
-  it("open files: the confirm step says so and names no branch, and the button still works", async () => {
-    const f = fixture(withOwn(2, 135));
-    await act(async () => {});
-    expect(count(f.view)).toBe("137");
-    await act(async () => {
-      fireEvent.click(updateNow(f.view));
-    });
-    expect(said(f.view)?.dataset.ownChanges).toBe("open-files");
-    expect(said(f.view)?.textContent).toContain("135");
-    expect(said(f.view)?.textContent).not.toContain("before-update");
-    expect(updateNow(f.view, 0).disabled).toBe(false);
-  });
-
   it("the confirm step follows a commit made since the page opened", async () => {
-    const f = fixture(withOwn(0, 1));
+    const f = fixture(withOwn(1, 0));
     await act(async () => {});
     await act(async () => {
       fireEvent.click(updateNow(f.view));
     });
-    expect(said(f.view)?.dataset.ownChanges).toBe("open-files");
-    f.show(withOwn(1, 0));
+    f.show(withOwn(23, 0));
     expect(said(f.view)?.dataset.ownChanges).toBe("replaced");
+    expect(said(f.view)?.textContent).toContain("23");
     f.show(oldStatus);
     expect(said(f.view)).toBeNull();
   });

@@ -44,6 +44,7 @@ import { formatNumber } from "../../shared/i18n/number.ts";
 import { useI18n } from "../i18n.tsx";
 import { cardStyle } from "./access-shared.tsx";
 import { Reserved } from "./Reserved.tsx";
+import { ChevronIcon } from "./ChevronIcon.tsx";
 import { ProviderMark } from "./ProviderMark.tsx";
 import { useAppState } from "../store.tsx";
 import { Btn } from "../integrations/kit.tsx";
@@ -534,34 +535,12 @@ function AccountRow({
   );
 }
 
-// An SVG, not a glyph: Safari draws shape glyphs with the emoji font. Its
-// cell stays when the row has no details, so the columns line up.
+// Its cell stays when the row has no details, so the columns line up.
 function Chevron({ open, shown }: { open: boolean; shown: boolean }) {
   return (
     <span aria-hidden style={chevronStyle}>
       {shown && <ChevronIcon open={open} />}
     </span>
-  );
-}
-
-function ChevronIcon({ open }: { open: boolean }) {
-  return (
-    <svg
-      width="10"
-      height="10"
-      viewBox="0 0 10 10"
-      style={{
-        display: "block",
-        transform: open ? "rotate(90deg)" : undefined,
-      }}
-    >
-      <path
-        d="M3 1.5 7 5 3 8.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-    </svg>
   );
 }
 

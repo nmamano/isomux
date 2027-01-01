@@ -48,6 +48,7 @@ import { noteLoopActivity } from "./event-loop-stall.ts";
 import { realpathSync } from "fs";
 import type {
   OwnChanges,
+  OwnFiles,
   UpdateApply,
   UpdateOutcomeWire,
   UpdateProgressWire,
@@ -61,7 +62,7 @@ import {
   PROJECT_ROOT,
   type VersionSource,
 } from "./version.ts";
-import { readOwnChanges } from "./own-changes.ts";
+import { readOwnWork } from "./own-changes.ts";
 import { readUpdateConf, type UpdateConfRead } from "./update-conf.ts";
 import {
   progressPathFor,
@@ -122,7 +123,8 @@ let serverRestartDue = false;
 // The owner's own changes to the code (server/own-changes.ts), and how to read
 // them again; null where the office runs from no checkout.
 let ownChanges: OwnChanges | null = null;
-let readOwn: (() => Promise<OwnChanges | null>) | null = null;
+let ownFiles: OwnFiles | null = null;
+let readOwn: (() => ReturnType<typeof readOwnWork>) | null = null;
 
 // What the compare API said about base...main. "unknown" is a 404: the base
 // ref doesn't exist on GitHub - for a HEAD-sha base that means local-only
@@ -707,6 +709,11 @@ export function getUpdateStatus(): UpdateStatusWire {
   );
 }
 
+/** The files of the own changes, from the last read. Null: none, or not known. */
+export function getOwnFiles(): OwnFiles | null {
+  return ownFiles;
+}
+
 // Reads the own changes again and publishes a difference. GET
 // /api/office/update waits for it, so the confirm step of an update sees a
 // commit made a moment ago.
@@ -714,7 +721,8 @@ export async function refreshOwnChanges(): Promise<void> {
   if (!readOwn) return;
   const next = await readOwn();
   const before = getUpdateStatus();
-  ownChanges = next;
+  ownChanges = next?.changes ?? null;
+  ownFiles = next?.files ?? null;
   const after = getUpdateStatus();
   if (statusChanged(before, after) && onChange) onChange(after);
 }
@@ -867,7 +875,7 @@ export function startUpdateChecker({
   if (getVersionSource() === "git") {
     const upstream =
       conf.state === "parsed" ? (conf.values.REPO_URL ?? null) : null;
-    readOwn = () => readOwnChanges(PROJECT_ROOT, upstream);
+    readOwn = () => readOwnWork(PROJECT_ROOT, upstream);
   }
   const v = getVersionInfo();
   const { commit } = v;

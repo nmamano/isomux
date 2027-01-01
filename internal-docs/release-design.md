@@ -623,7 +623,7 @@ by the office service); a user-kind one to `STATUS_DIR`. The office server
 polls it (`server/update-progress.ts`), turns a running record whose process
 is gone into a failure (in a container only a new boot id proves that: the
 host pid is in another pid namespace), and puts attempt, phase, result and
-start (plus the target, a failure's message and `restartSafe`) on `update_status`. After an accepted launch the server reports
+start (plus the target, a failure's message, `restartSafe` and `cut`) on `update_status`. `cut` is a running record whose process is gone, or a failed one with `"unfinished":true`: the journal is still there, so the next run accepts changed files. Without it, an office with changed files that are not committed dims "Update now". After an accepted launch the server reports
 "requested" until the file names a new attempt. Every open tab follows that
 to a full-screen update screen with the elapsed time (`ui/update-watch.ts`).
 An older container updater writes the file where the container cannot

@@ -150,6 +150,7 @@ import {
   checkForReleaseNow,
   startUpdateChecker,
   getUpdateStatus,
+  getOwnFiles,
   refreshOwnChanges,
   onUpdateChange,
 } from "./update-checker.ts";
@@ -6562,6 +6563,7 @@ function buildExecutorDeps(
               (a) => a.state === "thinking" || a.state === "tool_executing",
             ).length,
           status: getUpdateStatus(),
+          ownFiles: getOwnFiles(),
         };
       },
       refreshOwnChanges,

@@ -134,6 +134,8 @@ export interface ActionContext
   read: string | null;
   fetched: unknown;
   readEnded: string | null;
+  // Reads that path again. It drops a call while a read is out.
+  readAgain: () => void;
   phase: "idle" | "confirming" | "previewing" | "running" | "ran";
   // A prune's dry run.
   preview: PrunePlanWire | null;

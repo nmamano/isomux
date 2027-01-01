@@ -966,6 +966,12 @@ Cosas que puedes hacer por él:
     "{count} archivo modificado no está en un commit, así que la actualización se detendrá. Haz antes un commit.",
   "settings.update.ownOpenFiles.other":
     "{count} archivos modificados no están en un commit, así que la actualización se detendrá. Haz antes un commit.",
+  "settings.update.ownFiles": "Tus archivos modificados",
+  "settings.update.ownFileOpen": "sin commit",
+  "settings.update.ownFilesMore": "y {count} más",
+  "settings.update.ownFilesNone": "Ningún archivo modificado.",
+  "settings.update.ownFilesFailed":
+    "No se pudieron cargar tus archivos modificados.",
   "settings.update.latestRelease":
     "Última versión: <code>{tag}</code>{published}",
   "settings.update.releaseNotes": "notas de la versión",

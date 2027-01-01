@@ -38,6 +38,7 @@
 // rooms put first among the member's tabs (room-order).
 
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -84,6 +85,10 @@ import {
   type Step,
   type Value,
 } from "./ask-action-view.ts";
+import {
+  openFilesStop,
+  useOwnChangesReread,
+} from "../components/OwnChanges.tsx";
 import { HELD_GRAY, HeldValue } from "../components/HeldBar.tsx";
 import { AFTER_FLEX, CutLine } from "./CutLine.tsx";
 import { menuHeight } from "./ask-action-menu.tsx";
@@ -358,9 +363,16 @@ export function AskActionBlock({
   // The path whose read last ended, answered or failed.
   const [readEnded, setReadEnded] = useState<string | null>(null);
   // Counts up to read again: after a refused Apply of a browser-access,
-  // push-device-off or sign-in step, at the confirm of an office update, and
-  // while the browser of a browser-access step has not told its setting.
+  // push-device-off or sign-in step, at the confirm of an office update and
+  // while open files hold it back, and while the browser of a browser-access
+  // step has not told its setting.
   const [reads, setReads] = useState(0);
+  // The same for readAgain, which drops a call while a read is out.
+  const [again, setAgain] = useState({ count: 0, out: true });
+  const readAgain = useCallback(
+    () => setAgain((a) => (a.out ? a : { count: a.count + 1, out: true })),
+    [],
+  );
   // A refused Apply of a browser-access or sign-in step: the values shown may
   // be old, so Apply waits for the next read.
   const [stale, setStale] = useState(false);
@@ -384,6 +396,7 @@ export function AskActionBlock({
       .catch(() => {})
       .finally(() => {
         if (!live) return;
+        setAgain((a) => ({ ...a, out: false }));
         setStale(false);
         setReadEnded(read);
       });
@@ -392,7 +405,7 @@ export function AskActionBlock({
     };
     // appOsUser: a new value on the ask can be newer than the last read.
     // roomsKey: a room opened or closed, for a member-view step.
-  }, [read, office, reads, appOsUser, roomsKey]);
+  }, [read, office, reads, again.count, appOsUser, roomsKey]);
   const browser = browserMember
     ? (fetched as MemberBrowserStatus | undefined)?.browsers.find(
         (b) => b.id === step.browserId,
@@ -434,6 +447,15 @@ export function AskActionBlock({
   const [phase, setPhase] = useState<
     "idle" | "confirming" | "previewing" | "running" | "ran"
   >("idle");
+  // Files that are not committed hold an update back: the card asks the office
+  // again until they are, and a confirm ends here, because a button that gets
+  // disabled loses the focus with no blur.
+  const filesStop = step.kind === "office-update" && openFilesStop(updateInfo);
+  useOwnChangesReread(
+    filesStop && sessionContext?.role === "owner" && phase !== "ran",
+    readAgain,
+  );
+  if (filesStop && phase === "confirming") setPhase("idle");
   // A prune's dry run, from its first click.
   const [preview, setPreview] = useState<PrunePlanWire | null>(null);
   // Nil's UI rule (AGENTS.md, 2026-11-05): a destructive Apply asks again
@@ -898,6 +920,7 @@ export function AskActionBlock({
     pushPick,
     read,
     readEnded,
+    readAgain,
     rich,
     rooms,
     self,

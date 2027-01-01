@@ -115,6 +115,14 @@ export interface OwnChanges {
   branch: string | null;
 }
 
+// The files of the own changes, as GET /api/office/update lists them for an
+// owner: not committed ones first, each group by name, a file in both once.
+export interface OwnFiles {
+  files: { path: string; open: boolean }[];
+  // How many more there are.
+  more: number;
+}
+
 export interface UpdateOutcomeWire {
   target: string;
   // UTC timestamp the installer wrote.
@@ -134,6 +142,9 @@ export interface UpdateProgressWire {
   // A running attempt only: the updater says that a restart of the server ends
   // in a working office now. Absent: not known, as from an older updater.
   restartSafe?: boolean;
+  // The attempt ended and left the checkout in the middle of an update. The
+  // next run finishes it, so changed files do not stop that one.
+  cut?: true;
   // The release tag the attempt goes to. Null or absent while requested and
   // for a record from an older updater.
   target?: string | null;

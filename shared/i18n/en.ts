@@ -958,6 +958,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{count} changed file is not committed, so the update will stop. Commit it first.",
   "settings.update.ownOpenFiles.other":
     "{count} changed files are not committed, so the update will stop. Commit them first.",
+  "settings.update.ownFiles": "Your changed files",
+  "settings.update.ownFileOpen": "not committed",
+  "settings.update.ownFilesMore": "and {count} more",
+  "settings.update.ownFilesNone": "No files changed.",
+  "settings.update.ownFilesFailed": "Could not load your changed files.",
   "settings.update.latestRelease":
     "Latest release: <code>{tag}</code>{published}",
   "settings.update.releaseNotes": "release notes",

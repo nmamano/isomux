@@ -26,6 +26,11 @@
 // update takes very long. An older updater never says it, and there a restart
 // can break the office.
 //
+// A failed record can say that the updater's journal is still there
+// (unfinished): the next run goes on with that update, and the changes in the
+// checkout are the updater's. The server sends that, and a dead updater, as
+// `cut`, so changed files do not hold the next update back.
+//
 // Where the file is, from update.conf: a container office reads
 // /run/isomux-update, which the host mounts into it read only; system kind
 // uses a fixed directory the service user can read and not write
@@ -88,6 +93,9 @@ export interface ProgressRecord {
   // Running records only: a restart of the server is safe now
   // (scripts/update.sh restart_safe). An older updater writes none.
   restartSafe?: boolean;
+  // Failed records only: the journal is still there, so the next run goes on
+  // with this update. An older updater writes none.
+  unfinished?: boolean;
   // Failed records only: the updater's message, sanitized and with URL
   // userinfo removed by the updater.
   message?: string;
@@ -189,6 +197,7 @@ export function parseProgress(raw: string): ProgressRecord | null {
   if (rec.result === "running" && r.restartSafe === true) {
     rec.restartSafe = true;
   }
+  if (rec.result === "failed" && r.unfinished === true) rec.unfinished = true;
   // The message is lenient too: a bad one is dropped and the record stays,
   // so a malformed message never hides a failure.
   if (rec.result === "failed" && isMessage(r.message)) rec.message = r.message;
@@ -279,6 +288,13 @@ function progressWire(
   }
   if (!rec) return null;
   const result = resultOf(rec, liveness);
+  // A record that still says running: its updater died. An updater from before
+  // `unfinished` names only the recovery that failed.
+  const cut =
+    result === "failed" &&
+    (rec.result === "running" ||
+      rec.unfinished ||
+      rec.phase === "recovery-failed");
   return {
     attempt: rec.attempt,
     phase: rec.phase,
@@ -286,6 +302,7 @@ function progressWire(
     started: rec.started === undefined ? null : rec.started * 1000,
     ...(rec.target === undefined ? {} : { target: rec.target }),
     ...(result === "running" && rec.restartSafe ? { restartSafe: true } : {}),
+    ...(cut ? { cut: true as const } : {}),
     // A dead updater's record says running and has no message.
     ...(result === "failed" && rec.message !== undefined
       ? { message: rec.message }

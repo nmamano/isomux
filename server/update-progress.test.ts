@@ -224,6 +224,21 @@ describe("parseProgress restartSafe", () => {
   });
 });
 
+// The updater's word that the next run goes on with this update (task
+// 5371cbf1), lenient in the same way.
+describe("parseProgress unfinished", () => {
+  it("keeps true of a failed record, and drops any other value with the record kept", () => {
+    const failed = rec({ result: "failed" });
+    const left = { ...failed, unfinished: true };
+    expect(parseProgress(JSON.stringify(left))).toEqual(left);
+    for (const bad of [false, "true", 1, null, [true]]) {
+      const out = parseProgress(JSON.stringify({ ...failed, unfinished: bad }));
+      expect([bad, out && "unfinished" in out]).toEqual([bad, false]);
+      expect(out).toEqual(failed);
+    }
+  });
+});
+
 describe("UpdateProgressWatcher", () => {
   function watcher(files: Record<string, string | { code: string }>) {
     const seen: (UpdateProgressWire | null)[] = [];
@@ -302,6 +317,7 @@ describe("UpdateProgressWatcher", () => {
       phase: "build",
       result: "failed",
       started: null,
+      cut: true,
     });
   });
 
@@ -429,6 +445,44 @@ describe("UpdateProgressWatcher", () => {
     // The updater was killed.
     delete files["/proc/4242/stat"];
     expect(sent(rec({ restartSafe: true }))).toEqual(["failed", "none"]);
+  });
+
+  // While it says so, changed files do not stop the next update: the owner
+  // would be told to commit a half checkout.
+  it("says that an attempt was cut when it left the checkout in the middle of an update", () => {
+    const files = liveFs(null);
+    const { w } = watcher(files);
+    const cut = (p: ProgressRecord, alive = false) => {
+      if (alive) files["/proc/4242/stat"] = withTicks("777");
+      else delete files["/proc/4242/stat"];
+      files[PATH] = JSON.stringify(p);
+      w.poll();
+      return w.current()?.cut ?? "none";
+    };
+    const left = { unfinished: true };
+    expect({
+      dead: cut(rec()),
+      // A later attempt that ended early, with the journal still there.
+      unfinished: cut(rec({ phase: "fetch", result: "failed", ...left })),
+      // An updater from before the field.
+      recovery: cut(rec({ phase: "recovery-failed", result: "failed" })),
+      running: cut(rec(), true),
+      "running, with the word of another result": cut(rec(left), true),
+      "rolled back": cut(rec({ result: "failed" })),
+      ok: cut(rec({ phase: "finalize", result: "ok" })),
+    }).toEqual({
+      dead: true,
+      unfinished: true,
+      recovery: true,
+      running: "none",
+      "running, with the word of another result": "none",
+      "rolled back": "none",
+      ok: "none",
+    });
+    // A new launch: nothing is known of it yet.
+    cut(rec({ result: "failed", ...left }));
+    w.triggerAccepted(w.beforeTrigger());
+    expect(w.current()).not.toHaveProperty("cut");
   });
 
   it("sends a failed attempt's target and message to the tabs", () => {

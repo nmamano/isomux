@@ -475,6 +475,43 @@ function depsFailingUpdater(): string {
   return path;
 }
 
+// Task 5371cbf1. Changed files stop an update, but not one that goes on with a
+// cut one. The office cannot read the journal, so the record says it.
+describe("the record of a failed run says when the journal is still there", () => {
+  const said = () => {
+    const { result, phase } = progress();
+    return [phase, result, "unfinished" in progress()];
+  };
+
+  it("a run that fails before its own first change, on what a cut update left", async () => {
+    await buildFixture({});
+    await killDuringBuild("v2026.7.20");
+    // The cut run itself could say nothing.
+    expect(said()).toEqual(["build", "running", false]);
+    const conf = readFileSync(fx.conf, "utf8");
+    expect(conf).toMatch(/^REPO_URL=/m);
+    writeFileSync(
+      fx.conf,
+      conf.replace(/^REPO_URL=.*$/m, `REPO_URL=${join(fx.base, "gone.git")}`),
+    );
+    expect((await runUpdate(["v2026.7.20"])).code).not.toBe(0);
+    expect(readJournal()).not.toBeNull();
+    expect(said()).toEqual(["fetch", "failed", true]);
+    expect(progress()).toMatchObject({ unfinished: true });
+  });
+
+  it("not after a refusal that changed nothing, and not after a whole rollback", async () => {
+    await buildFixture({ newFiles: { BREAK_INSTALL: "1" } });
+    writeFileSync(join(fx.repo, "mine.txt"), "mine\n");
+    expect((await runUpdate(["v2026.7.20"])).code).not.toBe(0);
+    expect(said()).toEqual(["validate", "failed", false]);
+    rmSync(join(fx.repo, "mine.txt"));
+    expect((await runUpdate(["v2026.7.20"])).code).not.toBe(0);
+    expect(readJournal()).toBeNull();
+    expect(said()).toEqual(["install", "failed", false]);
+  });
+});
+
 describe("update.sh status and records after a crash", () => {
   beforeEach(async () => {
     await buildFixture({});

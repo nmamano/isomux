@@ -14,7 +14,7 @@
 // LEAF over the executor. Only the injected UpdateDeps.
 
 import { ok, fail, type RouteHandler } from "../executor.ts";
-import type { UpdateStatusWire } from "../../../shared/types.ts";
+import type { OwnFiles, UpdateStatusWire } from "../../../shared/types.ts";
 import type { ReleaseCheckNow } from "../../release-check.ts";
 
 interface UpdateInfo {
@@ -26,6 +26,8 @@ interface UpdateInfo {
   // restart actually interrupts. A bare aggregate is safe for the owner.
   busyAgents: number;
   status: UpdateStatusWire;
+  // The file names stay out of `status`, which goes to every member's tab.
+  ownFiles: OwnFiles | null;
 }
 
 export interface UpdateDeps {

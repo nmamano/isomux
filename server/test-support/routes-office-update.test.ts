@@ -9,7 +9,7 @@
 // runner seam covered by server/update-trigger.test.ts - no test may ever
 // run a real systemctl/systemd-run. Zero LLM.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -18,6 +18,7 @@ import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import * as checker from "../update-checker.ts";
 import { onUpdateChange, setRestartDue } from "../update-checker.ts";
 import type { ReleaseCheckNow } from "../release-check.ts";
 
@@ -125,6 +126,33 @@ describe("routes/office.updateInfo REST", () => {
     const b = r.body as Record<string, unknown>;
     expect(b.managed).toBe(true);
     expect(b.serviceKind).toBe("user");
+  });
+
+  // Task 5371cbf1. What is read: server/own-files-wiring.test.ts.
+  it("the files of the own changes, as the read that it waited for left them", async () => {
+    dir = mkdtempSync(join(tmpdir(), "isomux-upd-rest-"));
+    process.env.ISOMUX_UPDATE_CONF = join(dir, "missing.conf");
+    const files = { files: [{ path: "mine.txt", open: true }], more: 3 };
+    let read = false;
+    const spies = [
+      spyOn(checker, "refreshOwnChanges").mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        read = true;
+      }),
+      spyOn(checker, "getOwnFiles").mockImplementation(() =>
+        read ? files : null,
+      ),
+    ];
+    try {
+      const srv = await startTestServer();
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const r = await api(srv, "GET", { rawSessionId: owner.rawSessionId });
+      expect(r.status).toBe(200);
+      expect((r.body as Record<string, unknown>).ownFiles).toEqual(files);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 
   it("present-but-damaged conf -> managed:true with serviceKind:null (never commit-mode fallback)", async () => {

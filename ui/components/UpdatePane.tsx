@@ -1,4 +1,10 @@
-import { useEffect, useCallback, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useCallback,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { formatDateTime, sessionTime } from "../../shared/i18n/time.ts";
@@ -9,12 +15,19 @@ import {
 import { CopyButton } from "./CopyButton.tsx";
 import { Data } from "./Data.tsx";
 import { UpdateOutcomeNotes } from "./UpdateOverlay.tsx";
-import { OwnChangesNote, ownBase, ownCount } from "./OwnChanges.tsx";
+import {
+  OwnChangesNote,
+  OwnFilesList,
+  openFilesStop,
+  ownBase,
+  ownCount,
+  useOwnChangesReread,
+} from "./OwnChanges.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 import { Btn } from "../integrations/kit.tsx";
 import { ApiError, apiFetch } from "../api.ts";
 import { errorText } from "../error-text.ts";
-import type { UpdateStatusWire } from "../../shared/types.ts";
+import type { OwnFiles, UpdateStatusWire } from "../../shared/types.ts";
 import {
   buildCommitNotice,
   restartNotice,
@@ -205,6 +218,12 @@ const buttonStyle: React.CSSProperties = {
   cursor: "pointer",
 };
 
+const dimmedButtonStyle: React.CSSProperties = {
+  ...buttonStyle,
+  opacity: 0.5,
+  cursor: "not-allowed",
+};
+
 const quietButtonStyle: React.CSSProperties = {
   ...buttonStyle,
   background: "var(--bg-code)",
@@ -230,15 +249,61 @@ function RunningOwn({ status }: { status: UpdateStatusWire }) {
   );
 }
 
+// What GET /api/office/update says beside the status, for owners.
+interface UpdateInfo {
+  // Office-wide mid-turn count, computed by the server: the local agent store
+  // is projected to this viewer's visible rooms and would undercount for a
+  // room-restricted owner, while the restart interrupts everyone. Null while
+  // loading or after a failed fetch - the copy then says the count is
+  // unavailable rather than silently substituting the projected local count.
+  busy: number | null;
+  busyUnavailable: boolean;
+  // Undefined: not read yet. Null: the read failed.
+  ownFiles: OwnFiles | null | undefined;
+  // The server also reads the own changes again for it. One at a time.
+  load: () => void;
+}
+
+function useUpdateInfo(): UpdateInfo {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [busyUnavailable, setBusyUnavailable] = useState(false);
+  const [ownFiles, setOwnFiles] = useState<OwnFiles | null | undefined>();
+  const out = useRef(false);
+  const load = useCallback(() => {
+    if (out.current) return;
+    out.current = true;
+    apiFetch<{ busyAgents: number; ownFiles: OwnFiles | null }>(
+      "GET",
+      "/api/office/update",
+    )
+      .then((r) => {
+        setBusy(r.busyAgents);
+        setBusyUnavailable(false);
+        setOwnFiles(r.ownFiles);
+      })
+      .catch(() => {
+        setBusy(null);
+        setBusyUnavailable(true);
+        setOwnFiles((old) => old ?? null);
+      })
+      .finally(() => {
+        out.current = false;
+      });
+  }, []);
+  return { busy, busyUnavailable, ownFiles, load };
+}
+
 // Commit-mode body: the source-checkout notice (running version, latest
 // release, main drift - copy composed in shared/update-notice.ts) with manual
 // update instructions.
 function CommitBody({
   status,
   notice,
+  ownFilesList,
 }: {
   status: CommitStatus;
   notice: CommitNotice;
+  ownFilesList: ReactNode;
 }) {
   const { t, rich } = useI18n();
   return (
@@ -265,6 +330,7 @@ function CommitBody({
           </a>
         )}
       </p>
+      {ownFilesList}
 
       <p
         style={{
@@ -308,9 +374,13 @@ function CommitBody({
 // the launch is accepted, the update screen (UpdateOverlay) takes over.
 function ReleaseBody({
   status,
+  info,
+  ownFilesList,
   onClose,
 }: {
   status: ReleaseStatus;
+  info: UpdateInfo;
+  ownFilesList: ReactNode;
   onClose: () => void;
 }) {
   const { sessionContext } = useAppState();
@@ -324,27 +394,14 @@ function ReleaseBody({
     "info" | "confirm" | "starting" | "started"
   >("info");
   const [error, setError] = useState<string | null>(null);
-  // Office-wide mid-turn count, computed by the server: the local agent store
-  // is projected to this viewer's visible rooms and would undercount for a
-  // room-restricted owner, while the restart interrupts everyone. Null while
-  // loading or after a failed fetch - the copy then says the count is
-  // unavailable rather than silently substituting the projected local count.
-  const [busy, setBusy] = useState<number | null>(null);
-  const [busyUnavailable, setBusyUnavailable] = useState(false);
-
-  const loadBusy = useCallback(() => {
-    if (!canTrigger) return;
-    apiFetch<{ busyAgents: number }>("GET", "/api/office/update")
-      .then((r) => {
-        setBusy(r.busyAgents);
-        setBusyUnavailable(false);
-      })
-      .catch(() => {
-        setBusy(null);
-        setBusyUnavailable(true);
-      });
-  }, [canTrigger]);
-  useEffect(() => loadBusy(), [loadBusy]);
+  const { busy, busyUnavailable, load } = info;
+  useEffect(() => {
+    if (canTrigger) load();
+  }, [canTrigger, load]);
+  // Changed files hold the update back, so the button waits for the commit.
+  const stopped = canTrigger && openFilesStop(status);
+  useOwnChangesReread(stopped, load);
+  if (stopped && phase === "confirm") setPhase("info");
 
   const commit = imageCommit(status);
   const running =
@@ -352,6 +409,12 @@ function ReleaseBody({
     (commit ? t("updateNotice.running", { sha: commit }) : null) ??
     status.current.version;
   const latest = status.latest;
+  const asking = phase === "confirm" || phase === "starting";
+  // What happens to the own commits belongs to the confirm step. Open files say
+  // why the button is dimmed, from the first step.
+  const showsOwn = status.ownChanges?.files
+    ? stopped && latest !== null && phase !== "started"
+    : asking;
   const markedUrl = earlierSecurityRelease(status)?.url;
 
   const trigger = useCallback(async () => {
@@ -407,6 +470,7 @@ function ReleaseBody({
               code: inCode,
             })
           )}
+          {ownFilesList}
         </li>
         {latest && (
           <li style={{ marginTop: 4 }}>
@@ -464,7 +528,7 @@ function ReleaseBody({
         </p>
       )}
 
-      {(phase === "confirm" || phase === "starting") && status.ownChanges && (
+      {status.ownChanges && showsOwn && (
         <OwnChangesNote
           own={status.ownChanges}
           style={{ ...textStyle, margin: "16px 0 0" }}
@@ -521,12 +585,13 @@ function ReleaseBody({
       >
         {canTrigger && latest && phase === "info" && (
           <button
+            data-update-now=""
             onClick={() => {
               setPhase("confirm");
-              // The server also reads the own changes again for this.
-              loadBusy();
+              load();
             }}
-            style={buttonStyle}
+            disabled={stopped}
+            style={stopped ? dimmedButtonStyle : buttonStyle}
           >
             {t("settings.update.updateNow")}
           </button>
@@ -535,11 +600,10 @@ function ReleaseBody({
           latest &&
           (phase === "confirm" || phase === "starting") && (
             <button
+              data-update-now="confirm"
               onClick={() => void trigger()}
               disabled={phase === "starting"}
-              style={{
-                ...buttonStyle,
-              }}
+              style={buttonStyle}
             >
               {phase === "starting"
                 ? t("settings.update.updating")
@@ -569,28 +633,15 @@ function ReleaseBody({
 // and the installer keeps needrestart from restarting the office: the line
 // says so, and an owner restarts it here, after the same confirm with the
 // office-wide busy count that an update asks for.
-function RestartDue() {
+function RestartDue({ info }: { info: UpdateInfo }) {
   const { sessionContext } = useAppState();
   const { t, tn } = useI18n();
   const isOwner = sessionContext?.role === "owner";
+  const { busy, busyUnavailable, load } = info;
   const [phase, setPhase] = useState<
     "info" | "confirm" | "starting" | "started"
   >("info");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
-  const [busyUnavailable, setBusyUnavailable] = useState(false);
-
-  const loadBusy = useCallback(() => {
-    apiFetch<{ busyAgents: number }>("GET", "/api/office/update")
-      .then((r) => {
-        setBusy(r.busyAgents);
-        setBusyUnavailable(false);
-      })
-      .catch(() => {
-        setBusy(null);
-        setBusyUnavailable(true);
-      });
-  }, []);
 
   const restart = useCallback(async () => {
     setPhase("starting");
@@ -647,7 +698,7 @@ function RestartDue() {
             <button
               onClick={() => {
                 setPhase("confirm");
-                loadBusy();
+                load();
               }}
               style={buttonStyle}
             >
@@ -842,6 +893,15 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
     (updateInfo.checksOff === true || updateInfo.checkedAt === undefined);
 
   const restart = restartNotice(updateInfo, sessionContext?.role);
+  const info = useUpdateInfo();
+  const ownFilesList = sessionContext?.role === "owner" &&
+    updateInfo?.ownChanges && (
+      <OwnFilesList
+        own={updateInfo.ownChanges}
+        files={info.ownFiles}
+        read={info.load}
+      />
+    );
 
   const getText = useCallback(
     () =>
@@ -904,11 +964,20 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
         />
 
         {release ? (
-          <ReleaseBody status={release} onClose={onClose} />
+          <ReleaseBody
+            status={release}
+            info={info}
+            ownFilesList={ownFilesList}
+            onClose={onClose}
+          />
         ) : commit && notice ? (
           <>
-            <CommitBody status={commit} notice={notice} />
-            {restart === "office" && <RestartDue />}
+            <CommitBody
+              status={commit}
+              notice={notice}
+              ownFilesList={ownFilesList}
+            />
+            {restart === "office" && <RestartDue info={info} />}
             <div
               style={{
                 display: "flex",
@@ -932,11 +1001,12 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
               </p>
             )}
             {updateInfo?.ownChanges && (
-              <p style={{ ...textStyle, margin: "16px 0 0" }}>
+              <div style={{ ...textStyle, margin: "16px 0 0" }}>
                 <RunningOwn status={updateInfo} />
-              </p>
+                {ownFilesList}
+              </div>
             )}
-            {restart === "office" && <RestartDue />}
+            {restart === "office" && <RestartDue info={info} />}
             {quietOutcome && (
               <UpdateOutcomeNotes
                 title={t("settings.update.lastUpdate", {

@@ -966,6 +966,12 @@ Coses que pots fer per ell:
     "{count} fitxer modificat no és en cap commit, així que l'actualització s'aturarà. Fes abans un commit.",
   "settings.update.ownOpenFiles.other":
     "{count} fitxers modificats no són en cap commit, així que l'actualització s'aturarà. Fes abans un commit.",
+  "settings.update.ownFiles": "Els teus fitxers modificats",
+  "settings.update.ownFileOpen": "sense commit",
+  "settings.update.ownFilesMore": "i {count} més",
+  "settings.update.ownFilesNone": "Cap fitxer modificat.",
+  "settings.update.ownFilesFailed":
+    "No s'han pogut carregar els teus fitxers modificats.",
   "settings.update.latestRelease":
     "Última versió: <code>{tag}</code>{published}",
   "settings.update.releaseNotes": "notes de la versió",
