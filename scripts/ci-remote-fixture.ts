@@ -13,6 +13,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -43,6 +44,12 @@ export const HEADROOM = [
   // The file size check (task 7c822650). It warns and never fails.
   "scripts/file-size-headroom.ts",
 ];
+/**
+ * The gate's check of the formal models. Each fixture gets an empty file, which
+ * finds nothing: the real file needs node_modules, and only the test of the
+ * whole path links them (linkFormal).
+ */
+export const FORMAL = "formal/sources.ts";
 /**
  * The CI run history writer and what it imports, copied beside a patched
  * copy of the script: the local half runs the one next to itself.
@@ -179,6 +186,8 @@ export function local(remoteCode: number, localCode = 0, retry?: Retry): Local {
   mkdirSync(join(repo, "server"));
   for (const file of HEADROOM)
     copyFileSync(join(import.meta.dir, "..", file), join(repo, file));
+  mkdirSync(join(repo, "formal"));
+  writeFileSync(join(repo, FORMAL), "");
   emptyGateTables(join(repo, "scripts", "gate-tests.ts"));
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "one");
@@ -245,11 +254,13 @@ if [[ $1 == bash && $2 == -s && ( $4 == --remote || $4 == --remote-gate ) ]]; th
 fi
 exec bash -c "$*"`,
   );
-  // The test selector, the headroom check and the run history writer run on
-  // the real bun and are not logged calls.
+  // The test selector, the headroom checks, the check of the formal models and
+  // the run history writer run on the real bun and are not logged calls.
   stub(
     join(bin, "bun"),
-    `if [[ $1 == */scripts/gate-tests.ts || $1 == *scripts/reference-headroom.ts || $1 == *scripts/prompt-headroom.ts || $1 == *scripts/file-size-headroom.ts ]]; then exec "$REAL_BUN" "$@"; fi
+    `# An empty check finds nothing: no real bun for it, in every gate run.
+[[ $1 == */formal/sources.ts && -f $1 && ! -s $1 ]] && exit 0
+if [[ $1 == */scripts/gate-tests.ts || $1 == *scripts/reference-headroom.ts || $1 == *scripts/prompt-headroom.ts || $1 == *scripts/file-size-headroom.ts || $1 == *formal/sources.ts ]]; then exec "$REAL_BUN" "$@"; fi
 for a in "$@"; do [[ $a == */ci-history.ts ]] && exec "$REAL_BUN" "$@"; done
 echo "$* $(git rev-parse HEAD)" >> "$FIX/bun.log"
 exit ${localCode}`,
@@ -356,6 +367,22 @@ export function gateCommit(f: Local): string {
   git(f.repo, "add", ".");
   git(f.repo, "commit", "-qm", "tests");
   return git(f.repo, "rev-parse", "HEAD");
+}
+
+/** Puts the real formal/sources.ts and the packages it imports in the repo. */
+export function linkFormal(f: Local): void {
+  const root = join(import.meta.dir, "..");
+  copyFileSync(join(root, FORMAL), join(f.repo, FORMAL));
+  writeFileSync(join(f.repo, ".git", "info", "exclude"), "node_modules\n");
+  symlinkSync(join(root, "node_modules"), join(f.repo, "node_modules"));
+}
+
+/** The lines between the last line the remote half printed and exit=<n>. */
+export function afterRemote(out: string): string[] {
+  const lines = out.trimEnd().split("\n");
+  const last = lines.findLastIndex((l) => l.startsWith("remote output"));
+  expect(last, out).toBeGreaterThan(-1);
+  return lines.slice(last + 1, -1);
 }
 
 // Every gate log has one frame, whatever the outcome: the tested sha on the

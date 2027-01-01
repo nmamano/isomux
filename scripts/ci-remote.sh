@@ -48,6 +48,9 @@
 # this clone); a CI run measures the headroom from the merge base with main,
 # or with origin/main for a commit already on main, and is red before the
 # remote on a hit.
+# A gate also names each formal model that copies code the diff changed
+# (formal/sources.ts since), in ⚠ lines near the end of the log. No line means
+# none; a check that could not run says so. It changes no verdict.
 # When no test step was red, the remote half ends with scripts/test-cost.ts: the
 # test time that the diff's own test files add to CI's bun test stage, against
 # the times that the last green CI run left there. It changes no verdict.
@@ -401,6 +404,7 @@ gate_main() {
   echo "$sha"
   GATE_HEADROOM=0
   GATE_PRIVATE=0
+  GATE_FORMAL=""
   gate_run "$sha" "$@"
   status=$?
   # The headroom and private-names verdicts are local: they hold whatever the
@@ -408,11 +412,33 @@ gate_main() {
   ((status != 2 && (GATE_HEADROOM == 1 || GATE_PRIVATE == 1))) && status=1
   # Repeated last, where a reader of the log looks (task f0a2e8c3).
   if ((status != 2)); then
+    [[ -z $GATE_FORMAL ]] || echo "$GATE_FORMAL"
     ((GATE_HEADROOM == 0)) || echo "✗ a headroom check is red: see its ✗ lines above"
     ((GATE_PRIVATE == 0)) || echo "✗ the private-names check is red: see its lines above"
   fi
   echo "exit=$status"
   return "$status"
+}
+
+# Sets GATE_FORMAL to the lines that name the formal models the diff from
+# <base> to <sha> leaves behind (task f1907f2d). A note, never red. Empty means
+# none, so a check that did not run gives a line too.
+formal_note() {
+  local top=$1 base=$2 sha=$3 script=$1/formal/sources.ts status
+  if [[ -z $base || $base == none ]]; then
+    GATE_FORMAL="⚠ formal: not checked (no main branch to diff against)"
+    return
+  fi
+  if [[ ! -f $script ]]; then
+    GATE_FORMAL="⚠ formal: not checked ($script is missing)"
+    return
+  fi
+  GATE_FORMAL=$(cd "$top" && bun "$script" since "$base" "$sha" 2>&1)
+  status=$?
+  ((status == 0)) && return
+  echo "→ the check of the formal models failed (exit $status):"
+  echo "$GATE_FORMAL"
+  GATE_FORMAL="⚠ formal: not checked (the check failed with exit $status: see its output above)"
 }
 
 # One gate run on the remote with GATE_ARGS: returns the remote half's 0, 1,
@@ -568,6 +594,7 @@ gate_run() {
       return 2
       ;;
   esac
+  formal_note "$top" "$base" "$sha"
   TARGET=$(git config --get isomux.ciRemote)
   if [[ -z $TARGET ]]; then
     echo "✗ git config isomux.ciRemote is not set; run the gates here"

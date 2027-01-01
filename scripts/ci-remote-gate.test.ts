@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
+import { type Manifest, record } from "../formal/sources.ts";
 import {
   REMOTE_ROOT,
   TARGET,
@@ -15,7 +16,10 @@ import {
   RETRY_NOW,
   local,
   attempts,
+  FORMAL,
   gateCommit,
+  linkFormal,
+  afterRemote,
   expectFrame,
 } from "./ci-remote-fixture.ts";
 
@@ -467,6 +471,121 @@ describe("ci-remote --gate, the tests the diff selects", () => {
     expectFrame(r, head, 2);
     expect(r.out).toContain("selector-broke");
     expect(f.sshCalls()).toEqual([]);
+  });
+});
+
+// The gate names the formal models that the diff leaves behind (the "since"
+// command of formal/sources.ts), where a reader of the log looks: after the
+// remote's output. It is a note, so the exit code stays the remote's.
+describe("ci-remote --gate, the formal models the diff leaves behind", () => {
+  const formalLines = (out: string) =>
+    out.split("\n").filter((l) => l.startsWith("⚠ formal:"));
+  /** The lane's check is <script>, or is missing. */
+  function checkLane(f: Local, script: string | null): string {
+    laneCommit(f);
+    if (script === null) git(f.repo, "rm", "-q", FORMAL);
+    else writeFileSync(join(f.repo, FORMAL), script);
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "the check");
+    return git(f.repo, "rev-parse", "HEAD");
+  }
+
+  // The real check, from the manifest in the commit to the line in the log.
+  it("names the model and the function, and says when a model was not checked", async () => {
+    const f = local(0);
+    laneCommit(f);
+    git(f.repo, "checkout", "-q", "main");
+    linkFormal(f);
+    const code = "export const mod = 1;\nexport const other = 1;\n";
+    const manifest = await record(
+      {
+        sources: [
+          { path: "server/listed.ts", symbols: { mod: "", other: "" } },
+        ],
+      } satisfies Manifest,
+      () => code,
+      f.repo,
+    );
+    writeFileSync(join(f.repo, "server", "listed.ts"), code);
+    for (const model of ["good", "broken"]) {
+      mkdirSync(join(f.repo, "formal", model));
+      writeFileSync(
+        join(f.repo, "formal", model, "sources.json"),
+        JSON.stringify(manifest),
+      );
+    }
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "models");
+    git(f.repo, "checkout", "-qB", "lane");
+    const gate = () => {
+      git(f.repo, "add", ".");
+      git(f.repo, "commit", "-qm", "lane");
+      const r = f.run(["--gate"], { target: TARGET, merge: true });
+      expectFrame(r, git(f.repo, "rev-parse", "HEAD"), 0);
+      return afterRemote(r.out);
+    };
+    // No drift: no line at all.
+    writeFileSync(join(f.repo, "server", "listed.ts"), `// why\n${code}`);
+    expect(gate()).toEqual([]);
+
+    writeFileSync(
+      join(f.repo, "server", "listed.ts"),
+      code.replace("mod = 1", "mod = 2"),
+    );
+    writeFileSync(join(f.repo, "formal", "broken", "sources.json"), "{");
+    const notes = gate();
+    expect(formalLines(notes.join("\n"))).toEqual(notes);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatch(/\bbroken\b.*not checked/);
+    expect(notes[1]).toMatch(/\bgood\b.*\bmod\b/);
+    expect(notes[1]).not.toMatch(/\bother\b|not checked/);
+  }, 20_000);
+
+  // The same place for each answer, and no change of its code.
+  it("prints the note once, last before the exit line, whatever the remote says", () => {
+    const f = local(0);
+    const head = checkLane(f, 'console.log("⚠ formal: probe");\n');
+    writeFileSync(join(f.dir, "remote-queue"), "0|0|\n1|0|\n3|0|\n");
+    const gate = (target: string | undefined, code: number) => {
+      const r = f.run(["--gate"], { target, merge: true });
+      expectFrame(r, head, code);
+      expect(formalLines(r.out), r.out).toHaveLength(1);
+      expect(r.out.trimEnd().split("\n").at(-2), r.out).toBe("⚠ formal: probe");
+    };
+    // With no target first: run() keeps the one it sets.
+    gate(undefined, 3);
+    expect(f.sshCalls()).toEqual([]);
+    for (const code of [0, 1, 3]) gate(TARGET, code);
+    expect(f.remoteRuns()).toHaveLength(3);
+  }, 20_000);
+
+  // No line must mean no drift, so a check that did not run says so. It is
+  // still no red.
+  it.each([
+    ["throws", 'throw new Error("formal-broke");\n'],
+    ["is missing", null],
+  ])("says that nothing was checked when the check %s", (_, script) => {
+    const f = local(0);
+    const head = checkLane(f, script);
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    expect(f.remoteRuns(), r.out).toHaveLength(1);
+    const notes = afterRemote(r.out);
+    expect(notes, r.out).toHaveLength(1);
+    expect(notes[0]).toMatch(/^⚠ formal:.*not checked/);
+    // The cause is in the log.
+    if (script !== null) expect(r.out).toContain("formal-broke");
+  });
+
+  it("says that nothing was checked when there is no main to diff against", () => {
+    const f = local(0);
+    const { head } = laneCommit(f);
+    git(f.repo, "branch", "-m", "main", "trunk");
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    const notes = afterRemote(r.out);
+    expect(notes, r.out).toHaveLength(1);
+    expect(notes[0]).toMatch(/^⚠ formal:.*not checked/);
   });
 });
 

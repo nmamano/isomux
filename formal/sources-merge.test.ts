@@ -2,7 +2,8 @@
 // branch onto main and runs prettier on the files the task touched, so a
 // record taken on the branch must be of the text as prettier formats it,
 // and CI checks a commit that changes a manifest against that commit's own
-// tree (staleRecords). formal/README.md, "The drift check".
+// tree (staleRecords). Before the merge, the gate names the models that a
+// branch leaves behind (leftBehind). formal/README.md, "The drift check".
 import { afterAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +11,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   drift,
+  type DriftItem,
+  leftBehind,
   type Manifest,
   normalizedSymbols,
   type Read,
@@ -348,5 +351,234 @@ describe("staleRecords", () => {
       "formal/m/sources.json": await recorded(r.dir, MAIN),
     });
     await expect(staleRecords(r.dir)).rejects.toThrow();
+  });
+});
+
+// The gate's note (scripts/ci-remote.sh --gate): what the branch changed and
+// did not record, and nothing that main had before it.
+describe("leftBehind", () => {
+  const MANIFEST = (model: string) => `formal/${model}/sources.json`;
+  const only = async (dir: string, symbol: string, code: string) =>
+    json(
+      await record(
+        { sources: [{ path: CODE, symbols: { [symbol]: "" } }] },
+        files({ [CODE]: code }),
+        dir,
+      ),
+    );
+  const item = (
+    symbol: string,
+    kind: DriftItem["kind"] = "changed",
+    path = CODE,
+  ): DriftItem => ({ path, symbol, kind });
+
+  it("names each model whose listed code any commit of the diff changed, by name", async () => {
+    const r = gitRepo();
+    const base = r.commit({
+      [CODE]: F,
+      [MANIFEST("z")]: await recorded(r.dir, F),
+      [MANIFEST("a")]: await only(r.dir, "alpha", F),
+      [MANIFEST("b")]: await only(r.dir, "beta", F),
+    });
+    const first = r.commit({ [CODE]: MAIN });
+    const head = r.commit({ "server/other.ts": "export const o = 1;\n" });
+    expect(await leftBehind(r.dir, base, head)).toEqual([
+      { model: "a", items: [item("alpha")] },
+      { model: "z", items: [item("alpha")] },
+    ]);
+    // The second commit alone leaves nothing behind.
+    expect(await leftBehind(r.dir, first, head)).toEqual([]);
+  });
+
+  it("names nothing when the diff records the change, or changes only comments and format", async () => {
+    const r = gitRepo();
+    const base = r.commit({
+      [CODE]: F,
+      [MANIFEST("m")]: await recorded(r.dir, F),
+    });
+    const reflowed = r.commit({ [CODE]: `// why\n${U}` });
+    expect(await leftBehind(r.dir, base, reflowed)).toEqual([]);
+    const changed = r.commit({ [CODE]: MAIN });
+    expect(await leftBehind(r.dir, base, changed)).toEqual([
+      { model: "m", items: [item("alpha")] },
+    ]);
+    const rec = r.commit({ [MANIFEST("m")]: await recorded(r.dir, MAIN) });
+    expect(await leftBehind(r.dir, base, rec)).toEqual([]);
+  });
+
+  it("names removed code as gone, and a whole file by its path", async () => {
+    const r = gitRepo();
+    // A name that git quotes in its plain output.
+    const script = "scripts/é.sh";
+    const whole = await record(
+      { sources: [{ path: script, file: "" }] },
+      files({ [script]: "echo 1\n" }),
+      r.dir,
+    );
+    const base = r.commit({
+      [CODE]: F,
+      [script]: "echo 1\n",
+      [MANIFEST("m")]: await recorded(r.dir, F),
+      [MANIFEST("w")]: json(whole),
+    });
+    const edited = r.commit({
+      [CODE]: F.replace('export const beta = "b";\n', ""),
+      [script]: "echo 2\n",
+    });
+    expect(await leftBehind(r.dir, base, edited)).toEqual([
+      { model: "m", items: [item("beta", "gone")] },
+      { model: "w", items: [{ path: script, kind: "changed" }] },
+    ]);
+    const removed = r.commit({ [CODE]: null, [script]: null });
+    expect(await leftBehind(r.dir, base, removed)).toEqual([
+      { model: "m", items: [item("alpha", "gone"), item("beta", "gone")] },
+      { model: "w", items: [{ path: script, kind: "gone" }] },
+    ]);
+  });
+
+  it("names the code as gone when the diff renames its file and not the path in the manifest", async () => {
+    const r = gitRepo();
+    const base = r.commit({
+      [CODE]: F,
+      [MANIFEST("m")]: await recorded(r.dir, F),
+    });
+    const head = r.commit({ [CODE]: null, "server/renamed.ts": F });
+    expect(await leftBehind(r.dir, base, head)).toEqual([
+      { model: "m", items: [item("alpha", "gone"), item("beta", "gone")] },
+    ]);
+  });
+
+  // alpha is stale on main before the branch starts.
+  describe("with drift that main had before the diff", () => {
+    const MOVED = "server/x/y.ts";
+    const stale = async () => {
+      const r = gitRepo();
+      r.commit({ [CODE]: F, [MANIFEST("m")]: await recorded(r.dir, F) });
+      const base = r.commit({ [CODE]: MAIN });
+      return { ...r, base };
+    };
+
+    it("leaves it out, and names the other symbol that the diff changed", async () => {
+      const r = await stale();
+      const head = r.commit({ [CODE]: SQUASH });
+      expect(await leftBehind(r.dir, r.base, head)).toEqual([
+        { model: "m", items: [item("beta")] },
+      ]);
+    });
+
+    it("names it when the diff changes the same symbol again, or removes it", async () => {
+      const r = await stale();
+      const again = r.commit({ [CODE]: F.replace("x + 1", "x + 3") });
+      expect(await leftBehind(r.dir, r.base, again)).toEqual([
+        { model: "m", items: [item("alpha")] },
+      ]);
+      const gone = r.commit({ [CODE]: 'export const beta = "b";\n' });
+      expect(await leftBehind(r.dir, r.base, gone)).toEqual([
+        { model: "m", items: [item("alpha", "gone")] },
+      ]);
+    });
+
+    it("leaves it out when the diff only moves the code", async () => {
+      const r = await stale();
+      const moved = (await recorded(r.dir, F)).replace(CODE, MOVED);
+      const head = r.commit({
+        [CODE]: null,
+        [MOVED]: MAIN,
+        [MANIFEST("m")]: moved,
+      });
+      expect(await leftBehind(r.dir, r.base, head)).toEqual([]);
+      const more = r.commit({ [MOVED]: SQUASH });
+      expect(await leftBehind(r.dir, r.base, more)).toEqual([
+        { model: "m", items: [item("beta", "changed", MOVED)] },
+      ]);
+    });
+
+    it("names it in a model that the diff adds", async () => {
+      const r = await stale();
+      const head = r.commit({ [MANIFEST("n")]: await recorded(r.dir, F) });
+      expect(await leftBehind(r.dir, r.base, head)).toEqual([
+        { model: "n", items: [item("alpha")] },
+      ]);
+    });
+  });
+
+  it("leaves out a model of another repository, also when it lists a path that the diff changed", async () => {
+    const r = gitRepo();
+    const own = await recorded(r.dir, F);
+    const loop = json({
+      repo: "isomux-loop",
+      ...(JSON.parse(own) as Manifest),
+    });
+    const base = r.commit({
+      [CODE]: F,
+      [MANIFEST("loop")]: loop,
+      [MANIFEST("m")]: own,
+    });
+    const head = r.commit({ [CODE]: MAIN });
+    expect(await leftBehind(r.dir, base, head)).toEqual([
+      { model: "m", items: [item("alpha")] },
+    ]);
+  });
+
+  it("reads both commits from git, whatever the working tree holds", async () => {
+    const r = gitRepo();
+    const base = r.commit({
+      [CODE]: F,
+      [MANIFEST("m")]: await recorded(r.dir, F),
+    });
+    const head = r.commit({ [CODE]: MAIN });
+    r.git("checkout", "-q", base);
+    write(r.dir, MANIFEST("m"), "{");
+    expect(await leftBehind(r.dir, base, head)).toEqual([
+      { model: "m", items: [item("alpha")] },
+    ]);
+  });
+
+  // A model with a fault is never silent, and never hides another model.
+  it.each([
+    ["a manifest that is no JSON", { [MANIFEST("bad")]: "{" }],
+    ["a manifest with no sources", { [MANIFEST("bad")]: "{}" }],
+    [
+      "a listed file that names a symbol twice",
+      { "server/bad.ts": `${F}function beta() {}\n` },
+    ],
+  ])("gives a fault for %s, and still checks the others", async (_, broken) => {
+    const r = gitRepo();
+    const own = await recorded(r.dir, F);
+    const base = r.commit({
+      [CODE]: F,
+      "server/bad.ts": F,
+      [MANIFEST("bad")]: own.replace(CODE, "server/bad.ts"),
+      [MANIFEST("m")]: own,
+    });
+    const head = r.commit({ [CODE]: MAIN, ...broken });
+    expect(await leftBehind(r.dir, base, head)).toEqual([
+      { model: "bad", fault: expect.stringMatching(/\S/) },
+      { model: "m", items: [item("alpha")] },
+    ]);
+  });
+
+  it("gives a fault when the code at the base cannot be read for a model with drift", async () => {
+    const r = gitRepo();
+    const base = r.commit({
+      [CODE]: `${F}function beta() {}\n`,
+      [MANIFEST("m")]: await recorded(r.dir, F),
+    });
+    const head = r.commit({ [CODE]: MAIN });
+    expect(await leftBehind(r.dir, base, head)).toEqual([
+      { model: "m", fault: expect.stringMatching(/\S/) },
+    ]);
+  });
+
+  it("throws on a commit that does not exist", async () => {
+    const r = gitRepo();
+    const base = r.commit({
+      [CODE]: F,
+      [MANIFEST("m")]: await recorded(r.dir, F),
+    });
+    expect(await leftBehind(r.dir, base, base)).toEqual([]);
+    const none = "0123456789".repeat(4);
+    await expect(leftBehind(r.dir, none, base)).rejects.toThrow();
+    await expect(leftBehind(r.dir, base, none)).rejects.toThrow();
   });
 });

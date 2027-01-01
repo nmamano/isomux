@@ -24,6 +24,7 @@ import {
   local,
   keptLog,
   gateCommit,
+  afterRemote,
   expectFrame,
 } from "./ci-remote-fixture.ts";
 
@@ -279,14 +280,6 @@ describe("ci-remote --gate, the system prompt headroom", () => {
 // pre-push hook), here and before the remote, so a merge holds them whatever
 // its worker ran. The base is the merge base with main, or with origin/main
 // for a commit already on main.
-
-/** The lines between the last line the remote half printed and exit=<n>. */
-function afterRemote(out: string): string[] {
-  const lines = out.trimEnd().split("\n");
-  const last = lines.findLastIndex((l) => l.startsWith("remote output"));
-  expect(last, out).toBeGreaterThan(-1);
-  return lines.slice(last + 1, -1);
-}
 
 /** The size module stub and the Claude size, committed on the branch checked out. */
 function commitPrompt(f: Local, claude: number): string {

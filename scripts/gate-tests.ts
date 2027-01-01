@@ -190,6 +190,15 @@ const WALK = [
  * path -> why.
  */
 export const NOT_WHOLE_TREE: Record<string, string> = {
+  // formal/sources.ts lists the manifests of a commit with ls-tree.
+  "formal/schedules/conformance.test.ts":
+    "imports only normalizedSymbols of formal/sources.ts",
+  "formal/sources-merge.test.ts":
+    "runs the ls-tree of formal/sources.ts in a temp repo",
+  "formal/sources.test.ts":
+    "does not run the ls-tree of formal/sources.ts; PATH_LIST_TESTS has it",
+  "scripts/ci-remote-gate.test.ts":
+    "runs the ls-tree of formal/sources.ts in a temp repo",
   "scripts/prompt-headroom.test.ts":
     "prompt-headroom.ts lists a commit with ls-tree; the test runs it in a temp repo",
   "scripts/private-names.test.ts":

@@ -13,6 +13,11 @@
 //       CI refuses a recordedAt outside the commit's history.
 //   bun formal/sources.ts drift [<model>...]
 //       list what moved since the fingerprints were recorded
+//   bun formal/sources.ts since <base> [<head>]
+//       one line for each model that the diff from commit <base> to commit
+//       <head> (default: HEAD) leaves behind (leftBehind), none when there is
+//       no such model. Exits 0 either way: scripts/ci-remote.sh --gate prints
+//       the lines as a note.
 
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -296,18 +301,31 @@ export async function drift(
   read: Read,
   root: string = ROOT,
 ): Promise<DriftItem[]> {
-  const out: DriftItem[] = [];
+  const found = await driftNow(manifest, read, root);
+  return found.map(({ item }) => item);
+}
+
+// drift, each item with the fingerprint of its current text, as prettier
+// formats it (null when the code is gone).
+async function driftNow(
+  manifest: Manifest,
+  read: Read,
+  root: string,
+): Promise<{ item: DriftItem; now: string | null }[]> {
+  const out: { item: DriftItem; now: string | null }[] = [];
   for (const entry of manifest.sources) {
     const text = read(manifest.repo, entry.path);
     if (!entry.symbols) {
-      if (text === null) out.push({ path: entry.path, kind: "gone" });
-      else if (
-        fingerprint(wholeText(entry.path, text)) !== entry.file &&
-        fingerprint(
-          wholeText(entry.path, await formatted(entry.path, text, root)),
-        ) !== entry.file
-      )
-        out.push({ path: entry.path, kind: "changed" });
+      if (text === null) {
+        out.push({ item: { path: entry.path, kind: "gone" }, now: null });
+        continue;
+      }
+      if (fingerprint(wholeText(entry.path, text)) === entry.file) continue;
+      const now = fingerprint(
+        wholeText(entry.path, await formatted(entry.path, text, root)),
+      );
+      if (now !== entry.file)
+        out.push({ item: { path: entry.path, kind: "changed" }, now });
       continue;
     }
     const raw =
@@ -318,7 +336,10 @@ export async function drift(
     for (const [symbol, fp] of Object.entries(entry.symbols)) {
       const t = raw.get(symbol);
       if (t === undefined) {
-        out.push({ path: entry.path, symbol, kind: "gone" });
+        out.push({
+          item: { path: entry.path, symbol, kind: "gone" },
+          now: null,
+        });
         continue;
       }
       if (fingerprint(t) === fp) continue;
@@ -327,8 +348,9 @@ export async function drift(
         await formatted(entry.path, text!, root),
       );
       const p = pretty.get(symbol);
-      if (p === undefined || fingerprint(p) !== fp)
-        out.push({ path: entry.path, symbol, kind: "changed" });
+      const now = p === undefined ? null : fingerprint(p);
+      if (now !== fp)
+        out.push({ item: { path: entry.path, symbol, kind: "changed" }, now });
     }
   }
   return out;
@@ -531,6 +553,82 @@ export async function staleRecords(dir: string): Promise<StaleRecord[]> {
   return out;
 }
 
+// What a diff leaves behind in one model: the listed code that the diff
+// changed and the manifest at its end does not match, or why the model could
+// not be checked.
+export type LeftBehind =
+  { model: string; items: DriftItem[] } | { model: string; fault: string };
+
+// The models of <dir>'s repository that the diff from commit <base> to commit
+// <head> leaves behind, by name. Drift that <base> has already, with the same
+// record and the same code, is not the diff's, at any path. Both commits are
+// read from git, manifests included. Throws when git cannot compare them.
+export async function leftBehind(
+  dir: string,
+  base: string,
+  head: string,
+): Promise<LeftBehind[]> {
+  // -z: without it, git quotes a path that is not ASCII.
+  const paths = (...args: string[]) =>
+    execFileSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+      .split("\0")
+      .filter((p) => p !== "");
+  const changed = new Set(
+    paths("diff", "--name-only", "--no-renames", "-z", base, head, "--"),
+  );
+  const atHead = gitRead(head, {}, dir);
+  const atBase = gitRead(base, {}, dir);
+  const out: LeftBehind[] = [];
+  for (const file of paths("ls-tree", "-r", "-z", "--name-only", head)) {
+    const model = /^formal\/([^/]+)\/sources\.json$/.exec(file)?.[1];
+    if (model === undefined) continue;
+    // The manifest at one commit, less what the diff cannot have moved: with
+    // the same manifest at both commits, the entries of unchanged files.
+    const manifestAt = (read: Read): Manifest => {
+      const text = read(undefined, file);
+      if (text === null) return { sources: [] };
+      const manifest = JSON.parse(text) as Manifest;
+      const sources = manifest.sources.filter(
+        (s) => changed.has(file) || changed.has(s.path),
+      );
+      return { ...manifest, sources };
+    };
+    try {
+      const manifest = manifestAt(atHead);
+      if (manifest.repo !== undefined) continue;
+      let found = await driftNow(manifest, atHead, dir);
+      if (found.length > 0) {
+        const old = manifestAt(atBase);
+        const key = (m: Manifest, d: (typeof found)[number]) =>
+          JSON.stringify([recordKey(m, d.item), d.now]);
+        const before = new Set(
+          (await driftNow(old, atBase, dir)).map((d) => key(old, d)),
+        );
+        found = found.filter((d) => !before.has(key(manifest, d)));
+      }
+      if (found.length > 0)
+        out.push({ model, items: found.map((d) => d.item) });
+    } catch (err) {
+      const fault = err instanceof Error ? err.message : String(err);
+      out.push({ model, fault: fault.split("\n")[0] || "unknown error" });
+    }
+  }
+  return out.sort((a, b) => (a.model < b.model ? -1 : 1));
+}
+
+function leftBehindLine(left: LeftBehind): string {
+  if ("fault" in left)
+    return `⚠ formal: ${left.model}: not checked (${left.fault})`;
+  const names = left.items.map(
+    (d) => `${d.symbol ?? d.path}${d.kind === "gone" ? " (gone)" : ""}`,
+  );
+  return `⚠ formal: ${left.model} copies code that this diff changes (${names.join(", ")}): compare the model, then record it or change it`;
+}
+
 async function main(args: string[]): Promise<void> {
   const [cmd, ...rest] = args;
   const at = rest.indexOf("--at");
@@ -595,9 +693,15 @@ async function main(args: string[]): Promise<void> {
     process.exitCode = any ? 1 : 0;
     return;
   }
+  if (cmd === "since" && (rest.length === 1 || rest.length === 2)) {
+    for (const left of await leftBehind(ROOT, rest[0], rest[1] ?? "HEAD"))
+      console.log(leftBehindLine(left));
+    return;
+  }
   console.error(
     "usage: bun formal/sources.ts record <model> [--at <rev>] [--repo name=dir]\n" +
-      "       bun formal/sources.ts drift [<model>...] [--at <rev>] [--repo name=dir]",
+      "       bun formal/sources.ts drift [<model>...] [--at <rev>] [--repo name=dir]\n" +
+      "       bun formal/sources.ts since <base> [<head>]",
   );
   process.exitCode = 2;
 }
