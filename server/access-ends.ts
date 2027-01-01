@@ -32,8 +32,11 @@ export type AccessKind =
   | "run-token"
   | "app"
   | "app-token"
-  // What a member's agents use outside the office: secrets, sign-ins at MCP
-  // servers, the sign-ins of the engines.
+  // The Discord address that gets a member's pages. "push" is their phone.
+  | "page-webhook"
+  // What a member's agents use outside the office: variables, secrets,
+  // sign-ins at MCP servers, the sign-ins and API keys of the engines.
+  | "variable"
   | "secret"
   | "mcp-sign-in"
   | "engine-sign-in"
@@ -47,7 +50,13 @@ export type AccessEvent =
   | "backup-restored"
   // The first start of a new office from a copy of this one (task 63490736),
   // tried in the new office; there is no undo. The old office does not change.
-  | "office-copied";
+  | "office-copied"
+  // By an owner, or by the member; the undo is the restore. The heir is the
+  // office owner who gets what passes on.
+  | "member-removed"
+  // The operator's sign-out of one member on the host (POST /admin/revoke);
+  // there is no undo.
+  | "signed-out-on-host";
 
 // What a try shows after the event, and again after its undo.
 export type Fate =
@@ -57,6 +66,15 @@ export type Fate =
   | { is: "held"; needs?: string }
   // Ends with the access that it came from.
   | { is: "endsWith"; kind: AccessKind }
+  // Goes on as the heir's, with the heir's rights. The undo gives it back to
+  // the member, and what was off stays off. `runs`: "no" is off until its owner
+  // turns it on; "with a live agent" is off when no live agent made it.
+  // `fresh`: it passes with a new credential, and the old one never works again.
+  | {
+      is: "passesTo heir";
+      runs: "yes" | "no" | "with a live agent";
+      fresh?: true;
+    }
   | { is: "stays"; why: string; needs?: string }
   | { is: "notApplicable"; why: string };
 
@@ -68,57 +86,85 @@ const stays = (why: string) => ({ is: "stays", why }) as const;
 const ENTER_SECRET =
   "An owner enters the client secret of company sign-in, tests it and turns it on.";
 const notApplicable = (why: string) => ({ is: "notApplicable", why }) as const;
+const passes = <R extends "yes" | "no" | "with a live agent">(runs: R) =>
+  ({ is: "passesTo heir", runs }) as const;
+const passesFresh = <R extends "yes" | "no" | "with a live agent">(runs: R) =>
+  ({ is: "passesTo heir", runs, fresh: true }) as const;
+const WORK_GOES_ON =
+  "The sign-out ends how the person comes in, not the work of their agents.";
+const OTHERS_USE_IT =
+  "Other services depend on it. The operator's answer counts it.";
 
 export const ACCESS_ENDS = {
   session: {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "app-session": {
     "office-locked": endsWith("session"),
     "backup-restored": endsWith("session"),
     "office-copied": endsWith("session"),
+    "member-removed": endsWith("session"),
+    "signed-out-on-host": endsWith("session"),
   },
   phone: {
     "office-locked": endsWith("session"),
     "backup-restored": endsWith("session"),
     "office-copied": endsWith("session"),
+    "member-removed": endsWith("session"),
+    "signed-out-on-host": endsWith("session"),
   },
   "live-socket": {
     "office-locked": endsWith("session"),
     "backup-restored": endsWith("session"),
     "office-copied": endsWith("session"),
+    "member-removed": endsWith("session"),
+    "signed-out-on-host": endsWith("session"),
   },
   terminal: {
     "office-locked": endsWith("live-socket"),
     "backup-restored": endsWith("live-socket"),
     "office-copied": endsWith("live-socket"),
+    "member-removed": endsWith("live-socket"),
+    "signed-out-on-host": endsWith("live-socket"),
   },
   "editor-watch": {
     "office-locked": endsWith("live-socket"),
     "backup-restored": endsWith("live-socket"),
     "office-copied": endsWith("live-socket"),
+    "member-removed": endsWith("live-socket"),
+    "signed-out-on-host": endsWith("live-socket"),
   },
   "sign-in-link": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "device-link": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "confirm-link": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "email-code": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "sign-in-email": {
     "office-locked": held,
@@ -132,6 +178,8 @@ export const ACCESS_ENDS = {
       why: "The members sign in again with it.",
       needs: "An owner enters the office's mail account.",
     },
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "company-account": {
     "office-locked": { is: "held", needs: ENTER_SECRET },
@@ -145,31 +193,45 @@ export const ACCESS_ENDS = {
       why: "It names who a member is. Company sign-in starts turned off.",
       needs: ENTER_SECRET,
     },
+    "member-removed": held,
+    "signed-out-on-host": gone,
   },
   "setup-key": {
     "office-locked": notApplicable("An office with an owner has none."),
     "backup-restored": notApplicable("An office with an owner has none."),
     "office-copied": notApplicable("An office with an owner has none."),
+    "member-removed": notApplicable("An office with an owner has none."),
+    "signed-out-on-host": notApplicable("An office with an owner has none."),
   },
   "api-token": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": stays(OTHERS_USE_IT),
   },
   "agent-token": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": passesFresh("yes"),
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   "run-token": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
+  // The office takes it only from its own machine, where a removed member has no
+  // shell, so it passes on as it is.
   "app-token": {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": passes("yes"),
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   app: {
     "office-locked": held,
@@ -178,67 +240,108 @@ export const ACCESS_ENDS = {
       is: "held",
       needs: "The app starts turned off. A member turns it on.",
     },
+    "member-removed": passes("with a live agent"),
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   pairing: {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "pairing-code": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   "move-code": {
     "office-locked": gone,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   schedule: {
     "office-locked": held,
     "backup-restored": stays("The office's work goes on."),
     "office-copied": { is: "held", needs: "A member turns it on." },
+    "member-removed": passes("no"),
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   "scheduled-message": {
     "office-locked": held,
     "backup-restored": stays("The office's work goes on."),
     "office-copied": gone,
+    "member-removed": passes("yes"),
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   webhook: {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": passesFresh("no"),
+    "signed-out-on-host": stays(OTHERS_USE_IT),
   },
   "chat-bridge": {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
+  },
+  "page-webhook": {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
+  },
+  // The removal keeps it whole beside the member's record, for the restore.
+  variable: {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+    "member-removed": held,
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   push: {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": gone,
   },
   secret: {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   "mcp-sign-in": {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   "engine-sign-in": {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   // In one database with the conversations, which a backup copies without it.
   "opencode-sign-in": {
     "office-locked": held,
     "backup-restored": gone,
     "office-copied": gone,
+    "member-removed": gone,
+    "signed-out-on-host": stays(WORK_GOES_ON),
   },
   "os-user": {
     "office-locked": notApplicable(
@@ -249,6 +352,12 @@ export const ACCESS_ENDS = {
     ),
     "office-copied": notApplicable(
       "Root makes it on the machine; the member rig tests it.",
+    ),
+    "member-removed": notApplicable(
+      "The removal is refused while they have one.",
+    ),
+    "signed-out-on-host": notApplicable(
+      "The sign-out ends how the person comes in, not where their agents run.",
     ),
   },
 } as const satisfies Record<AccessKind, Record<AccessEvent, Fate>>;

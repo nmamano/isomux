@@ -30,13 +30,13 @@ export const STATE_ENTRIES: Record<string, readonly AccessKind[] | null> = {
   telegram: ["chat-bridge"],
   gmail: ["chat-bridge"],
   "web-push.json": ["push"],
-  "pager-settings.json": ["push"],
+  "pager-settings.json": ["page-webhook"],
   // What agents use outside the office.
   secrets: ["secret", "mcp-sign-in"],
-  "user-env": ["secret"],
-  "office-env": ["secret"],
+  "user-env": ["variable"],
+  "office-env": ["variable"],
   "mcp-servers": ["secret"],
-  "removed-members": ["secret"],
+  "removed-members": ["variable"],
   "browser-profiles": ["secret"],
   "provider-homes": ["engine-sign-in"],
   "provider-keys": ["engine-sign-in"],
@@ -64,6 +64,8 @@ export const STATE_ENTRIES: Record<string, readonly AccessKind[] | null> = {
   "office.sqlite": null,
   "office.sqlite-shm": null,
   "office.sqlite-wal": null,
+  "provider-fallback.json": null,
+  "removed-members.json": null,
   "turns-in-flight.json": null,
 };
 

@@ -10,6 +10,7 @@ import { appRegistry } from "../app-registry.ts";
 import { EXTENSION_SOCKET_PATH } from "../browser-extension-service.ts";
 import * as managers from "../office-managers.ts";
 import { writeBot, writeRoutes } from "../telegram/store.ts";
+import { getUserByName } from "../users.ts";
 import { webhookRegistry } from "../webhooks/registry.ts";
 import { parsePairingKey } from "../../companion/office.ts";
 import { BROWSER_EXTENSION_PROTOCOL } from "../../shared/browser-extension-protocol.ts";
@@ -59,6 +60,24 @@ export const asAnna = (
   path: string,
   body?: unknown,
 ) => api(o.srv, path, { method, session: o.sessions.Anna, body });
+
+export async function asAgent(
+  o: AnnasOffice,
+  token: string,
+  method: string,
+  path: string,
+  body: unknown,
+) {
+  const res = await o.srv.http(path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as unknown };
+}
 
 // ---- Devices: a browser with the extension, a computer with the companion ----
 
@@ -202,8 +221,13 @@ export async function stopTheApp(): Promise<void> {
 export async function theApp(o: AnnasOffice) {
   if (!appRegistry.get("hello")) {
     await registerApp(o.srv, await anAgentToken(o.srv), "hello");
-    grantMemberAppRoom(o.srv, "Anna");
+    // An owner sees every room, and has no list of them.
+    if (getUserByName("Anna")?.role !== "owner")
+      grantMemberAppRoom(o.srv, "Anna");
   }
+  // A copied office starts with its apps off.
+  const { state } = o.srv.appSupervisor.states(["hello"]).get("hello")!;
+  if (state !== "running") await ok(asAnna(o, "POST", "/api/apps/hello/start"));
   const { hostLabel, port } = appRegistry.get("hello")!;
   app ??= Bun.serve({
     port,
@@ -247,9 +271,15 @@ export async function appSession(o: AnnasOffice): Promise<Credential> {
 
 // ---- Work that comes with nobody there ----
 
-// Anna's schedule, every 5 minutes.
-export const schedule = (o: AnnasOffice, userId: string, prompt = "report") =>
+// Anna's schedule, every 5 minutes; `madeBy`: the agent of hers that made it.
+export const schedule = (
+  o: AnnasOffice,
+  userId: string,
+  prompt = "report",
+  madeBy?: string,
+) =>
   managers.cronjobManager.addCronjob({
+    ...(madeBy ? { createdByAgentId: madeBy } : {}),
     name: "Report",
     schedule: { type: "interval", minutes: 5 },
     prompt,
@@ -304,23 +334,30 @@ export function scheduleTimer(): () => void {
 }
 
 // Anna's webhook to an agent of hers. `call` is one signed delivery: its status.
+// It signs with the secret that Anna got, or with `secret`. `token`: of the agent
+// that makes it.
 let hooks = 0;
 export async function webhook(
   o: AnnasOffice,
   agentId: string,
-): Promise<{ call(): Promise<number> }> {
+  token?: string,
+): Promise<{ id: string; call(secret?: string): Promise<number> }> {
+  const body = {
+    name: `builds-${++hooks}`,
+    scheme: "github-hmac-sha256",
+    rules: [{ event: "push", args: {} }],
+    target: { kind: "agent", agentId },
+  };
   const hook = (await ok(
-    asAnna(o, "POST", "/api/webhooks", {
-      name: `builds-${++hooks}`,
-      scheme: "github-hmac-sha256",
-      rules: [{ event: "push", args: {} }],
-      target: { kind: "agent", agentId },
-    }),
+    token
+      ? asAgent(o, token, "POST", "/api/webhooks", body)
+      : asAnna(o, "POST", "/api/webhooks", body),
   )) as unknown as WebhookWire;
-  const secret = webhookRegistry.readSecret(hook.id)!;
+  const first = webhookRegistry.readSecret(hook.id)!;
   let n = 0;
   return {
-    call: async () => {
+    id: hook.id,
+    call: async (secret = first) => {
       const body = JSON.stringify({ n: ++n });
       const res = await fetch(`${o.srv.baseUrl}/hooks/${hook.id}`, {
         method: "POST",

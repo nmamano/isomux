@@ -4,10 +4,11 @@
 // the office's own routes. Each one works; then one event comes, and each is
 // tried again. ACCESS_ENDS says what must be true, and nothing here says it a
 // second time: a kind without a maker fails the type check, and a box that is
-// wrong shows as its row. A new one of each kind that is gone must work, so a
+// wrong shows as its row. A member's event comes to every member but the owner
+// Morgan, who is the heir. A new one of each kind that is gone must work, so a
 // refusal is never that of a try that no longer fits the office. Zero LLM.
 
-import { afterEach, beforeAll, expect, it } from "bun:test";
+import { afterEach, beforeAll, expect, it, spyOn } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -27,8 +28,18 @@ import {
   type Fate,
 } from "../access-ends.ts";
 import { appRegistry } from "../app-registry.ts";
+import {
+  openCodeDatabasePath,
+  openCodeProfilePaths,
+} from "../backends/opencode/profile-paths.ts";
+import {
+  readClaudeCloudEntry,
+  saveClaudeCloudEntry,
+} from "../claude-cloud-entries.ts";
 import { STATE_ROOT } from "../config.ts";
-import { getAgentTokenRaw, mintRunToken } from "../identity/tokens.ts";
+import { readBots, writeBots } from "../discord/store.ts";
+import * as googleApi from "../gmail/google.ts";
+import { getAgentTokenRaw, getRunTokenRaw } from "../identity/tokens.ts";
 import { lockdownApps } from "../lockdown-apps.ts";
 import { BACKUP_EXCLUSIONS } from "../backup-exclusions.ts";
 import {
@@ -44,14 +55,25 @@ import { moveScope } from "../office-move-scope.ts";
 import { applyLockEffects } from "../locked-office.ts";
 import * as managers from "../office-managers.ts";
 import { lockStopStep } from "../office-lockdown-route.ts";
+import { profileKeyForOwner } from "../opencode-profile-keys.ts";
+import {
+  readProviderApiKey,
+  saveProviderApiKey,
+} from "../provider-api-keys.ts";
 import { personalProviderHome } from "../provider-homes.ts";
 import { endSignInsOfRestoredCopy } from "../restored-copy.ts";
+import { createSecretStore } from "../secret-store.ts";
+import { readManagedUserEnv } from "../user-env.ts";
+import { listUsers } from "../users.ts";
+import { webhookRegistry } from "../webhooks/registry.ts";
+import { readLink, writeLink } from "../whatsapp/store.ts";
 import type { AgentInfo } from "../../shared/types.ts";
 import {
   COMPUTER,
   EXTENSION,
   apiToken,
   appSession,
+  asAgent,
   asAnna,
   holdTimers,
   nextSlot,
@@ -62,17 +84,18 @@ import {
   scheduleTimer,
   stopTheApp,
   telegramGroup,
-  theApp,
   webhook,
   type Credential,
 } from "./access-makers.ts";
 import { grantMemberAppRoom } from "./app-host-test-kit.ts";
 import {
   Browser,
+  account,
   adminLink,
   adminSession,
   anotherSession,
   api,
+  connect,
   connectedOffice,
   goLive,
   idOf,
@@ -80,6 +103,7 @@ import {
   newProvider,
   officePath,
   resetCompanyFixture,
+  until,
   warmUp,
 } from "./company-sign-in-fixture.ts";
 import {
@@ -96,6 +120,7 @@ import {
 } from "./email-sign-in-fixture.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
+import { FakeGoogle } from "./gmail-fake-api.ts";
 import type { TestServer } from "./harness.ts";
 import { move, moveCode, pairedMove } from "./office-move-calls.ts";
 import {
@@ -111,6 +136,8 @@ import {
 import { STATE_ENTRIES, unnamedState } from "./state-census.ts";
 import { browserDevice } from "./web-push-receiver.ts";
 
+// A turn with this text does not end by itself.
+const GOES_ON = "it-goes-on";
 let copy: BackupCopy | null = null;
 const undo: (() => void)[] = [];
 beforeAll(warmUp, 30_000);
@@ -124,13 +151,24 @@ afterEach(async () => {
 
 // ---- The office ----
 
-// Anna is a member with an agent, Carla signs in with a company account, and
-// each member with an address is made with it. After an event `srv` and
-// `sessions` are the new ones.
-async function everyOffice(moveBy: typeof moveCode) {
+// Anna has an agent, Carla signs in with a company account, and each member with
+// an address is made with it. After an event `srv` and `sessions` are the new
+// ones.
+async function everyOffice({ moveBy, anna: role = "owner" }: Trigger) {
+  const dir = mkdtempSync(join(tmpdir(), "access-ends-"));
+  undo.push(() => rmSync(dir, { recursive: true, force: true }));
+  const socketPath = join(dir, "admin.sock");
   const sent = { push: 0, page: 0 };
   const turns: string[] = [];
   undo.push(holdTimers());
+  // Each boot makes its own: none may reach Google.
+  const google = new FakeGoogle(() => Date.now());
+  google.box.labels.push({ id: "Label_1", name: "Bills" });
+  const { createGoogleApi } = googleApi;
+  const spy = spyOn(googleApi, "createGoogleApi").mockImplementation((deps) =>
+    createGoogleApi({ ...deps, fetch: google.fetch }),
+  );
+  undo.push(() => spy.mockRestore());
   const made = await connectedOffice(["Carla"], newProvider(), {
     switchOn: true,
     server: {
@@ -138,11 +176,12 @@ async function everyOffice(moveBy: typeof moveCode) {
         session: {
           onSend: (text, _a, s) => {
             turns.push(text);
-            s.completeTurn({ text: "ok" });
+            if (!text.includes(GOES_ON)) s.completeTurn({ text: "ok" });
           },
         },
       }),
       startServer: {
+        adminSocket: { socketPath, readPeerUid: () => 0 },
         rescue: { requestStop: () => {}, move: move() },
         pagerFetch: async () => {
           sent.page += 1;
@@ -157,40 +196,57 @@ async function everyOffice(moveBy: typeof moveCode) {
   });
   const { srv } = made;
   made.sessions.Anna = (await srv.seedMember("Anna")).rawSessionId;
-  grantMemberAppRoom(srv, "Anna");
-  const spawn = async (name: string, userId: string): Promise<AgentInfo> => {
-    const info = await srv.agentManager.spawn(
-      name,
-      srv.workDir,
-      "default",
-      undefined,
-      undefined,
-      srv.agentManager.getRooms()[0].id,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      "claude",
-      undefined,
-      userId,
+  if (role === "member") grantMemberAppRoom(srv, "Anna");
+  else
+    await ok(
+      api(srv, "/api/users/Anna", {
+        method: "PATCH",
+        session: made.owner.rawSessionId,
+        // An owner has no list of rooms.
+        body: { role, allowedRooms: [] },
+      }),
     );
-    if (!info) throw new Error(`spawn ${name} returned null`);
-    return info;
-  };
   const anna = idOf("Anna");
   return {
     ...made,
     sent,
     turns,
+    google,
     anna,
-    agent: await spawn("Helper", anna),
-    other: await spawn("Other", idOf("Morgan")),
+    agent: await spawnFor(srv, "Helper", anna),
+    other: await spawnFor(srv, "Other", idOf("Morgan")),
+    socketPath,
     tick: scheduleTimer(),
     members: 0,
     moveBy,
   };
 }
 type Office = Awaited<ReturnType<typeof everyOffice>>;
+
+async function spawnFor(
+  srv: TestServer,
+  name: string,
+  userId: string,
+): Promise<AgentInfo> {
+  const info = await srv.agentManager.spawn(
+    name,
+    srv.workDir,
+    // A schedule that it makes has at most its rights.
+    "bypassPermissions",
+    undefined,
+    undefined,
+    srv.agentManager.getRooms()[0].id,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "claude",
+    undefined,
+    userId,
+  );
+  if (!info) throw new Error(`spawn ${name} returned null`);
+  return info;
+}
 
 // The office booted again. Its owner comes back by a link from the host.
 async function comesBack(
@@ -213,8 +269,15 @@ interface Thing extends Credential {
   // How it is tried while the office is locked: by its request, before the
   // office stops, or at rest, after it. Without: it needs a running office.
   locked?: "request" | "at rest";
-  // What a member does before it works again (Fate `needs`).
+  // What an owner does before it works again: Fate `needs`, or what passed to
+  // the heir and is off.
   again?(): Promise<void>;
+  // For what can pass to the heir: whose it is now, and a use of it with the
+  // credential that the office has for it now.
+  owner?(): string | null | undefined;
+  current?(): Promise<unknown>;
+  // An app that no live agent made.
+  noLiveAgent?: true;
 }
 interface Maker {
   name: string;
@@ -223,6 +286,11 @@ interface Maker {
   // Its use moves the clock, so it is made first and tried last: a code that
   // ran out would pass for one that the event ended.
   clock?: true;
+  // Only an owner can make one.
+  byOwner?: true;
+  // The files that a member's connection leaves. No boot may follow: it would
+  // call the real service.
+  noBoot?: true;
   make(o: Office): Promise<Thing>;
 }
 
@@ -250,12 +318,17 @@ const link = (o: Office, token: string): Thing =>
   });
 const linkOf = async (r: Promise<Record<string, unknown>>) =>
   officePath(String((await r).url))!.slice("/i/".length);
-// Work of the office, that shows in a count.
+// Work of the office, that shows in a count: in under 0.1 s, when it comes. A try
+// that must work waits longer for a busy machine; one that must be refused
+// waits all of its time.
+const WAIT_MS = { works: 1_000, refused: 300 };
+let waitMs = WAIT_MS.works;
 const work = (count: () => number, once: () => Promise<unknown>): Thing => ({
   use: async () => {
     const before = count();
     const said = await once();
-    for (let i = 0; i < 200 && count() === before; i++) await Bun.sleep(5);
+    const end = performance.now() + waitMs;
+    while (count() === before && performance.now() < end) await Bun.sleep(5);
     return count() > before ? "open" : (said ?? "nothing came");
   },
 });
@@ -268,12 +341,130 @@ const someone = async (o: Office) => {
   const name = `Member${++o.members}`;
   const email = `${name.toLowerCase()}@example.com`;
   const made = await confirmedMember(o.srv, o.owner, name, email);
+  o.sessions[name] = made.session;
   return { name, email, ...made };
 };
 // This office at each call: the move's helpers keep the server they get.
 const now = (o: Office) =>
   new Proxy({} as TestServer, { get: (_t, key) => Reflect.get(o.srv, key) });
 const device = (it: Credential): Thing => ({ ...it, locked: "request" });
+// Who manages this agent now.
+const managerOf = (o: Office, agentId: string) => () =>
+  o.srv.agentManager.getAgent(agentId)?.manager;
+const patch = (o: Office, path: string, body: unknown) =>
+  ok(
+    api(o.srv, path, { method: "PATCH", session: o.owner.rawSessionId, body }),
+  );
+
+// An app of Anna's of its own: by an agent that lives, by one that was killed
+// before, or in the browser.
+type AppBy = "a live agent" | "a killed agent" | "the browser";
+const APPS_BY: AppBy[] = ["a live agent", "a killed agent", "the browser"];
+async function anApp(o: Office, by: AppBy): Promise<string> {
+  const name = `app-${++o.members}`;
+  const body = {
+    name,
+    command: "bun run serve.ts",
+    memoryMb: 256,
+    cpus: 0.5,
+    cwd: o.srv.workDir,
+  };
+  if (by === "the browser") await ok(asAnna(o, "POST", "/api/apps", body));
+  else {
+    const { id } =
+      by === "a live agent"
+        ? o.agent
+        : await spawnFor(o.srv, `Maker ${name}`, o.anna);
+    await ok(asAgent(o, getAgentTokenRaw(id)!, "POST", "/api/apps", body));
+    if (by === "a killed agent") await o.srv.agentManager.kill(id);
+  }
+  return name;
+}
+const appOwner = (name: string) => () => appRegistry.get(name)?.username;
+
+async function aSecret(o: Office): Promise<string> {
+  const name = `TOKEN_${++o.members}`;
+  await ok(
+    asAnna(o, "POST", "/api/users/Anna/secrets", {
+      name,
+      value: "the-value-of-it-1234",
+      hosts: ["api.example.com"],
+      form: { kind: "authorization" },
+    }),
+  );
+  return name;
+}
+
+async function aSchedule(o: Office, madeBy?: string): Promise<Thing> {
+  const text = aLine();
+  const { id } = schedule(o, o.anna, text, madeBy);
+  const runs = () => managers.cronjobManager.getRunsForCronjob(id);
+  return {
+    ...work(lines(o, text), async () => {
+      // The slot before it can have come with that of another schedule.
+      await until(() => runs().every((run) => run.status !== "running"));
+      nextSlot(id, o.tick);
+    }),
+    owner: () =>
+      managers.cronjobManager.listCronjobs().find((job) => job.id === id)
+        ?.username,
+    again: async () => void (await patch(o, `/api/cronjobs/${id}`, ON)),
+  };
+}
+const ON = { enabled: true };
+async function aWebhook(o: Office, token?: string): Promise<Thing> {
+  const { id, call } = await webhook(o, o.agent.id, token);
+  const delivery = async (secret?: string) => {
+    const status = await call(secret);
+    return status === 202 ? "open" : status;
+  };
+  return {
+    locked: "request",
+    use: () => delivery(),
+    current: () => delivery(webhookRegistry.readSecret(id)!),
+    owner: () => webhookRegistry.get(id)?.username,
+    again: async () => void (await patch(o, `/api/webhooks/${id}`, ON)),
+  };
+}
+
+// Anna's pages go to a Discord address; `agentId` pages her.
+const setPageAddress = (o: Office) =>
+  void managers.pagerSettings.update(o.anna, {
+    webhookUrl: `https://discord.com/api/webhooks/${"1".repeat(18)}/token`,
+    repeatMinutes: null,
+  });
+async function page(o: Office, agentId: string): Promise<void> {
+  // Past the space between two sends.
+  later(0.1);
+  await ok(
+    asAgent(
+      o,
+      getAgentTokenRaw(agentId)!,
+      "POST",
+      `/api/agents/${agentId}/asks`,
+      { text: "Now?", page: true },
+    ),
+  );
+}
+
+// A value that the office keeps for a member in a file of its own.
+const kept = (
+  name: string,
+  save: (o: Office) => void,
+  there: (o: Office) => boolean,
+): Maker => ({
+  name,
+  make: async (o) => {
+    save(o);
+    return { use: async () => (there(o) ? "open" : "not there") };
+  },
+});
+const apiKey = (engine: "claude" | "codex"): Maker =>
+  kept(
+    `a member's own API key for ${engine}`,
+    (o) => saveProviderApiKey(engine, { userId: o.anna }, "sk-test-key"),
+    (o) => readProviderApiKey(engine, { userId: o.anna }) === "sk-test-key",
+  );
 // The file that an engine's own program writes at a sign-in.
 const signInFile = (name: string, file: (o: Office) => string): Maker => ({
   name,
@@ -371,6 +562,17 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
       },
     },
     {
+      name: "a link that Anna made for the owner",
+      byOwner: true,
+      make: async (o) =>
+        link(
+          o,
+          await linkOf(
+            ok(asAnna(o, "POST", "/api/invites", { userId: idOf("Morgan") })),
+          ),
+        ),
+    },
+    {
       name: "a link from the host",
       make: async (o) => link(o, await adminLink((await someone(o)).name)),
     },
@@ -387,7 +589,7 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
       name: "the link in the mail to a new address",
       make: async (o) => {
         const name = `Member${++o.members}`;
-        await o.srv.seedMember(name);
+        o.sessions[name] = (await o.srv.seedMember(name)).rawSessionId;
         const email = `${name.toLowerCase()}@example.com`;
         await setEmail(o.srv, o.owner, name, email);
         return link(o, tokenOf(mailsTo(email, "confirm")[0]));
@@ -418,6 +620,7 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
   "sign-in-email": [
     {
       name: "a member's address",
+      clock: true,
       make: async (o) => {
         const { email } = await someone(o);
         const mails = () => mailsTo(email, "signIn").length;
@@ -425,6 +628,8 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
           locked: "request",
           use: async () => {
             const before = mails();
+            // An address gets one mail a minute.
+            later(1.1);
             const res = await wallAndWait(o.srv, email);
             return mails() > before ? "open" : [res.status, "no mail"];
           },
@@ -436,18 +641,23 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
   "company-account": [
     {
       name: "Carla's account",
-      make: async (o) => ({
-        locked: "request",
-        use: async () => {
-          const b = new Browser(o.srv);
-          const res = await b.get("/auth/company?next=%2F");
-          if (res.status !== 303) return res.status;
-          await b.get(b.back(o.p, res.headers.get("location")));
-          return b.user() === "Carla" ? "open" : "not signed in";
-        },
-        // The secret, a test sign-in, and the switch.
-        again: () => goLive(o.srv, o.owner, o.p),
-      }),
+      make: async (o) => {
+        const { rawSessionId } = o.owner;
+        if (!(await account(o.srv, rawSessionId, "Carla")).connected)
+          await connect(o.srv, await anotherSession("Carla"), "Carla", o.p);
+        return {
+          locked: "request",
+          use: async () => {
+            const b = new Browser(o.srv);
+            const res = await b.get("/auth/company?next=%2F");
+            if (res.status !== 303) return res.status;
+            await b.get(b.back(o.p, res.headers.get("location")));
+            return b.user() === "Carla" ? "open" : "not signed in";
+          },
+          // The secret, a test sign-in, and the switch.
+          again: () => goLive(o.srv, o.owner, o.p),
+        };
+      },
     },
   ],
   "setup-key": "an office with an owner has none: setup-key.test.ts",
@@ -457,48 +667,59 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
   "agent-token": [
     {
       name: "the token of an agent",
-      make: async (o) => bearer(o, "/api/tasks", getAgentTokenRaw(o.agent.id)),
-    },
-  ],
-  "run-token": [
-    {
-      name: "the token of a run",
-      make: async (o) =>
-        bearer(o, "/api/tasks", mintRunToken("a-schedule", "a-run", o.anna)),
-    },
-  ],
-  "app-token": [
-    {
-      name: "the token of an app",
       make: async (o) => {
-        const { name } = await theApp(o);
-        const token = o.srv.appSupervisor.tokenFiles.get(name) ?? null;
-        return bearer(o, "/api/app/asks", token);
-      },
-    },
-  ],
-  app: [
-    {
-      name: "an app that runs",
-      make: async (o) => {
-        const { name } = await theApp(o);
+        const { id } = o.agent;
+        const mine = () => bearer(o, "/api/tasks", getAgentTokenRaw(id));
         return {
-          locked: "at rest",
-          use: async () => {
-            const { state } = o.srv.appSupervisor.states([name]).get(name)!;
-            return state === "running" ? "open" : state;
-          },
-          again: async () =>
-            void (await ok(
-              api(o.srv, `/api/apps/${name}/start`, {
-                method: "POST",
-                session: o.owner.rawSessionId,
-              }),
-            )),
+          ...mine(),
+          current: () => mine().use(),
+          owner: managerOf(o, id),
         };
       },
     },
   ],
+  "run-token": [
+    {
+      name: "the token of a run that goes on",
+      make: async (o) => {
+        const job = schedule(o, o.anna, `${aLine()} ${GOES_ON}`);
+        const { id } = managers.cronjobManager.runCronjobNow(job.id, "Anna")!;
+        await until(() => getRunTokenRaw(job.id, id) !== null);
+        return bearer(o, "/api/tasks", getRunTokenRaw(job.id, id));
+      },
+    },
+  ],
+  "app-token": APPS_BY.map((by) => ({
+    name: `the token of an app by ${by}`,
+    make: async (o) => {
+      const name = await anApp(o, by);
+      const token = o.srv.appSupervisor.tokenFiles.get(name) ?? null;
+      return { ...bearer(o, "/api/app/asks", token), owner: appOwner(name) };
+    },
+  })),
+  app: APPS_BY.map((by) => ({
+    name: `an app by ${by}`,
+    make: async (o) => {
+      const name = await anApp(o, by);
+      return {
+        locked: "at rest",
+        ...(by === "a live agent" ? {} : { noLiveAgent: true }),
+        use: async () => {
+          const { state } = o.srv.appSupervisor.states([name]).get(name)!;
+          return state === "running" ? "open" : state;
+        },
+        owner: appOwner(name),
+        again: async () =>
+          void (await ok(
+            api(o.srv, `/api/apps/${name}/start`, {
+              method: "POST",
+              session: o.owner.rawSessionId,
+              body: {},
+            }),
+          )),
+      };
+    },
+  })),
   pairing: [
     {
       name: "a paired browser",
@@ -525,24 +746,20 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
   "move-code": [
     {
       name: "a move code, or the new office that paired with it",
-      make: async (o) => device(await o.moveBy(now(o), o.owner.rawSessionId)),
+      byOwner: true,
+      make: async (o) => device(await o.moveBy(now(o), o.sessions.Anna)),
     },
   ],
   schedule: [
     {
-      name: "a schedule",
+      name: "a schedule of a member's",
       clock: true,
-      make: async (o) => {
-        const text = aLine();
-        const job = schedule(o, o.anna, text);
-        return {
-          ...work(lines(o, text), async () => nextSlot(job.id, o.tick)),
-          again: async () =>
-            void (await ok(
-              asAnna(o, "PATCH", `/api/cronjobs/${job.id}`, { enabled: true }),
-            )),
-        };
-      },
+      make: (o) => aSchedule(o),
+    },
+    {
+      name: "a schedule that their agent made",
+      clock: true,
+      make: (o) => aSchedule(o, o.agent.id),
     },
   ],
   "scheduled-message": [
@@ -560,26 +777,21 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
           deliverAt,
         });
         expect(r.ok).toBe(true);
-        return work(lines(o, text), async () => {
-          later(Math.max(0, deliverAt - Date.now()) / 60_000 + 0.1);
-          managers.scheduledMessageManager.tick();
-        });
+        return {
+          ...work(lines(o, text), async () => {
+            later(Math.max(0, deliverAt - Date.now()) / 60_000 + 0.1);
+            managers.scheduledMessageManager.tick();
+          }),
+          owner: managerOf(o, o.agent.id),
+        };
       },
     },
   ],
   webhook: [
+    { name: "a webhook of a member's", make: (o) => aWebhook(o) },
     {
-      name: "a webhook",
-      make: async (o) => {
-        const hook = await webhook(o, o.agent.id);
-        return {
-          locked: "request",
-          use: async () => {
-            const status = await hook.call();
-            return status === 202 ? "open" : status;
-          },
-        };
-      },
+      name: "a webhook that their agent made",
+      make: (o) => aWebhook(o, getAgentTokenRaw(o.agent.id)!),
     },
   ],
   "chat-bridge": [
@@ -591,6 +803,49 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
         const text = aLine();
         return work(lines(o, text), async () => group.say(text));
       },
+    },
+    {
+      name: "a Gmail sign-in",
+      make: async (o) => {
+        // The end of one sign-in ends every sign-in of its Google project.
+        const key = o.google.client({ project: `${++o.members}` });
+        const begun = managers.gmailSupervisor.signIn(o.anna, {
+          clientId: key.id,
+          clientSecret: key.secret,
+          keyType: "desktop",
+        });
+        if (!begun.ok) throw new Error(begun.error);
+        const back = o.google.consent(begun.res.url);
+        const done = await managers.gmailSupervisor.finish(o.anna, back);
+        expect(done.ok).toBe(true);
+        // The office asks Google for the labels of the mailbox.
+        return {
+          use: async () =>
+            (await managers.gmailSupervisor.labels(o.anna)).length > 0
+              ? "open"
+              : "no mailbox",
+        };
+      },
+    },
+    {
+      ...kept(
+        "the token of a Discord bot",
+        (o) =>
+          writeBots(STATE_ROOT, o.anna, [
+            { id: "1100000000000000001", name: "Bot", token: "t", addedAt: 1 },
+          ]),
+        (o) => readBots(STATE_ROOT, o.anna).length > 0,
+      ),
+      noBoot: true,
+    },
+    {
+      ...kept(
+        "a WhatsApp link",
+        (o) =>
+          writeLink(STATE_ROOT, o.anna, { phone: "447700900123", linkedAt: 1 }),
+        (o) => readLink(STATE_ROOT, o.anna) !== null,
+      ),
+      noBoot: true,
     },
   ],
   push: [
@@ -614,51 +869,82 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
         );
       },
     },
+  ],
+  "page-webhook": [
     {
-      name: "a page to Discord",
+      name: "a new page to Discord",
       clock: true,
       make: async (o) => {
-        managers.pagerSettings.update(o.anna, {
-          webhookUrl: `https://discord.com/api/webhooks/${"1".repeat(18)}/token`,
-          repeatMinutes: null,
-        });
+        setPageAddress(o);
+        return work(
+          () => o.sent.page,
+          () => page(o, o.agent.id),
+        );
+      },
+    },
+    {
+      name: "the end of a page that was open, when its agent goes",
+      once: true,
+      clock: true,
+      make: async (o) => {
+        setPageAddress(o);
+        const { id } = await spawnFor(o.srv, `Pager ${++o.members}`, o.anna);
+        const before = o.sent.page;
+        await page(o, id);
+        await until(() => o.sent.page > before);
         return work(
           () => o.sent.page,
           async () => {
-            // Past the space between two sends.
             later(0.1);
-            const res = await o.srv.http(`/api/agents/${o.agent.id}/asks`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${getAgentTokenRaw(o.agent.id)}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({ text: "Now?", page: true }),
-            });
-            expect(res.status).toBe(201);
+            await o.srv.agentManager.kill(id);
           },
         );
       },
     },
   ],
+  variable: [
+    {
+      name: "a member's variable",
+      make: async (o) => {
+        const name = `VAR_${++o.members}`;
+        const path = `/api/users/Anna/env/${name}`;
+        const { status } = await asAnna(o, "PUT", path, { value: "a-value" });
+        expect(status).toBe(204);
+        return {
+          use: async () =>
+            readManagedUserEnv(o.anna)?.[name] === "a-value"
+              ? "open"
+              : "not there",
+        };
+      },
+    },
+  ],
   secret: [
     {
-      name: "a member's secret",
+      name: "a member's secret, as they see it",
       make: async (o) => {
-        const name = `TOKEN_${++o.members}`;
-        await ok(
-          asAnna(o, "POST", "/api/users/Anna/secrets", {
-            name,
-            value: "the-value-of-it-1234",
-            hosts: ["api.example.com"],
-            form: { kind: "authorization" },
-          }),
-        );
+        const name = await aSecret(o);
         return request(
           async () =>
             (await asAnna(o, "GET", `/api/users/Anna/secrets/${name}/value`))
               .status,
         );
+      },
+    },
+    {
+      // With no session of theirs: a member who is gone has none.
+      name: "a member's secret, as the secret proxy reads it",
+      make: async (o) => {
+        const name = await aSecret(o);
+        const scope = { kind: "user", userId: o.anna } as const;
+        return {
+          use: async () =>
+            createSecretStore(STATE_ROOT)
+              .readForProxy(scope)
+              .some((secret) => secret.name === name)
+              ? "open"
+              : "not there",
+        };
       },
     },
   ],
@@ -671,16 +957,38 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
     signInFile("a member's own Codex sign-in", (o) =>
       join(personalProviderHome(o.anna, "codex"), "auth.json"),
     ),
+    apiKey("claude"),
+    apiKey("codex"),
+    kept(
+      "a member's own cloud for Claude",
+      (o) =>
+        saveClaudeCloudEntry(
+          { userId: o.anna },
+          {
+            cloud: "bedrock",
+            region: "us-east-1",
+            credential: { kind: "machine" },
+          },
+        ),
+      (o) => readClaudeCloudEntry({ userId: o.anna }) !== null,
+    ),
   ],
   "opencode-sign-in": [
     {
       name: "a sign-in in OpenCode's database",
       make: async (o) => {
+        // Anna's own profile. A new one after that has another folder.
+        const own = openCodeDatabasePath(
+          openCodeProfilePaths(profileKeyForOwner(o.anna)).profileDir,
+          "v2",
+        );
         const path = closedSignInsDb(
-          join(
-            STATE_ROOT,
-            `opencode/profiles/profile-${++o.members}/data/opencode/opencode-v2.db`,
-          ),
+          existsSync(own)
+            ? join(
+                STATE_ROOT,
+                `opencode/profiles/profile-${++o.members}/data/opencode/opencode-v2.db`,
+              )
+            : own,
         );
         return {
           use: async () => {
@@ -701,14 +1009,17 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
 interface Trigger {
   name: string;
   event: AccessEvent;
+  // The event is undone when `fire` ends.
+  undone: boolean;
   // Which of the two halves of a move this office has.
   moveBy: typeof moveCode;
-  // Fires it, tries what is there while the office is shut, boots again.
-  fire(
-    o: Office,
-    tryNow: (at: "request" | "at rest") => Promise<void>,
-  ): Promise<void>;
+  // Anna's role; without it she is an owner too.
+  anna?: "owner" | "member";
+  // Fires it, and undoes it when it is undone. `tryNow` between the two: while
+  // the office is shut (see Thing.locked), or while the members are removed.
+  fire(o: Office, tryNow: (at: Between) => Promise<void>): Promise<void>;
 }
+type Between = "request" | "at rest" | "removed";
 const appsOf = (o: Office) => lockdownApps(o.srv.appSupervisor, appRegistry);
 const effects = (o: Office) =>
   void applyLockEffects({
@@ -724,10 +1035,27 @@ const unlocked = {
   },
 };
 
+// Everybody but the heir.
+const members = () =>
+  listUsers()
+    .map(({ id, name }) => ({ id, name }))
+    .filter(({ name }) => name !== "Morgan");
+async function remove(o: Office, name: string, session: string) {
+  const { status } = await api(o.srv, `/api/users/${name}`, {
+    method: "DELETE",
+    session,
+  });
+  expect([name, status]).toEqual([name, 204]);
+}
+// The members do not come back, so nobody can make a new one of theirs.
+const staysAway = ({ event, undone }: Trigger) =>
+  event === "member-removed" && !undone;
+
 const TRIGGERS: Trigger[] = [
   {
     name: "a lock by an owner, whose office stays stopped until the unlock",
     event: "office-locked",
+    undone: true,
     moveBy: moveCode,
     fire: async (o, tryNow) => {
       const r = await api(o.srv, "/api/office/lockdown", {
@@ -750,6 +1078,7 @@ const TRIGGERS: Trigger[] = [
   {
     name: "a lock on the host",
     event: "office-locked",
+    undone: true,
     moveBy: pairedMove,
     // While it is locked, locked-office.test.ts tries it.
     fire: async (o, tryNow) => {
@@ -764,6 +1093,7 @@ const TRIGGERS: Trigger[] = [
   {
     name: "the first start of an office from a backup",
     event: "backup-restored",
+    undone: false,
     moveBy: pairedMove,
     fire: async (o) => {
       copy = await backupCopy();
@@ -785,6 +1115,7 @@ const TRIGGERS: Trigger[] = [
     // The pull and the swap: office-copy.test.ts.
     name: "the first start of a new office from a copy of this one",
     event: "office-copied",
+    undone: false,
     moveBy: pairedMove,
     fire: async (o) => {
       copy = await backupCopy();
@@ -801,6 +1132,56 @@ const TRIGGERS: Trigger[] = [
           pauseCopiedOffice({ stateRoot: STATE_ROOT, setup, now: new Date() });
         },
       });
+    },
+  },
+  {
+    name: "a removal by an owner, and the restore",
+    event: "member-removed",
+    undone: true,
+    moveBy: moveCode,
+    fire: async (o, tryNow) => {
+      const gone = members();
+      for (const { name } of gone) await remove(o, name, o.owner.rawSessionId);
+      await tryNow("removed");
+      for (const { id } of gone)
+        await ok(
+          api(o.srv, `/api/removed-members/${id}/restore`, {
+            method: "POST",
+            session: o.owner.rawSessionId,
+            body: {},
+          }),
+        );
+      o.sessions.Anna = await adminSession(o.srv, "Anna");
+    },
+  },
+  {
+    // The member stays away: what moves the clock is tried here, and nobody can
+    // make a new one.
+    name: "a removal by the member",
+    event: "member-removed",
+    undone: false,
+    moveBy: moveCode,
+    anna: "member",
+    fire: async (o) => {
+      for (const { name } of members()) await remove(o, name, o.sessions[name]);
+    },
+  },
+  {
+    name: "a sign-out on the host",
+    event: "signed-out-on-host",
+    undone: false,
+    moveBy: pairedMove,
+    fire: async (o) => {
+      for (const { name } of members()) {
+        const res = await fetch("http://localhost/admin/revoke", {
+          unix: o.socketPath,
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+        expect([name, res.status]).toEqual([name, 200]);
+        await res.arrayBuffer();
+      }
+      o.sessions.Anna = await adminSession(o.srv, "Anna");
     },
   },
 ];
@@ -832,7 +1213,40 @@ const fateOf = (kind: AccessKind, event: AccessEvent): Fate => {
   return fate.is === "endsWith" ? fateOf(fate.kind, event) : fate;
 };
 type Seen = "works" | "refused" | "not tried";
-type Row = Record<"before" | "shut" | "after" | "afterStep" | "aNewOne", Seen>;
+interface Row {
+  before: Seen;
+  between: Seen;
+  after: Seen;
+  // After what an owner does first (Thing.again).
+  afterStep: Seen;
+  // The credential from before the event, when it passed with a new one.
+  oldOne: Seen;
+  aNewOne: Seen;
+  // Whose it is, for what passed to the heir.
+  ownerBetween: string | null;
+  ownerAfter: string | null;
+}
+const NOTHING: Row = {
+  before: "not tried",
+  between: "not tried",
+  after: "not tried",
+  afterStep: "not tried",
+  oldOne: "not tried",
+  aNewOne: "not tried",
+  ownerBetween: null,
+  ownerAfter: null,
+};
+const passes = (fate: Fate) => fate.is === "passesTo heir";
+// Whether it works with the event, or after its undo, before any step.
+function works(fate: Fate, it: Thing, undone: boolean): "works" | "refused" {
+  const yes =
+    fate.is === "passesTo heir"
+      ? fate.runs === "yes" ||
+        (fate.runs === "with a live agent" && !it.noLiveAgent)
+      : !("needs" in fate) &&
+        (fate.is === "stays" || (fate.is === "held" && undone));
+  return yes ? "works" : "refused";
+}
 
 const line = (kind: AccessKind, name: string, row: Row) =>
   [
@@ -844,79 +1258,113 @@ const line = (kind: AccessKind, name: string, row: Row) =>
 it.each(TRIGGERS.map((t) => [t.name, t] as const))(
   "%s",
   async (_name, trigger) => {
-    const o = await everyOffice(trigger.moveBy);
+    const o = await everyOffice(trigger);
     const things: {
       kind: AccessKind;
       name: string;
       maker: Maker;
       it: Thing;
       row: Row;
+      fate: Fate;
     }[] = [];
     const said: string[] = [];
-    const see = async (name: string, it: Thing): Promise<Seen> => {
-      const what = await it.use();
+    const see = async (
+      name: string,
+      use: () => Promise<unknown>,
+      must: keyof typeof WAIT_MS,
+    ) => {
+      waitMs = WAIT_MS[must];
+      const what = await use();
       said.push(`${name}: ${JSON.stringify(what)}`);
       return what === "open" ? "works" : "refused";
     };
+    const boots = !["member-removed", "signed-out-on-host"].includes(
+      trigger.event,
+    );
     const all = (Object.entries(MAKERS) as [AccessKind, Maker[] | string][])
       .flatMap(([kind, makers]) =>
         typeof makers === "string"
           ? []
           : makers.map((maker) => ({ kind, maker })),
       )
+      .filter(
+        ({ maker }) =>
+          !(maker.byOwner && trigger.anna === "member") &&
+          !(maker.noBoot && boots),
+      )
       .sort((a, b) => Number(!!b.maker.clock) - Number(!!a.maker.clock));
     let madeAt = 0;
     for (const { kind, maker } of all) {
       const { name } = maker;
       const first = await maker.make(o);
-      const before = await see(name, first);
+      const before = await see(name, first.use, "works");
       if (!maker.clock) madeAt ||= Date.now();
       const it = maker.once ? await maker.make(o) : first;
-      const none = "not tried" as const;
-      const row: Row = {
-        before,
-        shut: none,
-        after: none,
-        afterStep: none,
-        aNewOne: none,
-      };
-      things.push({ kind, name, maker, it, row });
+      const fate = fateOf(kind, trigger.event);
+      const row = { ...NOTHING, before } satisfies Row;
+      things.push({ kind, name, maker, it, row, fate });
     }
 
     // Whatever holds one of these is a store that the table knows.
     const unnamed = unnamedState(STATE_ROOT);
 
-    const tried = new Set<string>();
+    // What passed on is tried as its owner has it now.
+    const useOf = ({ fate, it }: (typeof things)[number]) =>
+      (passes(fate) && it.current) || it.use;
+    const ownerOf = ({ fate, it }: (typeof things)[number]) =>
+      passes(fate) ? (it.owner?.() ?? "nobody") : null;
+    const triedAt = (at: Between, { it, maker }: (typeof things)[number]) =>
+      at === "removed" ? !maker.clock : it.locked === at;
+    // What rests on the disk is not opened by anybody while the office is shut.
+    const mustBetween = (at: Between, { fate, it }: (typeof things)[number]) =>
+      at === "removed" ? works(fate, it, false) : "refused";
+    const tried = new Set<Between>();
     await trigger.fire(o, async (at) => {
       tried.add(at);
-      for (const t of things)
-        if (t.it.locked === at) t.row.shut = await see(t.name, t.it);
+      for (const t of things) {
+        if (at === "removed") t.row.ownerBetween = ownerOf(t);
+        if (!triedAt(at, t)) continue;
+        t.row.between = await see(t.name, useOf(t), mustBetween(at, t));
+      }
     });
     things.sort((a, b) => Number(!!a.maker.clock) - Number(!!b.maker.clock));
     for (const t of things) {
       if (!t.maker.clock) expect(Date.now() - madeAt).toBeLessThan(5 * 60_000);
-      t.row.after = await see(t.name, t.it);
+      t.row.ownerAfter = ownerOf(t);
+      const must = works(t.fate, t.it, trigger.undone);
+      t.row.after = await see(t.name, useOf(t), must);
     }
     // The owner's steps come first: a new link needs the mail account too.
-    for (const t of things) await t.it.again?.();
+    const needsStep = ({ fate, row }: (typeof things)[number]) =>
+      "needs" in fate || (passes(fate) && row.after === "refused");
+    for (const t of things) if (needsStep(t)) await t.it.again?.();
     for (const t of things) {
-      const fate = fateOf(t.kind, trigger.event);
-      if ("needs" in fate) t.row.afterStep = await see(t.name, t.it);
-      if (fate.is === "gone")
-        t.row.aNewOne = await see(t.name, await t.maker.make(o));
+      const { fate, row, name } = t;
+      if (needsStep(t)) row.afterStep = await see(name, useOf(t), "works");
+      if ("fresh" in fate) row.oldOne = await see(name, t.it.use, "refused");
+      if (fate.is === "gone" && !staysAway(trigger))
+        row.aNewOne = await see(name, (await t.maker.make(o)).use, "works");
     }
 
-    const want = things.map(({ kind, name, it }) => {
-      const fate = fateOf(kind, trigger.event);
-      const back = fate.is === "held" || fate.is === "stays";
-      const needs = "needs" in fate;
-      // What rests on the disk is not opened by anybody while it is shut.
+    const want = things.map((t) => {
+      const { kind, name, it, fate } = t;
+      const passed = passes(fate);
+      const between = [...tried].filter((at) => triedAt(at, t));
+      const after = works(fate, it, trigger.undone);
       const row: Row = {
         before: "works",
-        shut: it.locked && tried.has(it.locked) ? "refused" : "not tried",
-        after: back && !needs ? "works" : "refused",
-        afterStep: needs ? "works" : "not tried",
-        aNewOne: fate.is === "gone" ? "works" : "not tried",
+        between:
+          between.length === 0 ? "not tried" : mustBetween(between[0], t),
+        after,
+        afterStep:
+          "needs" in fate || (passed && after === "refused")
+            ? "works"
+            : "not tried",
+        oldOne: "fresh" in fate ? "refused" : "not tried",
+        aNewOne:
+          fate.is === "gone" && !staysAway(trigger) ? "works" : "not tried",
+        ownerBetween: passed && tried.has("removed") ? "Morgan" : null,
+        ownerAfter: passed ? (trigger.undone ? "Anna" : "Morgan") : null,
       };
       return line(kind, name, row);
     });
@@ -939,7 +1387,7 @@ const LEFT_BY_A_BACKUP = BACKUP_EXCLUSIONS.flatMap((e) =>
 )
   .filter((pattern) => pattern.startsWith("root/"))
   .map((pattern) => topOf(pattern.slice("root/".length)));
-const LISTS: Record<AccessEvent, ReadonlySet<string>> = {
+const LISTS = {
   // A lock ends a move by itself (killMoveForLockdown).
   "office-locked": new Set([...MOVED_ASIDE, MOVE_STATE_FILE]),
   "backup-restored": new Set([...MOVED_ASIDE, ...LEFT_BY_A_BACKUP]),
@@ -949,9 +1397,9 @@ const LISTS: Record<AccessEvent, ReadonlySet<string>> = {
     ...LEFT_BY_A_BACKUP,
     "scheduled-messages.json",
   ]),
-};
+} satisfies Partial<Record<AccessEvent, ReadonlySet<string>>>;
 
-it.each(Object.keys(LISTS) as AccessEvent[])(
+it.each(Object.keys(LISTS) as (keyof typeof LISTS)[])(
   "%s: each store of the state root ends or stays as the table says",
   (event) => {
     const wrong: string[] = [];
