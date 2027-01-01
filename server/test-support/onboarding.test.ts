@@ -244,7 +244,9 @@ describe("onboarding / fresh install (Phase 1.1)", () => {
     expect(names).toContain(CLAUDE_WELCOME);
     expect(names).toContain(CODEX_WELCOME);
     expect(names).toContain(OPENCODE_WELCOME);
-  });
+    // The file's first case also pays for the first office start in the
+    // process, which can pass the default limit on a busy machine.
+  }, 15_000);
 
   it("seeds the Codex welcome agent on the owner's discovered default model (task 141beeb6)", async () => {
     const calls: string[] = [];
