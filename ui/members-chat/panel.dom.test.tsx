@@ -1,4 +1,4 @@
-import { afterAll, expect, it } from "bun:test";
+import { afterAll, afterEach, expect, it, setSystemTime } from "bun:test";
 import { lobbyChats } from "../test-support/room-chats.ts";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
@@ -143,6 +143,8 @@ function armed(container: HTMLElement): boolean {
   return action(container, "delete").hasAttribute("data-confirm-armed");
 }
 
+afterEach(() => setSystemTime());
+
 it("groups only adjacent messages from the same author, kind and device within five minutes, keeping each time", () => {
   const base = {
     id: "202609-ffffffff",
@@ -154,6 +156,8 @@ it("groups only adjacent messages from the same author, kind and device within f
     content: "First",
     attachments: [],
   };
+  // The card title has the time of day only for a message of this year.
+  setSystemTime(base.timestamp + 24 * 3600_000);
   const messages = [
     base,
     {
