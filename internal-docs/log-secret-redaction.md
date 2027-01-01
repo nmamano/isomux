@@ -84,7 +84,10 @@ Other surfaces checked:
 
 The scanner is imported by persistence.ts and its Bun tests. UI/shared/API
 sources do not import server/persistence.ts. The Node PTY sidecar does not import
-it. The inline regex modifier runs in Bun; ESLint accepts its literal form.
+it.
+
+The pattern itself (shared/secret-shapes.ts) is also in the office page, for
+recording mode: it may use only what an older browser can read, so no "(?i:".
 
 ## Scan measurement (2026-09-06)
 
