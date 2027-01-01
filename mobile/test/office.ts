@@ -13,6 +13,7 @@
 //   GET /link   a new sign-in link for Ana
 //   GET /online the ids of the members with an open office page
 //   GET /ana    Ana's id
+//   GET /phones how many phones get Ana's notifications
 //   GET /theme-color/<light|dark>   what the office's page tells the phone
 //   GET /iphone/app   what iOS made of the app: "running-active",
 //                     "running-suspended" (asleep) or "none" (ended)
@@ -20,6 +21,7 @@
 //   GET /iphone/photo   puts a photo in the iPhone's own format into its Photos
 //   GET /iphone/saved   the files that the app holds for the share sheet, with what
 //                     is in them, or "nothing"
+//   GET /iphone/news    how many offices the app asks for news
 //   GET /to-share   a page for another app: its buttons share a text, a link, files
 //   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
 //                     test, which finds a control only by what a person reads
@@ -384,9 +386,30 @@ async function iphone(question: string): Promise<string | undefined> {
       });
     return held.join("\n") || "nothing";
   }
+  if (question === "news") {
+    const group = ["booted", "com.isomux.app", "group.com.isomux.app"];
+    const folder = await simctl("get_app_container", ...group);
+    const file = join(folder, "news/news.json");
+    if (!existsSync(file)) return "0";
+    const { offices } = JSON.parse(readFileSync(file, "utf8")) as {
+      offices: unknown[];
+    };
+    return String(offices.length);
+  }
   const [, look] = question.split("/");
   if (look) await simctl("ui", "booted", "appearance", look);
   return simctl("ui", "booted", "appearance");
+}
+
+// The phones of every member (server/web-push-store.ts). Only Ana has any.
+function phones(): number {
+  const file = join(env.ISOMUX_HOME, "web-push.json");
+  if (!existsSync(file)) return 0;
+  const { devices, phones = [] } = JSON.parse(readFileSync(file, "utf8")) as {
+    devices: unknown[];
+    phones?: unknown[];
+  };
+  return devices.length + phones.length;
 }
 
 // The owner's own connection hears who is there.
@@ -532,6 +555,7 @@ Bun.serve({
       return new Response((made as { url: string }).url);
     }
     if (pathname === "/last-words") return new Response(String(lastWords));
+    if (pathname === "/phones") return new Response(String(phones()));
     if (pathname === "/ana") return new Response(anaId);
     if (pathname === "/online")
       return new Response(online && `ids: ${online.join(" ")}`, {

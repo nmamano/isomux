@@ -777,6 +777,58 @@ async function turnsNotificationsOn() {
   await pushes(page, "State", "state denied device");
 }
 
+// The office and the app then know nothing of each other, and the office asks for a
+// new sign-in, also after a new start.
+async function signsOut() {
+  await clearApp();
+  await allow("POST_NOTIFICATIONS");
+  let app = await startApp();
+  let office = await openOffice(app, await ask("/link"), { consent: true });
+  await entersOffice(office, "16-office", () =>
+    office.locator('form[action="/auth/accept"] button').click(),
+  );
+  const button = async (key: string) =>
+    office.getByRole("button", {
+      name: await ask(`/text/${key}`),
+      exact: true,
+    });
+  const opens = async (page: string) => {
+    await (await button("sidebar.show")).click();
+    await office.locator(`[data-sidebar-nav="${page}"]`).click();
+  };
+  const phones = (count: string) =>
+    until(`${count} phones`, async () => (await ask("/phones")) === count);
+  const before = (await google()).length;
+
+  await opens("integrations");
+  await (await button("settings.sidebar.pager")).click();
+  await office.locator('[data-testid="push-toggle"]').click();
+  await tapNative(await ask("/text/mobile.push.allow"));
+  await office.locator('[data-testid="push-toggle"][data-on="true"]').waitFor();
+  await phones("1");
+  const [asked, ...more] = (await google()).slice(before);
+  assert.match(asked, /^get /);
+  assert.deepEqual(more, []);
+  await shot("16-on");
+
+  await (await button("sidebar.office")).click();
+  await opens("settings");
+  await (await button("common.signOut")).click();
+  await (await button("common.confirmQuestion")).click();
+  const signIn = 'form[action="/auth/email-link"] button';
+  await office.locator(signIn).waitFor();
+  await shot("16-out");
+  await phones("0");
+  await until("the end at Google", () =>
+    googleHeard(asked.replace(/^get/, "end")),
+  );
+
+  app = await startApp();
+  office = await app.office(OFFICE);
+  await office.locator(signIn).waitFor();
+  assert.equal(await office.locator("[data-overview-tab]").count(), 0);
+}
+
 // Two offices, and Google gives the phone a new address. The page of the open
 // one tells its office; the other one needs the person.
 async function asksToOpenAnOffice() {
@@ -1545,6 +1597,7 @@ for (const scenario of [
   asksForTheMicrophone,
   tellsTheAppOfACall,
   turnsNotificationsOn,
+  signsOut,
   asksToOpenAnOffice,
   showsNotifications,
   takesWhatOtherAppsShare,

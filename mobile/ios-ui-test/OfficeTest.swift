@@ -11,6 +11,17 @@ class OfficeTest: PhoneTest {
     super.tearDown()
   }
 
+  /// Answers the app's own question, which names the office.
+  func answers(_ key: String) {
+    let question = app.alerts.firstMatch
+    XCTAssertTrue(question.waitForExistence(timeout: 30), "the app does not ask")
+    let names = question.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "localhost")
+    ).firstMatch
+    XCTAssertTrue(names.exists, "it does not say which office")
+    question.buttons[words(key)].firstMatch.tap()
+  }
+
   /// Answers the phone's own question.
   func phoneAsks(_ answer: String) {
     let button = phone.alerts.buttons
