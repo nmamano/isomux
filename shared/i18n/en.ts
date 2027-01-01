@@ -740,6 +740,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "(your ghost in the office scene; other members see it next to the agent you're viewing)",
   "settings.profile.deleteHint": "Delete this member",
   "settings.profile.deleteFailed": "Delete failed",
+  "settings.profile.deleteOwn": "Delete account",
+  "settings.profile.deleteOwnNote":
+    "This signs you out, and your agents pass to the oldest office owner. An owner can restore your account for 30 days; after that it is deleted for good. Your secret values, API keys, and Claude, Codex and OpenCode sign-ins are deleted now; this revokes nothing at the provider.",
   "settings.profile.deleteNote":
     "They stay in Removed members for 30 days. Their secret values, API keys, and Claude, Codex and OpenCode sign-ins are deleted now; this revokes nothing at the provider.",
   "settings.profile.roomListFailed":

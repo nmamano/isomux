@@ -14,7 +14,7 @@ People find Isomux in the App Store and on Google Play, install it, and open the
 
 Wall Game carries its pages because it has one server and one version. We have neither. [Home Assistant](https://github.com/home-assistant/iOS) has our shape: each person's own server, its web pages in the app.
 
-**The shell:** one Capacitor project in `mobile/`, for iOS 17.4 and Android 8 or newer. Its own screens are in the app: the first screen, the list of offices, the QR scanner, the demo. An office opens in a second web view, a small plugin of ours. Capacitor's own bridge does not fit there: it trusts a list of hosts fixed at build time, and gives each of them every plugin.
+**The shell:** one Capacitor project in `mobile/`, for iOS 17.4 and Android 8 or newer. On Apple's side for the iPhone only: no test ran on an iPad, and an app that is in the store for the iPad must stay there. Its own screens are in the app: the first screen, the list of offices, the QR scanner, the demo. An office opens in a second web view, a small plugin of ours. Capacitor's own bridge does not fit there: it trusts a list of hosts fixed at build time, and gives each of them every plugin.
 
 **The channel between page and shell** has a few messages (section 7). The shell takes them only from the main frame of the office's own origin (scheme, host and port), never from an agent-made app or file: a Tailscale office serves apps on other ports of the same host. Each side ignores a message it does not know, so an old office works as a plain page, and a new office works in an old app.
 

@@ -83,6 +83,8 @@ On Linux, an owner can run a member's agents, terminals, apps and scheduled runs
 
 ## Delete a member
 
+An owner deletes a member on their page in `Settings` → `Members`. Members delete their own account in `Settings` → `You` → `General` → `Delete account`; an owner cannot.
+
 Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once, with the unused sign-in links they made for others and an office move they began. Their agents, apps, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, runs in progress stop, and their webhooks get a new secret. Apps they made in the browser, or that a deleted agent of theirs made, pass stopped. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
 
 Their secret values, MCP sign-ins, own Claude, Codex and OpenCode sign-ins, API keys and Bedrock or Vertex AI settings, and the Discord webhook for their pages are deleted at once. This does not revoke a key, an OAuth grant or a sign-in at its provider: revoke it there.

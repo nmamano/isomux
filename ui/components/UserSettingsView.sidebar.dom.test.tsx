@@ -413,6 +413,24 @@ describe("Removed members (task 321e7b8e)", () => {
     expect(note()).toBeNull();
   });
 
+  // Apple wants a way out of the account in an app that can make one (task
+  // 929f8eca): the page speaks to the person, and they need nobody for it.
+  it("a member deletes their own account on their own page", async () => {
+    const view = await mount({ initialUserId: "u1" }, "member");
+    const note = () =>
+      view.container.querySelector("[data-delete-member-note]")?.textContent;
+    const del = row(view, t("settings.profile.deleteOwn"))!;
+    await act(async () => {
+      fireEvent.click(del);
+    });
+    expect(note()).toBe(t("settings.profile.deleteOwnNote"));
+    expect(deletes).toEqual([]);
+    await act(async () => {
+      fireEvent.click(del);
+    });
+    expect(deletes).toEqual(["/api/users/Tester"]);
+  });
+
   it("a member has no row and fetches nothing", async () => {
     const view = await mount({}, "member", {
       removedMembers: [REMOVED],

@@ -678,6 +678,9 @@ export const zh: Catalog = {
     "（办公室场景中代表你的幽灵；其他成员会在你正在查看的智能体旁边看到它）",
   "settings.profile.deleteHint": "删除此成员",
   "settings.profile.deleteFailed": "删除失败",
+  "settings.profile.deleteOwn": "删除账号",
+  "settings.profile.deleteOwnNote":
+    "这会让你退出登录，你的智能体将转给最早的办公室所有者。所有者可在 30 天内恢复你的账号，之后账号将被永久删除。你的密钥的值、API 密钥以及 Claude、Codex 与 OpenCode 登录现在就会删除；这不会在服务提供方处撤销任何内容。",
   "settings.profile.deleteNote":
     "对方会在“已移除的成员”中保留 30 天。其密钥的值、API 密钥以及 Claude、Codex 与 OpenCode 登录现在就会删除；这不会在服务提供方处撤销任何内容。",
   "settings.profile.roomListFailed": "无法确认房间列表；未保存「显示」设置。",

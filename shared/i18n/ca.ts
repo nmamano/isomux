@@ -738,6 +738,9 @@ Coses que pots fer per ell:
     "(el teu fantasma a l'escena de l'oficina; els altres membres el veuen al costat de l'agent que estàs mirant)",
   "settings.profile.deleteHint": "Elimina aquest membre",
   "settings.profile.deleteFailed": "No s'ha pogut eliminar",
+  "settings.profile.deleteOwn": "Elimina el compte",
+  "settings.profile.deleteOwnNote":
+    "Això tanca la teva sessió i els teus agents passen al propietari més antic de l'oficina. Un propietari pot restaurar el teu compte durant 30 dies; després s'elimina per sempre. Els teus valors secrets, les teves claus d'API i els teus inicis de sessió de Claude, Codex i OpenCode s'esborren ara; això no revoca res al proveïdor.",
   "settings.profile.deleteNote":
     "Es queda a Membres eliminats 30 dies. Els seus valors secrets, les seves claus d'API i els seus inicis de sessió de Claude, Codex i OpenCode s'esborren ara; això no revoca res al proveïdor.",
   "settings.profile.roomListFailed":

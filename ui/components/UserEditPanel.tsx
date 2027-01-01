@@ -988,7 +988,11 @@ export function UserEditPanel({
                   lineHeight: 1.4,
                 }}
               >
-                {t("settings.profile.deleteNote")}
+                {t(
+                  isMe
+                    ? "settings.profile.deleteOwnNote"
+                    : "settings.profile.deleteNote",
+                )}
               </p>
             )}
             {deleteBlockedReason && (
@@ -1024,9 +1028,13 @@ export function UserEditPanel({
                 fontWeight: 600,
                 cursor: "pointer",
               }}
-              title={t("settings.profile.deleteHint")}
+              title={isMe ? undefined : t("settings.profile.deleteHint")}
             >
-              {confirmDelete ? t("common.confirmQuestion") : t("common.delete")}
+              {confirmDelete
+                ? t("common.confirmQuestion")
+                : isMe
+                  ? t("settings.profile.deleteOwn")
+                  : t("common.delete")}
             </button>
           </div>
         )}
