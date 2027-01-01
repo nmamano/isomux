@@ -34,6 +34,8 @@
 	<string>To talk with your agents.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>To write down the messages that you dictate.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

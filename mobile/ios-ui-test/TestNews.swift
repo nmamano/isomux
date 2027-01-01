@@ -41,17 +41,33 @@ final class ShowsNews: OfficeTest {
     tap("State")
     hears("state off")
 
-    // Nor after the person removes the office, and its line goes. The phone's own yes stays.
+    // Nor after the person removes the office, and its line goes. Another one still gets
+    // its question. The phone's own yes stays.
+    leaveByButton()
+    press("mobile.addOffice")
+    look(older)
+    see("Older office")
+    press("mobile.open")
+    settles()
+    tap("On")
+    answers("mobile.push.allow")
+    hears("on on phone")
+    leaveByButton()
+    pick(pushes)
+    settles()
     tap("On")
     answers("mobile.push.allow")
     hears("on on phone")
     let second = brings("Ben")
     comesBack()
-    XCTAssertEqual(ask("/iphone/news"), "1")
+    XCTAssertEqual(ask("/iphone/news"), "2")
     leaveByButton()
     remove(pushes)
-    XCTAssertEqual(ask("/iphone/news"), "0")
+    XCTAssertEqual(ask("/iphone/news"), "1")
+    let others = Int(ask("/asked/4178"))!
     asksNothing()
+    XCTAssertGreaterThan(Int(ask("/asked/4178"))!, others, "no question to the other office")
+    XCTAssertEqual(ask("/mixed-up"), "0", "an office hears of another one's item")
     // The list's clock stands in such a cell too, so an empty list has one.
     pullsTheList(until: phone.buttons["ListCell"].firstMatch)
     screenshot("13-removed")
@@ -87,13 +103,13 @@ final class ShowsNews: OfficeTest {
     XCTAssertTrue(shown.exists, "not in the phone's list: \(shown)")
   }
 
-  /// The app asks the office nothing when it comes back.
+  /// The app asks the push office nothing when it comes back.
   private func asksNothing() {
-    let asked = ask("/asked")
+    let asked = ask("/asked/4177")
     XCTAssertNotEqual(asked, "0")
     comesBack()
     Thread.sleep(forTimeInterval: 10)
-    XCTAssertEqual(ask("/asked"), asked, "the phone still asks")
+    XCTAssertEqual(ask("/asked/4177"), asked, "the phone still asks")
   }
 
   /// A tap opens the pile when iOS has put the line on one of its own. In the simulator's

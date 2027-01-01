@@ -41,11 +41,13 @@
 //
 // The port after the next one has an office whose page asks the app for
 // notifications, and so has the one after it, whose page does not know "open".
-// The first of the two also keeps items for an iPhone, which asks it what is new:
+// An iPhone asks each of the two what is new, and only the first has items:
 //
 //   GET /news?<title>   a new item, whose line leads to /from-news
 //   GET /news           "waits" until the phone said that it has every item
-//   GET /asked          how often the phone asked with its secret
+//   GET /asked/<port>   how often the phone asked this office with its secret
+//   GET /mixed-up       how often it told the second one of an item, which only the
+//                       first can have
 //
 // The next one is an office whose page takes what the person shared. The door's
 // /share/<open|locked|silent> says how it answers from then on: as a locked office
@@ -499,21 +501,26 @@ interface Device {
   keys: { p256dh: string; auth: string };
 }
 const devices = new Map<string, Device[]>();
-// The iPhone of the push office, by the hash of its secret.
-let phoneHash = "";
+// The iPhone of each push office: the hash of its secret, and how often it asked.
+const phoneHashes = new Map<number, string>();
+const asked = new Map<number, number>();
+let mixedUp = 0;
 let news: PhoneNewsItem[] = [];
 let newsCount = 0;
-let asked = 0;
 
 // As server/phone-news.ts does it.
-async function phoneNews(req: Request): Promise<Response> {
+async function phoneNews(req: Request, port: number): Promise<Response> {
   const secret = req.headers.get("authorization")?.replace("Bearer ", "") ?? "";
-  if (createHash("sha256").update(secret).digest("base64url") !== phoneHash)
+  const hash = createHash("sha256").update(secret).digest("base64url");
+  if (hash !== phoneHashes.get(port))
     return new Response(null, { status: 401 });
   const { have, last } = (await req.json()) as PhoneNewsReq;
-  news = news.filter(({ id }) => !have.includes(id));
-  if (!last) asked++;
-  return Response.json({ items: last ? [] : news, more: [], gone: [] });
+  if (!last) asked.set(port, (asked.get(port) ?? 0) + 1);
+  const hasItems = port === PORT + 7;
+  if (hasItems) news = news.filter(({ id }) => !have.includes(id));
+  else if (have.length) mixedUp++;
+  const items = last || !hasItems ? [] : news;
+  return Response.json({ items, more: [], gone: [] });
 }
 
 async function message(port: string, payload: string): Promise<Response> {
@@ -554,7 +561,11 @@ Bun.serve({
       shareOffice = pathname.slice("/share/".length);
       return new Response();
     }
-    if (pathname === "/asked") return new Response(String(asked));
+    if (pathname === "/mixed-up") return new Response(String(mixedUp));
+    if (pathname.startsWith("/asked/")) {
+      const port = Number(pathname.slice("/asked/".length));
+      return new Response(String(asked.get(port) ?? 0));
+    }
     if (pathname === "/news") {
       const id = `news.${++newsCount}`;
       const title = decodeURIComponent(search.slice(1));
@@ -844,10 +855,9 @@ for (const [port, name] of [
       const { pathname } = new URL(req.url);
       if (pathname === OFFICE_CARD_PATH)
         return Response.json({ isomux: 1, name });
-      if (port === PORT + 7 && pathname === "/phone-news")
-        return phoneNews(req);
+      if (pathname === "/phone-news") return phoneNews(req, port);
       if (pathname === "/phone") {
-        phoneHash = await req.text();
+        phoneHashes.set(port, await req.text());
         return new Response();
       }
       if (pathname === "/device") {
