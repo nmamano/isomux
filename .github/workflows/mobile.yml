@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - run: sh mobile/test/build-app.sh android
+      - run: sh mobile/build-app.sh android --test
         timeout-minutes: 5
       - name: Build the office's pages
         timeout-minutes: 5
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - run: sh mobile/test/build-app.sh ios
+      - run: sh mobile/build-app.sh ios --test
         timeout-minutes: 5
       - name: Run the tests that need no phone
         timeout-minutes: 5

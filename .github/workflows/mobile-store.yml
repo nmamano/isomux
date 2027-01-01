@@ -1,0 +1,84 @@
+name: Mobile store builds
+
+# Both phone apps as the stores get them, not signed: no key is on GitHub, the
+# signing is ours (mobile/README.md). Started by hand, with a build number that
+# is higher than the last one that a store got.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build number, for example 5"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD: ${{ inputs.build }}
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      # Capacitor's command line needs Node 24.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: sh mobile/build-app.sh android
+        timeout-minutes: 5
+      - name: Build it
+        timeout-minutes: 20
+        working-directory: mobile/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew --no-daemon bundleRelease "-Pbuild=$BUILD"
+          cp app/build/outputs/bundle/release/app-release.aab app/build/outputs/mapping/release/mapping.txt "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          # The mapping has the real names of the code, to read a crash.
+          path: |
+            app-release.aab
+            mapping.txt
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: sh mobile/build-app.sh ios
+        timeout-minutes: 5
+      - name: Build it
+        timeout-minutes: 30
+        run: |
+          xcodebuild build -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO "CURRENT_PROJECT_VERSION=$BUILD" -quiet
+          # A tar keeps the modes of the files, an artifact alone does not.
+          cd build-ios/Build/Products/Release-iphoneos
+          tar -czf "$GITHUB_WORKSPACE/app.tgz" App.app
+          # The real names of the code, to read a crash: the app and its two parts.
+          test "$(ls -d ./*.dSYM | wc -l)" -ge 3
+          tar -czf "$GITHUB_WORKSPACE/symbols.tgz" ./*.dSYM
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: |
+            app.tgz
+            symbols.tgz
+          if-no-files-found: error

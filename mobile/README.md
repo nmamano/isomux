@@ -29,6 +29,18 @@ One Capacitor project for iPhone and Android. The plan and its reasons:
   simulator (`.github/workflows/mobile.yml`), on a push to a `mobile/*` branch
   or by hand, because they need Xcode and the Android SDK.
 
-`test/build-app.sh ios` (or `android`) makes a native project from a clean
-checkout. It makes the test build, which also opens `http://` offices; the app
+`build-app.sh ios` (or `android`) makes a native project from a clean checkout.
+With `--test` it is the test build, which also opens `http://` offices; the app
 of the stores takes only `https://`.
+
+## For the stores
+
+`.github/workflows/mobile-store.yml` builds both apps from `main`, started by hand:
+`gh workflow run mobile-store.yml -f build=<number>`. The number is higher than
+each one that a store got before. It signs nothing, because no key is on GitHub.
+
+- Android: `app-release.aab`, signed with our upload key by `jarsigner`. Google
+  signs what people get with a key of its own. Keep `mapping.txt` with each
+  version: a crash report has the short names of the code.
+- iPhone: `app.tgz`, signed with our certificate and the profiles of the three
+  app ids. Keep `symbols.tgz` with each version, as `mapping.txt`.

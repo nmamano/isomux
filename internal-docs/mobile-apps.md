@@ -80,7 +80,7 @@ Measured on a real iPhone, 2026-12-29: 6 minutes 21 seconds behind the lock, to 
 
 ## 6. Tasks, in order
 
-Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's workflow as the start. We do not need its updater.
+Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's workflow as the start; `.github/workflows/mobile-store.yml` makes the builds for the stores, and our own computer signs them (`mobile/README.md`). We do not need its updater.
 
 1. (Built.) The first app: starts on both phones, takes an address, opens an office, signs in by email code or pasted link. Tested against a scratch office. It needs no start picture: on a real iPhone the first screen was there 0.3 to 0.7 s after the start (four starts, 2026-12-29).
 2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; on a real phone, a locked call whose connection drops (Wi-Fi to mobile data) and comes back by itself; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
