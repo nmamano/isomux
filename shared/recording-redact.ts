@@ -145,45 +145,7 @@ function caseless(s: string): string {
   return out;
 }
 
-// SECRET_PATTERN's "(?i:...)" group as explicit case classes: older
-// browsers (Safari before 18) refuse a regex modifier group at compile.
-function withoutModifiers(source: string): string {
-  let out = "";
-  let i = 0;
-  while (i < source.length) {
-    if (source.startsWith("(?i:", i)) {
-      out += "(?:";
-      i += 4;
-      let depth = 1;
-      let inClass = false;
-      while (i < source.length && depth > 0) {
-        const c = source[i];
-        if (c === "\\") {
-          out += c + (source[i + 1] ?? "");
-          i += 2;
-          continue;
-        }
-        if (inClass) inClass = c !== "]";
-        else if (c === "[") inClass = true;
-        else if (c === "(") depth++;
-        else if (c === ")") depth--;
-        out += !inClass && /[a-z]/i.test(c) ? caseless(c) : c;
-        i++;
-      }
-      continue;
-    }
-    if (source[i] === "\\") {
-      out += source.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-    out += source[i];
-    i++;
-  }
-  return out;
-}
-
-const SECRET = withoutModifiers(SECRET_PATTERN.source);
+const SECRET = SECRET_PATTERN.source;
 
 function hostnameOf(hostOrUrl: string): string | null {
   const text = hostOrUrl.trim();
