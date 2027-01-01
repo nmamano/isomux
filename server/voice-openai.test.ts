@@ -4,7 +4,7 @@
 // server that sends the events seen on its Realtime API (2026-12-24), so the
 // handshake, the close codes and the aborts are those of Bun's own socket.
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import type { ServerWebSocket } from "bun";
 import { speakOpenAI, type SpeakOpenAIDeps } from "./voice-openai.ts";
 import type { SpeechResult } from "./voice-speech.ts";
@@ -29,6 +29,7 @@ beforeEach(() => {
   logged = captureConsole();
 });
 afterEach(() => {
+  jest.useRealTimers();
   restoreConsole();
   clearProxyEnv();
   for (const [name, value] of proxyEnv)
@@ -37,10 +38,13 @@ afterEach(() => {
   servers = [];
 });
 
+// Waits on a real timer, also in a test with fake ones: Bun.sleep hangs there.
+// The sockets stay real too.
+const realTimeout = setTimeout;
 async function until(what: string, done: () => boolean) {
   for (let i = 0; i < 400; i++) {
     if (done()) return;
-    await Bun.sleep(5);
+    await new Promise<void>((resolve) => void realTimeout(resolve, 5));
   }
   throw new Error(`never: ${what}`);
 }
@@ -87,6 +91,8 @@ const says =
 function openai(scripts: Script[], timers: Partial<SpeakOpenAIDeps> = {}) {
   const sessions: Session[] = [];
   const opened: { url: string; proxy?: string }[] = [];
+  // The types of the events that reached our side.
+  const received: string[] = [];
   const scriptOf = (n: number) => scripts[Math.min(n, scripts.length - 1)];
   const server = Bun.serve<{ n: number; headers: Headers; session?: Session }>({
     port: 0,
@@ -130,10 +136,16 @@ function openai(scripts: Script[], timers: Partial<SpeakOpenAIDeps> = {}) {
     openSocket: (url, { headers, proxy }) => {
       const n = opened.push({ url, ...(proxy ? { proxy } : {}) }) - 1;
       const local = `ws://127.0.0.1:${server.port}/?n=${n}`;
-      return new WebSocket(local, { headers } as unknown as string[]);
+      const socket = new WebSocket(local, {
+        headers,
+      } as unknown as string[]);
+      socket.addEventListener("message", ({ data }) => {
+        received.push((JSON.parse(String(data)) as Sent).type);
+      });
+      return socket;
     },
   };
-  return { deps, sessions, opened };
+  return { deps, sessions, opened, received };
 }
 
 const say = (
@@ -416,10 +428,12 @@ const askedOf = (session: Session) =>
 const breaks = (said: string, end: Script["read"]): Script => ({
   read: (s) => {
     says(audio(1, 2), heardText(said), audio(3, 4))!(s);
-    end!(s);
+    end?.(s);
   },
 });
 const theRest: Script = { read: says(audio(5, 6), done("completed")) };
+// On fake timers, so a slow machine is not silence.
+const SILENCE_MS = 250;
 
 describe("a break after some sound", () => {
   for (const [name, end] of [
@@ -435,19 +449,27 @@ describe("a break after some sound", () => {
     ["a cancel", says(done("cancelled", { reason: "client_cancelled" }))],
     ["a close with no end", (s) => s.close(1000)],
     ["a lost connection", (s) => s.close(1011)],
-    ["silence", () => {}],
+    ["silence", undefined],
   ] as [string, Script["read"]][]) {
     it(`${name}: a second session reads the rest, in the same stream`, async () => {
+      jest.useFakeTimers();
       const o = openai(
         [
           breaks(ONE + TWO + THREE.slice(0, 20), end),
           { read: says(audio(5, 6)) },
         ],
-        { silenceMs: 60 },
+        { silenceMs: SILENCE_MS },
       );
       const reader = audioOf(await say(o.deps, { text: REPLY })).getReader();
       const bytes: number[] = [];
-      while (bytes.length < 6) bytes.push(...(await reader.read()).value!);
+      const readTo = async (length: number) => {
+        while (bytes.length < length)
+          bytes.push(...(await reader.read()).value!);
+      };
+      await readTo(4);
+      // The others end with no help from the clock.
+      if (!end) jest.advanceTimersByTime(SILENCE_MS);
+      await readTo(6);
       expect(bytes).toEqual([1, 2, 3, 4, 5, 6]);
       expect(askedOf(o.sessions[1])).toBe(TWO + THREE + FOUR);
       // The second one is still open: the first closed on its own.
@@ -563,24 +585,36 @@ describe("a break after some sound", () => {
   });
 
   it("a slow first sound is not silence, nor is a long reading", async () => {
+    jest.useFakeTimers();
     const o = openai(
       [
-        {
-          read: async (s) => {
-            s.send({ type: "response.created" });
-            await Bun.sleep(400);
-            for (let i = 0; i < 8; i++) {
-              s.send(audio(i, i));
-              await Bun.sleep(40);
-            }
-            s.send(done("completed"));
-          },
-        },
+        { read: says({ type: "response.created" }) },
+        { read: says(audio(9, 9), done("completed")) },
       ],
-      { silenceMs: 250 },
+      { silenceMs: SILENCE_MS },
     );
-    const { bytes, error } = await drain(audioOf(await say(o.deps)));
-    expect({ sound: bytes.length, error }).toEqual({ sound: 16, error: null });
+    const result = say(o.deps);
+    await until("the wait for the first sound", () =>
+      o.received.includes("response.created"),
+    );
+    jest.advanceTimersByTime(2 * SILENCE_MS);
+    const [session] = o.sessions;
+    session.send(audio(1, 2));
+    const reader = audioOf(await result).getReader();
+    const heard = async () => [...((await reader.read()).value ?? [])];
+    expect(await heard()).toEqual([1, 2]);
+    // Each wait is inside the limit, and together they are past it.
+    for (const piece of [
+      [3, 4],
+      [5, 6],
+      [7, 8],
+    ]) {
+      jest.advanceTimersByTime(SILENCE_MS - 1);
+      session.send(audio(...piece));
+      expect(await heard()).toEqual(piece);
+    }
+    session.send(done("completed"));
+    expect((await reader.read()).done).toBe(true);
     expect(o.opened).toHaveLength(1);
   });
 });
@@ -613,12 +647,12 @@ describe("time limits", () => {
   });
 
   it("a listener that does not read is not a stall", async () => {
+    jest.useFakeTimers();
     const o = openai([{ read: says(audio(1, 2), audio(3, 4)) }], {
       stallMs: 40,
     });
     const stream = audioOf(await say(o.deps));
-    await Bun.sleep(120);
-    expect(o.sessions[0].over).toBe(false);
+    jest.advanceTimersByTime(120);
     says(done("completed"))!(o.sessions[0]);
     expect(await drain(stream)).toEqual({ bytes: [1, 2, 3, 4], error: null });
   });
