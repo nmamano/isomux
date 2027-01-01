@@ -331,6 +331,8 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
   // The devices where the member turned on notifications for their pages
   // (Web Push). Same self-only gate as pagerSettings: an endpoint is where
   // the server sends, so no agent scope reaches these routes.
+  // sessionLevel: a permission pack says what a member may do in the office, and
+  // their own phone is not part of it.
   defineRoute<void, PushDevicesRes>({
     opId: "pushDevices.list",
     method: "GET",
@@ -345,7 +347,7 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     method: "POST",
     path: "/api/users/:username/push-devices",
     auth: member(cap("user:env", "selfUserOrApi")),
-    tokenArea: { area: "pager", level: "write" },
+    tokenArea: { area: "pager", level: "write", sessionLevel: "read" },
     emits: [],
   }),
   defineRoute<void, void>({
@@ -354,7 +356,7 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     method: "DELETE",
     path: "/api/users/:username/push-devices/:id",
     auth: member(cap("user:env", "selfUserOrApi")),
-    tokenArea: { area: "pager", level: "write" },
+    tokenArea: { area: "pager", level: "write", sessionLevel: "read" },
     emits: [],
   }),
   defineRoute<void, PushTestRes>({
@@ -363,7 +365,7 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     method: "POST",
     path: "/api/users/:username/push-devices/:id/test",
     auth: member(cap("user:env", "selfUserOrApi")),
-    tokenArea: { area: "pager", level: "write" },
+    tokenArea: { area: "pager", level: "write", sessionLevel: "read" },
     emits: [],
   }),
 

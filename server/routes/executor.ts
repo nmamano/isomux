@@ -54,6 +54,7 @@ import {
   intersectAreas,
   REPLIES_ONLY_READ_AREAS,
   type ApiTokenLimits,
+  type RouteTokenArea,
 } from "../../shared/api-token-limits.ts";
 import type { DecisionAnswer } from "../policy/core.ts";
 import {
@@ -502,6 +503,18 @@ export function routeLimitsOf(
   };
 }
 
+// What the route asks of this caller (RouteTokenArea.sessionLevel).
+function tokenAreaFor(
+  identity: Identity,
+  tokenArea: RouteTokenArea | undefined,
+): RouteTokenArea | undefined {
+  if (typeof tokenArea !== "object") return tokenArea;
+  const { sessionLevel, ...area } = tokenArea;
+  return sessionLevel !== undefined && identity.scope === "user"
+    ? { ...area, level: sessionLevel }
+    : area;
+}
+
 // Whether `identity` may call `route` with these params: every check the
 // executor runs before the preconditions and the handler. Returns the refusal,
 // or null to go on. Exported so a handler can ask whether a caller passes
@@ -520,11 +533,12 @@ export function authorizeRoute(
   // once that agent wrote to it: every other agent write is an order. It
   // writes in no full-access area and manages no agent either
   // (server/policy/rules/route.cedar).
+  const tokenArea = tokenAreaFor(identity, route.tokenArea);
   const limits = decide(
     routeRequest(
       "route.call",
       routeLimitsOf(identity, route),
-      route.tokenArea,
+      tokenArea,
       identity.apiTokenId !== undefined &&
         guardDeps.apiTokenHeardFrom(identity.apiTokenId, params.id ?? ""),
     ),
@@ -555,22 +569,22 @@ export function authorizeRoute(
   if (
     !limits.allow &&
     identity.apiTokenLimits?.repliesOnly === true &&
-    typeof route.tokenArea === "object" &&
-    route.tokenArea.level === "write" &&
-    REPLIES_ONLY_READ_AREAS.has(route.tokenArea.area)
+    typeof tokenArea === "object" &&
+    tokenArea.level === "write" &&
+    REPLIES_ONLY_READ_AREAS.has(tokenArea.area)
   )
     return fail(
       403,
       "forbidden",
       "This API token may only reply, so it cannot write in this area.",
-      { area: route.tokenArea.area, level: "write", repliesOnly: true },
+      { area: tokenArea.area, level: "write", repliesOnly: true },
     );
   if (!limits.allow)
     return fail(
       403,
       "forbidden",
       limitsRefusalMessage(identity),
-      typeof route.tokenArea === "object" ? { ...route.tokenArea } : undefined,
+      typeof tokenArea === "object" ? { ...tokenArea } : undefined,
     );
 
   const authz = runAuthorize(route.auth, identity, params, body, guardDeps);

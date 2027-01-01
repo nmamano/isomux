@@ -1,8 +1,9 @@
 // Push device routes (opIds pushDevices.*) and Web Push delivery through the
 // real route table and server.
 //
-// Pins: the member and their own API token turn devices on, list, test and
-// remove them; no agent token and no other member does; no response carries
+// Pins: the member, also under a permission pack that reads pager, and their
+// own API token turn devices on, list, test and remove them; an API token that
+// only reads pager changes none; no agent token and no other member does; no response carries
 // an endpoint; the keys and devices live in a 0600 file; a page an agent
 // raises reaches the member's device with no Discord set up; deleting the
 // member removes their devices.
@@ -22,6 +23,7 @@ import { webPushStore } from "../office-managers.ts";
 import { WAKE_URL } from "../phone-notifications.ts";
 import * as webPushCrypto from "../web-push-crypto.ts";
 import { base64UrlDecode, base64UrlEncode } from "../../shared/web-push.ts";
+import { MEMBER_PACK_PRESETS, type MemberPack } from "../../shared/pack-fit.ts";
 import type {
   ApiTokenCreateRes,
   PushDevice,
@@ -199,6 +201,77 @@ describe("push devices REST: access", () => {
     });
     const { token } = (await minted.json()) as ApiTokenCreateRes;
     expect((await api(srv, path, { bearer: token })).status).toBe(200);
+  });
+
+  // A device is the member's own: a pack that reads pager is enough for their
+  // session. It is not for a token, which can be in other hands: with a device
+  // of its own it would get the member's notifications.
+  it("a member at each built-in level adds, tests and removes a device; a pack with no pager and a token that only reads it do not", async () => {
+    const { srv, morgan, mia } = await office();
+    const path = `/api/users/${mia.username}/push-devices`;
+    const setPack = async (pack: MemberPack | null) => {
+      const res = await api(srv, `/api/users/${mia.username}/access`, {
+        method: "PUT",
+        rawSessionId: morgan.rawSessionId,
+        body: { allowedRooms: [], pack },
+      });
+      expect(res.status).toBe(200);
+    };
+    const mint = async (limits?: unknown) => {
+      const res = await api(srv, "/api/me/api-tokens", {
+        method: "POST",
+        rawSessionId: mia.rawSessionId,
+        body: { name: "Phone", expiresInDays: 30, limits },
+      });
+      expect(res.status).toBe(201);
+      return (res.body as ApiTokenCreateRes).token;
+    };
+    const session = { rawSessionId: mia.rawSessionId };
+    const full = { bearer: await mint() };
+    const reads = { bearer: await mint({ areas: { pager: "read" } }) };
+
+    type Who = typeof session | typeof full;
+    const ownDevice = async () =>
+      (
+        (await api(srv, path, { method: "POST", body: SUBSCRIBE, ...session }))
+          .body as PushDevice
+      ).id;
+    // List, add, test, remove.
+    const tries = async (who: Who, id: string) => [
+      (await api(srv, path, who)).status,
+      (await api(srv, path, { method: "POST", body: SUBSCRIBE, ...who }))
+        .status,
+      (await api(srv, `${path}/${id}/test`, { method: "POST", ...who })).status,
+      (await api(srv, `${path}/${id}`, { method: "DELETE", ...who })).status,
+    ];
+    const ALL = [200, 200, 200, 204];
+    const READS = [200, 403, 403, 403];
+
+    const before = await ownDevice();
+    expect(await tries(reads, before)).toEqual(READS);
+    const refused = await api(srv, path, {
+      method: "POST",
+      body: SUBSCRIBE,
+      ...reads,
+    });
+    // What to grant, and nothing else of the route.
+    expect((refused.body as { error: unknown }).error).toMatchObject({
+      area: "pager",
+      level: "write",
+    });
+    expect(refused.text).not.toContain("sessionLevel");
+    expect(await tries(full, before)).toEqual(ALL);
+
+    for (const [name, pack] of Object.entries(MEMBER_PACK_PRESETS)) {
+      await setPack(pack);
+      const id = await ownDevice();
+      // The member's pack cuts their full token to pager at read.
+      expect([name, await tries(full, id)]).toEqual([name, READS]);
+      expect([name, await tries(session, id)]).toEqual([name, ALL]);
+    }
+
+    await setPack({ areas: { tasks: "read" }, agentCeiling: "chat" });
+    expect(await tries(session, before)).toEqual([403, 403, 403, 403]);
   });
 
   it("no agent token and no other member reaches the devices; deleting a member removes theirs", async () => {

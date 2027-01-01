@@ -112,6 +112,22 @@ it("every files route a member reaches on an agent checks that the agent fits", 
     });
 });
 
+it("only a member's own devices need less from their session than from a token", () => {
+  // sessionLevel opens a write to a member whose pack only reads the area.
+  // Anything added here must touch nothing but the caller's own.
+  expect(
+    API_ROUTES.flatMap(({ opId, tokenArea }) =>
+      typeof tokenArea === "object" && tokenArea.sessionLevel
+        ? [[opId, tokenArea]]
+        : [],
+    ),
+  ).toEqual(
+    ["pushDevices.add", "pushDevices.remove", "pushDevices.test"].map(
+      (opId) => [opId, { area: "pager", level: "write", sessionLevel: "read" }],
+    ),
+  );
+});
+
 it("the routes every pack lets a member call are their own pages", () => {
   // A pack with no area still lets the member manage their own view,
   // preferences, record, sign-ins, sessions and API tokens, and read the

@@ -9,7 +9,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
-import { useCan } from "../hooks/useCan.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
   PushDevice,
@@ -249,10 +248,8 @@ export function PushThisDevice({
     usePushDevices(username);
   // Set by a tap here, so a browser that was on before says nothing.
   const [tapped, setTapped] = useState(false);
-  // Turning on saves a device, a change on pager.
-  const pagerWrite = useCan("pager", "write");
 
-  if (!data || !pagerWrite) return null;
+  if (!data) return null;
   if (support !== "ok") {
     return (
       <p
@@ -348,8 +345,6 @@ export function PushDevicesBlock({ username }: { username: string }) {
     remove,
     test,
   } = usePushDevices(username);
-  // A pack that gives pager at read lists the devices, not their changes.
-  const pagerWrite = useCan("pager", "write");
   // A device that is off gets nothing, and only that device can turn itself
   // on again: Turn off asks first.
   const removeStep = useConfirmStep();
@@ -385,7 +380,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
               data-on={on}
               on={on}
               label={t("push.settings.switch")}
-              disabled={busy || !data || !pagerWrite}
+              disabled={busy || !data}
               onChange={() => void toggle()}
             />
           </span>
@@ -449,47 +444,43 @@ export function PushDevicesBlock({ username }: { username: string }) {
               </p>
             )}
           </div>
-          {pagerWrite && (
-            <button
-              type="button"
-              data-testid="push-remove"
-              {...removeStep.bind(d.id)}
-              onClick={() => removeStep.confirm(d.id, () => void remove(d.id))}
-              disabled={busy}
-              style={{
-                ...cardActionBtn,
-                flexShrink: 0,
-                ...(removeStep.armed === d.id ? armedConfirmLook : null),
-              }}
-            >
-              {t(
-                removeStep.armed === d.id
-                  ? "common.confirmQuestion"
-                  : "push.settings.turnOff",
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="push-remove"
+            {...removeStep.bind(d.id)}
+            onClick={() => removeStep.confirm(d.id, () => void remove(d.id))}
+            disabled={busy}
+            style={{
+              ...cardActionBtn,
+              flexShrink: 0,
+              ...(removeStep.armed === d.id ? armedConfirmLook : null),
+            }}
+          >
+            {t(
+              removeStep.armed === d.id
+                ? "common.confirmQuestion"
+                : "push.settings.turnOff",
+            )}
+          </button>
         </div>
       ))}
-      {pagerWrite && (
-        <div style={{ ...ruled, paddingTop: 10 }}>
-          <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-            {t("push.settings.addDevice")}
-          </p>
-          <div style={row}>
-            <button
-              type="button"
-              data-testid="push-test"
-              onClick={() => void test()}
-              disabled={busy || !on}
-              style={cardActionBtn}
-            >
-              {t("push.settings.test")}
-            </button>
-            {status && statusLine(status)}
-          </div>
+      <div style={{ ...ruled, paddingTop: 10 }}>
+        <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+          {t("push.settings.addDevice")}
+        </p>
+        <div style={row}>
+          <button
+            type="button"
+            data-testid="push-test"
+            onClick={() => void test()}
+            disabled={busy || !on}
+            style={cardActionBtn}
+          >
+            {t("push.settings.test")}
+          </button>
+          {status && statusLine(status)}
         </div>
-      )}
+      </div>
     </div>
   );
 }

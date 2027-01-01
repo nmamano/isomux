@@ -5,7 +5,7 @@
 // on asks permission, subscribes with the office key and saves the
 // subscription with a label; turning off removes the device and
 // unsubscribes; a refused permission saves nothing; other devices list with
-// a remove action; a pack at pager read leaves the list without a control; in
+// a remove action; a pack at pager read changes them all the same; in
 // our phone app the same control drives the app instead of the browser.
 
 import {
@@ -125,7 +125,7 @@ function removePushApis() {
 }
 
 let devices: PushDevice[] = [];
-const writes: unknown[] = [];
+const writes: unknown[][] = [];
 const shim: Parameters<typeof setApiShim>[0] = async (method, path, body) => {
   if (method === "GET" && path === PATH) return { publicKey: KEY, devices };
   writes.push([method, path, body]);
@@ -348,68 +348,52 @@ describe("the block's first line while the devices load", () => {
   });
 });
 
-// A member whose permission pack gives pager at read only (task 119d0b47):
-// every device change is pager write, so the switch only shows whether this
-// device is on, and the other controls are gone.
+// A member whose permission pack gives pager at read, as both built-in levels
+// do (task 9144f981): their own devices stay theirs to change.
 describe("a pack that gives pager at read only", () => {
-  const atLevel = (level: "read" | "write") => {
+  const mountAtRead = async (element: ReactElement) => {
     const record = {
       ...selfUserRecord("en"),
       role: "member" as const,
-      pack: { areas: { pager: level }, agentCeiling: "office" },
+      pack: { areas: { pager: "read" as const }, agentCeiling: "office" },
     };
     const base = stateWithSelfUser("en");
-    return {
+    const state = {
       ...base,
       users: new Map([[record.name.toLowerCase(), record]]),
       sessionContext: { ...base.sessionContext!, role: "member" as const },
     } as typeof base;
-  };
-  const mountAt = async (level: "read" | "write", element: ReactElement) => {
     const view = render(
-      <StateCtx.Provider value={atLevel(level)}>{element}</StateCtx.Provider>,
+      <StateCtx.Provider value={state}>{element}</StateCtx.Provider>,
     );
     await act(async () => {});
     return view;
   };
-  const CONTROLS = ["push-toggle", "push-test", "push-remove"];
-  const shown = (view: ReturnType<typeof render>, ids: string[]) =>
-    ids.filter((id) => view.queryByTestId(id) !== null);
 
-  it("shows this browser's state and the other devices, with no control to use", async () => {
+  it("turns this browser on, tests it, and turns another device off", async () => {
     installPushApis();
-    browser.sub = makeSub();
-    devices = [
-      { id: THIS_ID, label: "Mac", createdAt: 1 },
-      { id: "0123456789abcdef", label: "iPhone", createdAt: 2 },
-    ];
-    for (const level of ["write", "read"] as const) {
-      const view = await mountAt(level, <PushDevicesBlock username="morgan" />);
-      expect(view.getAllByTestId("push-device")).toHaveLength(1);
-      expect(shown(view, CONTROLS)).toEqual(
-        level === "write" ? CONTROLS : ["push-toggle"],
-      );
-      const toggle = view.getByTestId("push-toggle") as HTMLButtonElement;
-      expect({
-        on: toggle.getAttribute("aria-checked"),
-        disabled: toggle.disabled,
-      }).toEqual({ on: "true", disabled: level === "read" });
-      view.unmount();
-    }
-    expect(writes).toEqual([]);
+    devices = [{ id: "0123456789abcdef", label: "iPhone", createdAt: 2 }];
+    const view = await mountAtRead(<PushDevicesBlock username="morgan" />);
+    await act(async () => fireEvent.click(view.getByTestId("push-toggle")));
+    expect(view.getByTestId("push-toggle").getAttribute("data-on")).toBe(
+      "true",
+    );
+    await act(async () => fireEvent.click(view.getByTestId("push-test")));
+    for (let click = 0; click < 2; click++)
+      await act(async () => fireEvent.click(view.getByTestId("push-remove")));
+    expect(writes.map(([method, path]) => [method, path])).toEqual([
+      ["POST", PATH],
+      ["POST", `${PATH}/${THIS_ID}/test`],
+      ["DELETE", `${PATH}/0123456789abcdef`],
+    ]);
+    view.unmount();
   });
 
-  it("gives the room view no Turn on", async () => {
+  it("offers Turn on in the room view", async () => {
     installPushApis();
-    for (const level of ["write", "read"] as const) {
-      const view = await mountAt(level, <PushThisDevice username="morgan" />);
-      // The devices loaded in both runs: the GET answered.
-      expect(view.queryByTestId("push-unsupported")).toBeNull();
-      expect(shown(view, ["push-turn-on"])).toEqual(
-        level === "write" ? ["push-turn-on"] : [],
-      );
-      view.unmount();
-    }
+    const view = await mountAtRead(<PushThisDevice username="morgan" />);
+    expect(view.queryByTestId("push-turn-on")).not.toBeNull();
+    view.unmount();
   });
 });
 

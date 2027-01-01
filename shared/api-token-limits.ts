@@ -49,7 +49,16 @@ export interface ApiTokenLimits {
 export type RouteTokenArea =
   // reply: a replies-only token may call this route on an agent (:id) that
   // wrote to it. Only on agents write routes.
-  { area: ApiTokenArea; level: ApiTokenAccess; reply?: true } | "always";
+  // sessionLevel: a member's own browser session needs only this level. Only on
+  // routes that reach nothing but the caller's own, such as their devices; an
+  // API token still needs `level`, since whoever holds it is not the member.
+  | {
+      area: ApiTokenArea;
+      level: ApiTokenAccess;
+      reply?: true;
+      sessionLevel?: "read";
+    }
+  | "always";
 
 // The areas both grant, at the lower level of the two; an area missing from
 // either is none.
