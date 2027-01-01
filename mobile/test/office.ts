@@ -13,6 +13,8 @@
 //   GET /link   a new sign-in link for Ana
 //   GET /online the ids of the members with an open office page
 //   GET /ana    Ana's id
+//   GET /question   puts a question of the Receptionist in Ana's Inbox, with a link
+//                   to its chat. The office starts again for it.
 //   GET /phones how many phones get Ana's notifications
 //   GET /theme-color/<light|dark>   what the office's page tells the phone
 //   GET /iphone/app   what iOS made of the app: "running-active",
@@ -239,6 +241,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 
 let cookie = "";
 let anaId = "";
+let receptionistId = "";
 // Null while nobody can say.
 let online: string[] | null = null;
 
@@ -313,11 +316,33 @@ async function setUp(): Promise<void> {
     id: string;
     name: string;
   }[];
-  const receptionist = agents.find(({ name }) => name === "Receptionist")!;
-  await ask("PATCH", `/api/agents/${receptionist.id}`, {
+  receptionistId = agents.find(({ name }) => name === "Receptionist")!.id;
+  await ask("PATCH", `/api/agents/${receptionistId}`, {
     agentType: "opencode",
     modelFamily: "door/parrot",
   });
+}
+
+// Only an agent may open an ask, and the office reads the file at its start.
+async function question(): Promise<void> {
+  await stopServer();
+  const now = Date.now();
+  writeFileSync(
+    join(env.ISOMUX_HOME, "asks.json"),
+    JSON.stringify([
+      {
+        id: "a5c0a5c0",
+        agentId: receptionistId,
+        memberUserId: anaId,
+        prompt: "Which cafe do we visit on Sunday?",
+        link: `/agents/${receptionistId}`,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+  );
+  await start();
+  watchOnline();
 }
 
 // The model says one sentence, in two pieces, whatever it is asked.
@@ -562,6 +587,10 @@ Bun.serve({
     if (pathname === "/last-words") return new Response(String(lastWords));
     if (pathname === "/phones") return new Response(String(phones()));
     if (pathname === "/ana") return new Response(anaId);
+    if (pathname === "/question") {
+      await question();
+      return new Response("asked");
+    }
     if (pathname === "/online")
       return new Response(online && `ids: ${online.join(" ")}`, {
         status: online ? 200 : 404,

@@ -1707,6 +1707,41 @@ async function opensALink() {
   await finds(OFFICE);
 }
 
+// The page that a link or a notification opened has nothing of the office under it.
+// Back there still closes the open side menu first, also over the chat that the
+// person went on to.
+async function closesTheMenuFirst() {
+  await clearApp();
+  const app = await startApp();
+  const first = await app.firstScreen();
+  const signIn = await openOffice(app, await ask("/link"), { consent: true });
+  await signIn.locator('form[action="/auth/accept"] button').click();
+  await isSignedIn(signIn);
+  await goBack();
+  await atStep(first, "offices");
+  await until("the end of the old page", async () => signIn.isClosed());
+
+  await ask("/question");
+  await press(first, "add");
+  const office = await openOffice(app, `${OFFICE}/inbox/asks`, {
+    consent: false,
+  });
+  await office.locator("[data-ask-office-link]").click();
+  const chat = office.locator(".log-view-shell");
+  await chat.locator("[data-show-sidebar]").click();
+  const menu = office.locator("[data-phone-sidebar]");
+  await menu.waitFor();
+  await shot("12-menu");
+  await goBack();
+  await menu.waitFor({ state: "detached" });
+  await chat.waitFor();
+  assert.equal(await inFront(), ".OfficeActivity");
+  await shot("12-menu-closed");
+  await goBack();
+  await atStep(first, "offices");
+  assert.equal(await inFront(), ".MainActivity");
+}
+
 // A page of the app, with no office. Back goes the way that the person came, step
 // by step, and then out of the app.
 async function opensTheDemo() {
@@ -1850,6 +1885,8 @@ for (const scenario of [
   opensALink,
   signsInWithTheCompany,
   opensTheDemo,
+  // The office starts again in it.
+  closesTheMenuFirst,
 ]) {
   try {
     await scenario();

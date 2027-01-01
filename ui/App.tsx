@@ -186,6 +186,9 @@ function pageFromEntry(state: unknown): Page | null | undefined {
       ? "asks"
       : undefined;
 }
+/** Whether the entry is the phone drawer's own (drawerEntryRef). */
+const isDrawerEntry = (state: unknown): boolean =>
+  (state as { drawer?: unknown } | null)?.drawer === true;
 
 /**
  * `routing` is how the app is DEPLOYED, not something it can work out for
@@ -781,14 +784,15 @@ export function App({ routing = true }: { routing?: boolean }) {
   );
 
   // Browser back button: navigate within the app instead of leaving the page.
-  // Model: office = home, any other view = one level deep. Only one history
-  // entry is ever pushed at a time, but Back can step through more than one
-  // UI level: a page opened over a chat or over another page pops back to
-  // what is under it first (the popstate handler re-pushes the entry), then
-  // to the office. Every "return to office" path takes the entry's history
-  // step through goHome() or leaveHistoryEntry(), one of two ways depending
-  // on the ref below - history.back() when we pushed the entry, and a
-  // replace when we did not.
+  // Model: office = home, any other view = one level deep. That level has one
+  // history entry; only the phone's drawer can put one more on it
+  // (drawerEntryRef). Back can step through more than one UI level: a page
+  // opened over a chat or over another page pops back to what is under it
+  // first (the popstate handler re-pushes the entry), then to the office.
+  // Every "return to office" path takes the entry's history step through
+  // goHome() or leaveHistoryEntry(), one of two ways depending on the ref
+  // below - history.back() when we pushed the entry, and a replace when we
+  // did not.
 
   // How the CURRENT history entry relates to us, which is what ruling 8 turns
   // on. "none": no page open, the office sits on whatever entry the load made.
@@ -801,6 +805,14 @@ export function App({ routing = true }: { routing?: boolean }) {
   );
   // Set by leaveHistoryEntry: the next popstate is its own Back.
   const ownBackRef = useRef(false);
+  // The phone drawer's own entry, on top of an adopted one (task 20528e01):
+  // with nothing of ours under the view, Back would leave the office and not
+  // close the drawer. "leaving": our own Back takes it away, and until its
+  // popstate the sync effect writes nothing. Each popstate that ends the
+  // entry runs the effect again, which writes the view that shows by then
+  // onto the adopted entry.
+  const drawerEntryRef = useRef<"none" | "here" | "leaving">("none");
+  const [drawerEntryEnds, setDrawerEntryEnds] = useState(0);
 
   // The one-shot state that belongs to each page. It goes when its page
   // leaves the stack (the resets above); a page that stays in the stack while
@@ -1721,17 +1733,33 @@ export function App({ routing = true }: { routing?: boolean }) {
     focusedAgentId !== null ||
     openHumanChat !== null ||
     backRoomOpen;
-  // The open drawer is one more layer: over the office it takes an entry of
-  // its own, so Back closes it. Over a deep view it shares that view's
-  // entry, and Back closes it in the popstate handler; under a cold link
-  // (ruling 8) it pushes nothing.
+  // The open drawer is one more layer, and Back closes it in the popstate
+  // handler. Over the office, and over a view on a cold link's entry, it
+  // takes an entry of its own. Over a view on an entry we pushed it shares
+  // that one.
   const isDeep = deepView || phoneDrawer;
   useEffect(() => {
-    const write = (method: "pushState" | "replaceState") => {
-      const entry = { isomux: true, page };
+    const write = (method: "pushState" | "replaceState", drawer = false) => {
+      const entry = { isomux: true, page, ...(drawer && { drawer }) };
       if (routing) window.history[method](entry, "", pathForPage(page));
       else window.history[method](entry, "");
     };
+    if (drawerEntryRef.current === "leaving") return;
+    if (drawerEntryRef.current === "here") {
+      if (phoneDrawer) {
+        write("replaceState", true);
+        return;
+      }
+      drawerEntryRef.current = "leaving";
+      window.history.back();
+      return;
+    }
+    if (entryRef.current === "adopted" && !deepView) {
+      // The office came up while the drawer had its entry: it takes the
+      // link's entry, and the site under it stays one Back away.
+      write("replaceState");
+      entryRef.current = "none";
+    }
     if (isDeep && entryRef.current === "none") {
       write("pushState");
       entryRef.current = "pushed";
@@ -1742,6 +1770,10 @@ export function App({ routing = true }: { routing?: boolean }) {
       // rewritten here to carry its page, which is how /users canonicalises to
       // /settings without a second history call.
       write("replaceState");
+      if (phoneDrawer && entryRef.current === "adopted") {
+        write("pushState", true);
+        drawerEntryRef.current = "here";
+      }
     } else if (entryRef.current !== "none") {
       // Returned to office - entry was consumed by history.back()
       entryRef.current = "none";
@@ -1750,12 +1782,14 @@ export function App({ routing = true }: { routing?: boolean }) {
     // entry, and this puts it back (task cf2a3311).
   }, [
     isDeep,
+    deepView,
     focusedAgentId,
     openHumanChat,
     page,
     phoneDrawer,
     routing,
     readOpen,
+    drawerEntryEnds,
   ]);
 
   // The office overview's address follows the store (task 6edb6b07): with
@@ -1796,15 +1830,33 @@ export function App({ routing = true }: { routing?: boolean }) {
         entryRef.current = "none";
         return;
       }
+      if (drawerEntryRef.current !== "none") {
+        // Back from the drawer's own entry, the member's or ours. After
+        // ours the drawer can be open again, and then it stays.
+        if (drawerEntryRef.current === "here") setPhoneDrawer(false);
+        drawerEntryRef.current = "none";
+        entryRef.current = "adopted";
+        setDrawerEntryEnds((n) => n + 1);
+        return;
+      }
+      if (isDrawerEntry(e.state) && entryRef.current !== "pushed") {
+        // Forward into the drawer's own entry. Under an entry we pushed it
+        // is a Back: a reload on the drawer's entry made that one the
+        // office's.
+        drawerEntryRef.current = "here";
+        setPhoneDrawer(true);
+        return;
+      }
       const restored = pageFromEntry(e.state);
       const target =
         restored === undefined
           ? pageForPath(window.location.pathname)
           : restored;
       if (phoneDrawer) {
-        // Back with the drawer open closes the drawer only. Over a chat the
-        // sync effect re-pushes the entry the Back took, as for a page over
-        // a chat; over the office the drawer's own entry is gone.
+        // Back with the drawer open closes the drawer only. Over a chat on
+        // an entry we pushed, the sync effect re-pushes the entry the Back
+        // took, as for a page over a chat; over the office the drawer's own
+        // entry is gone.
         entryRef.current = "none";
         setPhoneDrawer(false);
         return;
@@ -1876,7 +1928,8 @@ export function App({ routing = true }: { routing?: boolean }) {
   ]);
 
   // The drawer's backdrop and hide button. It goes at once; over the office
-  // its own entry goes too, as leaveToOffice does. A second tap before the
+  // its own entry goes too, as leaveToOffice does, and over a cold link's
+  // entry the sync effect takes it away. A second tap before the
   // popstate finds no drawer, so it cannot go back twice.
   const closeDrawer = useCallback(() => {
     setPhoneDrawer(false);

@@ -4,7 +4,8 @@
 // the Office row take away again; a row REPLACES it with its target, so Back
 // from that target is the office. Over a chat it pushes nothing: Back closes
 // the drawer only. When the window stops being a phone, the drawer goes the
-// same way. The rest of the drawer is in ui/App.phone-sidebar.dom.test.tsx;
+// same way. Over a cold link's entry: ui/App.phone-sidebar-cold-link.dom.test.tsx.
+// The rest of the drawer is in ui/App.phone-sidebar.dom.test.tsx;
 // the setup in ui/test-support/chat-sidebar-fixture.tsx.
 
 import { afterEach, expect, it, spyOn } from "bun:test";
@@ -19,7 +20,6 @@ const {
   chatOpen,
   click,
   goBack,
-  press,
   resizeWindow,
   scout,
   setUpChatSidebarTests,
@@ -137,31 +137,6 @@ it("over the office, the backdrop, the hide button and the Office row each close
   }
   const want = { goneAtOnce: true, backs: 1, drawer: false, loadEntry: true };
   expect(seen).toEqual({ backdrop: want, hide: want, "office row": want });
-});
-
-it("over a chat on a cold page link's entry, the drawer pushes nothing and its backdrop goes back nowhere (ruling 8)", async () => {
-  // A cold /tasks link with Scout's chat under the page; Escape closes the
-  // page onto the chat, on the same adopted entry.
-  const view = await bootPhone(undefined, "/tasks");
-  await press("1");
-  await press("Escape");
-  expect(chatOpen(view)).toBe(true);
-  const pushSpy = spyOn(window.history, "pushState");
-  backSpy = spyOn(window.history, "back");
-  try {
-    await click(showButton(view, ".log-view-shell"));
-    expect(drawer(view)).not.toBeNull();
-    await click(backdrop(view));
-    await settle();
-    expect({
-      pushes: pushSpy.mock.calls.length,
-      backs: backSpy.mock.calls.length,
-      drawer: drawer(view) !== null,
-      chat: chatOpen(view),
-    }).toEqual({ pushes: 0, backs: 0, drawer: false, chat: true });
-  } finally {
-    pushSpy.mockRestore();
-  }
 });
 
 it("a window that stops being a phone takes the drawer and its entry away", async () => {
