@@ -23,6 +23,15 @@ const slashes = (n: number) => "/".repeat(n);
 const bracketed = (start: string, repeat = start): string =>
   `touch ./${start}${repeat.repeat(30_000 / repeat.length)}x`;
 
+// A call that gives its function one argument with this many names of
+// variables that the line sets, and a part that no word of names has.
+const named = (count: number, argument: (names: string) => string): string => {
+  const names = Array.from({ length: count }, (_, i) => `first_name_${i}`);
+  const sets = names.map((name) => `${name}=v; `).join("");
+  const text = names.map((name) => `$${name}`).join("/");
+  return `${sets}say() { echo "$1"; }; say ${argument(text)}`;
+};
+
 describe("the safety hook on crafted command text", () => {
   it.each([
     // An absolute command path that names neither rm nor git.
@@ -82,6 +91,19 @@ describe("the safety hook on crafted command text", () => {
       "a long body of joined lines",
       "cat <<E\na\\\nE\nE",
       `cat <<E\n${"a\\\n".repeat(20_000)}E\nE`,
+    ],
+    // JSC is slow on the first runaway match of a regex only, so with the
+    // old regex just the first of these two rows that runs is red (task
+    // 27565b88).
+    [
+      "a quoted word of many variables",
+      named(1, (names) => `"${names} $(date)"`),
+      named(30, (names) => `"${names} $(date)"`),
+    ],
+    [
+      "a bare word of many variables",
+      named(1, (names) => `${names}/$(date)`),
+      named(30, (names) => `${names}/$(date)`),
     ],
   ])(
     "%s gets its short form's verdict, fast",

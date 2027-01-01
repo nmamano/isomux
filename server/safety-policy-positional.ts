@@ -127,7 +127,7 @@ function passes(word: ShellWord): boolean {
 // A word of plain names, in or outside "...", and literal text: $t, "${t}/x",
 // ~/$t, "{\"a\":\"$t\"}". Nothing else in it splits, globs or expands.
 const NAMED_WORD =
-  /^(?:~(?=\/))?(?:"(?:[^"\\$`]|\\["\\]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})*"|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\}|[\w./:=@%+,-])*$/;
+  /^(?:~(?=\/))?(?:"(?:[^"\\$`]|\\["\\]|\$[A-Za-z_]\w*(?!\w)|\$\{[A-Za-z_]\w*\})*"|\$[A-Za-z_]\w*(?!\w)|\$\{[A-Za-z_]\w*\}|[\w./:=@%+,-])*$/;
 
 /**
  * The arguments a word of names (NAMED_WORD) may give a call: one literal
