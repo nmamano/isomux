@@ -6,7 +6,7 @@ A conformance test compares the constants a spec copies with the code. A new one
 
 Which tool a new model uses:
 
-- **TypeScript, for server logic that exists:** start with a model in [server-code](server-code/README.md), which runs the server's own functions. A TLA+ model can take as one step what the code does with waits and failed writes in between: writing the TypeScript models found at least 25 bugs in areas that had a TLA+ model.
+- **TypeScript, for server logic that exists:** start with a model in [server-code](server-code/README.md), which runs the server's own functions. A TLA+ model can take as one step what the code does with waits and failed writes in between: writing the TypeScript models found 25 bugs in areas that had a TLA+ model.
 - **TLA+, checked with TLC:** add one when a claim in `docs/security-audit.md` rests on the model, when the rule is between several programs or machines (the office and the companion, or an office move), when the search needs millions of states, or when the code does not exist yet and the model tests the design.
 - **Tamarin:** only for a claim that needs the network attacker's message deduction (what the attacker can learn from what it reads, replays and forges), or a proof for any number of sessions that TLC's bounds cannot stand in for. Each Tamarin lemma names that reason in a comment.
 
