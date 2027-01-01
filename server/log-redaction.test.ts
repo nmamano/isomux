@@ -51,6 +51,10 @@ describe("log secret redaction", () => {
     "secret = " + "x".repeat(16),
     "token:" + "x".repeat(16),
     "password=" + "x".repeat(16),
+    "API_KEY=" + "x".repeat(16),
+    "SECRET=" + "x".repeat(16),
+    "TOKEN=" + "x".repeat(16),
+    "PASSWORD=" + "x".repeat(16),
   ];
   for (const secret of secrets) {
     it("redacts exact pattern " + secret.split(/[=:]/)[0].slice(0, 12), () => {
