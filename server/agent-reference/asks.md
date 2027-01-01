@@ -22,7 +22,7 @@ Every card also has the tags Dismiss, Postpone and Rewrite, each with the reply 
 
 When asks like this one will come again and a rule could answer them, send `automateText`, the rule as one line of instructions, and `automateScope` (`agent`, the default, `room` or `member`, as in the `ask-replies` page): the card offers to save it with the answer.
 
-`priority=` takes `P0` (most urgent) to `P4`. A `P0` ask always rings the member's devices; others can stay silent while older asks wait. The member can change it.
+`priority=` takes `P0` (most urgent) to `P4`; the member can change it. A `P0` ask rings their devices also while older asks wait, unless they turned asks off. Others can stay silent then.
 
 An ask can carry at most 10 chat affordances: `commands` for the member to run (`ask-commands` page), `editFiles` to open in the editor and `readFiles` to show in the card. Paths resolve against your cwd. A read file is copied when you create or edit the ask, except a video or audio file, which the card plays from its path with no size limit: keep it there until the member answers. In the query, add one `command=`, `editFile=` or `readFile=` per item, percent-encoded (a `+` stays a plus). A command is easier in JSON: `{"text": "Sign in to the GitHub CLI?", "commands": ["gh auth login"]}`. `readFiles` lists each copy's `originalName`; a prompt line of only `![](<that name>)` shows the file there.
 
