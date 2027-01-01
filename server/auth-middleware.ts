@@ -179,7 +179,8 @@ export function checkOrigin(req: Request): boolean {
 //     their reverse proxy.
 export function securityHeaders(opts?: {
   tokenInUrl?: boolean;
-  imgSources?: string[];
+  // The app that the page frames (its short address).
+  appOrigin?: string;
   // Who may frame the response: no one, or the office's own pages (a file in
   // chat, for the iPhone Home Screen file viewer).
   frameAncestors?: "none" | "self";
@@ -190,15 +191,17 @@ export function securityHeaders(opts?: {
   const appDomain = deriveAppHostDomain(origin, isHttps);
   const frameSources = ["'self'", "blob:", "data:"];
   // Images load only from the office itself: an outside image loads with no
-  // click, so its URL could carry office data out (task 16f6b48c). A page
-  // may add an https origin; only the parsed origin reaches the header.
+  // click, so its URL could carry office data out (task 16f6b48c).
   const imageSources = ["'self'", "data:", "blob:"];
-  for (const source of opts?.imgSources ?? []) {
-    try {
-      const url = new URL(source);
-      if (url.protocol === "https:") imageSources.push(url.origin);
-    } catch {
-      /* Not a URL: it adds nothing. */
+  let camera = "camera=()";
+  // The page that frames an app shows the app's icon and lets it ask for the
+  // camera. `self` is there because Chrome gives a frame only what the page
+  // around it may use. Only a parsed https origin reaches the headers.
+  if (opts?.appOrigin) {
+    const url = URL.parse(opts.appOrigin);
+    if (url?.protocol === "https:") {
+      imageSources.push(url.origin);
+      camera = `camera=(self "${url.origin}")`;
     }
   }
   if (appDomain) frameSources.push(`https://*.${appDomain}`);
@@ -218,8 +221,7 @@ export function securityHeaders(opts?: {
   ].join("; ");
   const h: Record<string, string> = {
     "Content-Security-Policy": csp,
-    "Permissions-Policy":
-      "camera=(), geolocation=(), microphone=(self), payment=(), usb=()",
+    "Permissions-Policy": `${camera}, geolocation=(), microphone=(self), payment=(), usb=()`,
     "Referrer-Policy": tokenInUrl
       ? "no-referrer"
       : "strict-origin-when-cross-origin",

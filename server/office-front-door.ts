@@ -235,7 +235,8 @@ async function serveIndexHtml(
     name: string;
     registration: number;
     metadata: WidgetMetadata;
-    // The app's own origin: the wrapper shows the app's icon from there.
+    // The app's own origin: the wrapper shows the app's icon from there, and
+    // lets it ask for the camera.
     origin: string;
     // Set when the member's browser holds a live session for the app: the
     // shell starts the frame at src, and the widget learns appUrl at once.
@@ -286,9 +287,7 @@ async function serveIndexHtml(
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": widget ? "no-store" : "no-cache",
-      ...securityHeaders({
-        imgSources: widget ? [widget.origin] : [],
-      }),
+      ...securityHeaders({ appOrigin: widget?.origin }),
     },
   });
   return req && session ? withCookieMigration(res, req, session) : res;

@@ -333,6 +333,53 @@ it("lets the wrapper load the app's own icon and no other outside image", async 
   ]);
 });
 
+// The live camera in a framed app (task 478072c1) needs two things: the page's
+// Permissions-Policy names the app's origin, and the frame's allow list passes
+// the camera on. Chrome then asks in the office's name, and an answer the
+// office already has counts for the frame with no new question. Members allow
+// the office's microphone for dictation, so the microphone must never pass.
+it("passes the camera, and no microphone or location, to the one app a wrapper frames", async () => {
+  const { srv, label, rawSessionId } = await anOfficeWithAnApp((s) => {
+    server = s;
+  });
+  upstream = startApp(appRegistry.get("hello")!.port, []);
+  const closed =
+    "camera=(), geolocation=(), microphone=(self), payment=(), usb=()";
+  // Chrome passes on only what the page itself may use, so self is there too.
+  const wrapper =
+    'camera=(self "https://hello.office.example"), geolocation=(), microphone=(self), payment=(), usb=()';
+
+  // Before the app's sign-in the widget makes the frame, in this same page.
+  const unsigned = await navigate(srv.port, "/hello/", rawSessionId);
+  expect(await elements(unsigned.body, "iframe", ["id"])).toHaveLength(0);
+  expect(unsigned.headers["permissions-policy"]).toBe(wrapper);
+
+  await signIn(srv, label, rawSessionId);
+  const shell = await navigate(srv.port, "/hello/", rawSessionId);
+  expect(shell.headers["permissions-policy"]).toBe(wrapper);
+  // The widget's own frame has the same list (AppWidgetPage.frame.dom.test).
+  const [frame] = await elements(shell.body, "iframe", ["allow"]);
+  expect(
+    frame
+      .allow!.split(";")
+      .map((feature) => feature.trim())
+      .sort(),
+  ).toEqual(["camera", "fullscreen"]);
+
+  // The office's own page, and the page for an app this member cannot open.
+  const outsider = await srv.seedMember("Outsider");
+  for (const [path, session] of [
+    ["/", rawSessionId],
+    ["/hello/", outsider.rawSessionId],
+  ]) {
+    const page = await navigate(srv.port, path, session);
+    expect({ path, policy: page.headers["permissions-policy"] }).toEqual({
+      path,
+      policy: closed,
+    });
+  }
+});
+
 // Install as app (task 8a07aa4e). Chrome installs a page only through the
 // manifest it links, and it fetches that manifest without cookies unless the
 // link says crossorigin="use-credentials". The manifest's scope is /<app>/, so

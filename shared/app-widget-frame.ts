@@ -7,8 +7,11 @@
 export const APP_WIDGET_SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals";
 // A video's full-screen button calls requestFullscreen, which the browser
-// refuses inside a frame without this policy (task b0b728ed).
-export const APP_WIDGET_ALLOW = "fullscreen";
+// refuses inside a frame without this policy (task b0b728ed). The camera also
+// needs the page's Permissions-Policy (securityHeaders). Never the microphone:
+// members allow it to the office for dictation, and that yes would reach every
+// app with no question.
+export const APP_WIDGET_ALLOW = "fullscreen; camera";
 
 // The frame the server writes into the shell, and its load flag: set by the
 // shell's script when the frame loaded before the widget mounted.
