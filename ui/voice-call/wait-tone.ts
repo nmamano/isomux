@@ -4,15 +4,15 @@
 
 export const TONE_MS = 700;
 
-// Almost as loud as the voice: a quarter of this level was too quiet (task
-// 3e246466). It must still be easy to bear for minutes, so it is soft by its
-// slow start and end, and not by a low pitch: a phone's loudspeaker gives almost
-// nothing under 400 Hz. Hz, and the share of the level.
+// Nil heard both sides of this level: 0.05 was too quiet next to the voice (task
+// 3e246466), and 0.2 was a bit too loud. It must be easy to bear for minutes, so
+// it is soft by its slow start and end, and not by a low pitch: a phone's
+// loudspeaker gives almost nothing under 400 Hz. Hz, and the share of the level.
 const PARTIALS = [
   [523, 0.75],
   [784, 0.25],
 ] as const;
-const TONE_LEVEL = 0.2;
+const TONE_LEVEL = 0.13;
 const RISE_SECONDS = 0.15;
 // Fast, but with no click.
 const FADE_SECONDS = 0.03;

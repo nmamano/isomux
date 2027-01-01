@@ -66,7 +66,7 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - In 30 s of speech with no pause, the start came after 0.2 s and the first words after 31 s. Speech in the noise of a shower gave its start after 0.5 s; the noise alone gave none in 40 s. Voices in the background can keep one turn open for 20 s.
 - The meter takes a new noise for sound for about 9 s, until its level has learned it. So there is one level for the whole call.
 - When the sound stops in the middle of a word, Google ends the turn after 1 s.
-- The tone, mixed into the microphone's signal in Chrome with nothing that cancels it, never started a turn, from a twelfth of its level to two and a half times it, with and without the browser's sound processing. Speech over it was written down right. The meter takes it for sound, for up to 0.65 s each time. Not tested with a real loudspeaker.
+- The tone, mixed into the microphone's signal in Chrome with nothing that cancels it, never started a turn, at a `TONE_LEVEL` from 0.017 to 0.5, with and without the browser's sound processing. Speech over it was written down right. The meter takes it for sound, for up to 0.65 s each time. Not tested with a real loudspeaker.
 
 ## The microphone and the sound on an iPhone
 
