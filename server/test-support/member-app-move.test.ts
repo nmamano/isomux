@@ -641,6 +641,109 @@ describe("a Stop during the move", () => {
       "running",
     ]);
   });
+
+  // Task 53b98a7d. Her host does not take the Stop, and the record then says
+  // that the app did not run. Its process can still be there.
+  describe("that her host does not take", () => {
+    const STOPPED = { shouldRun: false, ranBeforeMove: false } as const;
+    const NAMES = ["hello", "idle", "later"];
+    // All three run on her host.
+    function three() {
+      const s = setup("member");
+      s.apps.push(record("later"));
+      for (const app of s.apps) s.router.install(app);
+      return s;
+    }
+    const stateOf = (s: ReturnType<typeof setup>, name: string) =>
+      s.router.states([name]).get(name)?.state;
+    // The teardown of `name` is slow once, then fails. `between` runs while the
+    // move waits for it.
+    async function failsAt(
+      s: ReturnType<typeof setup>,
+      name: string,
+      between: () => void,
+    ) {
+      const teardown = s.router.teardown;
+      let tries = 0;
+      s.router.teardown = (one) => {
+        if (one !== name) return teardown(one);
+        if (++tries === 1)
+          throw new AppSupervisorError("supervisor_failed", APP_STILL_STOPPING);
+        between();
+        throw new AppSupervisorError("supervisor_failed", "nope");
+      };
+      const reason = await appsLeave(ALICE).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+      expect([reason.includes(name), tries]).toEqual([true, 2]);
+    }
+
+    // MUTANTS: only a removed note is left alone (dies on both: later loses it
+    // and goes on, and idle starts at the next put-back).
+    it("the failed move gives an app that it did not reach no older note back", async () => {
+      const s = three();
+      s.router.stop("idle");
+      s.flag("idle", { ranBeforeMove: true });
+      await failsAt(s, "hello", () => {
+        s.flag("idle", STOPPED);
+        s.flag("later", STOPPED);
+      });
+      // The enabling conditions: the move wrote other notes.
+      expect(s.noted).toContainEqual(["idle", true]);
+      expect(s.noted).toContainEqual(["later", true]);
+      expect(NAMES.map((name) => noteOf(s, name))).toEqual([
+        undefined,
+        false,
+        false,
+      ]);
+    });
+
+    // MUTANTS: the arrival starts nothing and leaves the old process (dies on
+    // the state); the note goes although the stop failed (dies on the second
+    // row's note).
+    it.each([
+      ["stops it at the arrival", false, "stopped", undefined],
+      ["keeps its note when that stop fails too", true, "running", false],
+    ] as const)(
+      "an app whose own teardown fails: the move %s",
+      async (_what, refuses, state, note) => {
+        const s = three();
+        await failsAt(s, "hello", () => {
+          s.flag("hello", STOPPED);
+          if (!refuses) return;
+          const stop = s.router.stop;
+          s.router.stop = (name, options) => {
+            if (name === "hello")
+              throw new AppSupervisorError("supervisor_failed", "nope");
+            stop(name, options);
+          };
+        });
+        expect([stateOf(s, "hello"), noteOf(s, "hello")]).toEqual([
+          state,
+          note,
+        ]);
+        expect([stateOf(s, "idle"), stateOf(s, "later")]).toEqual([
+          "running",
+          "running",
+        ]);
+      },
+    );
+
+    // MUTANT: the state of the process wins over the note (dies on the state).
+    it("the next move does not start it, also when its old process still runs", async () => {
+      const s = three();
+      s.flag("later", STOPPED);
+      const left = await appsLeave(ALICE);
+      s.moveTo("office");
+      appsArrive(ALICE, left);
+      expect([
+        stateOf(s, "hello"),
+        stateOf(s, "later") === "running",
+        noteOf(s, "later"),
+      ]).toEqual(["running", false, undefined]);
+    });
+  });
 });
 
 // Task b7fb422c. The new host, or the new owner, may not be one that can have a

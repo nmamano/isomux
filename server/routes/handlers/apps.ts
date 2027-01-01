@@ -190,6 +190,8 @@ export interface AppsDeps {
       creator?: { id: string; name: string };
       thumbnailUpdatedAt?: number;
       archived?: boolean;
+      shouldRun?: boolean;
+      ranBeforeMove?: boolean;
     },
   ): AppRecord | null;
   // The server-held identity of one registration of a name
@@ -1579,8 +1581,13 @@ function actionHandler(
             (after.shouldRun ? refuseMoving(record) : null));
       if (changing) return changing;
       // A throw here escapes to renderRegistryError, so nothing is announced -
-      // a verb that failed changed nothing to tell anyone about.
-      act(record.name);
+      // a verb that failed changed nothing that the wire shows.
+      try {
+        act(record.name);
+      } catch (err) {
+        if (after.shouldRun === false) keepOffAfterMove(deps, record);
+        throw err;
+      }
       const patch: { archived?: false; shouldRun?: boolean } = {};
       if (after.unarchives && record.archived === true) patch.archived = false;
       // Also when only the note of a move is there: this write removes it.
@@ -1615,6 +1622,19 @@ function actionHandler(
       return renderRegistryError(err);
     }
   };
+}
+
+// A stop that failed while a move has the app down, or tried to: the app's host
+// may not answer yet. The record then says that the app did not run, so neither
+// the move nor a later pass starts it (AppRecord.ranBeforeMove). Never throws:
+// the failed stop is the answer.
+function keepOffAfterMove(deps: AppsDeps, record: AppRecord): void {
+  if (record.ranBeforeMove === undefined) return;
+  try {
+    deps.update(record.name, { shouldRun: false, ranBeforeMove: false });
+  } catch (err) {
+    console.error(`[apps] "${record.name}" may start after its move:`, err);
+  }
 }
 
 function archiveHandler(deps: AppsDeps, archived: boolean): RouteHandler {

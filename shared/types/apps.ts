@@ -72,7 +72,9 @@ export interface AppRecord {
   shouldRun?: boolean;
   // Present while a move to another OS user has the app down, or tried to:
   // whether it ran before (server/member-app-move.ts). The arrival on a host
-  // removes it, and so does each write of shouldRun: a person's word is newer.
+  // removes it, and so does a person's start, stop or archive, which is newer.
+  // A stop that the app's host did not take leaves false: nothing starts the
+  // app, and its old process, if one still runs, ends when the host is back.
   // What stays is put back at a boot, when the runner connects or is back, or
   // at the end of the next move (putBackMovedApps in
   // server/app-run-intent.ts). Not on the wire.

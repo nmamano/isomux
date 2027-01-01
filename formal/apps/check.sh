@@ -145,7 +145,7 @@ witnesses=(
   AppsPublic:W_RegisterRefused AppsPublic:W_BootStartRefused
   AppsPublic:W_ArriveRefused
   PutBackBase:W_BackByReturn PutBackBase:W_BackByEnd
-  PutBackBase:W_BackByConnect PutBackBase:W_PassCut
+  PutBackBase:W_BackByConnect PutBackBase:W_PassCut PutBackBase:W_StopWaits
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -190,6 +190,10 @@ mutants=(
   'stopKeepsNote:"stopKeepsNote":PutBackBase:OnlyWhatRan'
   'restoreAll:"restoreAll":PutBackBase:OnlyWhatRan'
   'noIntentCheck:"noIntentCheck","restoreAll":PutBackBase:OnlyWhatRan'
+  'failedStopForgotten:"failedStopForgotten":PutBackBase:OnlyWhatRan'
+  'restoreChanged:"restoreChanged":PutBackBase:OnlyWhatRan'
+  'processWins:"processWins":PutBackBase:OnlyWhatRan'
+  'passKeepsProcess:"passKeepsProcess":PutBackBase:OnlyWhatRan'
   'passDuringMove:"passDuringMove":PutBackBase:NoStartInMoveOrLock'
   'passWhileLocked:"passWhileLocked":PutBackBase:NoStartInMoveOrLock'
 )

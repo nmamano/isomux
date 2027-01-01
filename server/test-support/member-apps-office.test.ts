@@ -21,7 +21,9 @@
 //   connect, after the switch-off or the agent move has failed or while the
 //   next one runs (task e0c9869b);
 // - after an office move, one enable turns her on with her app, and before it
-//   an owner can stop or delete the app (task 4b58a914).
+//   an owner can stop or delete the app (task 4b58a914);
+// - an app that a person stops while a move has it down, or while her runner
+//   does not answer, stays stopped (task 53b98a7d).
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import {
@@ -48,7 +50,11 @@ import {
 } from "../lockdown.ts";
 import { moveLockApps } from "../lockdown-apps.ts";
 import { appSupervisor } from "../office-managers.ts";
-import { APP_STILL_STOPPING, AppSupervisorError } from "../app-supervisor.ts";
+import {
+  APP_STILL_STOPPING,
+  AppSupervisorError,
+  createAppSupervisor,
+} from "../app-supervisor.ts";
 import { connectMemberHost, forgetMemberHost } from "../member-hosts.ts";
 import {
   hasMemberOsUser,
@@ -64,7 +70,7 @@ import {
 } from "../member-user-admin.ts";
 import { setAgentHostMoveDeps } from "../agent-host-move.ts";
 import { lockOfficeNow, resetOfficeLockGate } from "../office-lock-gate.ts";
-import { createMemberAppHost } from "../member-app-host.ts";
+import { createMemberAppHost, type SyncCall } from "../member-app-host.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 import {
@@ -90,10 +96,13 @@ afterEach(async () => {
   iso = null;
 });
 
-async function office() {
+// `calls`: what stands between the office and her fake runner. With it her
+// supervisor is the production one, so hers.supervisor is not there.
+async function office(calls?: (runner: FakeMemberRunner) => SyncCall) {
   const hers: {
     runner?: FakeMemberRunner;
     supervisor?: FakeAppSupervisor;
+    unitName?: (appName: string) => string;
     // The one that the office uses now: a new one after each forget.
     host?: ReturnType<typeof createMemberAppHost>;
   } = {};
@@ -105,7 +114,6 @@ async function office() {
           home: target.home,
           agentRoot: target.agentRoot,
         }));
-        const supervisor = (hers.supervisor ??= createFakeAppSupervisor());
         const host = (hers.host = createMemberAppHost({
           userId,
           memberName: "AppsAlice",
@@ -113,8 +121,19 @@ async function office() {
           socketPath: target.socketPath,
           home: target.home,
           agentRoot: target.agentRoot,
-          call: runner.call,
+          call: calls?.(runner) ?? runner.call,
         }));
+        if (calls) {
+          const supervisor = createAppSupervisor({
+            host,
+            secretsDir: host.secretsDir,
+            noBlock: true,
+            ownsSecretsFile: true,
+          });
+          hers.unitName = supervisor.unitName;
+          return { host, supervisor };
+        }
+        const supervisor = (hers.supervisor ??= createFakeAppSupervisor());
         return { host, supervisor };
       },
     },
@@ -933,6 +952,25 @@ describe("a member who came with an office move", () => {
     ]).toEqual([false, "running", []]);
   });
 
+  // Task 53b98a7d: her files are on their way, so no runner can take the Stop.
+  // MUTANT: a Stop that fails writes nothing (dies on the state).
+  it("an owner stops her app while the enable runs: it arrives stopped, and a Start works", async () => {
+    const o = await came(["shop", "blog"]);
+    let during = 0;
+    const answer = await o.enable(async () => {
+      during = (await o.callAsOwner("POST", "/api/apps/shop/stop")).status;
+    });
+    expect(answer).toMatchObject({ ok: true, ready: true });
+    expect(during).toBe(409);
+    expect([o.state("shop") === "running", o.state("blog")]).toEqual([
+      false,
+      "running",
+    ]);
+    expect(appRegistry.get("shop")?.shouldRun).toBe(false);
+    const start = await o.callAsOwner("POST", "/api/apps/shop/start");
+    expect([start.status, o.state("shop")]).toEqual([200, "running"]);
+  });
+
   // MUTANTS: the data set aside through her runner (dies on 204); nothing set
   // aside (dies on the folders: a new app of that name gets the old data).
   it("an owner deletes her app before the enable: its data is kept aside in her home, and the enable works", async () => {
@@ -1403,6 +1441,212 @@ describe("a switch-off or an agent move that fails on an app's stop", () => {
       expect(await start()).toBe(200);
       expect(stateOf(supervisor, "a-rest")).toBe("running");
     });
+  });
+});
+
+// Task 53b98a7d. Her supervisor is the real one here, on the fake systemd of
+// her runner: a stop of a unit that is not there fails, as in production.
+describe("a Stop while a move of her agent has the app down", () => {
+  const A = "a-stop";
+  const B = "b-goes-on";
+  type Fault = (
+    request: Parameters<SyncCall>[0],
+  ) => ReturnType<SyncCall> | undefined;
+  async function running() {
+    let fault: Fault = () => undefined;
+    const o = await office((runner) => (request, input, bound) => {
+      const answer = fault(request);
+      return answer === undefined ? runner.call(request, input, bound) : answer;
+    });
+    for (const name of [A, B])
+      expect(
+        (
+          await o.call("POST", "/api/apps", {
+            name,
+            command: "bun run serve.ts",
+            memoryMb: 256,
+            cpus: 0.5,
+            cwd: "~",
+          })
+        ).status,
+      ).toBe(201);
+    const runner = o.hers.runner!;
+    const unitOf = (name: string) => o.hers.unitName!(name);
+    const runs = (name: string) => runner.units.get(unitOf(name)) === "active";
+    const hasUnit = (name: string) =>
+      runner.appFiles(name).some((path) => path.endsWith(unitOf(name)));
+    expect([runs(A), runs(B)]).toEqual([true, true]);
+    const press = async (verb: "start" | "stop", name: string) =>
+      (await o.call("POST", `/api/apps/${name}/${verb}`)).status;
+    // The move to the office owner fails; `during` runs when both apps are down.
+    const moveFails = async (during: () => Promise<void> = async () => {}) => {
+      setAgentHostMoveDeps({
+        planOut: () => ({}) as never,
+        transferOut: async () => {
+          await during();
+          throw new Error("the disk is full");
+        },
+      });
+      const res = await o.callAsOwner(
+        "PUT",
+        `/api/agents/${o.agentId}/manager`,
+        { userId: o.morgan },
+      );
+      expect(res.status).toBe(500);
+      setAgentHostMoveDeps(null);
+    };
+    // Her runner goes away and comes back.
+    const gone = () => {
+      runner.hung = true;
+      iso!.member.tellAnswers(false);
+    };
+    const back = () => {
+      runner.hung = false;
+      iso!.member.tellAnswers(true);
+    };
+    const jobsOf = (name: string) =>
+      runner.requests.flatMap((r) =>
+        r.op === "spawn" && r.argv.includes(unitOf(name))
+          ? r.argv.filter((arg) => ["start", "restart"].includes(arg))
+          : [],
+      );
+    return {
+      ...o,
+      runner,
+      unitOf,
+      runs,
+      hasUnit,
+      press,
+      moveFails,
+      gone,
+      back,
+      jobsOf,
+      setFault: (next: Fault) => void (fault = next),
+    };
+  }
+  // No note, and the record of a person's Stop.
+  const isOff = (name: string) => {
+    const app = appRegistry.get(name);
+    expect([app?.shouldRun, app?.ranBeforeMove]).toEqual([false, undefined]);
+  };
+
+  // MUTANT: a stop of a missing unit throws (dies on the answer).
+  it("works, and the app is off after the move; a Start then works", async () => {
+    const o = await running();
+    let answer = 0;
+    let down: boolean[] = [];
+    await o.moveFails(async () => {
+      down = [o.hasUnit(A), appRegistry.get(A)?.ranBeforeMove === true];
+      answer = await o.press("stop", A);
+    });
+    // The enabling condition: no unit, and the note that starts it again.
+    expect(down).toEqual([false, true]);
+    expect(answer).toBe(200);
+    expect([o.runs(A), o.runs(B)]).toEqual([false, true]);
+    isOff(A);
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect(o.runs(A)).toBe(false);
+    expect([await o.press("start", A), o.runs(A)]).toEqual([200, true]);
+  });
+
+  // MUTANT: as above (dies on the answer).
+  it("works also after the app could not be installed again, and no later pass starts it", async () => {
+    const o = await running();
+    o.setFault((request) =>
+      request.op === "fs" &&
+      request.call === "writeText" &&
+      request.path.endsWith(o.unitOf(A))
+        ? {
+            control: { type: "error", code: "EIO", message: "EIO" },
+            stdout: Buffer.alloc(0),
+            stderr: Buffer.alloc(0),
+          }
+        : undefined,
+    );
+    await o.moveFails();
+    // The enabling condition: no unit, and the app waits for a later pass.
+    expect([o.hasUnit(A), appRegistry.get(A)?.ranBeforeMove]).toEqual([
+      false,
+      true,
+    ]);
+    expect(await o.press("stop", A)).toBe(200);
+    isOff(A);
+    o.setFault(() => undefined);
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect([o.runs(A), o.runs(B)]).toEqual([false, true]);
+    expect([await o.press("start", A), o.runs(A)]).toEqual([200, true]);
+  });
+
+  // Her runner stops with the stop of A on the way, so A's process goes on, and
+  // B is down. A person then stops both.
+  // MUTANTS: a Stop that fails writes nothing (dies on the records); the
+  // put-back leaves the old process (dies on A's last state); it starts an app
+  // whose note says that it did not run (dies on B's).
+  it.each([
+    ["when her runner is back", false],
+    ["when the office started again in between", true],
+  ] as const)(
+    "that her silent runner does not take: both are off %s",
+    async (_when, boot) => {
+      const o = await running();
+      // B's teardown comes first.
+      const order = [B, A];
+      const list = appRegistry.list;
+      appRegistry.list = () =>
+        list
+          .call(appRegistry)
+          .sort((x, y) => order.indexOf(x.name) - order.indexOf(y.name));
+      try {
+        o.setFault((request) => {
+          if (
+            request.op === "spawn" &&
+            request.argv.includes("stop") &&
+            request.argv.includes(o.unitOf(A))
+          )
+            o.gone();
+          return undefined;
+        });
+        await o.moveFails();
+      } finally {
+        appRegistry.list = list;
+      }
+      o.setFault(() => undefined);
+      // The enabling conditions.
+      expect([o.runs(A), o.hasUnit(B)]).toEqual([true, false]);
+      for (const name of [A, B]) {
+        expect(appRegistry.get(name)?.ranBeforeMove).toBe(true);
+        expect(await o.press("stop", name)).toBe(409);
+        expect(appRegistry.get(name)).toMatchObject({
+          shouldRun: false,
+          ranBeforeMove: false,
+        });
+      }
+      o.runner.requests.length = 0;
+      o.runner.hung = false;
+      if (boot) {
+        server = await o.srv.restart();
+        expect(await connectMemberHost(o.alice)).toBe(true);
+      } else o.back();
+      expect([o.runs(A), o.runs(B)]).toEqual([false, false]);
+      expect([o.jobsOf(A), o.jobsOf(B)]).toEqual([[], []]);
+      // The files that a Start needs.
+      expect([o.hasUnit(A), o.hasUnit(B)]).toEqual([true, true]);
+      isOff(A);
+      isOff(B);
+    },
+  );
+
+  // No move has the app down, so nothing starts it later: the answer says that
+  // it did not stop, and the record stays true. Green before the task.
+  // MUTANT: each Stop that fails writes the record (dies on the record).
+  it("that fails with no move changes nothing", async () => {
+    const o = await running();
+    o.gone();
+    expect(await o.press("stop", A)).toBe(409);
+    expect(appRegistry.get(A)).toMatchObject({ shouldRun: true });
+    expect(appRegistry.get(A)).not.toHaveProperty("ranBeforeMove");
+    o.back();
+    expect(o.runs(A)).toBe(true);
   });
 });
 

@@ -73,6 +73,7 @@ export interface MemberAppMoveDeps {
     | "installStopped"
     | "restart"
     | "forget"
+    | "stop"
     | "canRun"
     | "ensureDataDir"
     | "ownerReady"
@@ -191,7 +192,8 @@ const errorLine = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 // Writes back what each record said before the move. appsLeave leaves out a
-// record that lost its note since: a person stopped or archived that app.
+// record whose note is not the one it wrote: a person stopped or archived that
+// app since.
 function restoreNotes(
   deps: MemberAppMoveDeps,
   notes: ReadonlyMap<string, boolean | null>,
@@ -257,9 +259,11 @@ export async function appsLeave(
     const before = app.ranBeforeMove ?? null;
     if (!neverOn && state === "unknown" && before === null) continue;
     // `before`: an earlier move failed, and the app is not back yet.
-    const value = neverOn
-      ? (before ?? (app.shouldRun === true && app.archived !== true))
-      : state === "running" || state === "starting" || before === true;
+    const value =
+      before ??
+      (neverOn
+        ? app.shouldRun === true && app.archived !== true
+        : state === "running" || state === "starting");
     try {
       deps.noteRan(app.name, value);
     } catch (error) {
@@ -310,7 +314,7 @@ export async function appsLeave(
       }
       // The apps that the move did not reach go on as before.
       for (const { name, ranBeforeMove } of theirApps(deps, userId))
-        if (ranBeforeMove === undefined) notes.delete(name);
+        if (ranBeforeMove !== ran.get(name)) notes.delete(name);
       restoreNotes(deps, notes);
       appsArrive(userId, back);
       throw stopped(app.name, error);
@@ -454,6 +458,9 @@ export function appsArrive(
         else deps.supervisor.installStopped(record);
         // A restart ends an old process that still runs with the old token.
         if (runs) deps.supervisor.restart(record.name);
+        // Its person's stop can have failed too.
+        else if (entry.notStopped)
+          deps.supervisor.stop(record.name, { queue: true });
       }
     } catch (error) {
       settled =

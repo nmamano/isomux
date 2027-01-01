@@ -867,8 +867,8 @@ export interface UpdateAppInput {
   archived?: boolean;
   // Sets the record's run intent (AppRecord.shouldRun).
   shouldRun?: boolean;
-  // AppRecord.ranBeforeMove; null removes the key. A patch with shouldRun
-  // removes it too.
+  // AppRecord.ranBeforeMove; null removes the key. A patch with shouldRun and
+  // no value here removes it too.
   ranBeforeMove?: boolean | null;
   // true sets the flag; false removes the key. Only setAppIsolated
   // (app-isolation.ts) passes it.
@@ -1169,10 +1169,10 @@ export function createAppRegistry(
       // false is kept, not deleted: absent means "not seeded yet", which the
       // boot would overwrite from the runtime state (app-run-intent.ts).
       if (patch.shouldRun !== undefined) updated.shouldRun = patch.shouldRun;
-      if (patch.shouldRun !== undefined || patch.ranBeforeMove === null)
-        delete updated.ranBeforeMove;
-      else if (patch.ranBeforeMove !== undefined)
+      if (typeof patch.ranBeforeMove === "boolean")
         updated.ranBeforeMove = patch.ranBeforeMove;
+      else if (patch.shouldRun !== undefined || patch.ranBeforeMove === null)
+        delete updated.ranBeforeMove;
       if (patch.isolated === true) updated.isolated = true;
       else if (patch.isolated === false) delete updated.isolated;
       if (patch.public === true) updated.public = true;

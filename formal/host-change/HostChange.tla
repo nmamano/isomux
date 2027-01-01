@@ -338,8 +338,8 @@ AppRun(x) ==
   /\ note' = [note EXCEPT ![x] = FALSE]
   /\ UNCHANGED <<aown, aby, reg, afo>> /\ NoAppChange
 
-\* A stop is not refused during a change of host, and keeps the app off. In the code
-\* it fails while the app has no unit: README.md, Limits.
+\* A stop is not refused during a change of host, and keeps the app off. One that the
+\* host does not take is not here: README.md, Limits.
 AppStop(x) ==
   /\ "appEdit" \in Steps /\ aown[x] # None /\ up[x] /\ Ready(aown[x])
   /\ up' = [up EXCEPT ![x] = FALSE] /\ unit' = [unit EXCEPT ![x] = @ \ {HostOf(aown[x])}]

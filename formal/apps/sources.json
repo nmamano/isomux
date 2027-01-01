@@ -15,7 +15,8 @@
       "path": "server/routes/handlers/apps.ts",
       "symbols": {
         "appsHandlers": "4f6960b83cbd99840ca69d064cc55a78d401b8c62cbeebee37c7bdc1f54874b9",
-        "appTargetRefusal": "64f865ad4a56cd61f3fa4e4de156cb65091511588ec49bb5810fd9f807b5ae4b"
+        "appTargetRefusal": "64f865ad4a56cd61f3fa4e4de156cb65091511588ec49bb5810fd9f807b5ae4b",
+        "keepOffAfterMove": "97e9b746850a11f3e70351736c2ce25ca2739a1147061e36681ec5b9ce08059b"
       }
     },
     {
@@ -162,8 +163,8 @@
     {
       "path": "server/member-app-move.ts",
       "symbols": {
-        "appsLeave": "1901b69980606cde1fb4995ad65ecc7f2958205447db933dad18f82c1b5298c3",
-        "appsArrive": "23a250f84db68804d8f8ceea12b612050c6a0679c5f6a17827f4a718df5d9abe",
+        "appsLeave": "6e1d50e115268a229399e20ae8972dc10705e800d8e9bd2f8c8687b00509e269",
+        "appsArrive": "8eadc8e3c070627901aee31d5937d35fb4cb70ea47460f5e828a9ec5d8229027",
         "appsPutBack": "cfaa257afab240aa48383af2017022fb55891db2d6e55b2a8522d30925d8568e",
         "restoreNotes": "fdc7f63cbff2147743e1e19f06afd7cf660ebc9fa6d8557bfe8fd318d66df8be"
       }
@@ -171,7 +172,7 @@
     {
       "path": "server/app-run-intent.ts",
       "symbols": {
-        "putBackMovedApps": "243688f2621bd822fa2ee3aaf28d479087d78cdd232053d61e340178b66914b9"
+        "putBackMovedApps": "5f2261484b8253a8b909cb0d1024435cf7e7498d9315f43cab938ae09d4e950a"
       }
     },
     {

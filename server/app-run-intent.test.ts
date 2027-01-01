@@ -176,6 +176,7 @@ function putBackDeps(
     mayRun: () => true,
     installStopped: (app) => void calls.push(`installStopped:${app.name}`),
     restart: (app) => void calls.push(`restart:${app.name}`),
+    stop: (app) => void calls.push(`stop:${app.name}`),
     done: (name) => void calls.push(`done:${name}`),
     ...over,
   };
@@ -191,7 +192,9 @@ describe("putBackMovedApps", () => {
   // by itself); an app without it touched (dies on other); a restart with no
   // files first, or the field removed before the restart (dies on ran's
   // order); an absent run intent read as "do not run" (dies on unseeded);
-  // archived or shouldRun: false not read (dies on shelved, off).
+  // archived or shouldRun: false not read (dies on shelved, off). An app that
+  // does not start may still have its old process (task 53b98a7d): no stop of
+  // it, or a stop before its unit is there (dies on rested's order).
   it("restarts what ran before the move, writes the rest stopped, and then the record is done", () => {
     const w = putBackDeps(
       [
@@ -208,7 +211,7 @@ describe("putBackMovedApps", () => {
     const report = putBackMovedApps(w.deps);
     expect(w.of("ran")).toEqual(["installStopped", "restart", "done"]);
     expect(w.of("unseeded")).toEqual(["installStopped", "restart", "done"]);
-    expect(w.of("rested")).toEqual(["installStopped", "done"]);
+    expect(w.of("rested")).toEqual(["installStopped", "stop", "done"]);
     expect([w.of("other"), w.of("elsewhere")]).toEqual([[], []]);
     expect(w.calls).not.toContain("restart:shelved");
     expect(w.calls).not.toContain("restart:off");
@@ -224,23 +227,26 @@ describe("putBackMovedApps", () => {
       mayRun: (app) => (app.name === "barred" ? false : null),
     });
     const report = putBackMovedApps(w.deps);
-    expect(w.of("barred")).toEqual(["installStopped", "done"]);
+    expect(w.of("barred")).toEqual(["installStopped", "stop", "done"]);
+    expect(w.calls).not.toContain("stop:unsure");
     expect(w.calls).not.toContain("restart:unsure");
     expect(w.calls).not.toContain("done:unsure");
     expect([report.started, report.stopped]).toEqual([[], ["barred"]]);
   });
 
   // MUTANT: no catch per app (dies: the throw escapes); the record done after
-  // a throw (dies on done: nothing would put the app back later).
+  // a throw (dies on done: nothing would put the app back later), also after a
+  // stop that failed (dies on nostop).
   it("an app that cannot be put back waits, and the others go on", () => {
     const w = putBackDeps([
       rec("nofiles", MOVED),
       rec("nostart", MOVED),
       rec("nowrite", MOVED),
+      rec("nostop", { ...MOVED, shouldRun: false, ranBeforeMove: false }),
       rec("good", MOVED),
     ]);
     const failing =
-      (verb: "installStopped" | "restart", name: string) =>
+      (verb: "installStopped" | "restart" | "stop", name: string) =>
       (app: AppRecord) => {
         w.calls.push(`${verb}:${app.name}`);
         if (app.name === name) throw new Error(`${verb} failed`);
@@ -249,6 +255,7 @@ describe("putBackMovedApps", () => {
       ...w.deps,
       installStopped: failing("installStopped", "nofiles"),
       restart: failing("restart", "nostart"),
+      stop: failing("stop", "nostop"),
       done: (name) => {
         w.calls.push(`done:${name}`);
         if (name === "nowrite") throw new Error("disk full");
@@ -256,10 +263,11 @@ describe("putBackMovedApps", () => {
     });
     expect(w.of("nofiles")).toEqual(["installStopped"]);
     expect(w.of("nostart")).toEqual(["installStopped", "restart"]);
+    expect(w.of("nostop")).toEqual(["installStopped", "stop"]);
     expect(w.of("good")).toEqual(["installStopped", "restart", "done"]);
     expect(report.started).toContain("good");
     expect(report.failed).toEqual(
-      expect.arrayContaining(["nofiles", "nostart"]),
+      expect.arrayContaining(["nofiles", "nostart", "nostop"]),
     );
   });
 

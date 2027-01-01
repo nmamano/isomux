@@ -643,6 +643,18 @@ describe("app-registry: run intent (task e921f24d)", () => {
     }
   });
 
+  // Task 53b98a7d: a Stop that the app's host does not take.
+  // MUTANT: the run intent removes the note of its own patch (dies on false).
+  it("a patch with a run intent and a ranBeforeMove keeps both", () => {
+    make().register(registerInput("hello"));
+    make().update("hello", { ranBeforeMove: true });
+    make().update("hello", { shouldRun: false, ranBeforeMove: false });
+    expect(make().get("hello")).toMatchObject({
+      shouldRun: false,
+      ranBeforeMove: false,
+    });
+  });
+
   it("a record with no value loads with none", () => {
     writeFileSync(
       join(dir, "apps.json"),

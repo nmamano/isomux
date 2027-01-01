@@ -18,8 +18,8 @@ VARIABLES
     running,    \* app -> its unit runs
     note,       \* app -> AppRecord.ranBeforeMove: "none", "ran", "rested"
     intent,     \* app -> AppRecord.shouldRun: false after a person's Stop
-    want,       \* app -> ghost: it ran, and since then no person stopped it
-                \* and it did not end by itself
+    want,       \* app -> ghost: it ran, and since then no person stopped it,
+                \* or asked for that, and it did not end by itself
     runner,     \* "up" or "gone"
     connected,  \* the office connected the runner since its start
     guard,      \* the runner's guard connection, as the office reads it:
@@ -29,6 +29,7 @@ VARIABLES
     move,       \* "none", "leaving" (appsLeave), "arriving" (appsArrive)
     left,       \* the apps that this move puts back or has put down
     before,     \* app -> its note before this move wrote one
+    wrote,      \* app -> the note that this move wrote
     locked,     \* the office is locked
     back,       \* ghost: which pass last started an app
     skipped,    \* ghost: a return was told during this move or the last one
@@ -36,10 +37,10 @@ VARIABLES
     badStart    \* ghost: a pass started an app of a running move, or in a lock
 
 vars == <<running, note, intent, want, runner, connected, guard, closing, lost, move,
-          left, before, locked, back, skipped, cut, badStart>>
+          left, before, wrote, locked, back, skipped, cut, badStart>>
 appVars == <<running, note, intent, want>>
 guardVars == <<connected, guard, closing, lost>>
-moveVars == <<move, left, before>>
+moveVars == <<move, left, before, wrote>>
 ghosts == <<back, skipped, cut, badStart>>
 
 Notes == {"none", "ran", "rested"}
@@ -52,13 +53,13 @@ TypeOK ==
     /\ guard \in {"none", "asked", "open"} /\ closing \in BOOLEAN
     /\ lost \in BOOLEAN
     /\ move \in {"none", "leaving", "arriving"} /\ left \subseteq Apps
-    /\ before \in [Apps -> Notes]
+    /\ before \in [Apps -> Notes] /\ wrote \in [Apps -> Notes]
     /\ locked \in BOOLEAN /\ back \in Passes /\ skipped \in BOOLEAN
     /\ cut \in BOOLEAN /\ badStart \in BOOLEAN
 
 Init ==
     /\ running \in [Apps -> BOOLEAN] /\ want = running /\ intent = running
-    /\ note = [a \in Apps |-> "none"] /\ before = note
+    /\ note = [a \in Apps |-> "none"] /\ before = note /\ wrote = note
     /\ runner = "up" /\ connected = TRUE /\ guard = "open"
     /\ closing = FALSE /\ lost = FALSE
     /\ move = "none" /\ left = {} /\ locked = FALSE
@@ -77,7 +78,10 @@ PassRuns(m) ==
 Settle(S, name, m) ==
     LET starts == {a \in S : note[a] = "ran"
                               /\ (intent[a] \/ Bug("noIntentCheck"))} IN
-    /\ running' = [a \in Apps |-> IF a \in S THEN a \in starts ELSE running[a]]
+    /\ running' = [a \in Apps |->
+                     IF a \in S
+                     THEN a \in starts \/ (Bug("passKeepsProcess") /\ running[a])
+                     ELSE running[a]]
     /\ note' = [a \in Apps |-> IF a \in S THEN "none" ELSE note[a]]
     /\ back' = IF starts = {} THEN back ELSE name
     /\ badStart' = (badStart \/ (starts # {} /\ (m # "none" \/ locked)))
@@ -160,7 +164,10 @@ MoveStarts ==
     /\ move' = "leaving" /\ left' = {} /\ skipped' = FALSE
     /\ before' = note
     /\ note' = [a \in Apps |->
-                  IF running[a] \/ note[a] = "ran" THEN "ran" ELSE "rested"]
+                  IF note[a] # "none" /\ ~(Bug("processWins") /\ running[a])
+                  THEN note[a]
+                  ELSE IF running[a] THEN "ran" ELSE "rested"]
+    /\ wrote' = note'
     /\ UNCHANGED <<running, intent, want, runner, guardVars, locked, back, cut,
                    badStart>>
 
@@ -168,14 +175,16 @@ TearDown(a) ==
     /\ move = "leaving" /\ a \notin left /\ runner = "up"
     /\ running' = [running EXCEPT ![a] = FALSE]
     /\ left' = left \cup {a}
-    /\ UNCHANGED <<note, intent, want, runner, guardVars, move, before, locked,
+    /\ UNCHANGED <<note, intent, want, runner, guardVars, move, before, wrote, locked,
                    ghosts>>
 
 \* The apps that the move did not reach get their earlier note again, but not
-\* one whose note a person's Stop took away meanwhile (restoreNotes).
+\* one whose note a person's Stop took away or changed meanwhile (restoreNotes).
 Restored(reached) ==
     [b \in Apps |->
-       IF b \in reached \/ (note[b] = "none" /\ ~Bug("restoreAll"))
+       IF b \in reached
+          \/ (note[b] = "none" /\ ~Bug("restoreAll"))
+          \/ (note[b] \notin {"none", wrote[b]} /\ ~Bug("restoreChanged"))
        THEN note[b] ELSE before[b]]
 
 \* A teardown fails: the runner is gone, or systemd refused. The app may be
@@ -185,20 +194,20 @@ TearDownFails(a) ==
     /\ \E r \in {running[a], FALSE} : running' = [running EXCEPT ![a] = r]
     /\ move' = "arriving" /\ left' = left \cup {a}
     /\ note' = Restored(left')
-    /\ UNCHANGED <<intent, want, runner, guardVars, before, locked, ghosts>>
+    /\ UNCHANGED <<intent, want, runner, guardVars, before, wrote, locked, ghosts>>
 
 \* The move ends before its first teardown: an agent does not stop, or an app
 \* is busy with its sandbox. Nothing arrives then.
 MoveGivesUp ==
     /\ move = "leaving" /\ left = {} /\ move' = "arriving"
     /\ note' = Restored({})
-    /\ UNCHANGED <<running, intent, want, runner, guardVars, left, before,
+    /\ UNCHANGED <<running, intent, want, runner, guardVars, left, before, wrote,
                    locked, ghosts>>
 
 \* The files did not move: every app is down and goes back.
 MoveFails ==
     /\ move = "leaving" /\ left = Apps /\ move' = "arriving"
-    /\ UNCHANGED <<appVars, runner, guardVars, left, before, locked, ghosts>>
+    /\ UNCHANGED <<appVars, runner, guardVars, left, before, wrote, locked, ghosts>>
 
 \* appsArrive on the member's host, one app at a time.
 Arrive(a) ==
@@ -207,25 +216,38 @@ Arrive(a) ==
        THEN /\ running' = [running EXCEPT ![a] = note[a] = "ran"]
             /\ note' = [note EXCEPT ![a] = "none"]
        ELSE UNCHANGED <<running, note>>
-    /\ UNCHANGED <<intent, want, runner, guardVars, move, before, locked,
+    /\ UNCHANGED <<intent, want, runner, guardVars, move, before, wrote, locked,
                    ghosts>>
 
 \* The end of the command: the marks go, then the pass.
 MoveEnds ==
     /\ move = "arriving" /\ left = {} /\ move' = "none"
-    /\ before' = [a \in Apps |-> "none"]
+    /\ before' = [a \in Apps |-> "none"] /\ wrote' = before'
     /\ UNCHANGED <<intent, want, connected, guard, lost, left, locked, skipped>>
     /\ IF Bug("noEndPass") THEN NoPass(closing) ELSE Pass("end", "none", closing)
 
 \* ---------------------------------------------------------------------------
 \* People, the apps, the lock and a restart of the office.
 PersonStops(a) ==
-    /\ runner = "up" \/ ~running[a]
+    /\ runner = "up"
     /\ running' = [running EXCEPT ![a] = FALSE]
     /\ want' = [want EXCEPT ![a] = FALSE]
     /\ intent' = [intent EXCEPT ![a] = FALSE]
     /\ note' = IF Bug("stopKeepsNote") THEN note ELSE [note EXCEPT ![a] = "none"]
     /\ UNCHANGED <<runner, guardVars, moveVars, locked, ghosts>>
+
+\* The app's host does not take the Stop: the person gets an error. With a note
+\* in the record, that note now says that the app did not run (keepOffAfterMove,
+\* routes/handlers/apps.ts). Its process can still be there. Without a note
+\* nothing changes.
+PersonStopFails(a) ==
+    /\ note[a] # "none"
+    /\ want' = [want EXCEPT ![a] = FALSE]
+    /\ IF Bug("failedStopForgotten")
+       THEN UNCHANGED <<intent, note>>
+       ELSE /\ intent' = [intent EXCEPT ![a] = FALSE]
+            /\ note' = [note EXCEPT ![a] = "rested"]
+    /\ UNCHANGED <<running, runner, guardVars, moveVars, locked, ghosts>>
 
 PersonStarts(a) ==
     /\ runner = "up" /\ connected /\ move = "none" /\ ~locked
@@ -250,7 +272,7 @@ Lock ==
 Restart ==
     /\ locked' = FALSE /\ connected' = FALSE /\ guard' = "none"
     /\ closing' = FALSE /\ lost' = FALSE /\ move' = "none" /\ left' = {}
-    /\ before' = [a \in Apps |-> "none"]
+    /\ before' = [a \in Apps |-> "none"] /\ wrote' = before'
     /\ UNCHANGED <<appVars, runner, ghosts>>
 
 Next ==
@@ -259,7 +281,7 @@ Next ==
     \/ MoveEnds \/ Lock \/ Restart
     \/ \E a \in Apps :
         \/ TearDown(a) \/ TearDownFails(a) \/ Arrive(a)
-        \/ PersonStops(a) \/ PersonStarts(a) \/ EndsByItself(a)
+        \/ PersonStops(a) \/ PersonStopFails(a) \/ PersonStarts(a) \/ EndsByItself(a)
 
 Spec == Init /\ [][Next]_vars
 
@@ -273,8 +295,12 @@ AtRest ==
 NoAppLeftDown ==
     AtRest => \A a \in Apps : note[a] = "none" /\ (want[a] => running[a])
 
-\* Nothing starts an app that a person stopped or that ended by itself.
-OnlyWhatRan == \A a \in Apps : running[a] => want[a]
+\* A Stop failed while the process of `a` ran, and the next pass ends it.
+StopWaits(a) == note[a] = "rested" /\ ~intent[a]
+
+\* Nothing starts an app that a person stopped or that ended by itself. One whose
+\* Stop failed can run on only until the pass that takes its note.
+OnlyWhatRan == \A a \in Apps : running[a] => want[a] \/ StopWaits(a)
 
 \* No pass starts an app of a running move, or in a locked office.
 NoStartInMoveOrLock == ~badStart
@@ -284,4 +310,5 @@ W_BackByReturn == ~(AtRest /\ back = "return")
 W_BackByEnd == ~(AtRest /\ back = "end" /\ skipped)
 W_BackByConnect == ~(AtRest /\ back = "connect")
 W_PassCut == ~(AtRest /\ cut /\ back # "none")
+W_StopWaits == ~(\E a \in Apps : running[a] /\ StopWaits(a))
 =============================================================================

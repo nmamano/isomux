@@ -443,7 +443,7 @@ class Supervisor:
             return name in self.records
         if op == "descriptor.read":
             return self.records[name]["definition"]["descriptor"] if name in self.records else None
-        if op == "delete" and name not in self.records:
+        if op in ("stop", "delete") and name not in self.records:
             return None
         if name not in self.records:
             raise ValueError("App is not installed")

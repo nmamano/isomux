@@ -692,8 +692,10 @@ describe("app-supervisor: install", () => {
     const sup = supervisor(host);
     sup.states(["hello"]);
     expect(() => sup.stop("hello")).toThrow();
+    // Only what is asked after the stop.
+    host.runs.length = 0;
     sup.states(["hello"]);
-    expect(host.runs.filter((r) => r[2] === "show").length).toBe(2);
+    expect(verbs(host)).toEqual(["show"]);
   });
 
   it("forgets the reason once the app starts, and keeps it across a stop", () => {
@@ -932,6 +934,56 @@ describe("app-supervisor: reinstall", () => {
 
     sup.reinstall(changed);
     expect(sup.states(["hello"]).get("hello")?.startError).toBeUndefined();
+  });
+});
+
+// Task 53b98a7d. systemd exits 5 for a stop of a unit that it does not have.
+describe("app-supervisor: a stop that systemd refuses", () => {
+  const UNIT = "isomux-app-hello.service";
+  const NOT_THERE = `Failed to stop ${UNIT}: Unit ${UNIT} not found.`;
+  const refusing = (show?: Partial<RunResult>) =>
+    fakeHost((argv) =>
+      argv[2] === "stop"
+        ? { code: 5, stderr: NOT_THERE }
+        : argv[2] === "show"
+          ? show
+          : undefined,
+    );
+
+  // MUTANT: each refused stop throws (dies on all three).
+  it("is done when systemd says that it has no such unit and nothing runs", () => {
+    supervisor(refusing()).stop("hello");
+    supervisor(refusing()).stop("hello", { queue: true });
+    // Its file went while systemd still lists the crash.
+    supervisor(
+      refusing({ stdout: showBlock(UNIT, "not-found", "failed") }),
+    ).stop("hello");
+  });
+
+  // MUTANTS: the words of the refusal read as proof (isMissingUnit: dies on
+  // each row); any show that exits 0 (dies on active and on no answer); the
+  // load state alone (dies on the process with no file).
+  it.each([
+    ["there is no systemctl", { code: 127, stderr: "systemctl: not found" }],
+    [
+      "the user manager does not answer",
+      {
+        code: 1,
+        stderr: "Failed to connect to bus: No such file or directory",
+      },
+    ],
+    ["systemd says nothing about the unit", { stdout: "" }],
+    ["the app runs", { stdout: showBlock(UNIT, "loaded", "active") }],
+    [
+      "the unit file is gone and the process runs",
+      { stdout: showBlock(UNIT, "not-found", "active") },
+    ],
+    [
+      "the unit file is gone and the process still ends",
+      { stdout: showBlock(UNIT, "not-found", "deactivating") },
+    ],
+  ])("throws the refusal when %s", (_what, show) => {
+    expect(() => supervisor(refusing(show)).stop("hello")).toThrow(NOT_THERE);
   });
 });
 

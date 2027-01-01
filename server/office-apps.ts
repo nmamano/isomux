@@ -160,7 +160,6 @@ export function stopAppsThatMayNotRun(
     try {
       appSupervisor.stop(app.name, options);
     } catch (err) {
-      // A stop of an app with no unit fails, and nothing runs.
       if (appSupervisor.provablyNotRunning(app.name)) continue;
       console.error(`[ceiling] the app ${app.name} did not stop:`, err);
     }
@@ -613,6 +612,7 @@ function putBackAppsAfterMove(
         restartQueued(app.name);
         appProcessStarted(app.name);
       },
+      stop: (app) => appSupervisor.stop(app.name, QUEUED),
       done: (name) => void appRegistry.update(name, { ranBeforeMove: null }),
     });
     if (

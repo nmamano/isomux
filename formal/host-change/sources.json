@@ -14,7 +14,7 @@
     },
     {
       "path": "server/member-app-move.ts",
-      "file": "703a4ef3c5d930a9a589fd5ceeca1e6e89daa80f0472fcbdff89bf74f702d7b9"
+      "file": "2b5d804b567c66c1503e2d7bf26b1ede09db3633028535d1a7e393add9e95044"
     },
     {
       "path": "server/cronjob-host-hold.ts",
@@ -129,7 +129,7 @@
     {
       "path": "server/app-run-intent.ts",
       "symbols": {
-        "putBackMovedApps": "243688f2621bd822fa2ee3aaf28d479087d78cdd232053d61e340178b66914b9"
+        "putBackMovedApps": "5f2261484b8253a8b909cb0d1024435cf7e7498d9315f43cab938ae09d4e950a"
       }
     }
   ]

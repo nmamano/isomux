@@ -130,6 +130,9 @@ export interface PutBackMovedAppsDeps {
   // The app's files and its unit, with no start (app-supervisor-router.ts).
   installStopped(app: AppRecord): void;
   restart(app: AppRecord): void;
+  // Of an app that does not start: a stop that its host did not take can have
+  // left its old process.
+  stop(app: AppRecord): void;
   // The app is back: its record loses ranBeforeMove.
   done(appName: string): void;
 }
@@ -165,6 +168,7 @@ export function putBackMovedApps(
         throw new Error("the folder rules made no choice for it");
       deps.installStopped(app);
       if (mayRun) deps.restart(app);
+      else deps.stop(app);
       deps.done(name);
       (mayRun ? report.started : report.stopped).push(name);
     } catch (err) {

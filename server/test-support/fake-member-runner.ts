@@ -263,6 +263,16 @@ export function createFakeMemberRunner(opts: {
         units.set(unit, "active");
         return exit(0);
       case "stop":
+        // systemd knows a unit with no file only while its process is there.
+        if (
+          fs.get(unitFile)?.kind !== "file" &&
+          (units.get(unit) ?? "inactive") === "inactive"
+        )
+          return exit(
+            5,
+            "",
+            `Failed to stop ${unit}: Unit ${unit} not loaded.`,
+          );
         if (runner.slowStopShows > 0 && units.get(unit) === "active")
           stopping.set(unit, runner.slowStopShows);
         else units.set(unit, "inactive");

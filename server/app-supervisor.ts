@@ -1880,12 +1880,19 @@ export function createAppSupervisor(
     // NOT wrapped in remember: a stop is something somebody asked for, so it
     // neither produces a start error nor clears one. An app that failed and was
     // then stopped on purpose should still be able to say why it failed.
+    // Done also when systemd says that it has no such unit and that nothing
+    // runs: a move took the unit away, or the install never wrote one.
     stop(appName, { queue } = {}) {
       try {
-        must(
-          job("stop", unitName(appName), queue),
-          "the app could not be stopped",
-        );
+        const r = host.run(job("stop", unitName(appName), queue));
+        if (r.code !== 0) {
+          const { props } = showUnit(appName);
+          if (
+            props?.get("LoadState") !== "not-found" ||
+            !["inactive", "failed"].includes(props.get("ActiveState") ?? "")
+          )
+            throw failed("the app could not be stopped", r.stderr || r.stdout);
+        }
         comesBack.delete(appName);
       } finally {
         invalidate();
