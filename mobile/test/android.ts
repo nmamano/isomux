@@ -22,6 +22,7 @@ import {
   google,
   goHome,
   inFront,
+  keepsScreenOn,
   keptPhotos,
   letDownload,
   lockScreen,
@@ -30,6 +31,7 @@ import {
   noNotification,
   notificationDump,
   notifications,
+  officeState,
   openLink,
   openNotifications,
   openNotificationSettings,
@@ -49,7 +51,9 @@ import {
   tapNative,
   tapNotification,
   tellApp,
+  turnVoiceEngine,
   unlockScreen,
+  voiceEngine,
   warmBrowser,
 } from "./android-app.ts";
 import { MAX_UPLOAD_BYTES } from "../../shared/types/chat.ts";
@@ -829,6 +833,242 @@ async function signsOut() {
   assert.equal(await office.locator("[data-overview-tab]").count(), 0);
 }
 
+// Read aloud with the phone's own voice, which the office's page uses under the browser's
+// names (ui/app-speech.ts).
+async function readsAloud() {
+  await clearApp();
+  await allow("RECORD_AUDIO");
+  await allow("POST_NOTIFICATIONS");
+  const app = await startApp();
+  const office = await openOffice(app, await ask("/link"), { consent: true });
+  await entersOffice(office, "17-office", () =>
+    office.locator('form[action="/auth/accept"] button').click(),
+  );
+  const voices = () =>
+    office.evaluate(() =>
+      typeof speechSynthesis === "undefined"
+        ? null
+        : speechSynthesis
+            .getVoices()
+            .map(({ name, lang }) => `${name} ${lang}`),
+    );
+  const engine = await voiceEngine();
+  assert.ok(engine, "the phone has no voice");
+  await until("voices", async () => ((await voices()) ?? []).length > 0);
+  const names = (await voices())!;
+  console.log(`VOICES ${engine}: ${names.length}, ${names.join(", ")}`);
+  for (const name of names) assert.doesNotMatch(name, /network|-language /);
+  assert.ok(names.some((name) => / en-[A-Z]{2}$/.test(name)));
+
+  // What the page hears of its texts, each with its number.
+  await office.evaluate(() => {
+    const page = window as unknown as {
+      heard: string[];
+      say(text: string): void;
+    };
+    page.heard = [];
+    let count = 0;
+    page.say = (text) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      const mine = ++count;
+      utterance.lang = "en-US";
+      for (const type of ["start", "end", "error"] as const)
+        utterance[`on${type}`] = () => void page.heard.push(`${mine} ${type}`);
+      speechSynthesis.speak(utterance);
+    };
+  });
+  const say = (text: string) =>
+    office.evaluate(
+      (said) => (window as unknown as { say(text: string): void }).say(said),
+      text,
+    );
+  const heard = () =>
+    office.evaluate(() => (window as unknown as { heard: string[] }).heard);
+  const hearsOf = (...events: string[]) =>
+    until(events.join(", "), async () => {
+      const all = await heard();
+      return events.every((event) => all.includes(event));
+    }).catch(async (error: Error) => {
+      throw new Error(`${error.message}; heard ${(await heard()).join(", ")}`);
+    });
+  const leave = async () => {
+    await goHome();
+    await officeIs("stop");
+  };
+  const comeBack = async () => {
+    await backToOffice();
+    await officeIs("start");
+  };
+  const LONG = "I can put it on the list for you. ".repeat(60);
+
+  await say("Good morning.");
+  await hearsOf("1 start", "1 end");
+
+  // It ends with the person's leave: also the text that waits.
+  await say(LONG);
+  await say("Two eggs.");
+  await hearsOf("2 start");
+  await leave();
+  await hearsOf("2 error", "3 error");
+  await say("Nobody is here.");
+  await hearsOf("4 error");
+  await comeBack();
+
+  await say(LONG);
+  await hearsOf("5 start");
+  await office.evaluate(() => speechSynthesis.cancel());
+  await say("Good evening.");
+  await hearsOf("5 error", "6 start", "6 end");
+  assert.deepEqual(await heard(), [
+    ...["1 start", "1 end"],
+    ...["2 start", "2 error", "3 error"],
+    "4 error",
+    ...["5 start", "5 error"],
+    ...["6 start", "6 end"],
+  ]);
+
+  // The person turns the phone's voice off, and on again.
+  try {
+    await leave();
+    await turnVoiceEngine(engine, false);
+    await comeBack();
+    await until("no voice", async () => (await voices()) === null);
+  } finally {
+    await turnVoiceEngine(engine, true);
+  }
+  await leave();
+  await comeBack();
+  await until("voices", async () => ((await voices()) ?? []).length > 0);
+
+  // Behind the lock a call reads on, and the sound ends with the call.
+  const call = async (on: boolean) => {
+    await office.evaluate(
+      `isomuxApp.postMessage('{"type":"call","on":${on},"text":"Call"}')`,
+    );
+    const wanted = on ? "microphone" : "none";
+    await until(
+      `the service: ${wanted}`,
+      async () => (await service()) === wanted,
+    );
+  };
+  await call(true);
+  try {
+    await lockScreen();
+    await wait(5_000);
+    await say("Good night.");
+    await hearsOf("7 start", "7 end");
+    await say(LONG);
+    await hearsOf("8 start");
+    await call(false);
+    await hearsOf("8 error");
+  } finally {
+    await unlockScreen();
+  }
+}
+
+// Android stops and starts the office only some time after another screen shows. The
+// page cannot tell: a connected test keeps it "visible".
+const officeIs = (wanted: string) =>
+  until(`the office: ${wanted}`, async () => (await officeState()) === wanted);
+const screenMayGoOff = () =>
+  until("the screen may go off", async () => !(await keepsScreenOn()));
+const screenStaysOn = () => until("the screen stays on", keepsScreenOn);
+
+async function newOffice() {
+  await clearApp();
+  await allow("RECORD_AUDIO");
+  await allow("POST_NOTIFICATIONS");
+  const app = await startApp();
+  const office = await openOffice(app, await ask("/link"), { consent: true });
+  await office.locator('form[action="/auth/accept"] button').click();
+  await isSignedIn(office);
+  return office;
+}
+
+// The screen stays on while the page reads, and only then. A connected test itself keeps
+// the screen on, and hides what the app wants: so the page is alone here.
+async function keepsTheScreenOn() {
+  const office = await newOffice();
+  await until("a voice", () =>
+    office.evaluate(
+      () =>
+        typeof speechSynthesis !== "undefined" &&
+        speechSynthesis.getVoices().length > 0,
+    ),
+  );
+  // Twelve seconds with no sound, then a text, and so on.
+  await office.evaluate((text) => {
+    const later = () =>
+      setTimeout(() => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "en-US";
+        utterance.onend = utterance.onerror = later;
+        speechSynthesis.speak(utterance);
+      }, 12_000);
+    later();
+  }, "I can put it on the list for you. ".repeat(8));
+  await office.context().close();
+  await screenMayGoOff();
+  await screenStaysOn();
+  await screenMayGoOff();
+  // The person leaves in the middle of a text.
+  await screenStaysOn();
+  await goHome();
+  await officeIs("stop");
+  await screenMayGoOff();
+  await backToOffice();
+  await officeIs("start");
+  await screenMayGoOff();
+  await screenStaysOn();
+  await lockScreen();
+  await officeIs("stop");
+  await unlockScreen();
+  await officeIs("start");
+  await screenMayGoOff();
+  await screenStaysOn();
+  await screenMayGoOff();
+}
+
+// A call asks for the screen as ui/voice-call/active-call.ts does, also when the person
+// comes back from the lock. Android can then keep the screen on for good.
+async function freesTheScreenAfterACall() {
+  const office = await newOffice();
+  await office.evaluate(() => {
+    const { isomuxApp } = window as unknown as {
+      isomuxApp: { postMessage(message: string): void };
+    };
+    const call = (on: boolean) =>
+      isomuxApp.postMessage(JSON.stringify({ type: "call", on, text: "Call" }));
+    let lock: WakeLockSentinel | undefined;
+    const hold = async () => {
+      lock = await navigator.wakeLock.request("screen");
+    };
+    setTimeout(() => {
+      call(true);
+      void hold();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        void hold();
+        setTimeout(() => {
+          call(false);
+          void lock?.release();
+        }, 15_000);
+      });
+    }, 10_000);
+  });
+  await office.context().close();
+  await screenMayGoOff();
+  await until("a call", async () => (await service()) === "microphone");
+  await screenStaysOn();
+  await lockScreen();
+  await officeIs("stop");
+  await unlockScreen();
+  await officeIs("start");
+  await screenStaysOn();
+  await until("no call", async () => (await service()) === "none");
+  await screenMayGoOff();
+}
+
 // Two offices, and Google gives the phone a new address. The page of the open
 // one tells its office; the other one needs the person.
 async function asksToOpenAnOffice() {
@@ -1598,6 +1838,9 @@ for (const scenario of [
   tellsTheAppOfACall,
   turnsNotificationsOn,
   signsOut,
+  readsAloud,
+  keepsTheScreenOn,
+  freesTheScreenAfterACall,
   asksToOpenAnOffice,
   showsNotifications,
   takesWhatOtherAppsShare,

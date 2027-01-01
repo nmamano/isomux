@@ -98,6 +98,19 @@ export async function warmBrowser(): Promise<void> {
   await device.shell("am force-stop com.android.chrome");
 }
 
+// What the office's screen did last: "start" or "stop". Android writes it after the
+// app's own part has run.
+export const officeState = async () =>
+  String(
+    await device.shell(
+      "logcat -d -b events -s wm_on_start_called wm_on_stop_called",
+    ),
+  )
+    .trim()
+    .split("\n")
+    .findLast((line) => line.includes(`${APP_ID}.OfficeActivity`))
+    ?.match(/wm_on_(start|stop)_called/)?.[1];
+
 // What the phone itself shows, as XML. "" when it gives none.
 export async function nativeScreen(): Promise<string> {
   return String(
@@ -418,6 +431,23 @@ export async function takePhoto(): Promise<void> {
 }
 
 // The switch "Download Manager" in Android's list of apps.
+// The package of the phone's own voice. Turned off, the phone has none.
+export const voiceEngine = async () =>
+  /packageName=(\S+)/.exec(
+    String(
+      await device.shell(
+        "cmd package query-services -a android.intent.action.TTS_SERVICE",
+      ),
+    ),
+  )?.[1] ?? null;
+export const turnVoiceEngine = (name: string, on: boolean) =>
+  device.shell(`pm ${on ? "enable" : "disable-user"} --user 0 ${name}`);
+// What holds the screen on, as one of the phone's own windows asks for it.
+export const keepsScreenOn = async () =>
+  String(await device.shell("dumpsys power")).includes(
+    "SCREEN_BRIGHT_WAKE_LOCK",
+  );
+
 export const letDownload = (on: boolean) =>
   device.shell(
     `pm ${on ? "enable" : "disable-user"} --user 0 com.android.providers.downloads`,

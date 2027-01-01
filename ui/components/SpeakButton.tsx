@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useShellTakes } from "../app-channel.ts";
 import { pickVoice } from "../browser-voices.ts";
 import { useSpeechLocale } from "../hooks/useSpeechLocale.ts";
 import {
@@ -111,16 +112,21 @@ function useNothingToSpeak(getText: () => string): boolean {
 // load usually returns []. Subscribing to voiceschanged is what lets the button
 // know, before it is clicked, whether a voice for the user's language exists.
 function useVoices(): SpeechSynthesisVoice[] {
+  // In our Android app the page gets speechSynthesis at the app's hello, which
+  // can come after the first render (ui/app-speech.ts).
+  const appSpeaks = useShellTakes("speak");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() =>
     typeof speechSynthesis === "undefined" ? [] : speechSynthesis.getVoices(),
   );
   useEffect(() => {
     if (typeof speechSynthesis === "undefined") return;
-    const read = () => setVoices(speechSynthesis.getVoices());
+    // Kept: the app can take it away again.
+    const speech = speechSynthesis;
+    const read = () => setVoices(speech.getVoices());
     read();
-    speechSynthesis.addEventListener("voiceschanged", read);
-    return () => speechSynthesis.removeEventListener("voiceschanged", read);
-  }, []);
+    speech.addEventListener("voiceschanged", read);
+    return () => speech.removeEventListener("voiceschanged", read);
+  }, [appSpeaks]);
   return voices;
 }
 

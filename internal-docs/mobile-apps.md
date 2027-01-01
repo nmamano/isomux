@@ -110,6 +110,8 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | `{type:"notifications", want:"on"\|"off"\|"state", key}` | See "Notifications on and off". Only "off" can have an empty `key`. |
 | `{type:"share-read", id, file, offset}` | Answers one `share-part`. |
 | `{type:"share-end", id}` | Forgets the shared files. |
+| `{type:"speak", id, parts:[text...], lang, voice?}` | Android reads the text with the phone's own voice ("Read aloud on Android", below). `voice` is a name of `voices`. |
+| `{type:"speak-stop"}` | Ends it. The page hears nothing more of that `id`. |
 | `{type:"save", name, mime, text}` | Android puts a file that the page made into Downloads. The iPhone has no "save" in its `takes`: it loads the page's own `blob:` link, with its name. |
 
 | From the shell | What it says |
@@ -119,12 +121,23 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, phone?, reason?}` | One answer for each question, in their order; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. It is an answer to "state" too, and has the `device` when there is a registration, so that a sign-out finds it. "failed" has a `reason`: "no-google" (no Play services), "refused" (by Google), or "no-answer" (within 20 seconds). An address that comes later is kept, and the next "on" finds it. An iPhone has `phone` in place of `device`. |
 | `{type:"open", path}` | The person tapped a notification of this office. The page goes there with a new load, which ends a call. So with a call the shell first asks, as before it leaves the office, sends `call-end`, and sends `open` after the page's "off" or after 1 second. When the call ends by itself while the question stands, the question goes and the shell sends `open`. |
 | `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true`, and at once when the page has said it already, until `share-end`. The page skips one that it has. |
+| `{type:"voices", voices:[{name, lang, default?}]}` | The phone's voices, after each `hello` with `signedIn:true`, when the engine has started, and when the person comes back to the app. Until then the page does not know them. |
+| `{type:"speak", id, state:"start"\|"end"\|"error"}` | One "start" at the first sound, then one "end" after the last word, or one "error". After an "error" the page drops all texts that wait. |
 | `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
 
 - A share belongs to one office ("Sharing", below). Its id is random, and for another office it is an unknown id.
 - An office that is signed in and whose `takes` has no "share" cannot take a file: the app says that the office needs an update. The same holds for a page that has loaded and sends no `hello` for 20 seconds.
 - The way back to the list of offices needs no message: the shell has its own (task 3).
 - Company sign-in needs no message: the app goes by the addresses that the web view opens.
+
+### Read aloud on Android
+
+Android's web view has no `speechSynthesis`. When the shell takes "speak", `ui/app-speech.ts` puts one on the page under the browser's names, so read aloud and the fallback voice of a call need nothing of their own. The iPhone's web view has its own.
+
+- **No text leaves the phone.** The app offers and uses only voices that need no network, and the privacy page says so. An engine that only just runs can say that it has no such voice, so the app asks again for 15 seconds. With none by then, or an engine that does not start, the shell says `hello` again without "speak", and the page takes the button away.
+- **It stops** at a new load, when another app takes the sound (not for the sound of a notification), and when the person leaves the app, except in a call. All but the new load are an "error" for the page. While it reads, the screen stays on.
+- **In a call** it uses the sound of the call, also behind the lock.
+- **Android 17** silences apps that play in the background, and here the engine plays, not our app. By Android's source, an engine that targets less than API 37 keeps its sound while our office shows or has a call; no phone has shown it yet. For one that targets 37 it is open. If Android silences it, our app can let it write the sound and play it itself.
 
 ### Notifications on and off
 

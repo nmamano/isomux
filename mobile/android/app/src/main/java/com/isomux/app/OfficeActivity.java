@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
@@ -47,6 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -120,6 +122,7 @@ public class OfficeActivity extends AppCompatActivity {
     static final String NOTIFICATIONS = "notifications";
     private OfficeNotifications notifications;
     private OfficeFiles files;
+    private Speech speech;
     private final Runnable onTap = this::takeTap;
     private final Runnable onNewAddress = () -> channel.greet();
     /** Its own clock: show() empties the other one. */
@@ -181,6 +184,8 @@ public class OfficeActivity extends AppCompatActivity {
                     entered = channel.isSignedIn();
                     Share.restart(shares);
                     share();
+                    speech.silence();
+                    if (channel.isSignedIn()) speech.onHello();
                 }
 
                 @Override
@@ -204,6 +209,16 @@ public class OfficeActivity extends AppCompatActivity {
                 }
 
                 @Override
+                public void onSpeak(long id, List<String> parts, String lang, String voice) {
+                    speech.speak(id, parts, lang, voice);
+                }
+
+                @Override
+                public void onSpeakStop() {
+                    speech.silence();
+                }
+
+                @Override
                 public void onOpen(String path) {
                     // The office's address stands before it, so it leads to no other place.
                     String start = page(getIntent().getStringExtra(ORIGIN));
@@ -211,6 +226,8 @@ public class OfficeActivity extends AppCompatActivity {
                 }
             }
         );
+        speech = new Speech(this, new SpeechOffice());
+        channel.setSpeaks(Speech.isThere(this));
         files = new OfficeFiles(this, origin);
         permission = new NotificationPermission(this);
         notifications = new OfficeNotifications(
@@ -301,6 +318,40 @@ public class OfficeActivity extends AppCompatActivity {
         }
     }
 
+    private final class SpeechOffice implements Speech.Office {
+
+        @Override
+        public boolean maySpeak() {
+            return call != null || getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+        }
+
+        @Override
+        public boolean inCall() {
+            return call != null;
+        }
+
+        @Override
+        public void onUsable(boolean usable) {
+            channel.setSpeaks(usable);
+        }
+
+        @Override
+        public void onVoices(JSONArray voices) {
+            channel.voices(voices);
+        }
+
+        @Override
+        public void onState(long id, String state) {
+            channel.spoken(id, state);
+        }
+
+        /** The phone would lock in a long text, and that ends the sound. */
+        @Override
+        public void onSound(boolean on) {
+            frame.setKeepScreenOn(on && call == null);
+        }
+    }
+
     private void load(String address) {
         next = address;
         webView.loadUrl(address);
@@ -312,12 +363,17 @@ public class OfficeActivity extends AppCompatActivity {
         // Android takes the service only from an app that shows.
         if (call != null) startCallService();
         if (notifications != null) notifications.onStart();
+        if (speech != null) speech.onShow();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         Tap.show(onTap);
+        // On a return Android can take a view's wish for the screen as the window's own, and
+        // then the screen stays on for good. This gives the window its own flags again, and
+        // Android adds the wish of a view that still has one. It must run after the resume.
+        frame.post(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
     }
 
     @Override
@@ -330,6 +386,7 @@ public class OfficeActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         if (notifications != null) notifications.onStop();
+        if (speech != null && call == null) speech.breakOff();
         // An office can set a cookie with no new page.
         CookieManager.getInstance().flush();
     }
@@ -349,6 +406,7 @@ public class OfficeActivity extends AppCompatActivity {
         tapped = null;
         showCall(null);
         if (notifications != null) notifications.closeQuestion();
+        if (speech != null) speech.close();
         if (channel != null) channel.end();
         if (webView != null) webView.destroy();
         for (WebView window : windows) window.destroy();
@@ -412,6 +470,7 @@ public class OfficeActivity extends AppCompatActivity {
         public void onPageStarted(WebView view, String url, Bitmap icon) {
             refuse();
             notifications.closeQuestion();
+            speech.silence();
             fill(getColor(R.color.office_background));
             channel.onLoad();
             // After onLoad(): a tap that goes on now waits for the new page.
@@ -465,6 +524,7 @@ public class OfficeActivity extends AppCompatActivity {
             channel.close();
             showCall(null);
             notifications.closeQuestion();
+            speech.silence();
             frame.removeView(view);
             view.destroy();
             webView = null;
@@ -574,6 +634,7 @@ public class OfficeActivity extends AppCompatActivity {
             if (call == null) return;
             call = null;
             CallService.stop(this);
+            if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) speech.breakOff();
             if (leaveDialog != null) leaveDialog.dismiss();
             leaveDialog = null;
             Runnable goesOn = tapped;

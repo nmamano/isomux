@@ -99,10 +99,13 @@
             android:stopWithTask="true" />
     </application>
 
-    <!-- Without it, the web view finds no recognizer for dictation. -->
+    <!-- Without it, the web view finds no recognizer for dictation, and the app no voice for read aloud. -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 

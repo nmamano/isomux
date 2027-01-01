@@ -43,6 +43,11 @@ final class AppChannel {
         /** The person saves a file that the page made. */
         void onSave(String name, String type, String text);
 
+        /** The phone's own voice reads the text. voice: one of voices(), or null. */
+        void onSpeak(long id, List<String> parts, String lang, String voice);
+
+        void onSpeakStop();
+
         /** A page that does not take "open" goes there with a new load. */
         void onOpen(String path);
     }
@@ -70,6 +75,7 @@ final class AppChannel {
     private final Origin office;
     private final Shell shell;
     private final boolean dictates;
+    private boolean speaks;
     /** The page that said hello last. Android drops what goes to a page that is gone. */
     private JavaScriptReplyProxy page;
     private boolean pageTakesEnd;
@@ -135,6 +141,13 @@ final class AppChannel {
             case "share-read" -> shell.onShareRead(message.optString("id"), message.optInt("file", -1), message.optLong("offset", -1));
             case "share-end" -> shell.onShareEnd(message.optString("id"));
             case "save" -> shell.onSave(message.optString("name"), message.optString("mime"), message.optString("text"));
+            case "speak" -> shell.onSpeak(
+                message.optLong("id"),
+                texts(message.optJSONArray("parts")),
+                message.optString("lang"),
+                message.has("voice") ? message.optString("voice") : null
+            );
+            case "speak-stop" -> shell.onSpeakStop();
             case "notifications" -> readNotifications(message.optString("want"), message.optString("key"));
             default -> {
                 // A newer office knows more.
@@ -238,12 +251,34 @@ final class AppChannel {
         JSONObject hello = new JSONObject();
         List<String> takes = new ArrayList<>(TAKES);
         if (dictates) takes.add("dictate");
+        if (speaks) takes.add("speak");
         try {
             hello.put("type", "hello").put("phone", "android").put("takes", new JSONArray(takes));
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
         }
         send(hello.toString());
+    }
+
+    /** Whether the phone has a voice for the page. A change goes to the page at once. */
+    void setSpeaks(boolean now) {
+        if (speaks == now) return;
+        speaks = now;
+        greet();
+    }
+
+    /** list: each with its name and lang, and the phone's usual one with default. */
+    void voices(JSONArray list) {
+        try {
+            send(new JSONObject().put("type", "voices").put("voices", list).toString());
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** state: "start", "end" or "error". */
+    void spoken(long id, String state) {
+        send("{\"type\":\"speak\",\"id\":" + id + ",\"state\":\"" + state + "\"}");
     }
 
     /** False when the page does not hear it. */
@@ -276,6 +311,12 @@ final class AppChannel {
         if (page == null) return false;
         page.postMessage(text);
         return true;
+    }
+
+    private static List<String> texts(JSONArray list) {
+        List<String> texts = new ArrayList<>();
+        for (int at = 0; list != null && at < list.length(); at++) texts.add(list.optString(at));
+        return texts;
     }
 
     private static boolean has(JSONArray list, String type) {
