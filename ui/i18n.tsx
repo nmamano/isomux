@@ -102,6 +102,10 @@ export interface UiTranslator extends Translator {
   ) => ReactNode;
 }
 
+/** What stands between two sentences: Chinese puts no space there. */
+export const sentenceGap = (language: SupportedLanguageCode): string =>
+  language === "zh" ? "" : " ";
+
 type RichParts = Record<string, ReactNode | Wrap>;
 
 function fillPieces(pieces: TemplatePiece[], parts: RichParts): ReactNode[] {

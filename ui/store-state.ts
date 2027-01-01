@@ -12,6 +12,7 @@ import type { RoomSkin } from "../shared/room-skins.ts";
 import type { RoomDecor } from "../shared/room-decor.ts";
 import type { WhatsAppStatus } from "../shared/whatsapp.ts";
 import type { DiscordBot } from "../shared/discord.ts";
+import type { GmailStatus } from "../shared/gmail.ts";
 import type { TelegramBot } from "../shared/telegram.ts";
 import type { Floor } from "../shared/floors.ts";
 import type { HumanChatKey } from "./human-chat.ts";
@@ -463,6 +464,8 @@ export interface AppState {
   // Undefined until the Telegram card reads it or the server pushes it;
   // null when the member has no bot.
   telegramBot: TelegramBot | null | undefined;
+  // The same for the Gmail section: null is a member with no mailbox.
+  gmailStatus: GmailStatus | null | undefined;
   // How many messages_changed events came: a new number tells the Messages
   // page to read again.
   messagesChanged: number;
@@ -752,6 +755,8 @@ export type Action =
   | { type: "discord_status"; bots: DiscordBot[] }
   // The member's own Telegram bot (task efd4f9dd), live and from a read.
   | { type: "telegram_status"; bot: TelegramBot | null }
+  // The member's own Gmail (task 1afcdfba), live and from a read.
+  | { type: "gmail_status"; gmail: GmailStatus | null }
   | { type: "messages_changed" }
   | { type: "session_context"; context: SessionContext }
   | {
@@ -911,6 +916,7 @@ export const initialState: AppState = {
   whatsappStatus: null,
   discordBots: null,
   telegramBot: undefined,
+  gmailStatus: undefined,
   messagesChanged: 0,
   unavailableEngines: {},
   unavailableFeatures: {},

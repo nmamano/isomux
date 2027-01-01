@@ -64,7 +64,7 @@
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
-        "REACH_TABLE": "1a1e3cfbcc5079cb8199eafd1e27f2b2a0e5a18257d572ccc0a449920e73a878",
+        "REACH_TABLE": "80ee3f11cf9ccc09f0de56bef772f8cf43e980a95775d8f28affe3ae93feb46d",
         "WS_REACH": "304d4df3727df99e4daebaf1f32be361bb5fe270484e0afe002982becb26f66c",
         "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
         "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",

@@ -1,5 +1,5 @@
-// The demo's messaging apps on the Messages page: the visitor's WhatsApp, one
-// Discord bot, one Telegram bot, and the log of what happened to each message.
+// The demo's messaging apps on the Messages page: the visitor's Gmail and
+// WhatsApp, one Discord bot, one Telegram bot, and the log of what happened to each message.
 // No app answers in the demo: nothing is sent, and no message comes.
 import {
   discordInviteUrl,
@@ -17,6 +17,15 @@ import {
   type MessageResult,
   type MessageSourcesResult,
 } from "../../shared/message-log.ts";
+import {
+  GMAIL_APP,
+  gmailMatchKey,
+  type GmailLabel,
+  type GmailRoute,
+  type GmailRouteCreateReq,
+  type GmailSetup,
+  type GmailStatus,
+} from "../../shared/gmail.ts";
 import type {
   TelegramBot,
   TelegramChatSeen,
@@ -30,7 +39,7 @@ import type {
   WhatsAppStatus,
 } from "../../shared/whatsapp.ts";
 import { ApiError } from "../api.ts";
-import { type DemoCall, NO_ROUTE, state } from "./state.ts";
+import { type DemoCall, NO_ROUTE, state, users } from "./state.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -40,6 +49,37 @@ const ago = (ms: number) => start - ms;
 // The one-room embed has only that room's agents: no chat of the others.
 const here = <T extends { agentId: string }>(list: readonly T[]) =>
   list.filter((r) => state.getAgent(r.agentId) !== undefined);
+
+let gmail: GmailStatus | null = {
+  address: "maya@example.com",
+  connectedAt: ago(5 * DAY),
+  keyType: "web",
+  status: { state: "connected" },
+  lastCheckAt: ago(2 * MIN),
+  lastEmailAt: ago(6 * MIN),
+  others: 41,
+};
+const gmailLabels: GmailLabel[] = [
+  { id: "Label_1", name: "Invoices" },
+  { id: "Label_2", name: "School" },
+  { id: "Label_3", name: "Travel" },
+];
+let gmailRoutes: GmailRoute[] = [
+  {
+    id: "g_demo0001",
+    name: "Primary",
+    agentId: "demo-assistant",
+    match: { kind: "tab", tab: "primary" },
+    createdAt: ago(5 * DAY),
+  },
+  {
+    id: "g_demo0002",
+    name: "School",
+    agentId: "demo-trips",
+    match: { kind: "sender", value: "riverside-school.example" },
+    createdAt: ago(4 * DAY),
+  },
+];
 
 let whatsapp: WhatsAppStatus = {
   state: "linked",
@@ -182,8 +222,28 @@ let telegramRoutes: TelegramRoute[] = [
   },
 ];
 
+const readersOfRooms = (): GmailSetup["rooms"] =>
+  Object.fromEntries(
+    state.rooms.map((room) => [
+      room.id,
+      [...users.values()]
+        .filter(
+          (u) =>
+            room.type === "lobby" ||
+            u.role === "owner" ||
+            u.allowedRooms.includes(room.id),
+        )
+        .map((u) => u.id),
+    ]),
+  );
+
 // How many rows each app starts with: the page holds that many while it loads.
 export const demoMessagesLayout = () => ({
+  gmail: {
+    mailbox: gmail !== null,
+    rows: here(gmailRoutes).length,
+    others: !!gmail?.others,
+  },
   whatsapp: here(whatsappRows).length,
   discord: { bots: discordBots.length, rows: here(discordRoutes).length },
   telegram: { bot: telegramBot !== null, rows: here(telegramRoutes).length },
@@ -196,6 +256,8 @@ export const demoMessagesLayout = () => ({
 // The chats of the log, by route id: the name and the agent when the message
 // came.
 const CHATS = {
+  g_demo0001: [GMAIL_APP, "Primary", "demo-assistant", "Assistant"],
+  g_demo0002: [GMAIL_APP, "School", "demo-trips", "Trips"],
   r_demo0001: ["whatsapp", "Dana, landlord", "demo-assistant", "Assistant"],
   r_demo0002: ["whatsapp", "Climbing group", "demo-trips", "Trips"],
   d_demo0001: [`discord:${BOT}`, "help", "demo-support", "Support"],
@@ -230,12 +292,36 @@ const row = (
     ...rest,
   };
 };
+const email = (
+  minutes: number,
+  routeId: "g_demo0001" | "g_demo0002",
+  sender: string,
+  subject: string,
+) => ({
+  ...row(minutes, routeId, { result: "delivered" }),
+  sender,
+  subject,
+  url: "https://mail.google.com/",
+});
 const log: MessageLogItem[] = [
+  email(
+    6,
+    "g_demo0001",
+    "Northside Dental <hello@northside-dental.example>",
+    "Your appointment is confirmed",
+  ),
   row(9, "d_demo0001", { result: "delivered", answer: "sent" }),
   row(26, "r_demo0001", { result: "delivered", answer: "approved" }),
+  email(
+    38,
+    "g_demo0002",
+    "Riverside School <office@riverside-school.example>",
+    "Trip on Friday: form to sign",
+  ),
   row(41, "d_demo0002", { result: "delivered" }),
   row(58, "r_demo0002", { result: "context" }),
   row(63, "r_demo0002", { result: "delivered" }),
+  email(72, "g_demo0001", "Priya Nair <priya@example.com>", "Your invoice"),
   row(121, "t_demo0001", { result: "delivered", answer: "approved" }),
   row(186, "d_demo0002", { result: "skipped", reason: "no_mention" }),
   row(247, "d_demo0001", { result: "delivered", answer: "sent" }),
@@ -269,6 +355,7 @@ function sources(): MessageSourcesResult {
   return {
     paused: false,
     sources: [
+      ...(gmail ? [{ id: GMAIL_APP, lastAt: newest(GMAIL_APP) }] : []),
       ...(whatsapp.state === "linked"
         ? [
             {
@@ -366,6 +453,35 @@ export function messageRoutes(call: DemoCall): unknown {
       return sources();
     case "GET /api/messages/log":
       return logPage(path);
+    case "GET /api/gmail":
+      return gmail;
+    case "GET /api/gmail/setup": {
+      const setup: GmailSetup = {
+        redirectUri: "https://office.example.com/api/gmail/callback",
+        rooms: readersOfRooms(),
+      };
+      return setup;
+    }
+    case "GET /api/gmail/labels":
+      return [...gmailLabels];
+    case "GET /api/gmail/routes":
+      return here(gmailRoutes);
+    // Google cannot send a browser back to the demo.
+    case "POST /api/gmail/sign-in":
+      throw new ApiError(409, "gmail_demo", "no Google in the demo");
+    case "DELETE /api/gmail":
+      gmail = null;
+      gmailRoutes = [];
+      return undefined;
+    case "POST /api/gmail/routes": {
+      const req = body as GmailRouteCreateReq;
+      const key = gmailMatchKey(req.match);
+      if (gmailRoutes.some((r) => gmailMatchKey(r.match) === key))
+        throw new ApiError(409, "gmail_busy", "these emails have a route");
+      const next = { ...req, id: newId("g"), createdAt: Date.now() };
+      gmailRoutes = [...gmailRoutes, next];
+      return next;
+    }
     case "GET /api/whatsapp":
       return whatsapp;
     // Linking starts and waits: no phone answers in the demo.
@@ -463,6 +579,7 @@ export function messageRoutes(call: DemoCall): unknown {
   }
   if (method === "GET" || !pathname.includes("/routes/")) return NO_ROUTE;
   for (const apply of [
+    () => changeOf(call, "gmail", gmailRoutes, (n) => (gmailRoutes = n)),
     () => changeOf(call, "whatsapp", whatsappRows, (n) => (whatsappRows = n)),
     () => changeOf(call, "discord", discordRoutes, (n) => (discordRoutes = n)),
     () =>

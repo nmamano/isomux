@@ -1551,6 +1551,8 @@ function reduceAction(state: AppState, action: Action): AppState {
       return { ...state, discordBots: action.bots };
     case "telegram_status":
       return { ...state, telegramBot: action.bot };
+    case "gmail_status":
+      return { ...state, gmailStatus: action.gmail };
     case "messages_changed":
       return { ...state, messagesChanged: state.messagesChanged + 1 };
     case "presence_list":

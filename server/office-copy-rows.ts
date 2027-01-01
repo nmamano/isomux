@@ -50,6 +50,7 @@ const BOT_KIND = {
   discord: "discord-bot",
   telegram: "telegram-bot",
   whatsapp: "whatsapp",
+  gmail: "gmail",
 } as const;
 
 const row = (
@@ -117,6 +118,7 @@ export function everyCopyRow(file: CopySetupFile, live?: CopyLive): CopyRow[] {
     ...bots("discord"),
     ...bots("telegram"),
     ...bots("whatsapp"),
+    ...bots("gmail"),
     ...setup.pagerWebhooks.map((id) => row("pager-webhook", user(id), "")),
     ...named("api-token", setup.apiTokens),
     ...named("browser", setup.browsers),
@@ -230,6 +232,7 @@ function isDone(file: CopySetupFile, live: CopyLive, r: CopyRow): boolean {
     case "discord-bot":
     case "telegram-bot":
     case "whatsapp":
+    case "gmail":
     case "os-user":
       return false;
   }

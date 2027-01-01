@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { CopyMcpServer, CopyOwner } from "../shared/office-copy.ts";
 import { errMessage } from "../shared/errors.ts";
 import { readBots, readDiscordRoutes } from "./discord/store.ts";
+import { readAccount, readGmailRoutes } from "./gmail/store.ts";
 import { holdsClaudeSignIn } from "./backends/claude/credentials-file.ts";
 import { OPENCODE_V2_DATABASE } from "./backends/opencode/config-layers.ts";
 import { createMcpServerSources } from "./mcp-servers.ts";
@@ -26,7 +27,7 @@ export const COPY_SETUP_MAX_BYTES = 700 * 1024;
 
 export interface CopyBot {
   userId: string;
-  app: "discord" | "telegram" | "whatsapp";
+  app: "discord" | "telegram" | "whatsapp" | "gmail";
   name: string;
   routes: { place: string; agentId: string }[];
 }
@@ -264,6 +265,20 @@ export function collectCopySetup(input: {
         })),
       });
   }
+  for (const userId of read("Gmail mailboxes", () => usersIn("gmail"), [])) {
+    const account = readAccount(stateRoot, userId);
+    if (account)
+      setup.bots.push({
+        userId,
+        app: "gmail",
+        // Empty when Google did not tell it: the row then says only "Gmail".
+        name: account.address ?? "",
+        routes: readGmailRoutes(stateRoot, userId).map((r) => ({
+          place: r.name,
+          agentId: r.agentId,
+        })),
+      });
+  }
   return cutToSize(setup);
 }
 
@@ -464,7 +479,12 @@ function mcpServerOf(v: unknown): CopyMcpServer | null {
 function botOf(v: unknown): CopyBot | null {
   if (!isObject(v) || !isUserId(v.userId) || !isText(v.name)) return null;
   const { app } = v;
-  if (app !== "discord" && app !== "telegram" && app !== "whatsapp")
+  if (
+    app !== "discord" &&
+    app !== "telegram" &&
+    app !== "whatsapp" &&
+    app !== "gmail"
+  )
     return null;
   return {
     userId: v.userId,

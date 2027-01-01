@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync } from "node:fs";
 import type {
   GmailRoute,
+  GmailSetup,
   GmailSignInRes,
   GmailStatus,
 } from "../../shared/gmail.ts";
@@ -222,6 +223,7 @@ describe("gmail routes: who may call them", () => {
     ["DELETE", "/api/gmail", undefined],
   ] as const;
   const SIGN_IN = [
+    ["GET", "/api/gmail/setup", undefined],
     ["POST", "/api/gmail/sign-in", {}],
     ["POST", "/api/gmail/sign-in/finish", { address: "http://127.0.0.1/?a=b" }],
     ["GET", "/api/gmail/callback?state=x&code=y", undefined],
@@ -293,6 +295,49 @@ describe("gmail routes: who may call them", () => {
       (await call(o.srv, "GET", "/api/gmail/routes", o.mia)).body,
     ).toMatchObject([{ id: route.id }]);
   });
+});
+
+it("gmail setup: the key's return address, and who can open each room of the member, in no other room", async () => {
+  const o = await office();
+  const { agentManager } = o.srv;
+  const [first] = agentManager.getRooms();
+  const other = agentManager.createRoom("Other");
+  const nedName = getUserByName("Ned")!.name;
+  const grant = (name: string, allowedRooms: string[]) =>
+    call(o.srv, "PUT", `/api/users/${name}/access`, o.morgan, { allowedRooms });
+  expect((await grant(nedName, [first.id, other])).status).toBe(200);
+  const id = (name: string) => getUserByName(name)!.id;
+  const setup = async (who: Who) => {
+    const res = await call(o.srv, "GET", "/api/gmail/setup", who);
+    expect(res.status).toBe(200);
+    const { redirectUri, rooms } = res.body as GmailSetup;
+    return {
+      redirectUri,
+      first: rooms[first.id]?.toSorted(),
+      other: rooms[other]?.toSorted(),
+      // The lobby is everybody's.
+      more: Object.keys(rooms).filter(
+        (r) =>
+          r !== first.id &&
+          r !== other &&
+          agentManager.getRooms().find((x) => x.id === r)?.type !== "lobby",
+      ),
+    };
+  };
+  const all = [id("Morgan"), id("Mia"), id("Ned")].sort();
+  const mia = await setup(o.mia);
+  expect(mia).toMatchObject({ first: all, other: undefined, more: [] });
+  expect((await setup(o.ned)).other).toEqual([id("Morgan"), id("Ned")].sort());
+  // An owner has every room with no grant.
+  expect(await setup(o.morgan)).toMatchObject({
+    first: all,
+    other: [id("Morgan"), id("Ned")].sort(),
+  });
+  await o.start();
+  expect(o.key.redirects.at(-1)).toBe(mia.redirectUri!);
+
+  expect((await grant(nedName, [])).status).toBe(200);
+  expect((await setup(o.mia)).first).toEqual([id("Morgan"), id("Mia")].sort());
 });
 
 // The office looks at the routes itself: a read of them does too, so this asks

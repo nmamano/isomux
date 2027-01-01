@@ -49,6 +49,7 @@ import type {
   GmailRouteCreateReq,
   GmailRouteUpdateReq,
   GmailSignInReq,
+  GmailSetup,
   GmailSignInRes,
   GmailStatus,
 } from "../../../shared/gmail.ts";
@@ -319,6 +320,15 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     method: "GET",
     path: "/api/gmail",
     auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  // What the connect form needs: for the member's own browser.
+  defineRoute<void, GmailSetup>({
+    opId: "gmail.setup",
+    method: "GET",
+    path: "/api/gmail/setup",
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),

@@ -41,6 +41,7 @@ import { VariablesSection } from "./VariablesSection.tsx";
 import { VoiceTabsCard } from "./VoiceTabsCard.tsx";
 import { ScopeTabsCard, type Scope } from "./ScopeTabsCard.tsx";
 import { MessagesPage } from "./MessagesPage.tsx";
+import type { GmailSignInError } from "../../shared/gmail.ts";
 import { ChangedForYou, useIntegrationChanges } from "./ChangedForYou.tsx";
 import { GithubSection } from "./GithubSection.tsx";
 import {
@@ -81,6 +82,9 @@ import {
 export type IntegrationsRequest = {
   // The result code of an MCP sign-in that came back (?mcpSignIn=<code>).
   signIn?: string;
+  // How a Gmail sign-in that came back ended (?gmailSignIn=<code>). It comes
+  // with the Messages tab.
+  gmailSignIn?: "ok" | GmailSignInError;
   // The tab to open on, for a door that names one.
   tab?: IntegrationsTab;
   // The row that the Voice tab marks, for a door from a chat.
@@ -213,7 +217,10 @@ function IntegrationsPage({
     listChosen ?? (openedOnPhone && !initial?.signIn && !onRequestedTab);
   // The scope a link inside the page asks for; null opens the default one.
   const [door, setDoor] = useState<Scope | null>(null);
+  // How a Gmail sign-in that came back ended, until the member leaves the tab.
+  const [gmailSignIn, setGmailSignIn] = useState(initial?.gmailSignIn ?? null);
   const setTab = (next: IntegrationsTab, scope?: Scope) => {
+    setGmailSignIn(null);
     setWishes([next]);
     setDoor(scope ?? null);
     setIntegrationsTab(next);
@@ -521,7 +528,7 @@ function IntegrationsPage({
           ownPanes && <ApiTokensPane />
         ) : tab === "messages" ? (
           // The viewer's own phone and bots, never another member's.
-          ownPanes && <MessagesPage />
+          ownPanes && <MessagesPage gmailSignIn={gmailSignIn} />
         ) : tab === "providers" ? (
           <>
             {/* Usage of every account, above the sign-ins (Nil, 2026-11-20):

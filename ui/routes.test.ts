@@ -8,6 +8,7 @@ import {
   createLoneShiftTracker,
   pagerIdForSearch,
   pageForLocation,
+  gmailSignInForSearch,
   mcpSignInForSearch,
   pageLinkForPath,
   askIdForPath,
@@ -236,6 +237,19 @@ describe("the ask address", () => {
       ]);
     }
   });
+});
+
+it("the Gmail sign-in return: the code of the query, when it is one", () => {
+  for (const code of ["ok", "expired", "wrong_account"] as const)
+    expect(gmailSignInForSearch(`?gmailSignIn=${code}&x=1`)).toBe(code);
+  for (const search of [
+    "",
+    "?gmailSignIn=",
+    "?gmailSignIn=OK",
+    "?gmailSignIn=constructor",
+    "?mcpSignIn=ok",
+  ])
+    expect([search, gmailSignInForSearch(search)]).toEqual([search, null]);
 });
 
 describe("the MCP sign-in return", () => {

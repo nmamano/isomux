@@ -1996,6 +1996,127 @@ export const zh: Catalog = {
   "integrations.telegram.routes.shellWarning":
     "这个智能体有 shell。任何能在这个聊天中发消息的人都可以让它运行命令。",
   "integrations.telegram.routes.error.taken": "这个聊天已有路由，或列表已满。",
+  "integrations.gmail.ageLimit": "超过 3 天",
+  "integrations.gmail.connect": "连接",
+  "integrations.gmail.openGoogle": "打开 Google",
+  "integrations.gmail.signIn": "使用 Google 登录",
+  "integrations.gmail.signInAgain": "重新登录",
+  "integrations.gmail.newKey": "新密钥",
+  "integrations.gmail.newKeyNote":
+    "此列表会保留。如果使用另一个邮箱的密钥，日志和等待中的邮件会被删除，并且需要重新选择每个标签。",
+  "integrations.gmail.readOnly":
+    "Google 只允许 Isomux 读取。它不能发送、更改或删除邮件。",
+  "integrations.gmail.step1": "在 Google 为你的邮箱创建密钥",
+  "integrations.gmail.step1.web":
+    "这是免费的。在 Google 的页面上，使用此邮箱的账号并选择 Create a new project。添加此返回地址，接受条款，然后按 Continue。",
+  "integrations.gmail.step1.desktop":
+    "这是免费的。在 Google 的页面上，使用此邮箱的账号并选择 Create a new project。接受条款，然后按 Continue。",
+  "integrations.gmail.step2": "把密钥交给 Isomux",
+  "integrations.gmail.step2.hint":
+    "Google 只显示一次密钥。请在那里按 Download JSON，然后在此处选择该文件。",
+  "integrations.gmail.chooseFile": "选择文件",
+  "integrations.gmail.pasteInstead": "改为粘贴",
+  "integrations.gmail.useFile": "改用文件",
+  "integrations.gmail.clientId": "客户端 ID",
+  "integrations.gmail.clientSecret": "客户端密钥",
+  "integrations.gmail.file.notAKey": "这不是 Download JSON 下载的文件。",
+  "integrations.gmail.file.wantsWeb":
+    "这是桌面密钥。Isomux 在此处需要 Web 应用的密钥。请从第 1 步打开 Google 并创建该密钥。",
+  "integrations.gmail.file.wantsDesktop":
+    "这是 Web 应用的密钥。Isomux 在此处需要桌面密钥。请从第 1 步打开 Google 并创建该密钥。",
+  "integrations.gmail.file.returnAddress":
+    "此密钥没有第 1 步中的返回地址。请在 Google 中为该密钥添加此地址，然后在此处粘贴密钥。",
+  "integrations.gmail.step3": "选择谁来读取你的邮件",
+  "integrations.gmail.emails": "邮件",
+  "integrations.gmail.emails.primary": "Gmail 的“主要”标签页",
+  "integrations.gmail.emails.primaryUpdates": "“主要”和“动态”",
+  "integrations.gmail.emails.chosen": "仅限我选择的发件人或标签",
+  "integrations.gmail.newAgent": "新智能体：{name}（无 shell）",
+  "integrations.gmail.newAgentWhere":
+    "它将位于房间 {room}，并使用 {engine} 运行。",
+  "integrations.gmail.noAgents":
+    "你的智能体都无法读取邮件。请给其中一个高于“聊天”的权限。",
+  "integrations.gmail.readersOnlyYou":
+    "只有你可以打开该智能体的聊天并在其中读取邮件。",
+  "integrations.gmail.readers":
+    "这些成员也可以打开该智能体的聊天并在其中读取邮件：{names}",
+  "integrations.gmail.readersFailed":
+    "Isomux 无法查询还有谁可以打开该智能体的聊天。",
+  "integrations.gmail.shellWarning":
+    "此智能体有 shell。任何人都可以给你发送邮件，要求它运行命令。",
+  "integrations.gmail.next": "下一步",
+  "integrations.gmail.saving": "Gmail 已连接。Isomux 正在设置由谁读取…",
+  "integrations.gmail.paste.steps":
+    "在 Google 的页面上允许 Isomux。之后浏览器会停在一个打不开的页面。请复制该页面的完整地址并粘贴到此处。",
+  "integrations.gmail.paste.open": "打开 Google 登录页面",
+  "integrations.gmail.paste.address": "该页面的地址",
+  "integrations.gmail.error.expired": "此次登录已失效。请重新登录。",
+  "integrations.gmail.error.refused": "登录已在 Google 页面上取消。",
+  "integrations.gmail.error.wrongAccount":
+    "请使用创建该密钥的 Google 账号登录。",
+  "integrations.gmail.error.noAccess":
+    "Google 未允许 Isomux 读取你的邮件。请重新登录并授予权限。",
+  "integrations.gmail.error.keyRefused": "Google 不接受此密钥。请创建新密钥。",
+  "integrations.gmail.error.adminPolicy":
+    "你公司的 Google 管理员不允许此操作。请让其允许该密钥。",
+  "integrations.gmail.error.checkFailed": "Google 没有响应。请重新登录。",
+  "integrations.gmail.error.fileAgain": "请先重新选择密钥文件。",
+  "integrations.gmail.error.badKey":
+    "这不是 Google 提供的客户端 ID 和客户端密钥。",
+  "integrations.gmail.error.badAddress": "这不是该页面的地址。请完整复制。",
+  "integrations.gmail.error.noHttps":
+    "此办公室不再有该密钥所需的 https 地址。请在“编辑”下按“新密钥”。",
+  "integrations.gmail.add": "添加发件人或标签",
+  "integrations.gmail.others.one":
+    "今天另有 {count} 封邮件未发送给任何智能体。",
+  "integrations.gmail.others.other":
+    "今天另有 {count} 封邮件未发送给任何智能体。",
+  "integrations.gmail.heldBack.one":
+    "Google 在今天或昨天扣留了 {count} 封邮件：{reasons}",
+  "integrations.gmail.heldBack.other":
+    "Google 在今天或昨天扣留了 {count} 封邮件：{reasons}",
+  "integrations.gmail.noRoutes": "还没有智能体接收你的邮件。",
+  "integrations.gmail.takes.sender": "来自 {sender}",
+  "integrations.gmail.takes.label": "标签 {label}",
+  "integrations.gmail.takes.tab": "Gmail 的“{tab}”标签页",
+  "integrations.gmail.tab.primary": "主要",
+  "integrations.gmail.tab.updates": "动态",
+  "integrations.gmail.tab.promotions": "推广",
+  "integrations.gmail.tab.social": "社交",
+  "integrations.gmail.tab.forums": "论坛",
+  "integrations.gmail.route.kind.sender": "来自某个发件人",
+  "integrations.gmail.route.kind.label": "带有某个标签",
+  "integrations.gmail.route.kind.tab": "在 Gmail 的某个标签页中",
+  "integrations.gmail.route.sender": "发件人",
+  "integrations.gmail.route.senderHint":
+    "一个地址，或一个域名，例如 example.com（包括其子域名）。",
+  "integrations.gmail.route.label": "标签",
+  "integrations.gmail.route.labelPrompt": "选择标签",
+  "integrations.gmail.route.noLabels": "你的邮箱中没有自建标签。",
+  "integrations.gmail.route.labelsFailed": "Gmail 没有返回标签。请取消后重试。",
+  "integrations.gmail.route.labelGone": "该标签已在 Gmail 中删除",
+  "integrations.gmail.route.tab": "标签页",
+  "integrations.gmail.route.taken": "这些邮件已在列表中。",
+  "integrations.gmail.route.full": "列表已满：最多 {max} 项。",
+  "integrations.gmail.route.missing": "{name} 未保存。请重试。",
+  "integrations.gmail.disconnect.goes":
+    "断开连接会删除密钥、此列表、日志中的 Gmail 行以及等待中的邮件。",
+  "integrations.gmail.disconnect.stays":
+    "邮件会保留在收到它们的智能体的聊天、这些聊天的摘要以及旧备份中。",
+  "integrations.gmail.disconnect.staysWith":
+    "邮件会保留在收到它们的智能体（例如 {agents}）的聊天、这些聊天的摘要以及旧备份中。",
+  "integrations.gmail.disconnect.others":
+    "使用同一 Google 项目密钥的其他工具也会退出登录。",
+  "integrations.gmail.dead.title": "Gmail 已退出登录：没有智能体收到你的新邮件",
+  "integrations.gmail.dead.signedOut":
+    "你登录后，Isomux 会读取这段时间收到的邮件，最多回溯 3 天。",
+  "integrations.gmail.dead.keyDeleted":
+    "你的密钥已在 Google 中删除。请创建新密钥。",
+  "integrations.gmail.dead.adminPolicy":
+    "你公司的 Google 管理员不允许此连接。请让其允许该密钥，然后重新登录。",
+  "integrations.gmail.dayLimit":
+    "Google 今天不再允许更多请求。Isomux 将于 {time} 继续。",
+  "integrations.gmail.attention.unread": "{reason}。没有智能体收到其邮件。",
   "integrations.tabs.voice": "语音",
   "integrations.tabs.github": "GitHub 议题",
   "integrations.tabIntro.providers":
@@ -4636,6 +4757,8 @@ export const zh: Catalog = {
   "copySetup.hint.bot": "请连接一个新机器人。旧机器人仍在旧办公室中回复。",
   "copySetup.hint.whatsapp":
     "请重新关联手机。之后它的消息会同时到达两个办公室。",
+  "copySetup.hint.gmail":
+    "请用适用于此办公室地址的密钥重新连接。之后两个办公室都会读取该邮箱。",
   "copySetup.hint.pager": "请重新输入，以便在 Discord 中接收你的呼叫。",
   "copySetup.hint.apiToken": "请为以下用途创建新令牌：{names}",
   "copySetup.hint.pair": "请重新配对：{names}",
@@ -4661,6 +4784,7 @@ export const zh: Catalog = {
   "copySetup.kind.discordBot": "Discord 机器人",
   "copySetup.kind.telegramBot": "Telegram 机器人",
   "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.gmail": "Gmail",
   "copySetup.kind.pagerWebhook": "用于呼叫的 Discord webhook",
   "copySetup.kind.webhook": "Webhook",
   "copySetup.kind.apiToken": "API 令牌",

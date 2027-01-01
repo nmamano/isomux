@@ -57,6 +57,7 @@ const FILE: CopySetupFile = {
       },
       { ...discord("office (@office_bot)"), app: "telegram" },
       { ...discord("+1555"), app: "whatsapp" },
+      { ...discord("anna@example.com"), app: "gmail" },
     ],
     mail: true,
     companySignIn: true,
@@ -110,6 +111,7 @@ const ALL = [
   "discord-bot:u-anna:Bot",
   "telegram-bot:u-anna:office (@office_bot)",
   "whatsapp:u-anna:+1555",
+  "gmail:u-anna:anna@example.com",
   "pager-webhook:u-anna:",
   "api-token:u-anna:",
   "browser:u-anna:",
@@ -210,6 +212,11 @@ const ENDS: [string, string, Partial<CopyLive>][] = [
     "a WhatsApp phone is linked",
     "whatsapp:u-anna:+1555",
     named({ bots: [{ ...discord("+1666"), app: "whatsapp" }] }),
+  ],
+  [
+    "a Gmail mailbox is connected",
+    "gmail:u-anna:anna@example.com",
+    named({ bots: [{ ...discord(""), app: "gmail" }] }),
   ],
   [
     "the pager has a webhook",

@@ -25,6 +25,7 @@ import {
   setCompanySignInLayout,
   setDiscordLayout,
   setTelegramLayout,
+  setGmailLayout,
   setEnterpriseLayout,
   setExternalAccessLayout,
   setMemberUsageLayout,
@@ -108,6 +109,7 @@ export function seedDemoHeldLayouts(): void {
   setWhatsAppLayout({ linked: true, rows: messages.whatsapp });
   setDiscordLayout(messages.discord);
   setTelegramLayout(messages.telegram);
+  setGmailLayout(messages.gmail);
   setMessagesLayout(messages.attention);
   setPagerLayout({
     webhook: !!demoPagerSettingsOf(DEMO_USERNAME).webhookUrlMasked,

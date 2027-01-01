@@ -476,7 +476,12 @@ describe("a pack that gives an area at read only", () => {
             level === "write" ? [...writes] : [],
           );
         },
-        { whatsappStatus: status, discordBots: [], telegramBot: null },
+        {
+          whatsappStatus: status,
+          discordBots: [],
+          telegramBot: null,
+          gmailStatus: null,
+        },
       );
     },
   );

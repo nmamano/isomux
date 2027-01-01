@@ -10,6 +10,7 @@ import { useAppState, useDispatch } from "../store.tsx";
 import { agentAccessOf } from "../../shared/agent-access.ts";
 import type { DiscordBot, DiscordRoute } from "../../shared/discord.ts";
 import type { MessageSourcesResult } from "../../shared/message-log.ts";
+import type { GmailRoute, GmailStatus } from "../../shared/gmail.ts";
 import type { TelegramBot, TelegramRoute } from "../../shared/telegram.ts";
 import type { WhatsAppRoute, WhatsAppStatus } from "../../shared/whatsapp.ts";
 
@@ -82,9 +83,15 @@ export interface MessagesData {
   whatsapp: Answer<WhatsAppRoute[]>;
   discord: Answer<DiscordRoute[]>;
   telegram: Answer<TelegramRoute[]>;
+  gmail: Answer<GmailRoute[]>;
   sources: Answer<MessageSourcesResult>;
   // The first read of an app's state failed.
-  stateFailed: { whatsapp: boolean; discord: boolean; telegram: boolean };
+  stateFailed: {
+    whatsapp: boolean;
+    discord: boolean;
+    telegram: boolean;
+    gmail: boolean;
+  };
 }
 
 export function useMessagesData(): MessagesData {
@@ -94,6 +101,7 @@ export function useMessagesData(): MessagesData {
     whatsappStatus,
     discordBots,
     telegramBot,
+    gmailStatus,
     providerAccounts,
     hydrationEpoch,
   } = useAppState();
@@ -101,11 +109,13 @@ export function useMessagesData(): MessagesData {
   const whatsapp = useAnswer<WhatsAppRoute[]>("/api/whatsapp/routes");
   const discord = useAnswer<DiscordRoute[]>("/api/discord/routes");
   const telegram = useAnswer<TelegramRoute[]>("/api/telegram/routes");
+  const gmail = useAnswer<GmailRoute[]>("/api/gmail/routes");
   const sources = useAnswer<MessageSourcesResult>("/api/messages/sources");
   const [stateFailed, setStateFailed] = useState({
     whatsapp: false,
     discord: false,
     telegram: false,
+    gmail: false,
   });
   // The states that this page read itself and has not seen in the store yet:
   // no news for the other reads.
@@ -116,6 +126,7 @@ export function useMessagesData(): MessagesData {
       whatsapp.read(),
       discord.read(),
       telegram.read(),
+      gmail.read(),
       sources.read(),
     ]);
   };
@@ -145,6 +156,12 @@ export function useMessagesData(): MessagesData {
         dispatch({ type: "telegram_status", bot });
       })
       .catch(fail("telegram"));
+    apiFetch<GmailStatus | null>("GET", "/api/gmail")
+      .then((status) => {
+        own.current.add(status);
+        dispatch({ type: "gmail_status", gmail: status });
+      })
+      .catch(fail("gmail"));
     void refresh();
     // On mount, and when the connection to the office comes back: the events
     // of the time between are gone. The events keep it current.
@@ -155,8 +172,8 @@ export function useMessagesData(): MessagesData {
   // page says of its messages.
   const routed = [
     ...new Set(
-      [whatsapp.value, discord.value, telegram.value].flatMap((routes) =>
-        (routes ?? []).map((r) => r.agentId),
+      [whatsapp.value, discord.value, telegram.value, gmail.value].flatMap(
+        (routes) => (routes ?? []).map((r) => r.agentId),
       ),
     ),
   ].sort();
@@ -169,6 +186,7 @@ export function useMessagesData(): MessagesData {
     whatsappStatus,
     discordBots,
     telegramBot,
+    gmailStatus,
     providerAccounts,
     agentStates.join("\n"),
   ];
@@ -189,7 +207,7 @@ export function useMessagesData(): MessagesData {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, news);
 
-  return { whatsapp, discord, telegram, sources, stateFailed };
+  return { whatsapp, discord, telegram, gmail, sources, stateFailed };
 }
 
 // How a connection stands, in the words of the page. lost: it was there in
@@ -219,4 +237,13 @@ export const botSource = ({ status }: DiscordBot | TelegramBot) => ({
   connected: status.state === "connected",
   dead: status.state === "dead",
   since: status.state === "connected" ? undefined : status.since,
+});
+
+export const gmailSource = ({ status }: GmailStatus) => ({
+  connected: status.state === "connected",
+  dead: status.state === "dead",
+  since:
+    status.state === "no_contact" || status.state === "dead"
+      ? status.since
+      : undefined,
 });

@@ -104,6 +104,7 @@ import {
   agentIdForPath,
   askIdForPath,
   pagerIdForSearch,
+  gmailSignInForSearch,
   mcpSignInForSearch,
   pageLinkForPath,
   pathForPage,
@@ -335,6 +336,8 @@ export function App({ routing = true }: { routing?: boolean }) {
       if (bootPage !== "integrations") return null;
       const signIn = mcpSignInForSearch(window.location.search);
       const tab = pageLinkForPath(window.location.pathname)?.tab;
+      const gmailSignIn = gmailSignInForSearch(window.location.search);
+      if (gmailSignIn !== null) return { gmailSignIn, tab: "messages" };
       if (signIn === null && !tab) return null;
       return {
         ...(signIn === null ? {} : { signIn }),

@@ -633,6 +633,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   // The member's own Gmail and its routes, as Telegram's. The sign-in is the
   // member's own.
   "gmail.status": { caps: ["integration:manage"], emits: [] },
+  "gmail.setup": { caps: ["user:self"], emits: [] },
   "gmail.signIn": { caps: ["user:self"], emits: [] },
   "gmail.callback": { caps: ["user:self"], emits: ["gmail_status"] },
   "gmail.finish": { caps: ["user:self"], emits: ["gmail_status"] },

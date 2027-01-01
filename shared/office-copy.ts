@@ -11,6 +11,7 @@ export type CopyRowKind =
   | "company-sign-in"
   | "discord-bot"
   | "telegram-bot"
+  | "gmail"
   | "whatsapp"
   | "pager-webhook"
   | "webhook"

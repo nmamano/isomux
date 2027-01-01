@@ -16,6 +16,7 @@ import type {
   GmailFinishReq,
   GmailRouteCreateReq,
   GmailRouteUpdateReq,
+  GmailSetup,
   GmailSignInReq,
 } from "../../../shared/gmail.ts";
 import type { GmailRouteResult, GmailRoutes } from "../../gmail/routes.ts";
@@ -27,6 +28,8 @@ export interface GmailDeps {
   routes: GmailRoutes;
   // The callback is a GET, so the executor writes no audit row for it.
   auditSignIn(ctx: RouteHandlerContext): void;
+  // The members who can open each room that this member can open.
+  roomReaders(userId: string): Record<string, string[]>;
 }
 
 const ROUTE_ERROR_CODES = {
@@ -150,6 +153,14 @@ export function gmailHandlers(deps: GmailDeps): Record<string, RouteHandler> {
     };
   return {
     "gmail.status": own((userId) => ok(supervisor.status(userId))),
+
+    "gmail.setup": own((userId) => {
+      const setup: GmailSetup = {
+        redirectUri: supervisor.redirectUri("web"),
+        rooms: deps.roomReaders(userId),
+      };
+      return ok(setup);
+    }),
 
     "gmail.signIn": own((userId, ctx) => {
       const req = parseSignIn(ctx.body);

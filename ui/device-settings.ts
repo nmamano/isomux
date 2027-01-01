@@ -1308,6 +1308,33 @@ export function setTelegramLayout(layout: TelegramLayout): void {
   });
 }
 
+// Integrations → Messages: whether the Gmail section showed a mailbox, how
+// many routes (at most DISCORD_HELD_MAX), and the line on the other emails.
+export type GmailLayout = { mailbox: boolean; rows: number; others: boolean };
+
+const KEY_GMAIL_LAYOUT = "isomux-gmail-layout";
+
+// A first visit is most likely a member with no mailbox.
+export function getGmailLayout(): GmailLayout {
+  return getHeldLayout(
+    KEY_GMAIL_LAYOUT,
+    ({ mailbox, rows, others }) =>
+      typeof mailbox === "boolean" &&
+      heldCount(rows) &&
+      typeof others === "boolean"
+        ? { mailbox, rows, others }
+        : null,
+    { mailbox: false, rows: 0, others: false },
+  );
+}
+
+export function setGmailLayout(layout: GmailLayout): void {
+  setHeldLayout(KEY_GMAIL_LAYOUT, {
+    ...layout,
+    rows: Math.min(layout.rows, DISCORD_HELD_MAX),
+  });
+}
+
 // Integrations → Messages: how many rows Needs attention showed (at most
 // DISCORD_HELD_MAX), and whether the Log's tab had a number.
 const KEY_MESSAGES_LAYOUT = "isomux-messages-layout";

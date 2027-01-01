@@ -15,7 +15,9 @@ const {
   dcBot,
   dcRoute,
   fakeOffice,
+  gmRoute,
   logItem,
+  mailbox,
   refused,
   settle,
   showMessages,
@@ -161,6 +163,64 @@ describe("messages: the log", () => {
     expect(s.links).toEqual([{ page: "asks", askId: "a6b624d3" }]);
   });
 
+  // The sender and the subject are text of a stranger.
+  it("an email's row has its sender and its subject as plain text, and opens the email", async () => {
+    const url = "https://mail.google.com/mail/#all/19b1";
+    const gmail = { source: "gmail", app: "gmail", chat: "Primary", url };
+    fakeOffice({
+      gmail: mailbox(),
+      gmRoutes: [gmRoute()],
+      log: () => ({
+        items: [
+          logItem(2, {
+            ...gmail,
+            sender: "<b>Ana</b> <ana@shop.example>",
+            subject: "<img src=x> Your bill",
+          }),
+          logItem(1, { ...gmail, sender: "bare@shop.example" }),
+        ],
+        nextBefore: null,
+      }),
+    });
+    const s = await showMessages();
+    await openLog(s);
+    const row = '[data-message-log-row="2"]';
+    const sender = s.at(`${row} [data-message-log-sender]`);
+    expect([sender.textContent, sender.getAttribute("title")]).toEqual([
+      "<b>Ana</b>",
+      "ana@shop.example",
+    ]);
+    const subject = s.at(`${row} [data-message-log-subject]`);
+    expect(subject.textContent).toBe("<img src=x> Your bill");
+    for (const el of [sender, subject])
+      expect(el.closest('[translate="no"]') !== null).toBe(true);
+    // Delivered, and still the email: the other apps open the agent then.
+    expect(s.at(row).getAttribute("href")).toBe(url);
+    expect(s.at(row).getAttribute("rel")).toContain("noopener");
+    expect(
+      s.at('[data-message-log-row="1"] [data-message-log-sender]').textContent,
+    ).toBe("bare@shop.example");
+  });
+
+  it("names Gmail's own limit of days for a gap", async () => {
+    const gap = { result: "too_old", reason: "age_limit" } as const;
+    connected({
+      log: () => ({
+        items: [
+          logItem(2, { ...gap, source: "gmail", app: "gmail" }),
+          logItem(1, gap),
+        ],
+        nextBefore: null,
+      }),
+    });
+    const s = await showMessages();
+    await openLog(s);
+    const outcome = (id: number) =>
+      s.at(`[data-message-log-row="${id}"] [data-message-log-result]`)
+        .parentElement!.textContent;
+    expect(outcome(2)).not.toBe(outcome(1));
+  });
+
   it("Show more adds the older page; a new message reads what is shown again, and the older rows stay", async () => {
     jest.useFakeTimers();
     let newest = 120;
@@ -270,6 +330,7 @@ describe("messages: the log", () => {
 describe("messages: when it reads again", () => {
   const LISTS = [
     SOURCES,
+    "/api/gmail/routes",
     "/api/whatsapp/routes",
     "/api/discord/routes",
     "/api/telegram/routes",
@@ -280,9 +341,9 @@ describe("messages: when it reads again", () => {
     jest.useFakeTimers();
     const o = connected();
     const s = await showMessages();
-    expect(counts(o)).toEqual([1, 1, 1, 1]);
+    expect(counts(o)).toEqual([1, 1, 1, 1, 1]);
     await pass(5_000);
-    expect(counts(o)).toEqual([1, 1, 1, 1]);
+    expect(counts(o)).toEqual([1, 1, 1, 1, 1]);
     // 6 seconds of events, ten a second.
     for (let i = 0; i < 12; i++) {
       for (let n = 0; n < 5; n++) await s.push({ type: "messages_changed" });
@@ -332,7 +393,7 @@ describe("messages: when it reads again", () => {
       return counts(o).map((n, i) => n - before[i]);
     };
     expect(await roundsOf([routed, agent("a2", { state: "error" })])).toEqual([
-      0, 0, 0, 0,
+      0, 0, 0, 0, 0,
     ]);
     for (const next of [
       [agent("a1", { state: "error" }), other],
@@ -340,7 +401,7 @@ describe("messages: when it reads again", () => {
       [agent("a1", { state: "error", userId: "u2", access: "chat" }), other],
       [other],
     ])
-      expect(await roundsOf(next)).toEqual([1, 1, 1, 1]);
+      expect(await roundsOf(next)).toEqual([1, 1, 1, 1, 1]);
   });
 
   // A server that restarted sends no event for what changed meanwhile, and

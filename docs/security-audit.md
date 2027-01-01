@@ -356,7 +356,7 @@ A member can connect their own Telegram bot by its token and send a private chat
 
 ### 4.11 Gmail
 
-A member can connect one Gmail mailbox with their own Google key and send chosen email to an agent they manage: by sender, by label or by Gmail tab. Only the member signs in, from a browser session. Their privileged agent can change the routes. An office owner cannot see the connection.
+A member can connect one Gmail mailbox with their own Google key and send chosen email to an agent they manage: by sender, by label or by Gmail tab. Only the member signs in, from a browser session. Their privileged agent can change the routes. An office owner cannot see the connection. The form names the other members who can open the agent's room, for rooms that the member can open too.
 
 - **Read only.** The sign-in asks Google for `gmail.readonly` alone, so Google refuses a send, a change or a delete. Agents get no access to the mailbox: the server reads it every 5 minutes and hands over the emails that a route takes.
 - **The key.** The client secret and the sign-in are in `gmail/<user>/account.json` (0600, a credential store left out of backups). They never go back to a browser or into an error. As for every file in the state directory, an agent with a shell can read them (section 3.2).

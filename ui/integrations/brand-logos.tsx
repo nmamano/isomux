@@ -2,7 +2,7 @@
 // SVG (an emoji or a glyph would draw through Safari's emoji font). Each
 // mark keeps its shape and its brand colours: Discord's symbol in Blurple,
 // WhatsApp's glyph in WhatsApp Green, Telegram's plane in white on its blue
-// circle, GitHub's Invertocat in black or white,
+// circle, Gmail's M in Google's colours, GitHub's Invertocat in black or white,
 // Stripe's icon (a white S on Stripe's blurple), and the Fly.io brandmark in
 // colour, inverted on a dark theme. Paths: Simple Icons and docs.fly.io/about/brand.
 import { useId, type ReactNode } from "react";
@@ -98,7 +98,23 @@ function FlyMark({ size, mode }: { size: number; mode: Mode }) {
   );
 }
 
+// Gmail's M, by its five parts.
+const GMAIL: readonly [string, string][] = [
+  ["#4285f4", "M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6"],
+  ["#34a853", "M120 108h14c3.32 0 6-2.69 6-6V59l-20 15"],
+  ["#fbbc04", "M120 48v26l20-15v-8c0-7.42-8.47-11.65-14.4-7.2"],
+  ["#ea4335", "M72 74V48l24 18 24-18v26L96 92"],
+  ["#c5221f", "M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2"],
+];
+
 const MARKS: Record<string, (size: number, mode: Mode) => ReactNode> = {
+  Gmail: (size) => (
+    <Glyph size={size} viewBox="48 27 96 96">
+      {GMAIL.map(([fill, d]) => (
+        <path key={fill} d={d} fill={fill} />
+      ))}
+    </Glyph>
+  ),
   Discord: (size) => (
     <Glyph size={size} viewBox="-1 -1 26 26">
       <path d={DISCORD} fill="#5865f2" />

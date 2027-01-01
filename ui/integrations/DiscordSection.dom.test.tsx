@@ -172,6 +172,7 @@ beforeEach(() => {
     if (method === "GET" && path === "/api/whatsapp")
       return { state: "unlinked" };
     if (method === "GET" && path === "/api/telegram") return null;
+    if (method === "GET" && path === "/api/gmail") return null;
     if (method === "GET" && path === "/api/messages/sources")
       return {
         paused: false,

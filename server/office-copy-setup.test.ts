@@ -15,6 +15,7 @@ import {
   type CopySetup,
 } from "./office-copy-setup.ts";
 import { profileKeyForOwner } from "./opencode-profile-keys.ts";
+import { writeAccount, writeGmailRoutes } from "./gmail/store.ts";
 import { createSecretStore } from "./secret-store.ts";
 import type { CopyOwner } from "../shared/office-copy.ts";
 
@@ -80,6 +81,12 @@ const SETUP: CopySetup = {
       name: "Bot",
       routes: [{ place: "#general", agentId: "a1" }],
     },
+    {
+      userId: "u-anna",
+      app: "gmail",
+      name: "anna@example.com",
+      routes: [{ place: "Primary", agentId: "a1" }],
+    },
   ],
   mail: true,
   pagerWebhooks: ["u-anna"],
@@ -89,6 +96,42 @@ const SETUP: CopySetup = {
 
 it("an empty office has nothing to set again", () => {
   expect(collectCopySetup({ stateRoot: root, madeBy: null })).toEqual(EMPTY);
+});
+
+it("names each member's Gmail with its routes, and never the key", () => {
+  const account = (userId: string, address?: string) =>
+    writeAccount(root, userId, {
+      clientId: "111-k.apps.googleusercontent.com",
+      clientSecret: "GOCSPX-secret",
+      keyType: "web",
+      refreshToken: "1//refresh",
+      connectedAt: 1,
+      ...(address ? { address } : {}),
+    });
+  account("u-anna", "anna@example.com");
+  writeGmailRoutes(root, "u-anna", [
+    {
+      id: "g_1",
+      name: "Primary",
+      agentId: "a1",
+      match: { kind: "tab", tab: "primary" },
+      createdAt: 1,
+    },
+  ]);
+  account("u-ben");
+  const setup = collectCopySetup({ stateRoot: root, madeBy: null });
+  expect(
+    setup.bots.map(({ userId, app, routes }) => [userId, app, routes]),
+  ).toEqual([
+    ["u-anna", "gmail", [{ place: "Primary", agentId: "a1" }]],
+    ["u-ben", "gmail", []],
+  ]);
+  expect(setup.bots[0].name).toBe("anna@example.com");
+  expect(JSON.stringify(setup)).not.toMatch(/GOCSPX|1\/\/|googleusercontent/);
+  // The new office takes what the old one sends.
+  expect(readCopySetup(JSON.parse(JSON.stringify(setup))).bots).toEqual(
+    setup.bots,
+  );
 });
 
 it("a store that cannot be read is left out, and the others are still named", () => {

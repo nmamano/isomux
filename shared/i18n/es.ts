@@ -2234,6 +2234,139 @@ Cosas que puedes hacer por él:
     "Este agente tiene una shell. Cualquiera que pueda escribir en este chat puede pedirle que ejecute comandos.",
   "integrations.telegram.routes.error.taken":
     "Este chat ya tiene una ruta, o la lista está llena.",
+  "integrations.gmail.ageLimit": "De hace más de 3 días",
+  "integrations.gmail.connect": "Conectar",
+  "integrations.gmail.openGoogle": "Abrir Google",
+  "integrations.gmail.signIn": "Iniciar sesión con Google",
+  "integrations.gmail.signInAgain": "Iniciar sesión de nuevo",
+  "integrations.gmail.newKey": "Clave nueva",
+  "integrations.gmail.newKeyNote":
+    "Esta lista se conserva. Con la clave de otro buzón, se eliminan el registro y los correos en espera, y hay que volver a elegir cada etiqueta.",
+  "integrations.gmail.readOnly":
+    "Google solo permite a Isomux leer. No puede enviar, cambiar ni eliminar correos.",
+  "integrations.gmail.step1": "Crea en Google una clave para tu buzón",
+  "integrations.gmail.step1.web":
+    "Es gratis. En la página de Google, usa la cuenta de este buzón y elige Create a new project. Añade esta dirección de retorno, acepta las condiciones y pulsa Continue.",
+  "integrations.gmail.step1.desktop":
+    "Es gratis. En la página de Google, usa la cuenta de este buzón y elige Create a new project. Acepta las condiciones y pulsa Continue.",
+  "integrations.gmail.step2": "Dale la clave a Isomux",
+  "integrations.gmail.step2.hint":
+    "Google muestra la clave una sola vez. Pulsa allí Download JSON y elige ese archivo aquí.",
+  "integrations.gmail.chooseFile": "Elegir archivo",
+  "integrations.gmail.pasteInstead": "Mejor pegarla",
+  "integrations.gmail.useFile": "Mejor usar el archivo",
+  "integrations.gmail.clientId": "ID de cliente",
+  "integrations.gmail.clientSecret": "Secreto del cliente",
+  "integrations.gmail.file.notAKey": "Este no es el archivo de Download JSON.",
+  "integrations.gmail.file.wantsWeb":
+    "Esta es una clave de escritorio. Aquí Isomux necesita una clave para una aplicación web. Abre Google desde el paso 1 y crea esa.",
+  "integrations.gmail.file.wantsDesktop":
+    "Esta es una clave para una aplicación web. Aquí Isomux necesita una clave de escritorio. Abre Google desde el paso 1 y crea esa.",
+  "integrations.gmail.file.returnAddress":
+    "Esta clave no tiene la dirección de retorno del paso 1. Añade la dirección a la clave en Google y luego pega la clave aquí.",
+  "integrations.gmail.step3": "Elige quién lee tu correo",
+  "integrations.gmail.emails": "Correos",
+  "integrations.gmail.emails.primary": "Pestaña Principal de Gmail",
+  "integrations.gmail.emails.primaryUpdates": "Principal y Notificaciones",
+  "integrations.gmail.emails.chosen":
+    "Solo los remitentes o etiquetas que elija",
+  "integrations.gmail.newAgent": "Agente nuevo: {name} (sin shell)",
+  "integrations.gmail.newAgentWhere":
+    "Empieza en la sala {room} y funciona con {engine}.",
+  "integrations.gmail.noAgents":
+    "Ninguno de tus agentes puede leer correos. Dale a uno más acceso que Chat.",
+  "integrations.gmail.readersOnlyYou":
+    "Solo tú puedes abrir el chat del agente y leer allí los correos.",
+  "integrations.gmail.readers":
+    "Estos miembros también pueden abrir el chat del agente y leer allí los correos: {names}",
+  "integrations.gmail.readersFailed":
+    "Isomux no pudo comprobar quién más puede abrir el chat del agente.",
+  "integrations.gmail.shellWarning":
+    "Este agente tiene una shell. Cualquiera puede enviarte un correo que le pida ejecutar comandos.",
+  "integrations.gmail.next": "Siguiente",
+  "integrations.gmail.saving":
+    "Gmail está conectado. Isomux está configurando quién lo lee…",
+  "integrations.gmail.paste.steps":
+    "Autoriza a Isomux en la página de Google. El navegador se detendrá en una página que no se abre. Copia la dirección completa de esa página y pégala aquí.",
+  "integrations.gmail.paste.open": "Abrir el inicio de sesión de Google",
+  "integrations.gmail.paste.address": "Dirección de esa página",
+  "integrations.gmail.error.expired":
+    "Este inicio de sesión ya no es válido. Inicia sesión de nuevo.",
+  "integrations.gmail.error.refused":
+    "El inicio de sesión se canceló en Google.",
+  "integrations.gmail.error.wrongAccount":
+    "Inicia sesión con la cuenta de Google que creó la clave.",
+  "integrations.gmail.error.noAccess":
+    "Google no permitió a Isomux leer tu correo. Inicia sesión de nuevo y autorízalo.",
+  "integrations.gmail.error.keyRefused":
+    "Google no acepta esta clave. Crea una nueva.",
+  "integrations.gmail.error.adminPolicy":
+    "El administrador de Google de tu empresa no lo permite. Pídele que autorice la clave.",
+  "integrations.gmail.error.checkFailed":
+    "Google no respondió. Inicia sesión de nuevo.",
+  "integrations.gmail.error.fileAgain":
+    "Antes, vuelve a elegir el archivo de la clave.",
+  "integrations.gmail.error.badKey":
+    "Estos no son un ID de cliente y un secreto de Google.",
+  "integrations.gmail.error.badAddress":
+    "Esta no es la dirección de esa página. Cópiala entera.",
+  "integrations.gmail.error.noHttps":
+    "Esta oficina ya no tiene una dirección https, que esta clave necesita. En Editar, pulsa Clave nueva.",
+  "integrations.gmail.add": "Añadir un remitente o etiqueta",
+  "integrations.gmail.others.one":
+    "{count} correo más de hoy no llegó a ningún agente.",
+  "integrations.gmail.others.other":
+    "{count} correos más de hoy no llegaron a ningún agente.",
+  "integrations.gmail.heldBack.one":
+    "Google retuvo {count} correo hoy o ayer: {reasons}",
+  "integrations.gmail.heldBack.other":
+    "Google retuvo {count} correos hoy o ayer: {reasons}",
+  "integrations.gmail.noRoutes": "Ningún agente recibe aún tu correo.",
+  "integrations.gmail.takes.sender": "de {sender}",
+  "integrations.gmail.takes.label": "etiqueta {label}",
+  "integrations.gmail.takes.tab": "pestaña {tab} de Gmail",
+  "integrations.gmail.tab.primary": "Principal",
+  "integrations.gmail.tab.updates": "Notificaciones",
+  "integrations.gmail.tab.promotions": "Promociones",
+  "integrations.gmail.tab.social": "Social",
+  "integrations.gmail.tab.forums": "Foros",
+  "integrations.gmail.route.kind.sender": "De un remitente",
+  "integrations.gmail.route.kind.label": "Con una etiqueta",
+  "integrations.gmail.route.kind.tab": "En una pestaña de Gmail",
+  "integrations.gmail.route.sender": "Remitente",
+  "integrations.gmail.route.senderHint":
+    "Una dirección, o un dominio como example.com, con sus subdominios.",
+  "integrations.gmail.route.label": "Etiqueta",
+  "integrations.gmail.route.labelPrompt": "Elige una etiqueta",
+  "integrations.gmail.route.noLabels": "Tu buzón no tiene etiquetas propias.",
+  "integrations.gmail.route.labelsFailed":
+    "Gmail no dio sus etiquetas. Cancela e inténtalo de nuevo.",
+  "integrations.gmail.route.labelGone": "La etiqueta se eliminó en Gmail",
+  "integrations.gmail.route.tab": "Pestaña",
+  "integrations.gmail.route.taken": "Estos correos ya están en la lista.",
+  "integrations.gmail.route.full": "La lista está llena: {max} como máximo.",
+  "integrations.gmail.route.missing":
+    "{name} no se guardó. Inténtalo de nuevo.",
+  "integrations.gmail.disconnect.goes":
+    "Desconectar elimina la clave, esta lista, las filas de Gmail del registro y los correos en espera.",
+  "integrations.gmail.disconnect.stays":
+    "Los correos se quedan en los chats de los agentes que los recibieron, en los resúmenes de esos chats y en las copias de seguridad antiguas.",
+  "integrations.gmail.disconnect.staysWith":
+    "Los correos se quedan en los chats de los agentes que los recibieron, como {agents}, en los resúmenes de esos chats y en las copias de seguridad antiguas.",
+  "integrations.gmail.disconnect.others":
+    "También se cierra la sesión de otras herramientas con una clave del mismo proyecto de Google.",
+  "integrations.gmail.dead.title":
+    "Gmail tiene la sesión cerrada: ningún agente recibe tu correo nuevo",
+  "integrations.gmail.dead.signedOut":
+    "Cuando inicies sesión, Isomux leerá lo que haya llegado mientras tanto, hasta 3 días atrás.",
+  "integrations.gmail.dead.keyDeleted":
+    "Tu clave se eliminó en Google. Crea una nueva.",
+  "integrations.gmail.dead.adminPolicy":
+    "El administrador de Google de tu empresa no lo permite. Pídele que autorice la clave y luego inicia sesión de nuevo.",
+  "integrations.gmail.dayLimit":
+    "Google no permite más solicitudes hoy. Isomux continúa a las {time}.",
+  "integrations.gmail.attention.unread":
+    "{reason}. Ningún agente recibe sus correos.",
   "integrations.tabs.voice": "Voz",
   "integrations.tabs.github": "Incidencias de GitHub",
   "integrations.tabIntro.providers":
@@ -5177,6 +5310,8 @@ Cosas que puedes hacer por él:
     "Conecta un bot nuevo. El antiguo sigue respondiendo en la oficina antigua.",
   "copySetup.hint.whatsapp":
     "Vuelve a vincular el teléfono. Sus mensajes llegarán entonces a las dos oficinas.",
+  "copySetup.hint.gmail":
+    "Vuelve a conectarlo con una clave para la dirección de esta oficina. Las dos oficinas leerán entonces el buzón.",
   "copySetup.hint.pager":
     "Vuelve a introducirlo para recibir tus avisos en Discord.",
   "copySetup.hint.apiToken": "Crea otros nuevos para: {names}",
@@ -5207,6 +5342,7 @@ Cosas que puedes hacer por él:
   "copySetup.kind.discordBot": "Bot de Discord",
   "copySetup.kind.telegramBot": "Bot de Telegram",
   "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.gmail": "Gmail",
   "copySetup.kind.pagerWebhook": "Webhook de Discord para avisos",
   "copySetup.kind.webhook": "Webhook",
   "copySetup.kind.apiToken": "Tokens de API",

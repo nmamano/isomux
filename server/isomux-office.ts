@@ -4138,6 +4138,13 @@ function buildExecutorDeps(
     gmailHandlers({
       supervisor: gmailSupervisor,
       routes: gmailRoutes,
+      roomReaders: (userId) =>
+        Object.fromEntries(
+          agentManager
+            .getRooms()
+            .filter((room) => askAudience.canSeeRoom(userId, room.id))
+            .map((room) => [room.id, askAudience.roomMemberIds(room.id)]),
+        ),
       auditSignIn: (ctx) =>
         recordAudit({
           actor: auditActor(

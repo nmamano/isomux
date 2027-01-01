@@ -15,7 +15,7 @@ import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { sessionTime } from "../../shared/i18n/time.ts";
 import type { MessagingRight } from "../../shared/messaging.ts";
 import type { DiscordReplyMode } from "../../shared/discord.ts";
-import type { WhatsAppRouteDead } from "../../shared/whatsapp.ts";
+import type { GmailRouteProblem } from "../../shared/gmail.ts";
 import type { SourceState } from "./messages-data.ts";
 import {
   Btn,
@@ -38,11 +38,12 @@ export const REPLY_MODE: Record<MessagingRight, DiscordReplyMode> = {
 };
 
 // Why a route delivers nothing: the same kinds in each app.
-export const DEAD_TEXT: Record<WhatsAppRouteDead, PlainMessageKey> = {
+export const DEAD_TEXT: Record<GmailRouteProblem, PlainMessageKey> = {
   agent_gone: "integrations.whatsapp.rows.dead.agentGone",
   agent_not_yours: "integrations.whatsapp.rows.dead.agentNotYours",
   agent_chat_only: "integrations.whatsapp.rows.dead.agentChatOnly",
   agent_out_of_rooms: "integrations.whatsapp.rows.dead.agentOutOfRooms",
+  label_gone: "integrations.gmail.route.labelGone",
 };
 
 // The one form that is open on the page. manage, connect and add name a
@@ -131,6 +132,7 @@ export function SourceHead({
   app: string;
   source: {
     id: string;
+    // The account, or empty when the app did not tell it.
     who: string;
     state: SourceState;
     since?: number;
@@ -151,7 +153,7 @@ export function SourceHead({
     <>
       {down && source.since !== undefined && (
         <Time data-message-source-since="">
-          {!isMobile && " · "}
+          {!isMobile && source.who !== "" && " · "}
           {t("integrations.messages.noContact", {
             time: when(source.since),
           })}
@@ -159,7 +161,9 @@ export function SourceHead({
       )}
       {source.lastAt !== undefined && (
         <Time data-message-source-last="">
-          {!isMobile && " · "}
+          {!isMobile &&
+            (source.who !== "" || (down && source.since !== undefined)) &&
+            " · "}
           {t("integrations.messages.lastMessage", {
             time: when(source.lastAt),
           })}
@@ -298,8 +302,9 @@ export function ChatRow({
   onEdit,
   editHook,
   onRight,
-  autoHint,
-  shellWarning,
+  onlyRead,
+  autoHint = "",
+  shellWarning = null,
   children,
   ...data
 }: {
@@ -311,7 +316,7 @@ export function ChatRow({
     // What else the row says: the place, the trigger.
     more: string[];
     right: MessagingRight;
-    dead?: WhatsAppRouteDead;
+    dead?: GmailRouteProblem;
   } | null;
   write: boolean;
   editing?: boolean;
@@ -319,9 +324,11 @@ export function ChatRow({
   editHook?: Record<`data-${string}`, string>;
   // Saves another right. Rejects when it was not saved.
   onRight?: (right: MessagingRight) => Promise<void>;
+  // An app that Isomux can only read: the right is text, not a select.
+  onlyRead?: boolean;
   // What the confirmation of "Sends by itself" says.
-  autoHint: string;
-  shellWarning: string | null;
+  autoHint?: string;
+  shellWarning?: string | null;
   // The Edit form.
   children?: ReactNode;
   [data: `data-${string}`]: string | undefined;
@@ -347,6 +354,14 @@ export function ChatRow({
   }
 
   const right = chat?.right ?? "read";
+  const rightText = (
+    <span
+      {...(chat ? { "data-message-rights": chat.id } : {})}
+      style={{ fontSize: 11.5, color: "var(--text-dim)" }}
+    >
+      {t(RIGHT_LABEL[right])}
+    </span>
+  );
   return (
     <div
       {...(chat ? { "data-message-route": chat.id } : {})}
@@ -400,46 +415,50 @@ export function ChatRow({
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           {write ? (
             <>
-              <select
-                {...(chat ? { "data-message-rights": chat.id } : {})}
-                aria-label={t("integrations.messages.rightIn", {
-                  chat: chat?.name ?? "",
-                })}
-                value={right}
-                disabled={busy || !chat}
-                onChange={(e) => {
-                  const next = e.target.value as MessagingRight;
-                  setError(false);
-                  if (next === "auto") setAsking(true);
-                  else {
-                    setAsking(false);
-                    void save(next);
-                  }
-                }}
-                style={{
-                  ...selectLook,
-                  ...(right === "auto"
-                    ? {
-                        color: "var(--orange-text)",
-                        border: "1px solid var(--orange-border)",
-                        fontWeight: 600,
-                      }
-                    : {}),
-                }}
-              >
-                {RIGHTS.map((r) => (
-                  <option
-                    key={r}
-                    value={r}
-                    style={{
-                      color: "var(--text-primary)",
-                      background: "var(--bg-base)",
-                    }}
-                  >
-                    {t(RIGHT_LABEL[r])}
-                  </option>
-                ))}
-              </select>
+              {onlyRead ? (
+                rightText
+              ) : (
+                <select
+                  {...(chat ? { "data-message-rights": chat.id } : {})}
+                  aria-label={t("integrations.messages.rightIn", {
+                    chat: chat?.name ?? "",
+                  })}
+                  value={right}
+                  disabled={busy || !chat}
+                  onChange={(e) => {
+                    const next = e.target.value as MessagingRight;
+                    setError(false);
+                    if (next === "auto") setAsking(true);
+                    else {
+                      setAsking(false);
+                      void save(next);
+                    }
+                  }}
+                  style={{
+                    ...selectLook,
+                    ...(right === "auto"
+                      ? {
+                          color: "var(--orange-text)",
+                          border: "1px solid var(--orange-border)",
+                          fontWeight: 600,
+                        }
+                      : {}),
+                  }}
+                >
+                  {RIGHTS.map((r) => (
+                    <option
+                      key={r}
+                      value={r}
+                      style={{
+                        color: "var(--text-primary)",
+                        background: "var(--bg-base)",
+                      }}
+                    >
+                      {t(RIGHT_LABEL[r])}
+                    </option>
+                  ))}
+                </select>
+              )}
               <Btn
                 small
                 disabled={!chat}
@@ -450,12 +469,7 @@ export function ChatRow({
               </Btn>
             </>
           ) : (
-            <span
-              {...(chat ? { "data-message-rights": chat.id } : {})}
-              style={{ fontSize: 11.5, color: "var(--text-dim)" }}
-            >
-              {t(RIGHT_LABEL[right])}
-            </span>
+            rightText
           )}
         </div>
       </div>

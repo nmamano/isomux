@@ -7,8 +7,10 @@ import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
 import { getMessagesLayout, setMessagesLayout } from "../device-settings.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
+import { GMAIL_APP, type GmailSignInError } from "../../shared/gmail.ts";
 import { TELEGRAM_APP } from "../../shared/telegram.ts";
 import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
+import { GmailSection } from "./GmailSection.tsx";
 import { WhatsAppSection } from "./WhatsAppSection.tsx";
 import { DiscordSection } from "./DiscordSection.tsx";
 import { TelegramSection } from "./TelegramSection.tsx";
@@ -36,15 +38,24 @@ function useNow(everyMs: number): number {
   return now;
 }
 
-export function MessagesPage() {
+export function MessagesPage({
+  gmailSignIn = null,
+}: {
+  // How a Gmail sign-in that just came back ended.
+  gmailSignIn?: "ok" | GmailSignInError | null;
+}) {
   const { t } = useI18n();
-  const { isMobile, whatsappStatus, discordBots, telegramBot } = useAppState();
+  const { isMobile, whatsappStatus, discordBots, telegramBot, gmailStatus } =
+    useAppState();
   const data = useMessagesData();
   const now = useNow(30_000);
   const id = useId();
   const [tab, setTab] = useState<Tab>("chats");
   // Null until the Log opens for the first time.
   const [filter, setFilter] = useState<LogFilter | null>(null);
+  // What the page says of that sign-in, until the member cancels or tries again.
+  const [gmailBackOver, setGmailBackOver] = useState(false);
+  const endGmailBack = () => setGmailBackOver(true);
   const [open, setOpenForm] = useState<OpenForm | null>(null);
   const setOpen = (next: OpenForm | null) => {
     setOpenForm(next);
@@ -76,6 +87,7 @@ export function MessagesPage() {
       setFilter("problems");
       setTab("log");
     },
+    onGmailSignIn: endGmailBack,
   });
   // Each answer: the next load holds this many rows.
   const [held] = useState(getMessagesLayout);
@@ -83,7 +95,8 @@ export function MessagesPage() {
     (sources !== null || data.sources.failed) &&
     (whatsappStatus !== null || data.stateFailed.whatsapp) &&
     (discordBots !== null || data.stateFailed.discord) &&
-    (telegramBot !== undefined || data.stateFailed.telegram);
+    (telegramBot !== undefined || data.stateFailed.telegram) &&
+    (gmailStatus !== undefined || data.stateFailed.gmail);
   useEffect(() => {
     if (answered)
       setMessagesLayout({ attention: attention.length, lost: lost > 0 });
@@ -98,6 +111,7 @@ export function MessagesPage() {
   };
   const manyBots = (discordBots?.length ?? 0) > 1;
   const connected = [
+    ...(gmailStatus ? [{ id: GMAIL_APP, label: "Gmail" }] : []),
     ...(whatsappStatus?.state === "linked" || whatsappStatus?.state === "dead"
       ? [{ id: WHATSAPP_APP, label: "WhatsApp" }]
       : []),
@@ -196,6 +210,14 @@ export function MessagesPage() {
               {t("integrations.messages.paused")}
             </p>
           )}
+          <GmailSection
+            {...section}
+            routes={data.gmail}
+            failed={data.stateFailed.gmail && gmailStatus === undefined}
+            back={gmailBackOver ? null : gmailSignIn}
+            endBack={endGmailBack}
+            now={now}
+          />
           <WhatsAppSection
             {...section}
             routes={data.whatsapp}

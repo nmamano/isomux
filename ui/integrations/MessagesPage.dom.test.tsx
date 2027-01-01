@@ -18,6 +18,8 @@ const {
   dcBot,
   dcRoute,
   fakeOffice,
+  gmRoute,
+  mailbox,
   readOnlyMember,
   refused,
   settle,
@@ -108,10 +110,34 @@ describe("messages: the apps", () => {
     });
   });
 
+  it("Gmail's head has the same states, and a pushed status changes it", async () => {
+    fakeOffice({
+      gmail: mailbox({ status: { state: "connecting" } }),
+      gmRoutes: [gmRoute()],
+    });
+    const s = await showMessages();
+    expect(heads(s)).toEqual({ gmail: "connecting" });
+    const since = Date.now();
+    for (const [status, state] of [
+      [{ state: "connected" }, "connected"],
+      [{ state: "no_contact", since }, "lost"],
+      [{ state: "dead", reason: "signed_out", since }, "dead"],
+    ] as const) {
+      await s.push({ type: "gmail_status", gmail: mailbox({ status }) });
+      expect(heads(s)).toEqual({ gmail: state });
+    }
+    await s.push({ type: "gmail_status", gmail: null });
+    expect(heads(s)).toEqual({});
+  });
+
   it("while company sign-in pauses the member every head says so, and no app needs them", async () => {
     connected({
       whatsapp: { ...LINKED, connected: false, since: 1 },
       telegram: tgBot({ state: "dead", reason: "crash_loop", since: 1 }),
+      gmail: mailbox({
+        status: { state: "dead", reason: "signed_out", since: 1 },
+      }),
+      gmRoutes: [gmRoute()],
       sources: {
         paused: true,
         sources: [],
@@ -124,6 +150,7 @@ describe("messages: the apps", () => {
       [WA_ID]: "paused",
       [DC_ID]: "paused",
       [TG_ID]: "paused",
+      gmail: "paused",
     });
     expect(attention(s)).toEqual([]);
   });
@@ -135,6 +162,31 @@ describe("messages: what needs the member", () => {
     const s = await showMessages();
     expect(s.count("[data-message-route]")).toBe(3);
     expect(s.q("[data-messages-attention]")).toBeNull();
+  });
+
+  // A row that Gmail's answer adds would push down what the member reads.
+  it("says nothing before every app answered, Gmail too", async () => {
+    const o = connected({
+      gmail: mailbox({
+        status: { state: "dead", reason: "signed_out", since: 1 },
+      }),
+      sources: {
+        paused: false,
+        sources: [{ id: TG_ID }],
+        agents: [],
+        lost: { refused: 1, unreadable: 0 },
+      },
+    });
+    const gate = Promise.withResolvers<void>();
+    o.before = (_method, path) =>
+      path === "/api/gmail" ? gate.promise : undefined;
+    const s = await showMessages();
+    await settle();
+    expect(attention(s)).toEqual([]);
+    gate.resolve();
+    await settle();
+    await settle();
+    expect(attention(s)).toEqual(["source", "lost"]);
   });
 
   it("a dead app at once, with the way back in its row; a lost one after a minute, and no longer than it is lost", async () => {

@@ -21,6 +21,10 @@ import {
   type PageLink,
 } from "../shared/office-links.ts";
 
+import {
+  GMAIL_SIGN_IN_ERRORS,
+  type GmailSignInError,
+} from "../shared/gmail.ts";
 import { topPage, type PageStack, type PageStackAction } from "./page-stack.ts";
 import type { PresencePage } from "../shared/presence-pages.ts";
 
@@ -158,6 +162,20 @@ export function pageForLocation(pathname: string, search: string): Page | null {
 export function mcpSignInForSearch(search: string): string | null {
   const code = new URLSearchParams(search).get("mcpSignIn")?.trim() ?? "";
   return code.length > 0 && code.length <= 64 ? code : null;
+}
+
+/**
+ * How a Gmail sign-in ended that came back to the office
+ * (`/integrations?gmailSignIn=<code>`, from server/routes/handlers/gmail.ts):
+ * "ok" or a GmailSignInError. Null for any other value.
+ */
+export function gmailSignInForSearch(
+  search: string,
+): "ok" | GmailSignInError | null {
+  const code = new URLSearchParams(search).get("gmailSignIn");
+  return code === "ok"
+    ? code
+    : (GMAIL_SIGN_IN_ERRORS.find((error) => error === code) ?? null);
 }
 
 export interface PageShortcutInput {

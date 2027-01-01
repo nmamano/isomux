@@ -4,7 +4,7 @@
 // what ends it. Nothing when all is well.
 
 import { useContext, type ReactNode } from "react";
-import { useI18n } from "../i18n.tsx";
+import { sentenceGap, useI18n } from "../i18n.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import { useAppState } from "../store.tsx";
 import { Data } from "../components/Data.tsx";
@@ -13,14 +13,22 @@ import { OfficeLinkOpener } from "../office-link.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import type { AgentStuck } from "../../shared/message-log.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
+import { GMAIL_APP, type GmailDeadReason } from "../../shared/gmail.ts";
 import { TELEGRAM_APP } from "../../shared/telegram.ts";
 import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
 import { DiscordConnectForm, DISCORD_REASON } from "./DiscordSection.tsx";
+import { GmailNewKeyForm } from "./GmailConnect.tsx";
+import {
+  GmailPasteAddress,
+  GmailSignInFailure,
+  useGmailSignIn,
+} from "./gmail-sign-in.tsx";
 import { TelegramConnectForm, TELEGRAM_REASON } from "./TelegramSection.tsx";
 import { WhatsAppLinkForm, WHATSAPP_REASON } from "./WhatsAppSection.tsx";
 import { DEAD_TEXT, useWhen, type SectionProps } from "./message-parts.tsx";
 import {
   botSource,
+  gmailSource,
   sourceState,
   whatsappSource,
   type MessagesData,
@@ -38,6 +46,12 @@ const AGENT_TITLE = {
   agent_error: "integrations.messages.attention.agent.error",
 } as const satisfies Record<AgentStuck["reason"], string>;
 
+const GMAIL_REASON: Record<GmailDeadReason, PlainMessageKey> = {
+  signed_out: "integrations.gmail.dead.signedOut",
+  key_deleted: "integrations.gmail.dead.keyDeleted",
+  admin_policy: "integrations.gmail.dead.adminPolicy",
+};
+
 interface Row {
   kind: "source" | "route" | "agent" | "lost";
   id: string;
@@ -54,19 +68,23 @@ export function useAttention({
   open,
   setOpen,
   onLost,
+  onGmailSignIn,
 }: {
   data: MessagesData;
   now: number;
   // The Log with the lost messages.
   onLost: () => void;
+  // A new sign-in to Gmail begins.
+  onGmailSignIn: () => void;
 } & Pick<SectionProps, "open" | "setOpen">): Row[] {
   const { t, tn, rich, language } = useI18n();
-  // Chinese puts no space between sentences.
-  const sentences = (list: string[]) => list.join(language === "zh" ? "" : " ");
+  const sentences = (list: string[]) => list.join(sentenceGap(language));
   const when = useWhen();
   const write = useCan("environment", "write");
   const openLink = useContext(OfficeLinkOpener);
-  const { agents, whatsappStatus, discordBots, telegramBot } = useAppState();
+  const { agents, whatsappStatus, discordBots, telegramBot, gmailStatus } =
+    useAppState();
+  const gmailAgain = useGmailSignIn(onGmailSignIn);
   const sources = data.sources.value;
   const paused = sources?.paused === true;
   const rows: Row[] = [];
@@ -77,6 +95,8 @@ export function useAttention({
     is: { connected: boolean; dead: boolean; since?: number },
     reason: PlainMessageKey | null,
     fix: { action?: ReactNode; form?: ReactNode },
+    // Words of the app's own, in place of the title and of "tries again".
+    own: { title?: string; retry?: string } = {},
   ) => {
     const state = sourceState(is, paused);
     const gone = is.since !== undefined && now - is.since >= LOST_AFTER_MS;
@@ -85,13 +105,15 @@ export function useAttention({
       kind: "source",
       id: source.id,
       app: source.app,
-      title: t("integrations.messages.attention.down", {
-        app: source.name ? `${source.app} (${source.name})` : source.app,
-      }),
+      title:
+        own.title ??
+        t("integrations.messages.attention.down", {
+          app: source.name ? `${source.app} (${source.name})` : source.app,
+        }),
       detail: sentences([
         ...(state === "dead" && reason
           ? [t(reason)]
-          : [t("integrations.messages.attention.retry")]),
+          : [own.retry ?? t("integrations.messages.attention.retry")]),
         ...(is.since === undefined
           ? []
           : [
@@ -108,6 +130,7 @@ export function useAttention({
     id: string,
     form: ReactNode,
     hook: Record<`data-${string}`, string>,
+    label = t("integrations.discord.reconnect"),
   ) =>
     open?.kind === "connect" && open.id === id
       ? { form }
@@ -119,11 +142,73 @@ export function useAttention({
               onClick={() => setOpen({ kind: "connect", id })}
               {...hook}
             >
-              {t("integrations.discord.reconnect")}
+              {label}
             </Btn>
           ),
         };
 
+  if (gmailStatus) {
+    const { status, keyType } = gmailStatus;
+    const connected = data.gmail.read;
+    down(
+      { id: GMAIL_APP, app: "Gmail" },
+      gmailSource(gmailStatus),
+      status.state === "dead" ? GMAIL_REASON[status.reason] : null,
+      status.state === "dead" && status.reason === "key_deleted"
+        ? reconnect(
+            GMAIL_APP,
+            <GmailNewKeyForm
+              signIn={gmailAgain}
+              onCancel={() => {
+                gmailAgain.reset();
+                setOpen(null);
+              }}
+              onConnected={async () => {
+                await connected();
+                setOpen(null);
+              }}
+            />,
+            { "data-gmail-new-key": "" },
+            t("integrations.gmail.newKey"),
+          )
+        : {
+            action: (
+              <Btn
+                small
+                kind="primary"
+                disabled={
+                  gmailAgain.now.step === "starting" ||
+                  gmailAgain.now.step === "finishing"
+                }
+                onClick={() => void gmailAgain.start(keyType, null)}
+                data-gmail-sign-in-again=""
+              >
+                {t("integrations.gmail.signInAgain")}
+              </Btn>
+            ),
+            form: (gmailAgain.error || "url" in gmailAgain.now) && (
+              <>
+                {gmailAgain.error && (
+                  <GmailSignInFailure error={gmailAgain.error} />
+                )}
+                <GmailPasteAddress signIn={gmailAgain} connected={connected} />
+              </>
+            ),
+          },
+      {
+        ...(status.state === "dead" && status.reason === "signed_out"
+          ? { title: t("integrations.gmail.dead.title") }
+          : {}),
+        ...(status.state === "no_contact" && status.until !== undefined
+          ? {
+              retry: t("integrations.gmail.dayLimit", {
+                time: when(status.until),
+              }),
+            }
+          : {}),
+      },
+    );
+  }
   const whatsapp =
     whatsappStatus?.state === "linked" || whatsappStatus?.state === "dead"
       ? whatsappStatus
@@ -166,6 +251,7 @@ export function useAttention({
 
   // The routes of an app that is not connected are not in use.
   const lists = [
+    { app: "Gmail", routes: gmailStatus ? data.gmail.value : null },
     { app: "WhatsApp", routes: whatsapp ? data.whatsapp.value : null },
     { app: "Discord", routes: discordBots ? data.discord.value : null },
     { app: "Telegram", routes: telegramBot ? data.telegram.value : null },
@@ -180,9 +266,12 @@ export function useAttention({
           title: rich("integrations.messages.attention.route", {
             chat: <Data>{r.name}</Data>,
           }),
-          detail: t("integrations.messages.attention.unseen", {
-            reason: t(DEAD_TEXT[r.dead]),
-          }),
+          detail: t(
+            app === "Gmail"
+              ? "integrations.gmail.attention.unread"
+              : "integrations.messages.attention.unseen",
+            { reason: t(DEAD_TEXT[r.dead]) },
+          ),
           action: write && (
             <Btn
               small

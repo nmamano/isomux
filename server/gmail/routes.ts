@@ -10,6 +10,7 @@ import {
   GMAIL_ROUTE_NAME_MAX,
   GMAIL_ROUTES_MAX,
   GMAIL_TABS,
+  gmailMatchKey,
   normaliseGmailSender,
   type GmailLabel,
   type GmailMatch,
@@ -116,12 +117,6 @@ function matchOf(value: unknown): GmailMatch | null {
   }
 }
 
-// Two routes with the same key would take the same emails.
-function matchKey(match: GmailMatch): string {
-  if (match.kind === "sender") return `sender:${match.value}`;
-  return match.kind === "label" ? `label:${match.labelId}` : `tab:${match.tab}`;
-}
-
 export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
   const rows = (userId: string) => readGmailRoutes(deps.stateRoot, userId);
   const members = () => listGmailMembers(deps.stateRoot);
@@ -148,8 +143,8 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
     others: readonly GmailRoute[],
     save: () => void,
   ): GmailRouteResult {
-    const key = matchKey(route.match);
-    if (others.some((r) => matchKey(r.match) === key))
+    const key = gmailMatchKey(route.match);
+    if (others.some((r) => gmailMatchKey(r.match) === key))
       return {
         ok: false,
         status: 409,
@@ -234,7 +229,7 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
       // same label is still gone.
       if (
         current.dead !== "label_gone" ||
-        matchKey(next.match) !== matchKey(current.match)
+        gmailMatchKey(next.match) !== gmailMatchKey(current.match)
       )
         delete next.dead;
       return put(

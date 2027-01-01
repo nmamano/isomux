@@ -73,6 +73,7 @@ const LINKS: Partial<Record<CopyRow["kind"], string>> = {
   "discord-bot": "/integrations/messages",
   "telegram-bot": "/integrations/messages",
   whatsapp: "/integrations/messages",
+  gmail: "/integrations/messages",
   "pager-webhook": "/integrations/pager",
   "api-token": "/integrations/api-tokens",
   browser: "/integrations/browser",
@@ -89,6 +90,7 @@ const KIND_LABEL = {
   "discord-bot": "copySetup.kind.discordBot",
   "telegram-bot": "copySetup.kind.telegramBot",
   whatsapp: "copySetup.kind.whatsapp",
+  gmail: "copySetup.kind.gmail",
   "pager-webhook": "copySetup.kind.pagerWebhook",
   webhook: "copySetup.kind.webhook",
   "api-token": "copySetup.kind.apiToken",
@@ -550,6 +552,8 @@ function Hint({ row, secretWaits }: { row: CopyRow; secretWaits: boolean }) {
         return t("copySetup.hint.bot");
       case "whatsapp":
         return t("copySetup.hint.whatsapp");
+      case "gmail":
+        return t("copySetup.hint.gmail");
       case "api-token":
         return rich("copySetup.hint.apiToken", names);
       case "browser":

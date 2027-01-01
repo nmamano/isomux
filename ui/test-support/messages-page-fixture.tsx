@@ -1,6 +1,6 @@
 // The Messages tab of Integrations (ui/integrations/MessagesPage.tsx) over a
-// live reducer and a fake API that answers for WhatsApp, Discord, Telegram and
-// the message log. A test loads it with `await import(...)` after
+// live reducer and a fake API that answers for WhatsApp, Discord, Telegram,
+// Gmail and the message log. A test loads it with `await import(...)` after
 // setUpDomTestFile(), as language-fixture.tsx says.
 
 import { act, fireEvent, render } from "@testing-library/react";
@@ -19,6 +19,13 @@ import type {
   DiscordGuildSeen,
   DiscordRoute,
 } from "../../shared/discord.ts";
+import type {
+  GmailLabel,
+  GmailRoute,
+  GmailSetup,
+  GmailSignInError,
+  GmailStatus,
+} from "../../shared/gmail.ts";
 import type {
   TelegramBot,
   TelegramChatSeen,
@@ -105,6 +112,27 @@ export const tgRoute = (over: Partial<TelegramRoute> = {}): TelegramRoute => ({
   replyMode: "ask",
   ...over,
 });
+export const mailbox = (over: Partial<GmailStatus> = {}): GmailStatus => ({
+  address: "me@example.com",
+  connectedAt: 1,
+  keyType: "web",
+  status: { state: "connected" },
+  others: 0,
+  ...over,
+});
+export const gmRoute = (over: Partial<GmailRoute> = {}): GmailRoute => ({
+  id: "g_1",
+  name: "Primary",
+  agentId: "a1",
+  match: { kind: "tab", tab: "primary" },
+  createdAt: 1,
+  ...over,
+});
+// Google's sign-in, as POST /api/gmail/sign-in gives it.
+export const GOOGLE_SIGN_IN =
+  "https://accounts.google.com/o/oauth2/v2/auth?s=1";
+// The agent that POST /api/agents makes. The store hears of it only by a push.
+export const MADE_AGENT = "a-made";
 export const logItem = (
   id: number,
   over: Partial<MessageLogItem> = {},
@@ -140,6 +168,10 @@ export interface FakeOffice {
   telegram: TelegramBot | null;
   tgRoutes: TelegramRoute[];
   tgChats: TelegramChatSeen[];
+  gmail: GmailStatus | null;
+  gmRoutes: GmailRoute[];
+  gmLabels: GmailLabel[];
+  gmSetup: GmailSetup;
   sources: MessageSourcesResult;
   // The answer to one read of the log.
   log: (query: URLSearchParams) => MessageLogPage | Promise<MessageLogPage>;
@@ -174,6 +206,13 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
     telegram: null,
     tgRoutes: [],
     tgChats: [],
+    gmail: null,
+    gmRoutes: [],
+    gmLabels: [],
+    gmSetup: {
+      redirectUri: "https://office.example.com/api/gmail/callback",
+      rooms: { r1: ["u1", "u2"], r2: ["u1"] },
+    },
     sources: noSources(),
     log: () => ({ items: [], nextBefore: null }),
     before: () => {},
@@ -184,6 +223,7 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
     whatsapp: "waRows",
     discord: "dcRoutes",
     telegram: "tgRoutes",
+    gmail: "gmRoutes",
   } as const;
   function answer(method: string, path: string, body: unknown): unknown {
     const url = new URL(path, "http://office");
@@ -202,11 +242,30 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
           return o.telegram;
         case "/api/telegram/chats":
           return o.tgChats;
+        case "/api/gmail":
+          return o.gmail;
+        case "/api/gmail/setup":
+          return o.gmSetup;
+        case "/api/gmail/labels":
+          return o.gmLabels;
         case "/api/messages/sources":
           return o.sources;
         case "/api/messages/log":
           return o.log(url.searchParams);
       }
+    switch (`${method} ${url.pathname}`) {
+      case "POST /api/gmail/sign-in":
+        return { url: GOOGLE_SIGN_IN, redirectUri: o.gmSetup.redirectUri };
+      case "POST /api/gmail/sign-in/finish":
+        o.gmail = mailbox({ keyType: "desktop" });
+        return o.gmail;
+      case "DELETE /api/gmail":
+        o.gmail = null;
+        o.gmRoutes = [];
+        return undefined;
+      case "POST /api/agents":
+        return { agent: agent(MADE_AGENT, body as Partial<AgentInfo>) };
+    }
     if (kind === "routes" && app in lists) {
       const key = lists[app as keyof typeof lists];
       const rows = o[key] as { id: string }[];
@@ -215,7 +274,11 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
       };
       if (method === "GET" && !id) return rows;
       if (method === "POST" && !id) {
-        const made = { id: `new_${app}`, createdAt: 2, ...(body as object) };
+        const made = {
+          id: `new_${app}${rows.length || ""}`,
+          createdAt: 2,
+          ...(body as object),
+        };
         put([...rows, made]);
         return made;
       }
@@ -259,7 +322,10 @@ export function readOnlyMember(): Partial<AppState> {
   };
 }
 
-export async function showMessages(over: Partial<AppState> = {}) {
+export async function showMessages(
+  over: Partial<AppState> = {},
+  gmailSignIn: "ok" | GmailSignInError | null = null,
+) {
   let state = stateWithSelfUser(null, { agents: [agent("a1")], ...over });
   const actions: Action[] = [];
   const links: unknown[] = [];
@@ -274,7 +340,7 @@ export async function showMessages(over: Partial<AppState> = {}) {
       >
         <LanguageProvider>
           <OfficeLinkOpener.Provider value={(link) => void links.push(link)}>
-            <MessagesPage />
+            <MessagesPage gmailSignIn={gmailSignIn} />
           </OfficeLinkOpener.Provider>
         </LanguageProvider>
       </DispatchCtx.Provider>

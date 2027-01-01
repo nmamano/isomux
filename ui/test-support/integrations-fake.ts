@@ -222,7 +222,10 @@ export class IntegrationsFake {
         case "/api/whatsapp":
           return { state: "unlinked" };
         case "/api/telegram":
+        case "/api/gmail":
           return null;
+        case "/api/gmail/setup":
+          return { redirectUri: null, rooms: {} };
         case "/api/messages/sources":
           return {
             paused: false,
@@ -234,6 +237,7 @@ export class IntegrationsFake {
         case "/api/whatsapp/routes":
         case "/api/discord/routes":
         case "/api/telegram/routes":
+        case "/api/gmail/routes":
           return [];
       }
     if (path === "/api/me/provider-accounts" && method === "GET")

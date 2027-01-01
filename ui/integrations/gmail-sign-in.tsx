@@ -1,0 +1,253 @@
+// The sign-in to Gmail at Google, for the connect form, "New key" and "Sign in
+// again" (task 1afcdfba). A web key leaves the page, and App brings the answer
+// back (?gmailSignIn=<code>). A Desktop key opens Google beside the page: the
+// browser there stops on an address that does not open, and the member pastes
+// it here.
+
+import { useState } from "react";
+import { apiFetch, ApiError } from "../api.ts";
+import { sentenceGap, useI18n } from "../i18n.tsx";
+import { useAppState, useDispatch } from "../store.tsx";
+import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import {
+  GMAIL_SIGN_IN_ERRORS,
+  type GmailKeyType,
+  type GmailSignInError,
+  type GmailSignInRes,
+  type GmailStatus,
+} from "../../shared/gmail.ts";
+import {
+  clearGmailNote,
+  writeGmailNote,
+  type GmailChoice,
+  type GmailKey,
+} from "./gmail-setup.ts";
+import { Btn, Field, errorText, hintText, input } from "./kit.tsx";
+
+const SIGN_IN_ERROR: Record<GmailSignInError, PlainMessageKey> = {
+  expired: "integrations.gmail.error.expired",
+  refused: "integrations.gmail.error.refused",
+  wrong_account: "integrations.gmail.error.wrongAccount",
+  no_access: "integrations.gmail.error.noAccess",
+  key_refused: "integrations.gmail.error.keyRefused",
+  admin_policy: "integrations.gmail.error.adminPolicy",
+  check_failed: "integrations.gmail.error.checkFailed",
+};
+
+// How a try failed: as Google's sign-in ended, or before or after it.
+type Failure =
+  | GmailSignInError
+  // The values are no key, or the address is not the one of a sign-in.
+  | "bad_key"
+  | "bad_address"
+  // The stored key needs an https address, and the office has none now.
+  | "no_https"
+  | "failed";
+
+const OTHER_ERROR: Record<
+  Exclude<Failure, GmailSignInError>,
+  PlainMessageKey
+> = {
+  bad_key: "integrations.gmail.error.badKey",
+  bad_address: "integrations.gmail.error.badAddress",
+  no_https: "integrations.gmail.error.noHttps",
+  failed: "integrations.whatsapp.error.failed",
+};
+
+const isSignInError = (error: Failure): error is GmailSignInError =>
+  GMAIL_SIGN_IN_ERRORS.some((e) => e === error);
+
+export function GmailSignInFailure({
+  error,
+  fileAgain,
+}: {
+  error: Failure;
+  // The page is new after the trip to Google, and the key is gone with it.
+  fileAgain?: boolean;
+}) {
+  const { t, language } = useI18n();
+  const signIn = isSignInError(error);
+  return (
+    <p
+      role="alert"
+      {...(signIn ? { "data-gmail-sign-in-error": error } : {})}
+      style={{ ...errorText, margin: "10px 0 0" }}
+    >
+      {t(signIn ? SIGN_IN_ERROR[error] : OTHER_ERROR[error])}
+      {/* A key that Google refused is no use again. */}
+      {fileAgain &&
+        error !== "key_refused" &&
+        `${sentenceGap(language)}${t("integrations.gmail.error.fileAgain")}`}
+    </p>
+  );
+}
+
+export type SignInStep =
+  | { step: "idle" }
+  | { step: "starting" }
+  // Google is open in another tab, at `url`.
+  | { step: "pasting"; url: string }
+  | { step: "finishing"; url: string };
+
+export interface GmailSignIn {
+  now: SignInStep;
+  error: Failure | null;
+  // `key` null: with the stored one. `choice`: what the connect form's step 3
+  // says, for the page that comes back.
+  start(
+    keyType: GmailKeyType,
+    key: GmailKey | null,
+    choice?: GmailChoice,
+  ): Promise<void>;
+  // Sends the address. `connected` runs before the sign-in counts as ended.
+  finish(address: string, connected: () => Promise<void>): Promise<void>;
+  // The form closed.
+  reset(): void;
+}
+
+// `onStart`: a new try begins, and what the page says of an old one goes.
+export function useGmailSignIn(onStart?: () => void): GmailSignIn {
+  const { sessionContext } = useAppState();
+  const dispatch = useDispatch();
+  const [now, setNow] = useState<SignInStep>({ step: "idle" });
+  const [error, setError] = useState<Failure | null>(null);
+
+  return {
+    now,
+    error,
+    reset() {
+      setNow({ step: "idle" });
+      setError(null);
+    },
+    async start(keyType, key, choice) {
+      // In the click itself: a browser blocks a tab that opens after an await.
+      const tab =
+        keyType === "desktop" ? window.open("about:blank", "_blank") : null;
+      onStart?.();
+      setNow({ step: "starting" });
+      setError(null);
+      try {
+        const { url } = await apiFetch<GmailSignInRes>(
+          "POST",
+          "/api/gmail/sign-in",
+          key ?? {},
+        );
+        if (keyType === "desktop") {
+          if (tab) {
+            tab.location.href = url;
+            tab.opener = null;
+          }
+          setNow({ step: "pasting", url });
+          return;
+        }
+        if (choice && sessionContext)
+          writeGmailNote(sessionContext.userId, choice);
+        else clearGmailNote();
+        setNow({ step: "idle" });
+        window.location.assign(url);
+      } catch (caught) {
+        tab?.close();
+        const code = caught instanceof ApiError ? caught.code : "";
+        setNow({ step: "idle" });
+        setError(
+          code === "invalid_request"
+            ? "bad_key"
+            : code === "gmail_no_https"
+              ? "no_https"
+              : "failed",
+        );
+      }
+    },
+    async finish(address, connected) {
+      if (now.step !== "pasting") return;
+      const { url } = now;
+      setNow({ step: "finishing", url });
+      setError(null);
+      try {
+        const gmail = await apiFetch<GmailStatus>(
+          "POST",
+          "/api/gmail/sign-in/finish",
+          { address },
+        );
+        dispatch({ type: "gmail_status", gmail });
+        await connected();
+        setNow({ step: "idle" });
+      } catch (caught) {
+        const reason =
+          caught instanceof ApiError ? caught.detail?.reason : undefined;
+        const ended = GMAIL_SIGN_IN_ERRORS.find((e) => e === reason);
+        // Google's answer counts once: the next try starts again. An address
+        // that is none leaves the sign-in open.
+        setNow(ended ? { step: "idle" } : { step: "pasting", url });
+        setError(
+          ended ??
+            (caught instanceof ApiError && caught.code === "invalid_request"
+              ? "bad_address"
+              : "failed"),
+        );
+      }
+    },
+  };
+}
+
+// What a Desktop key needs after Google opened: the link, for a browser that
+// blocked the tab, and the field for the address.
+export function GmailPasteAddress({
+  signIn,
+  connected,
+}: {
+  signIn: GmailSignIn;
+  connected: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [address, setAddress] = useState("");
+  const { now } = signIn;
+  if (now.step !== "pasting" && now.step !== "finishing") return null;
+  const busy = now.step === "finishing";
+  const ready = address.trim() !== "" && !busy;
+  const send = () => {
+    // It holds Google's code: gone after each try.
+    setAddress("");
+    void signIn.finish(address.trim(), connected);
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) send();
+      }}
+      style={{ marginTop: 12 }}
+    >
+      <p style={{ ...hintText, margin: "0 0 8px" }}>
+        {t("integrations.gmail.paste.steps")}
+      </p>
+      <Btn small href={now.url} data-gmail-sign-in-link="">
+        {t("integrations.gmail.paste.open")}
+      </Btn>
+      <Field label={t("integrations.gmail.paste.address")}>
+        <input
+          name="gmailAddress"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="http://127.0.0.1:…"
+          value={address}
+          disabled={busy}
+          onChange={(e) => setAddress(e.target.value)}
+          style={input}
+        />
+      </Field>
+      <div
+        style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}
+      >
+        <Btn
+          kind="primary"
+          disabled={!ready}
+          onClick={send}
+          data-gmail-finish=""
+        >
+          {t("integrations.gmail.connect")}
+        </Btn>
+      </div>
+    </form>
+  );
+}

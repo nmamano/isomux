@@ -31,6 +31,8 @@ import {
 } from "../../shared/message-log.ts";
 import { messagingAppName } from "../../shared/messaging.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import { GMAIL_APP } from "../../shared/gmail.ts";
+import { splitSender } from "./gmail-setup.ts";
 import { useWhen } from "./message-parts.tsx";
 import { useSoon } from "./messages-data.ts";
 import {
@@ -87,6 +89,11 @@ const REASON: Record<MessageReason, PlainMessageKey> = {
   on_hold: "integrations.messages.reason.onHold",
   agent_error: "integrations.messages.reason.agentError",
 };
+// Gmail's own limit after a break is longer.
+const reasonOf = (item: MessageLogItem, reason: MessageReason) =>
+  item.app === GMAIL_APP && reason === "age_limit"
+    ? "integrations.gmail.ageLimit"
+    : REASON[reason];
 const ANSWER: Record<MessageAnswer, PlainMessageKey> = {
   draft: "integrations.messages.answer.draft",
   sent: "integrations.messages.answer.sent",
@@ -393,9 +400,9 @@ function useOutcome(): (item: MessageLogItem) => {
         item.reason === undefined
           ? null
           : item.until === undefined
-            ? t(REASON[item.reason])
+            ? t(reasonOf(item, item.reason))
             : t("integrations.messages.reasonUntil", {
-                reason: t(REASON[item.reason]),
+                reason: t(reasonOf(item, item.reason)),
                 time: when(item.until),
               }),
     };
@@ -425,8 +432,11 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
   const { result, reason } = outcomeOf(item);
   const app = messagingAppName(item.app) ?? item.app;
   // The app opens a message that did not get through, or that a rule left
-  // out; the agent, one that it has.
-  const inApp = isProblem(item) || item.result === "skipped";
+  // out; the agent, one that it has. Gmail opens every email: the member
+  // reads and answers it there.
+  const inApp =
+    isProblem(item) || item.result === "skipped" || item.app === GMAIL_APP;
+  const sender = item.sender === undefined ? null : splitSender(item.sender);
   const agentHere = agents.some((a) => a.id === item.agentId);
   const go: "inbox" | "app" | "agent" | null =
     item.askId !== undefined && openLink
@@ -441,7 +451,41 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
       mobile={isMobile}
       time={formatDateTime(language, item.at, "clock")}
       logo={<Logo label={app} size={18} />}
-      chat={<span {...noTranslate()}>{item.chat}</span>}
+      chat={
+        sender ? (
+          <span
+            {...noTranslate()}
+            data-message-log-sender=""
+            title={sender.address}
+            style={{
+              fontWeight: 600,
+              // On a phone an address alone shows whole: no title has it.
+              ...(isMobile && !sender.name ? {} : TWO_LINES),
+            }}
+          >
+            {sender.name || sender.address}
+          </span>
+        ) : (
+          <span {...noTranslate()}>{item.chat}</span>
+        )
+      }
+      sub={
+        (item.subject !== undefined || (isMobile && sender?.name)) && (
+          <span {...noTranslate()}>
+            {/* A phone shows no title, and a name alone is easy to forge. */}
+            {isMobile && sender && sender.name !== "" && (
+              <span style={{ display: "block", fontSize: 11 }}>
+                {sender.address}
+              </span>
+            )}
+            {item.subject !== undefined && (
+              <span data-message-log-subject="" style={TWO_LINES}>
+                {item.subject}
+              </span>
+            )}
+          </span>
+        )
+      }
       agent={<span {...noTranslate()}>→ {item.agentName}</span>}
       outcome={
         <>
@@ -510,6 +554,14 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
   );
 }
 
+// A stranger writes the sender and the subject, as long as they like.
+const TWO_LINES: CSSProperties = {
+  display: "-webkit-box",
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+};
+
 const rowStyle = (mobile: boolean): CSSProperties => ({
   display: "grid",
   gridTemplateColumns: mobile
@@ -531,11 +583,13 @@ const rowStyle = (mobile: boolean): CSSProperties => ({
 });
 
 // One line on a wide screen; on a phone the chat, what happened, the agent.
+// `sub`: a line of its own under the chat, for an email's subject.
 function Cells({
   mobile,
   time,
   logo,
   chat,
+  sub,
   agent,
   outcome,
   go,
@@ -544,10 +598,12 @@ function Cells({
   time: ReactNode;
   logo: ReactNode;
   chat: ReactNode;
+  sub?: ReactNode;
   agent: ReactNode;
   outcome: ReactNode;
   go: ReactNode;
 }) {
+  const down = sub ? 1 : 0;
   const at = (area: string): CSSProperties =>
     mobile ? { gridArea: area } : {};
   const wrap: CSSProperties = { minWidth: 0, overflowWrap: "anywhere" };
@@ -560,11 +616,13 @@ function Cells({
       <span style={{ ...at("1 / 2"), ...wrap, color: "var(--text-primary)" }}>
         {chat}
       </span>
-      <span style={{ ...at("3 / 2"), ...wrap }}>{agent}</span>
-      <span style={{ ...at("2 / 2 / 3 / 4"), ...wrap }}>{outcome}</span>
+      <span style={{ ...at(`${3 + down} / 2`), ...wrap }}>{agent}</span>
+      <span style={{ ...at(`${2 + down} / 2 / ${3 + down} / 4`), ...wrap }}>
+        {outcome}
+      </span>
       <span
         style={{
-          ...at("3 / 3"),
+          ...at(`${3 + down} / 3`),
           color: "var(--accent-text)",
           fontSize: 11.5,
           textAlign: "right",
@@ -572,6 +630,16 @@ function Cells({
       >
         {go}
       </span>
+      {sub && (
+        <span
+          style={{
+            gridArea: mobile ? "2 / 2 / 3 / 4" : "2 / 3 / 3 / 7",
+            ...wrap,
+          }}
+        >
+          {sub}
+        </span>
+      )}
     </>
   );
 }

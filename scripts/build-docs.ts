@@ -103,6 +103,7 @@ const NAV_ORDER = [
   "company-sign-in",
   "llm-providers",
   "browser-use",
+  "gmail",
   "computer-use",
   "isolation-model",
   "security-audit",

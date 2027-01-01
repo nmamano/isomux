@@ -373,6 +373,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "telegram.disconnect",
       "telegram.chats",
       "gmail.status",
+      "gmail.setup",
       "gmail.signIn",
       "gmail.callback",
       "gmail.finish",

@@ -2236,6 +2236,140 @@ Coses que pots fer per ell:
     "Aquest agent té una shell. Qualsevol que pugui escriure en aquest xat li pot demanar que executi ordres.",
   "integrations.telegram.routes.error.taken":
     "Aquest xat ja té una ruta, o la llista és plena.",
+  "integrations.gmail.ageLimit": "De fa més de 3 dies",
+  "integrations.gmail.connect": "Connecta",
+  "integrations.gmail.openGoogle": "Obre Google",
+  "integrations.gmail.signIn": "Inicia la sessió amb Google",
+  "integrations.gmail.signInAgain": "Torna a iniciar la sessió",
+  "integrations.gmail.newKey": "Clau nova",
+  "integrations.gmail.newKeyNote":
+    "Aquesta llista es conserva. Amb la clau d'una altra bústia, s'eliminen el registre i els correus en espera, i cal tornar a triar cada etiqueta.",
+  "integrations.gmail.readOnly":
+    "Google només permet a Isomux llegir. No pot enviar, canviar ni eliminar correus.",
+  "integrations.gmail.step1": "Crea a Google una clau per a la teva bústia",
+  "integrations.gmail.step1.web":
+    "És gratuït. A la pàgina de Google, fes servir el compte d'aquesta bústia i tria Create a new project. Afegeix aquesta adreça de retorn, accepta les condicions i prem Continue.",
+  "integrations.gmail.step1.desktop":
+    "És gratuït. A la pàgina de Google, fes servir el compte d'aquesta bústia i tria Create a new project. Accepta les condicions i prem Continue.",
+  "integrations.gmail.step2": "Dona la clau a Isomux",
+  "integrations.gmail.step2.hint":
+    "Google mostra la clau una sola vegada. Prem-hi Download JSON i tria aquest fitxer aquí.",
+  "integrations.gmail.chooseFile": "Tria un fitxer",
+  "integrations.gmail.pasteInstead": "Millor enganxar-la",
+  "integrations.gmail.useFile": "Millor fer servir el fitxer",
+  "integrations.gmail.clientId": "ID de client",
+  "integrations.gmail.clientSecret": "Secret del client",
+  "integrations.gmail.file.notAKey": "Aquest no és el fitxer de Download JSON.",
+  "integrations.gmail.file.wantsWeb":
+    "Aquesta és una clau d'escriptori. Aquí Isomux necessita una clau per a una aplicació web. Obre Google des del pas 1 i crea aquesta.",
+  "integrations.gmail.file.wantsDesktop":
+    "Aquesta és una clau per a una aplicació web. Aquí Isomux necessita una clau d'escriptori. Obre Google des del pas 1 i crea aquesta.",
+  "integrations.gmail.file.returnAddress":
+    "Aquesta clau no té l'adreça de retorn del pas 1. Afegeix l'adreça a la clau a Google i després enganxa la clau aquí.",
+  "integrations.gmail.step3": "Tria qui llegeix el teu correu",
+  "integrations.gmail.emails": "Correus",
+  "integrations.gmail.emails.primary": "Pestanya Principal de Gmail",
+  "integrations.gmail.emails.primaryUpdates": "Principal i Actualitzacions",
+  "integrations.gmail.emails.chosen":
+    "Només els remitents o les etiquetes que triï",
+  "integrations.gmail.newAgent": "Agent nou: {name} (sense shell)",
+  "integrations.gmail.newAgentWhere":
+    "Comença a la sala {room} i funciona amb {engine}.",
+  "integrations.gmail.noAgents":
+    "Cap dels teus agents no pot llegir correus. Dona'n a un més accés que Xat.",
+  "integrations.gmail.readersOnlyYou":
+    "Només tu pots obrir el xat de l'agent i llegir-hi els correus.",
+  "integrations.gmail.readers":
+    "Aquests membres també poden obrir el xat de l'agent i llegir-hi els correus: {names}",
+  "integrations.gmail.readersFailed":
+    "Isomux no ha pogut comprovar qui més pot obrir el xat de l'agent.",
+  "integrations.gmail.shellWarning":
+    "Aquest agent té una shell. Qualsevol et pot enviar un correu que li demani executar ordres.",
+  "integrations.gmail.next": "Següent",
+  "integrations.gmail.saving":
+    "Gmail està connectat. Isomux està configurant qui el llegeix…",
+  "integrations.gmail.paste.steps":
+    "Autoritza Isomux a la pàgina de Google. El navegador s'aturarà en una pàgina que no s'obre. Copia l'adreça sencera d'aquesta pàgina i enganxa-la aquí.",
+  "integrations.gmail.paste.open": "Obre l'inici de sessió de Google",
+  "integrations.gmail.paste.address": "Adreça d'aquesta pàgina",
+  "integrations.gmail.error.expired":
+    "Aquest inici de sessió ja no és vàlid. Torna a iniciar la sessió.",
+  "integrations.gmail.error.refused":
+    "L'inici de sessió s'ha cancel·lat a Google.",
+  "integrations.gmail.error.wrongAccount":
+    "Inicia la sessió amb el compte de Google que va crear la clau.",
+  "integrations.gmail.error.noAccess":
+    "Google no ha permès a Isomux llegir el teu correu. Torna a iniciar la sessió i autoritza-ho.",
+  "integrations.gmail.error.keyRefused":
+    "Google no accepta aquesta clau. Crea'n una de nova.",
+  "integrations.gmail.error.adminPolicy":
+    "L'administrador de Google de la teva empresa no ho permet. Demana-li que autoritzi la clau.",
+  "integrations.gmail.error.checkFailed":
+    "Google no ha respost. Torna a iniciar la sessió.",
+  "integrations.gmail.error.fileAgain":
+    "Abans, torna a triar el fitxer de la clau.",
+  "integrations.gmail.error.badKey":
+    "Aquests no són un ID de client i un secret de Google.",
+  "integrations.gmail.error.badAddress":
+    "Aquesta no és l'adreça d'aquesta pàgina. Copia-la sencera.",
+  "integrations.gmail.error.noHttps":
+    "Aquesta oficina ja no té una adreça https, que aquesta clau necessita. A Edita, prem Clau nova.",
+  "integrations.gmail.add": "Afegeix un remitent o una etiqueta",
+  "integrations.gmail.others.one":
+    "{count} correu més d'avui no ha arribat a cap agent.",
+  "integrations.gmail.others.other":
+    "{count} correus més d'avui no han arribat a cap agent.",
+  "integrations.gmail.heldBack.one":
+    "Google ha retingut {count} correu avui o ahir: {reasons}",
+  "integrations.gmail.heldBack.other":
+    "Google ha retingut {count} correus avui o ahir: {reasons}",
+  "integrations.gmail.noRoutes": "Cap agent rep encara el teu correu.",
+  "integrations.gmail.takes.sender": "de {sender}",
+  "integrations.gmail.takes.label": "etiqueta {label}",
+  "integrations.gmail.takes.tab": "pestanya {tab} de Gmail",
+  "integrations.gmail.tab.primary": "Principal",
+  "integrations.gmail.tab.updates": "Actualitzacions",
+  "integrations.gmail.tab.promotions": "Promocions",
+  "integrations.gmail.tab.social": "Social",
+  "integrations.gmail.tab.forums": "Fòrums",
+  "integrations.gmail.route.kind.sender": "D'un remitent",
+  "integrations.gmail.route.kind.label": "Amb una etiqueta",
+  "integrations.gmail.route.kind.tab": "En una pestanya de Gmail",
+  "integrations.gmail.route.sender": "Remitent",
+  "integrations.gmail.route.senderHint":
+    "Una adreça, o un domini com ara example.com, amb els seus subdominis.",
+  "integrations.gmail.route.label": "Etiqueta",
+  "integrations.gmail.route.labelPrompt": "Tria una etiqueta",
+  "integrations.gmail.route.noLabels":
+    "La teva bústia no té etiquetes pròpies.",
+  "integrations.gmail.route.labelsFailed":
+    "Gmail no ha donat les seves etiquetes. Cancel·la i torna-ho a provar.",
+  "integrations.gmail.route.labelGone": "L'etiqueta s'ha eliminat a Gmail",
+  "integrations.gmail.route.tab": "Pestanya",
+  "integrations.gmail.route.taken": "Aquests correus ja són a la llista.",
+  "integrations.gmail.route.full": "La llista és plena: {max} com a màxim.",
+  "integrations.gmail.route.missing":
+    "{name} no s'ha desat. Torna-ho a provar.",
+  "integrations.gmail.disconnect.goes":
+    "Desconnectar elimina la clau, aquesta llista, les files de Gmail del registre i els correus en espera.",
+  "integrations.gmail.disconnect.stays":
+    "Els correus es queden als xats dels agents que els van rebre, als resums d'aquests xats i a les còpies de seguretat antigues.",
+  "integrations.gmail.disconnect.staysWith":
+    "Els correus es queden als xats dels agents que els van rebre, com ara {agents}, als resums d'aquests xats i a les còpies de seguretat antigues.",
+  "integrations.gmail.disconnect.others":
+    "També es tanca la sessió d'altres eines amb una clau del mateix projecte de Google.",
+  "integrations.gmail.dead.title":
+    "Gmail té la sessió tancada: cap agent rep el teu correu nou",
+  "integrations.gmail.dead.signedOut":
+    "Quan iniciïs la sessió, Isomux llegirà el que hagi arribat mentrestant, fins a 3 dies enrere.",
+  "integrations.gmail.dead.keyDeleted":
+    "La teva clau s'ha eliminat a Google. Crea'n una de nova.",
+  "integrations.gmail.dead.adminPolicy":
+    "L'administrador de Google de la teva empresa no ho permet. Demana-li que autoritzi la clau i després torna a iniciar la sessió.",
+  "integrations.gmail.dayLimit":
+    "Google no permet més sol·licituds avui. Isomux continua a les {time}.",
+  "integrations.gmail.attention.unread":
+    "{reason}. Cap agent rep els seus correus.",
   "integrations.tabs.voice": "Veu",
   "integrations.tabs.github": "Incidències de GitHub",
   "integrations.tabIntro.providers":
@@ -5185,6 +5319,8 @@ Coses que pots fer per ell:
     "Connecta un bot nou. L'antic encara respon a l'oficina antiga.",
   "copySetup.hint.whatsapp":
     "Torna a vincular el telèfon. Els seus missatges arribaran llavors a les dues oficines.",
+  "copySetup.hint.gmail":
+    "Torna a connectar-lo amb una clau per a l'adreça d'aquesta oficina. Les dues oficines llegiran llavors la bústia.",
   "copySetup.hint.pager":
     "Torna'l a introduir per rebre els teus avisos a Discord.",
   "copySetup.hint.apiToken": "Crea'n de nous per a: {names}",
@@ -5214,6 +5350,7 @@ Coses que pots fer per ell:
   "copySetup.kind.discordBot": "Bot de Discord",
   "copySetup.kind.telegramBot": "Bot de Telegram",
   "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.gmail": "Gmail",
   "copySetup.kind.pagerWebhook": "Webhook de Discord per a avisos",
   "copySetup.kind.webhook": "Webhook",
   "copySetup.kind.apiToken": "Tokens d'API",

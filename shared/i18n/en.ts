@@ -2176,6 +2176,135 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This agent has a shell. Anyone who can write in this chat can ask it to run commands.",
   "integrations.telegram.routes.error.taken":
     "This chat already has a route, or the list is full.",
+  "integrations.gmail.ageLimit": "Over 3 days old",
+  "integrations.gmail.connect": "Connect",
+  "integrations.gmail.openGoogle": "Open Google",
+  "integrations.gmail.signIn": "Sign in with Google",
+  "integrations.gmail.signInAgain": "Sign in again",
+  "integrations.gmail.newKey": "New key",
+  "integrations.gmail.newKeyNote":
+    "This list stays. With the key of another mailbox, the log and the emails that wait are deleted, and each label must be chosen again.",
+  "integrations.gmail.readOnly":
+    "Google only lets Isomux read. It cannot send, change or delete email.",
+  "integrations.gmail.step1": "Make a key for your mailbox at Google",
+  "integrations.gmail.step1.web":
+    "It is free. On Google's page, use the account of this mailbox and choose Create a new project. Add this return address, accept the terms and press Continue.",
+  "integrations.gmail.step1.desktop":
+    "It is free. On Google's page, use the account of this mailbox and choose Create a new project. Accept the terms and press Continue.",
+  "integrations.gmail.step2": "Give Isomux the key",
+  "integrations.gmail.step2.hint":
+    "Google shows the key only once. Press Download JSON there, then choose that file here.",
+  "integrations.gmail.chooseFile": "Choose file",
+  "integrations.gmail.pasteInstead": "Paste it instead",
+  "integrations.gmail.useFile": "Use the file instead",
+  "integrations.gmail.clientId": "Client ID",
+  "integrations.gmail.clientSecret": "Client secret",
+  "integrations.gmail.file.notAKey": "This is not the file from Download JSON.",
+  "integrations.gmail.file.wantsWeb":
+    "This is a Desktop key. Isomux needs a key for a web application here. Open Google from step 1 and make that one.",
+  "integrations.gmail.file.wantsDesktop":
+    "This is a key for a web application. Isomux needs a Desktop key here. Open Google from step 1 and make that one.",
+  "integrations.gmail.file.returnAddress":
+    "This key does not have the return address of step 1. Add the address to the key at Google, then paste the key here.",
+  "integrations.gmail.step3": "Choose who reads your email",
+  "integrations.gmail.emails": "Emails",
+  "integrations.gmail.emails.primary": "Gmail's Primary tab",
+  "integrations.gmail.emails.primaryUpdates": "Primary and Updates",
+  "integrations.gmail.emails.chosen": "Only senders or labels I choose",
+  "integrations.gmail.newAgent": "New agent: {name} (no shell)",
+  "integrations.gmail.newAgentWhere":
+    "It starts in the room {room} and runs on {engine}.",
+  "integrations.gmail.noAgents":
+    "None of your agents can read email. Give one more access than Chat.",
+  "integrations.gmail.readersOnlyYou":
+    "Only you can open the agent's chat and read the emails there.",
+  "integrations.gmail.readers":
+    "These members can also open the agent's chat and read the emails there: {names}",
+  "integrations.gmail.readersFailed":
+    "Isomux could not check who else can open the agent's chat.",
+  "integrations.gmail.shellWarning":
+    "This agent has a shell. Anyone can send you an email that asks it to run commands.",
+  "integrations.gmail.next": "Next",
+  "integrations.gmail.saving":
+    "Gmail is connected. Isomux is setting up who reads it…",
+  "integrations.gmail.paste.steps":
+    "Allow Isomux on Google's page. The browser then stops on a page that does not open. Copy the whole address of that page and paste it here.",
+  "integrations.gmail.paste.open": "Open Google's sign-in",
+  "integrations.gmail.paste.address": "Address of that page",
+  "integrations.gmail.error.expired":
+    "This sign-in is no longer valid. Sign in again.",
+  "integrations.gmail.error.refused": "The sign-in was cancelled at Google.",
+  "integrations.gmail.error.wrongAccount":
+    "Sign in with the Google account that made the key.",
+  "integrations.gmail.error.noAccess":
+    "Google did not let Isomux read your email. Sign in again and allow it.",
+  "integrations.gmail.error.keyRefused":
+    "Google does not accept this key. Make a new one.",
+  "integrations.gmail.error.adminPolicy":
+    "Your company's Google admin does not allow this. Ask them to allow the key.",
+  "integrations.gmail.error.checkFailed":
+    "Google did not answer. Sign in again.",
+  "integrations.gmail.error.fileAgain": "Choose the key's file again first.",
+  "integrations.gmail.error.badKey":
+    "These are not a client ID and client secret from Google.",
+  "integrations.gmail.error.badAddress":
+    "This is not the address of that page. Copy all of it.",
+  "integrations.gmail.error.noHttps":
+    "This office no longer has an https address, which this key needs. Under Edit, press New key.",
+  "integrations.gmail.add": "Add a sender or label",
+  "integrations.gmail.others.one":
+    "{count} other email today went to no agent.",
+  "integrations.gmail.others.other":
+    "{count} other emails today went to no agent.",
+  "integrations.gmail.heldBack.one":
+    "Google held back {count} email today or yesterday: {reasons}",
+  "integrations.gmail.heldBack.other":
+    "Google held back {count} emails today or yesterday: {reasons}",
+  "integrations.gmail.noRoutes": "No agent gets your email yet.",
+  "integrations.gmail.takes.sender": "from {sender}",
+  "integrations.gmail.takes.label": "label {label}",
+  "integrations.gmail.takes.tab": "Gmail's {tab} tab",
+  "integrations.gmail.tab.primary": "Primary",
+  "integrations.gmail.tab.updates": "Updates",
+  "integrations.gmail.tab.promotions": "Promotions",
+  "integrations.gmail.tab.social": "Social",
+  "integrations.gmail.tab.forums": "Forums",
+  "integrations.gmail.route.kind.sender": "From a sender",
+  "integrations.gmail.route.kind.label": "With a label",
+  "integrations.gmail.route.kind.tab": "In a tab of Gmail",
+  "integrations.gmail.route.sender": "Sender",
+  "integrations.gmail.route.senderHint":
+    "An address, or a domain such as example.com, with its subdomains.",
+  "integrations.gmail.route.label": "Label",
+  "integrations.gmail.route.labelPrompt": "Choose a label",
+  "integrations.gmail.route.noLabels":
+    "Your mailbox has no labels of your own.",
+  "integrations.gmail.route.labelsFailed":
+    "Gmail did not give its labels. Cancel and try again.",
+  "integrations.gmail.route.labelGone": "The label was deleted in Gmail",
+  "integrations.gmail.route.tab": "Tab",
+  "integrations.gmail.route.taken": "These emails are already on the list.",
+  "integrations.gmail.route.full": "The list is full: {max} at most.",
+  "integrations.gmail.route.missing": "{name} was not saved. Try again.",
+  "integrations.gmail.disconnect.goes":
+    "Disconnect deletes the key, this list, the Gmail rows of the log and the emails that wait.",
+  "integrations.gmail.disconnect.stays":
+    "The emails stay in the chats of the agents that got them, in the summaries of those chats and in old backups.",
+  "integrations.gmail.disconnect.staysWith":
+    "The emails stay in the chats of the agents that got them, such as {agents}, in the summaries of those chats and in old backups.",
+  "integrations.gmail.disconnect.others":
+    "Other tools with a key of the same Google project are signed out too.",
+  "integrations.gmail.dead.title":
+    "Gmail is signed out: no agent gets your new email",
+  "integrations.gmail.dead.signedOut":
+    "After you sign in, Isomux reads what came in meanwhile, up to 3 days back.",
+  "integrations.gmail.dead.keyDeleted":
+    "Your key was deleted at Google. Make a new one.",
+  "integrations.gmail.dead.adminPolicy":
+    "Your company's Google admin does not allow it. Ask them to allow the key, then sign in again.",
+  "integrations.gmail.dayLimit":
+    "Google allows no more requests today. Isomux goes on at {time}.",
+  "integrations.gmail.attention.unread": "{reason}. No agent gets its emails.",
   "integrations.tabs.voice": "Voice",
   "integrations.tabs.github": "GitHub issues",
   "integrations.tabIntro.providers":
@@ -5011,6 +5140,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Connect a new bot. The old one still answers in the old office.",
   "copySetup.hint.whatsapp":
     "Link the phone again. Its messages then reach both offices.",
+  "copySetup.hint.gmail":
+    "Connect it again with a key for this office's address. Both offices then read the mailbox.",
   "copySetup.hint.pager": "Enter it again to get your pages in Discord.",
   "copySetup.hint.apiToken": "Make new ones for: {names}",
   "copySetup.hint.pair": "Pair again: {names}",
@@ -5038,6 +5169,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "copySetup.kind.discordBot": "Discord bot",
   "copySetup.kind.telegramBot": "Telegram bot",
   "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.gmail": "Gmail",
   "copySetup.kind.pagerWebhook": "Discord webhook for pages",
   "copySetup.kind.webhook": "Webhook",
   "copySetup.kind.apiToken": "API tokens",

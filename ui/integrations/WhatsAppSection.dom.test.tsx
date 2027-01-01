@@ -103,6 +103,7 @@ beforeEach(() => {
     if (method === "DELETE" && path === "/api/whatsapp") return undefined;
     // The other apps of the page: not connected.
     if (method === "GET" && path === "/api/telegram") return null;
+    if (method === "GET" && path === "/api/gmail") return null;
     if (method === "GET" && path === "/api/messages/sources")
       return {
         paused: false,

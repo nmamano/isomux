@@ -282,6 +282,51 @@ describe("back from an MCP sign-in", () => {
   });
 });
 
+// What the page does with the code: integrations/GmailSection.dom.test.tsx.
+describe("back from a Gmail sign-in", () => {
+  it("lands on the Messages tab with the code, once", async () => {
+    localStorage.clear();
+    setIntegrationsTab("variables");
+    window.history.replaceState(null, "", "/integrations?gmailSignIn=refused");
+    const view = await app();
+    await act(async () => {});
+    const errors = () =>
+      [...view.baseElement.querySelectorAll("[data-gmail-sign-in-error]")].map(
+        (el) => el.getAttribute("data-gmail-sign-in-error"),
+      );
+    const tab = async (name: string) =>
+      act(async () =>
+        (
+          view.baseElement.querySelector(
+            `[data-integrations-tab="${name}"]`,
+          ) as HTMLElement
+        ).click(),
+      );
+    expect([window.location.pathname, window.location.search]).toEqual([
+      "/integrations",
+      "",
+    ]);
+    expect(errors()).toEqual(["refused"]);
+    await tab("variables");
+    await tab("messages");
+    expect(errors()).toEqual([]);
+    await act(async () => {
+      (
+        view.baseElement.querySelector("[data-page-close]") as HTMLElement
+      ).click();
+    });
+    await act(async () => {
+      view.getByTitle(t("common.integrations")).click();
+    });
+    await tab("messages");
+    expect(
+      view.baseElement.querySelector('[data-integrations-card="gmail"]') !==
+        null,
+    ).toBe(true);
+    expect(errors()).toEqual([]);
+  });
+});
+
 describe("a pasted tab URL", () => {
   it("opens a pasted tab URL on that tab, not the saved one, and shows /integrations", async () => {
     // No saved spot: an earlier case leaves the page saved, and the restore
