@@ -11,15 +11,22 @@ import { filledSecondaryBtn } from "../components/dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 import { ChevronIcon } from "./ask-link.tsx";
 
+// It never looks at the text, so the text cannot change where the line wraps.
+export const AFTER_FLEX = "1 1 8em";
+
 export function CutLine({
   children,
   isMobile,
   maxWidth,
+  after,
 }: {
   children: ReactNode;
   isMobile: boolean;
   // Inside a sentence: the most that the cut text takes of the line.
   maxWidth?: string;
+  // In a line that wraps, after other text: closed it takes what is left there,
+  // and open a line of its own.
+  after?: boolean;
 }): ReactNode {
   const { t } = useI18n();
   const ref = useRef<HTMLSpanElement>(null);
@@ -47,6 +54,7 @@ export function CutLine({
         alignItems: "baseline",
         gap: 4,
         minWidth: 0,
+        ...(after ? { flex: open ? "1 1 100%" : AFTER_FLEX } : {}),
       }}
     >
       <span

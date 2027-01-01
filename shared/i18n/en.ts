@@ -5536,9 +5536,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.companyAccountRemoved":
     "Company account of {member} disconnected.",
   "systemEntries.stepAsk.companyMarkOn":
-    'Mark "Signs in without a company account" set for {member}.',
+    '"Signs in without a company account" turned on for {member}.',
   "systemEntries.stepAsk.companyMarkOff":
-    'Mark "Signs in without a company account" removed for {member}.',
+    '"Signs in without a company account" turned off for {member}.',
   "systemEntries.stepAsk.storageRetentionSet": "Automatic cleanup changed.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Line added to the instructions.",

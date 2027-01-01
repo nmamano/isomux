@@ -23,6 +23,8 @@ export const NOT_KNOWN = "—";
 export interface Value {
   value: string;
   label: string;
+  // Of a list: the names that show whole. The label then has the others.
+  first?: string;
 }
 
 // One key of a kind that sets several: its label, the value now (undefined
@@ -34,6 +36,10 @@ export interface Row {
   requested: Value;
   hint?: string;
   stacked?: Stacked;
+  // Of a stacked list that a step adds to or takes from: the step's own names.
+  // They stand there from the start, in the value now or in the asked one, and
+  // hold their place also when the read has other ones (Value.first).
+  named?: { current?: string; requested?: string };
 }
 
 // The value now and the value asked for take a line each, at every width, so

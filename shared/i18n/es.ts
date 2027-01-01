@@ -5705,9 +5705,9 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.companyAccountRemoved":
     "Cuenta de empresa de {member} desconectada.",
   "systemEntries.stepAsk.companyMarkOn":
-    "Marca «Inicia sesión sin cuenta de empresa» puesta a {member}.",
+    "«Inicia sesión sin cuenta de empresa» activado para {member}.",
   "systemEntries.stepAsk.companyMarkOff":
-    "Marca «Inicia sesión sin cuenta de empresa» quitada a {member}.",
+    "«Inicia sesión sin cuenta de empresa» desactivado para {member}.",
   "systemEntries.stepAsk.storageRetentionSet": "Limpieza automática cambiada.",
   "systemEntries.stepAsk.instructionsLineAdded":
     "Línea añadida a las instrucciones.",

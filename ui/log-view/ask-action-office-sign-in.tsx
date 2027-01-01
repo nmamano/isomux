@@ -3,11 +3,11 @@
 // now come from the pages' own routes, and where a page has a line for a change,
 // the card shows the same one.
 //
-// Selectors for tests, besides the card's own: [data-ask-group-in="<name>"] and
-// [data-ask-group-out], [data-ask-room-in="<id>"] and [data-ask-room-out] are
-// what a company-access step brings and takes; [data-ask-sign-in-note="<kind>"]
-// is a line on what the change does. [data-ask-moved="group-in"] and so on is
-// the line of the names that come or go.
+// Selectors for tests, besides the card's own: [data-ask-sign-in-note="<kind>"]
+// is a line on what the change does. [data-ask-moved="group-in"] and so on is a
+// line of the names that a company-access step adds or takes, and
+// [data-ask-group-in="<name>"], [data-ask-group-out], [data-ask-room-in="<id>"]
+// and [data-ask-room-out] are its names.
 //
 // The cards keep their height when the values arrive (task cd2816ed): what the
 // step names shows whole and at once, what only the read tells takes one line,
@@ -36,7 +36,6 @@ import { StopNote, stopNoteOf } from "../components/CompanyOnlySection.tsx";
 import { CompanyOnHoldNote } from "../components/CompanySignInStatus.tsx";
 import { Data } from "../components/Data.tsx";
 import { ENTERPRISE_DETAILS_URL } from "../components/EnterpriseContractSection.tsx";
-import { HeldValue } from "../components/HeldBar.tsx";
 import { LEVEL_LABEL } from "../components/MemberAccessControl.tsx";
 import {
   companyOwnerComesIn,
@@ -46,7 +45,6 @@ import {
 import { memberLevelOf } from "../member-access.ts";
 import { PackAreas } from "./ask-action-members.tsx";
 import {
-  NOT_KNOWN,
   type ActionContext,
   type ActionView,
   type Row,
@@ -347,41 +345,15 @@ const MOVED = {
   "room-in": "asks.action.companyRoomsAdded",
   "room-out": "asks.action.companyRoomsRemoved",
 } as const;
-// The names that a list wins and loses.
-function moved(
-  was: readonly string[],
-  next: readonly string[],
-): { came: string[]; went: string[] } {
-  return {
-    came: next.filter((x) => !was.includes(x)),
-    went: was.filter((x) => !next.includes(x)),
-  };
-}
 
-type Moved = keyof typeof MOVED;
-
-// A line of the names that come or go. `step`: the ones that the step names,
-// shown whole and at once; null when the step sets a whole list, and only the
-// read tells them. `known`: the ones of the office; null when the office has no
-// list to compare, undefined when no read gave its values.
+// A line of the names that the step adds or takes. The card has it only when it
+// cannot show the two lists: with them, the names stand there.
 function movedLine(
-  ctx: ActionContext,
-  mark: Moved,
-  step: readonly string[] | null,
-  known: readonly string[] | null | undefined,
+  { muted, rich }: ActionContext,
+  mark: keyof typeof MOVED,
+  ids: readonly string[],
   nameOf: (id: string) => string = (id) => id,
 ): ReactNode {
-  const { isMobile, muted, rich, small, t } = ctx;
-  const sentence = (names: ReactNode) => rich(MOVED[mark], { names });
-  const named = (ids: readonly string[], marked = true): ReactNode =>
-    ids.length === 0
-      ? t("asks.action.companyNone")
-      : ids.map((id, i) => (
-          <span key={id} {...(marked ? { [`data-ask-${mark}`]: id } : {})}>
-            {i > 0 && ", "}
-            <Data>{nameOf(id)}</Data>
-          </span>
-        ));
   return (
     <div
       key={mark}
@@ -390,56 +362,16 @@ function movedLine(
         mark === "group-out" ? { ...muted, color: "var(--orange-text)" } : muted
       }
     >
-      {step ? (
-        // One that is there already, or gone already, leaves its place.
-        <HeldNote
-          expected={sentence(named(step, false))}
-          loading={false}
-          small={small}
-        >
-          {sentence(known === null ? NOT_KNOWN : named(known ?? step))}
-        </HeldNote>
-      ) : (
-        <CutLine isMobile={isMobile}>
-          {sentence(
-            known ? (
-              named(known)
-            ) : isLoading(ctx) ? (
-              <HeldValue width="8em" />
-            ) : (
-              NOT_KNOWN
-            ),
-          )}
-        </CutLine>
-      )}
+      {rich(MOVED[mark], {
+        names: ids.map((id, i) => (
+          <span key={id} {...{ [`data-ask-${mark}`]: id }}>
+            {i > 0 && ", "}
+            <Data>{nameOf(id)}</Data>
+          </span>
+        )),
+      })}
     </div>
   );
-}
-// The two lines of a list, of which a step that adds or removes has only its
-// own.
-function movedLines(
-  ctx: ActionContext,
-  what: "group" | "room",
-  step: { whole: boolean; add?: string[]; remove?: string[] },
-  was: readonly string[] | null | undefined,
-  next: readonly string[] | null | undefined,
-  nameOf?: (id: string) => string,
-): ReactNode[] {
-  const known =
-    was && next ? moved(was, next) : was === undefined ? undefined : null;
-  const { whole, add, remove } = step;
-  return [
-    (whole || add) &&
-      movedLine(ctx, `${what}-in`, add ?? null, known && known.came, nameOf),
-    (whole || remove) &&
-      movedLine(
-        ctx,
-        `${what}-out`,
-        remove ?? null,
-        known && known.went,
-        nameOf,
-      ),
-  ];
 }
 
 function companyAccessView(
@@ -454,9 +386,26 @@ function companyAccessView(
   const next = was ? mergedCompanyAccess(set, was) : null;
   const roomName = (id: string) =>
     ordinaryRooms([...rooms, ...allRooms]).find((r) => r.id === id)?.name ?? id;
-  const list = (values: readonly string[], none: PlainMessageKey): Value => ({
-    value: [...values].sort().join("\n"),
-    label: values.length > 0 ? values.join(", ") : t(none),
+  const text = (ids: readonly string[], nameOf = (id: string) => id) =>
+    ids.map(nameOf).join(", ");
+  // `front`: the names that show whole, before the others.
+  const list = (
+    ids: readonly string[],
+    nameOf?: (id: string) => string,
+    front: readonly string[] = [],
+  ): Value => ({
+    value: [...ids].sort().join("\n"),
+    label:
+      ids.length > 0
+        ? text(
+            ids.filter((id) => !front.includes(id)),
+            nameOf,
+          )
+        : t("asks.action.companyNone"),
+    first: text(
+      front.filter((id) => ids.includes(id)),
+      nameOf,
+    ),
   });
   const everyone = {
     value: "everyone",
@@ -486,57 +435,102 @@ function companyAccessView(
     label: PlainMessageKey,
     asked: boolean,
     show: (values: CompanyAccessValues) => Value,
-    // The step holds the whole value, not only what comes and goes.
-    whole = true,
     stacked = true,
   ): Row[] => {
-    if (!asked || (now?.draft && !whole)) return [];
-    const values = next ?? (whole ? own : null);
+    const values = next ?? own;
+    if (!asked || !values) return [];
     return [
       {
         key,
         label: t(label),
         ...(was?.chosen ? { current: show(was) } : {}),
-        requested: values ? show(values) : { value: "", label: "" },
-        ...(stacked ? { stacked: whole ? "step" : "read" } : {}),
+        requested: show(values),
+        ...(stacked ? { stacked: "step" } : {}),
+      },
+    ];
+  };
+  // The office has a list of now, and so one after the step.
+  const known = was?.chosen && next ? { was, next } : null;
+  // A step sets the whole list, or adds to it and takes from it. The names of
+  // the step stand whole in the lists, so a cut hides none of them.
+  const listRow = (
+    key: string,
+    label: PlainMessageKey,
+    {
+      whole,
+      add,
+      remove,
+    }: { whole: boolean; add?: string[]; remove?: string[] },
+    of: (values: CompanyAccessValues) => readonly string[] | null,
+    nameOf?: (id: string) => string,
+  ): Row[] => {
+    const show = (ids: readonly string[] | null, front?: readonly string[]) =>
+      ids ? list(ids, nameOf, front) : everyone;
+    if (whole)
+      return row(key, label, true, (values) => {
+        const ids = of(values);
+        const asked = own && of(own);
+        // In the list of now the names that go come first: the cut takes them
+        // last.
+        return show(
+          values === was && ids && asked
+            ? [
+                ...ids.filter((id) => !asked.includes(id)),
+                ...ids.filter((id) => asked.includes(id)),
+              ]
+            : ids,
+        );
+      });
+    // With no two lists, movedLine has the names.
+    if (!(add || remove) || (!known && !isLoading(ctx))) return [];
+    return [
+      {
+        key,
+        label: t(label),
+        ...(known ? { current: show(of(known.was), remove) } : {}),
+        requested: known ? show(of(known.next), add) : { value: "", label: "" },
+        stacked: "read",
+        named: {
+          ...(remove ? { current: text(remove, nameOf) } : {}),
+          ...(add ? { requested: text(add, nameOf) } : {}),
+        },
       },
     ];
   };
   const rows = [
-    ...row(
+    ...listRow(
       "allowedGroups",
       "settings.companySignIn.access.title",
-      !!(set.allowedGroups !== undefined || set.addGroups || set.removeGroups),
-      ({ allowedGroups }) =>
-        allowedGroups
-          ? list(allowedGroups, "asks.action.companyNone")
-          : everyone,
-      set.allowedGroups !== undefined,
+      {
+        whole: set.allowedGroups !== undefined,
+        add: set.addGroups,
+        remove: set.removeGroups,
+      },
+      ({ allowedGroups }) => allowedGroups,
     ),
     ...row(
       "ownersGroup",
       "asks.action.companyOwnersGroup",
       set.ownersGroup !== undefined,
-      ({ ownersGroup }) =>
-        list(ownersGroup ? [ownersGroup] : [], "asks.action.companyNone"),
+      ({ ownersGroup }) => list(ownersGroup ? [ownersGroup] : []),
     ),
     ...row(
       "autoMembers",
       "settings.companySignIn.access.auto",
       set.autoMembers !== undefined,
       ({ autoMembers }) => onOff(autoMembers),
-      true,
       false,
     ),
-    ...row(
+    ...listRow(
       "newMembers.rooms",
       "asks.action.companyNewRooms",
-      !!(inner?.rooms || inner?.addRooms || inner?.removeRooms),
-      ({ newMembers }) => ({
-        ...list(newMembers.rooms.map(roomName), "asks.action.companyNone"),
-        value: [...newMembers.rooms].sort().join("\n"),
-      }),
-      inner?.rooms !== undefined,
+      {
+        whole: inner?.rooms !== undefined,
+        add: inner?.addRooms,
+        remove: inner?.removeRooms,
+      },
+      ({ newMembers }) => newMembers.rooms,
+      roomName,
     ),
     ...row(
       "newMembers.pack",
@@ -581,29 +575,16 @@ function companyAccessView(
     rows,
     lines: [
       draftNote(now, note, t),
-      ...movedLines(
-        ctx,
-        "group",
-        {
-          whole: !!set.allowedGroups,
-          add: set.addGroups,
-          remove: set.removeGroups,
-        },
-        was?.allowedGroups,
-        next?.allowedGroups,
-      ),
-      ...movedLines(
-        ctx,
-        "room",
-        {
-          whole: !!inner?.rooms,
-          add: inner?.addRooms,
-          remove: inner?.removeRooms,
-        },
-        was?.newMembers.rooms,
-        next?.newMembers.rooms,
-        roomName,
-      ),
+      ...(known || isLoading(ctx)
+        ? []
+        : [
+            set.addGroups && movedLine(ctx, "group-in", set.addGroups),
+            set.removeGroups && movedLine(ctx, "group-out", set.removeGroups),
+            inner?.addRooms &&
+              movedLine(ctx, "room-in", inner.addRooms, roomName),
+            inner?.removeRooms &&
+              movedLine(ctx, "room-out", inner.removeRooms, roomName),
+          ]),
       set.allowedGroups === null &&
         heldNote(
           ctx,

@@ -79,12 +79,13 @@ import {
   memberById as memberOf,
   NOT_KNOWN,
   type ActionContext,
+  type Row,
   type Stacked,
   type Step,
   type Value,
 } from "./ask-action-view.ts";
 import { HELD_GRAY, HeldValue } from "../components/HeldBar.tsx";
-import { CutLine } from "./CutLine.tsx";
+import { AFTER_FLEX, CutLine } from "./CutLine.tsx";
 import { menuHeight } from "./ask-action-menu.tsx";
 import { useRouteAsk } from "./ask-action-routes.tsx";
 import type { MemberBrowserStatus } from "../../shared/browser-extension-protocol.ts";
@@ -1064,6 +1065,7 @@ export function AskActionBlock({
     requested: Value | undefined,
     // The name line's own marks.
     marked = false,
+    named: Row["named"] = {},
   ) => {
     const cut = (value: Value | undefined, look: CSSProperties, mark = {}) =>
       value?.label ? (
@@ -1077,7 +1079,76 @@ export function AskActionBlock({
       ) : (
         <span style={look}>{NOT_KNOWN}</span>
       );
+    // Names whole, and the rest of the list after them. Only the names say
+    // where the line wraps, and the rest has its place also with nothing in it.
+    const withNames = (
+      names: string | undefined,
+      rest: ReactNode,
+      look: CSSProperties,
+      comma: boolean,
+      mark = {},
+    ) => (
+      <div style={{ display: "flex", flexWrap: "wrap", columnGap: "0.3em" }}>
+        {names && (
+          <span
+            {...noTranslate()}
+            style={{ ...look, maxWidth: "100%", overflowWrap: "anywhere" }}
+          >
+            <span {...mark}>{names}</span>
+            <span
+              aria-hidden="true"
+              style={comma ? undefined : { visibility: "hidden" }}
+            >
+              ,
+            </span>
+          </span>
+        )}
+        {rest ?? (
+          <span style={{ flex: AFTER_FLEX, minWidth: 0, minHeight: "1.5em" }} />
+        )}
+      </div>
+    );
+    // A list of which the step names some. Its names hold their place, unseen,
+    // under what the read tells.
+    const listed = (
+      value: Value | undefined,
+      own: string,
+      look: CSSProperties,
+    ) => {
+      const rest = value ? (
+        value.label && (
+          <CutLine isMobile={isMobile} after>
+            <span {...noTranslate()} style={look}>
+              {value.label}
+            </span>
+          </CutLine>
+        )
+      ) : (
+        <span style={{ flex: AFTER_FLEX, minWidth: 0 }}>
+          <HeldValue width="60%" />
+        </span>
+      );
+      return (
+        <div style={{ display: "grid" }}>
+          <div
+            data-ask-held-value=""
+            aria-hidden="true"
+            style={{ gridArea: "1 / 1", minWidth: 0, visibility: "hidden" }}
+          >
+            {withNames(own, null, look, true)}
+          </div>
+          <div style={{ gridArea: "1 / 1", minWidth: 0 }}>
+            {withNames(value ? value.first : own, rest || null, look, !!rest, {
+              "data-ask-first": "",
+            })}
+          </div>
+        </div>
+      );
+    };
+    const nowLook = { color: "var(--text-muted)" };
     const askedLook = { fontWeight: 600 };
+    // A list that waits for the read has an empty value.
+    const asked = requested?.label || requested?.first ? requested : undefined;
     const askedMark = marked ? { "data-ask-action-to": "" } : {};
     const lineStyle = { display: "flex", columnGap: 8, alignItems: "baseline" };
     return (
@@ -1087,18 +1158,22 @@ export function AskActionBlock({
             {label}
           </span>
           <div style={place}>
-            {cut(
-              current,
-              { color: "var(--text-muted)" },
-              marked ? { "data-ask-action-from": "" } : {},
-            )}
+            {named.current
+              ? listed(current, named.current, nowLook)
+              : cut(
+                  current,
+                  nowLook,
+                  marked ? { "data-ask-action-from": "" } : {},
+                )}
           </div>
         </div>
         <div data-ask-line="asked" style={lineStyle}>
           <span aria-hidden="true">→</span>
           <div style={place}>
-            {stacked === "read" ? (
-              cut(requested, askedLook, askedMark)
+            {named.requested ? (
+              listed(asked, named.requested, askedLook)
+            ) : stacked === "read" ? (
+              cut(asked, askedLook, askedMark)
             ) : (
               <span
                 {...askedMark}
@@ -1319,7 +1394,14 @@ export function AskActionBlock({
           style={{ marginTop: 2 }}
         >
           {row.stacked ? (
-            stackedLines(row.stacked, row.label, row.current, row.requested)
+            stackedLines(
+              row.stacked,
+              row.label,
+              row.current,
+              row.requested,
+              false,
+              row.named,
+            )
           ) : (
             <div
               style={{

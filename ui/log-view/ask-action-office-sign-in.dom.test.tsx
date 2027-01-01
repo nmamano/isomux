@@ -279,7 +279,7 @@ it("the agent's edit of the step takes the question away", async () => {
   });
   await m.loaded();
   expect(m.q(QUESTION) === null).toBe(true);
-  expect(m.marks("data-ask-group-out")).toEqual(["leads"]);
+  expect(first(m, "allowedGroups now")).toEqual(["leads"]);
   answer = async () => undefined;
   await m.click(APPLY);
   expect(posts).toStrictEqual([{ version: "v1" }, { version: "v1" }]);
@@ -316,30 +316,36 @@ it.each([
   m.view.unmount();
 });
 
-// The agent cannot read the lists, so the owner must see what goes, not only
-// what the list is after.
-it("a company-access card names each group and room that comes and goes", async () => {
+// The agent cannot read the lists, so the owner must see what goes: it is in
+// front in the list of now, where the cut hides it last.
+it("a whole list of a company-access card shows once, beside the one of now with the names that go in front", async () => {
+  company = {
+    ...LIVE,
+    access: { ...LIVE.access, newMembers: { rooms: ["r2", "r1"], pack: null } },
+  };
   const m = await show(
     access({
-      allowedGroups: ["leads", "sales"],
+      allowedGroups: ["staff", "sales"],
       newMembers: { rooms: ["r2"] },
     }),
   );
   await m.loaded();
+  expect(linesOf(m)).toEqual([
+    ...pair("allowedGroups"),
+    ...pair("newMembers.rooms"),
+  ]);
   expect({
-    groupsIn: m.marks("data-ask-group-in"),
-    groupsOut: m.marks("data-ask-group-out"),
-    roomsIn: m.marks("data-ask-room-in"),
-    roomsOut: m.marks("data-ask-room-out"),
+    groups: rest(m, "allowedGroups now"),
+    groupsAsked: asked(m, "allowedGroups"),
+    // The rooms by their names.
+    rooms: rest(m, "newMembers.rooms now"),
+    roomsAsked: asked(m, "newMembers.rooms"),
   }).toEqual({
-    groupsIn: ["sales"],
-    groupsOut: ["staff"],
-    roomsIn: ["r2"],
-    roomsOut: ["r1"],
+    groups: ["leads", "staff"],
+    groupsAsked: ["staff", "sales"],
+    rooms: ["Studio", "Garden"],
+    roomsAsked: ["Garden"],
   });
-  // The rooms by their names.
-  expect(m.q("[data-ask-room-out]")!.textContent).toContain("Studio");
-  expect(m.row("autoMembers") === null).toBe(true);
   m.view.unmount();
 });
 
@@ -558,14 +564,33 @@ const line = (m: Shown, name: string) =>
 // What the member can read of a line: not the unseen copy that holds its place.
 const seenText = (el: Element | undefined) => {
   const copy = el?.cloneNode(true) as Element | undefined;
-  for (const unseen of copy?.querySelectorAll("[data-ask-held-note]") ?? [])
+  for (const unseen of copy?.querySelectorAll(`${HELD},${HELD_VALUE}`) ?? [])
     unseen.remove();
   return copy?.textContent ?? null;
 };
+const HELD = "[data-ask-held-note]";
+const HELD_VALUE = "[data-ask-held-value]";
+const namesIn = (text: string | null | undefined) =>
+  (text ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+// A value of an add or remove step: the step's names, whole, and then the rest
+// of the list, in the cut. Null: the line has none in front.
+const first = (m: Shown, name: string) => {
+  const el = line(m, name)?.querySelector("[data-ask-first]");
+  if (!el) return null;
+  expect(el.closest("[data-ask-cut]") === null).toBe(true);
+  expect(el.closest("[aria-hidden=true]") === null).toBe(true);
+  return namesIn(el.textContent);
+};
+const rest = (m: Shown, name: string) =>
+  namesIn(line(m, name)?.querySelector("[data-ask-cut]")?.textContent);
+const asked = (m: Shown, key: string) =>
+  namesIn(seenText(line(m, `${key} asked`))?.replace("→", ""));
 const cutIn = (m: Shown, name: string) =>
   line(m, name)?.querySelector("[data-ask-cut]") != null;
 const CARE = "Customer Care Europe and Middle East";
-const moves = (what: "group" | "room") => [`${what}-in`, `${what}-out`];
 const pair = (key: string) => [`${key} now`, `${key} asked`];
 type LinesCase = {
   what: string;
@@ -591,21 +616,27 @@ it.each<LinesCase>([
   {
     what: "a group that comes",
     step: access({ addGroups: ["sales"] }),
-    lines: [...pair("allowedGroups"), "group-in"],
+    lines: pair("allowedGroups"),
     barsIn: pair("allowedGroups"),
   },
   {
     // One is there already, and the only one to go is gone.
     what: "names that change nothing",
     step: access({ addGroups: ["staff", "sales"], removeGroups: ["old"] }),
-    lines: [...pair("allowedGroups"), ...moves("group")],
+    lines: pair("allowedGroups"),
     barsIn: pair("allowedGroups"),
   },
   {
     what: "a whole list, with no group that goes",
     step: access({ allowedGroups: ["staff", "leads", "sales"] }),
-    lines: [...pair("allowedGroups"), ...moves("group")],
-    barsIn: ["allowedGroups now", ...moves("group")],
+    lines: pair("allowedGroups"),
+    barsIn: ["allowedGroups now"],
+  },
+  {
+    what: "a room that goes",
+    step: access({ newMembers: { removeRooms: ["r1"] } }),
+    lines: pair("newMembers.rooms"),
+    barsIn: pair("newMembers.rooms"),
   },
   {
     what: "the rooms and the access of new members, and the owners group",
@@ -617,14 +648,8 @@ it.each<LinesCase>([
       ...pair("ownersGroup"),
       ...pair("newMembers.rooms"),
       ...pair("newMembers.pack"),
-      ...moves("room"),
     ],
-    barsIn: [
-      "ownersGroup now",
-      "newMembers.rooms now",
-      "newMembers.pack now",
-      ...moves("room"),
-    ],
+    barsIn: ["ownersGroup now", "newMembers.rooms now", "newMembers.pack now"],
   },
 ])(
   "a card has the same lines before and after its values: $what",
@@ -664,74 +689,144 @@ it("a name of the step shows at once and is never in a cut line; a value of the 
     await letGo();
     await whole.loaded();
   }
-  // What comes and goes of a whole list, only the read tells.
-  for (const name of ["allowedGroups now", ...moves("group")])
-    expect({ name, cut: cutIn(whole, name) }).toEqual({ name, cut: true });
+  expect(cutIn(whole, "allowedGroups now")).toBe(true);
   whole.view.unmount();
 
-  const add = await showHeld(access({ addGroups: [CARE] }));
-  for (const at of ["held", "loaded"]) {
-    expect({
-      at,
-      marks: add.marks("data-ask-group-in"),
-      cut: cutIn(add, "group-in"),
-    }).toEqual({ at, marks: [CARE], cut: false });
-    if (at === "loaded") break;
-    await letGo();
-    await add.loaded();
-  }
-  // The list that it makes is the office's.
-  expect(seenText(line(add, "allowedGroups asked"))).toContain("staff");
-  expect(cutIn(add, "allowedGroups asked")).toBe(true);
-  add.view.unmount();
+  // Each list of a step that adds or removes has the step's names in front. An
+  // added one that is there already stays: it is in the new list too.
+  const both = await showHeld(
+    access({
+      addGroups: ["staff", CARE],
+      removeGroups: ["leads"],
+      newMembers: { addRooms: ["r2"] },
+    }),
+  );
+  const seen = () => ({
+    now: first(both, "allowedGroups now"),
+    asked: first(both, "allowedGroups asked"),
+    rooms: first(both, "newMembers.rooms asked"),
+  });
+  const names = { now: ["leads"], asked: ["staff", CARE], rooms: ["Garden"] };
+  expect(seen()).toEqual(names);
+  await letGo();
+  await both.loaded();
+  expect(seen()).toEqual(names);
+  // The rest of each list is the office's, and no name is there twice.
+  expect({
+    now: rest(both, "allowedGroups now"),
+    asked: rest(both, "allowedGroups asked"),
+    roomsNow: rest(both, "newMembers.rooms now"),
+    rooms: rest(both, "newMembers.rooms asked"),
+  }).toEqual({
+    now: ["staff"],
+    asked: [],
+    roomsNow: ["Studio"],
+    rooms: ["Studio"],
+  });
+  both.view.unmount();
 });
 
-// "None" is an answer of the office. The card says it only of a list it read.
+// The names of the step must show somewhere, and the card must not make up a
+// list that the office did not give.
+const unchosen = {
+  access: { ...LIVE.access, chosen: false, allowedGroups: null },
+  blockers: ["groups_needed"],
+};
+const allFour = {
+  addGroups: ["sales"],
+  removeGroups: ["staff"],
+  newMembers: { addRooms: ["r2"], removeRooms: ["r1"] },
+};
+it.each([
+  ["the read fails", {}, true, allFour],
+  ["new values of the provider wait", { draft: OKTA }, false, allFour],
+  // Only what adds: with no groups chosen, a removal has no list after it.
+  [
+    "nothing is chosen yet",
+    unchosen,
+    false,
+    { addGroups: ["sales"], newMembers: { addRooms: ["r2"] } },
+  ],
+  [
+    "everyone comes in, so no group can go",
+    { access: { ...LIVE.access, allowedGroups: null } },
+    false,
+    { addGroups: ["sales"], removeGroups: ["staff"] },
+  ],
+] as const)(
+  "the names that come and go have a line of their own when the card has no two lists: %s",
+  async (_name, office, fails, set) => {
+    company = { ...LIVE, ...office } as CompanySignInWire;
+    const m = await showHeld(access(set));
+    unreadable = fails;
+    await letGo();
+    await waitFor(() => expect(m.q(BAR) === null).toBe(true));
+    const rooms = "newMembers" in set ? set.newMembers : {};
+    const kinds = [
+      ["group-in", "sales", "sales", true],
+      ["group-out", "staff", "staff", "removeGroups" in set],
+      ["room-in", "r2", "Garden", "addRooms" in rooms],
+      ["room-out", "r1", "Studio", "removeRooms" in rooms],
+    ].flatMap(([kind, id, name, has]) =>
+      has ? [[kind, id, name] as string[]] : [],
+    );
+    expect(linesOf(m)).toEqual(kinds.map(([kind]) => kind!));
+    for (const [kind, id, name] of kinds) {
+      expect({ kind, ids: m.marks(`data-ask-${kind}`) }).toEqual({
+        kind,
+        ids: [id!],
+      });
+      expect(seenText(line(m, kind!))).toContain(name!);
+      expect({ kind, cut: cutIn(m, kind!) }).toEqual({ kind, cut: false });
+    }
+    m.view.unmount();
+    // Everyone is a value of now, which the row of a whole list shows.
+    if (!("newMembers" in set)) return;
+
+    // A step that holds the whole list has it in its row, and no other line.
+    const whole = await show(
+      access({ allowedGroups: ["staff"], newMembers: { rooms: ["r2"] } }),
+    );
+    await waitFor(() => expect(whole.q(BAR) === null).toBe(true));
+    expect(linesOf(whole)).toEqual([
+      ...pair("allowedGroups"),
+      ...pair("newMembers.rooms"),
+    ]);
+    expect(asked(whole, "allowedGroups")).toEqual(["staff"]);
+    expect(
+      whole.row("allowedGroups")!.getAttribute("data-ask-action-current"),
+    ).toBe(null);
+    whole.view.unmount();
+  },
+);
+
+// "None" and "everyone" are answers of the office.
 const NONE = en["asks.action.companyNone"];
-it("a line says None when nothing comes or goes, and not when the office gave nothing to compare", async () => {
-  const says = (m: Shown, name: string) => {
-    const text = seenText(line(m, name));
-    return !text?.trim() ? "nothing" : text.includes(NONE) ? "none" : "text";
-  };
-  const none = await show(access({ allowedGroups: ["staff", "leads", "ops"] }));
-  await none.loaded();
-  expect([says(none, "group-in"), says(none, "group-out")]).toEqual([
-    "text",
-    "none",
-  ]);
-  none.view.unmount();
-  // From everyone to one group: many people go, and no group does.
+const EVERYONE = en["settings.companySignIn.access.everyone"];
+it("a list of the office that is empty, or is everyone, says so", async () => {
+  const last = await show(access({ removeGroups: ["staff", "leads"] }));
+  await last.loaded();
+  expect(first(last, "allowedGroups now")).toEqual(["staff", "leads"]);
+  expect(seenText(line(last, "allowedGroups asked"))).toContain(NONE);
+  last.view.unmount();
+
   company = { ...LIVE, access: { ...LIVE.access, allowedGroups: null } };
   const narrow = await show(access({ allowedGroups: ["staff"] }));
   await narrow.loaded();
-  expect(says(narrow, "group-out")).toBe("text");
+  expect(seenText(line(narrow, "allowedGroups now"))).toContain(EVERYONE);
   narrow.view.unmount();
   // Everyone may come in, before and after: the step adds no group to a list.
   const same = await showHeld(
     access({ addGroups: ["sales"], autoMembers: true }),
   );
-  expect(same.marks("data-ask-group-in")).toEqual(["sales"]);
+  expect(first(same, "allowedGroups asked")).toEqual(["sales"]);
   await letGo();
   await same.loaded();
-  expect(same.marks("data-ask-group-in")).toEqual([]);
-  expect(says(same, "group-in")).toBe("text");
+  for (const name of pair("allowedGroups")) {
+    expect(seenText(line(same, name))).toContain(EVERYONE);
+    expect(seenText(line(same, name))).not.toContain("sales");
+  }
   same.view.unmount();
-
-  unreadable = true;
-  const failed = await show(
-    access({ allowedGroups: ["staff"], ownersGroup: "chiefs" }),
-  );
-  await waitFor(() =>
-    expect(failed.q("[data-ask-action-blocker]") !== null).toBe(true),
-  );
-  expect(barred(failed)).toEqual([]);
-  for (const name of [
-    "allowedGroups now",
-    "ownersGroup now",
-    ...moves("group"),
-  ])
-    expect({ name, says: says(failed, name) }).toEqual({ name, says: "text" });
-  failed.view.unmount();
 });
 
 const session = (more: Record<string, unknown> = {}) =>
@@ -747,7 +842,6 @@ const session = (more: Record<string, unknown> = {}) =>
       },
     } as never);
   });
-const HELD = "[data-ask-held-note]";
 const textOf = (m: Shown, sel: string) =>
   [...m.q("[data-ask-action]")!.querySelectorAll(sel)]
     .map((el) => el.textContent)
@@ -872,15 +966,15 @@ it("what the read takes out of a note or a line keeps its place", async () => {
   expect(textOf(owners, HELD)).toBe(before);
   owners.view.unmount();
 
-  const add = await showHeld(access({ addGroups: ["staff", CARE] }));
-  expect(add.marks("data-ask-group-in")).toEqual(["staff", CARE]);
+  const gone = await showHeld(access({ removeGroups: [CARE, "staff"] }));
+  expect(first(gone, "allowedGroups now")).toEqual([CARE, "staff"]);
   await letGo();
-  await add.loaded();
-  expect(add.marks("data-ask-group-in")).toEqual([CARE]);
-  const copy = line(add, "group-in")!.querySelector(HELD)!;
-  expect(copy.textContent).toContain("staff");
-  expect(copy.textContent).toContain(CARE);
-  add.view.unmount();
+  await gone.loaded();
+  expect(first(gone, "allowedGroups now")).toEqual(["staff"]);
+  const copy = line(gone, "allowedGroups now")!.querySelector(HELD_VALUE)!;
+  expect(copy.closest("[aria-hidden=true]") !== null).toBe(true);
+  expect(namesIn(copy.textContent)).toEqual([CARE, "staff"]);
+  gone.view.unmount();
 });
 
 const setURL = (url: string) =>

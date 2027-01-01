@@ -5080,9 +5080,9 @@ export const zh: Catalog = {
   "systemEntries.stepAsk.companyAccountRemoved":
     "已取消关联 {member} 的公司账号。",
   "systemEntries.stepAsk.companyMarkOn":
-    "已为 {member} 设置“不用公司账号登录”。",
+    "已为 {member} 开启“不用公司账号登录”。",
   "systemEntries.stepAsk.companyMarkOff":
-    "已取消 {member} 的“不用公司账号登录”。",
+    "已为 {member} 关闭“不用公司账号登录”。",
   "systemEntries.stepAsk.storageRetentionSet": "已更改自动清理。",
   "systemEntries.stepAsk.instructionsLineAdded": "已将这一行添加到指令中。",
   "systemEntries.stepAsk.discordRouted":
