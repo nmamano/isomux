@@ -2062,17 +2062,20 @@ Coses que pots fer per ell:
   "integrations.whatsapp.phoneLabel": "El teu número de WhatsApp",
   "integrations.whatsapp.phonePlaceholder": "+44 7700 900123",
   "integrations.whatsapp.getCode": "Obtén el codi",
+  "integrations.whatsapp.newCode": "Obtén un codi nou",
   "integrations.whatsapp.warning":
     "Aquest és un enllaç no oficial de WhatsApp. WhatsApp pot restringir un número que en faci servir un, així que un segon número és més segur.",
   "integrations.whatsapp.starting": "S'està iniciant…",
   "integrations.whatsapp.scanSteps":
     "Al WhatsApp del telèfon, obre Dispositius vinculats › Vincula un dispositiu i escaneja aquest codi.",
   "integrations.whatsapp.codeSteps":
-    "Al WhatsApp del telèfon, obre Dispositius vinculats › Vincula un dispositiu › Vincula amb el número de telèfon i escriu aquest codi.",
+    "Al WhatsApp del telèfon, obre Dispositius vinculats › Vincula un dispositiu › Vincula amb el número de telèfon i escriu aquest codi en menys de 2 minuts.",
   "integrations.whatsapp.qrAlt": "Codi QR per vincular WhatsApp",
   "integrations.whatsapp.unlink": "Desvincula",
   "integrations.whatsapp.reason.linkExpired":
     "La vinculació no s'ha completat.",
+  "integrations.whatsapp.reason.codeExpired":
+    "El codi de vinculació ja no funciona.",
   "integrations.whatsapp.reason.codeRefused":
     "WhatsApp no ha donat cap codi de vinculació. Vincula amb un codi QR.",
   "integrations.whatsapp.reason.installFailed":
@@ -2084,7 +2087,7 @@ Coses que pots fer per ell:
   "integrations.whatsapp.reason.crashLoop":
     "La connexió de WhatsApp fallava contínuament.",
   "integrations.whatsapp.error.phone":
-    "Escriu el número complet, amb el prefix del país.",
+    "Escriu el número complet, començant per + i el prefix del país.",
   "integrations.whatsapp.error.tooSoon":
     "Espera un minut abans de demanar un altre codi.",
   "integrations.whatsapp.error.failed":

@@ -145,7 +145,12 @@ describe("whatsapp rows: adding", () => {
     refused("an agent at Chat stop", { ...mom, agentId: "agent-chat" });
     refused("an empty name", { ...mom, name: "  " });
     refused("a name with a line break", { ...mom, name: "Mom\n[Nil] go" });
-    refused("a bad number", { phone: "12345", name: "X", agentId: "agent-a" });
+    refused("a bad number", { phone: "+12345", name: "X", agentId: "agent-a" });
+    refused("a number with no +", {
+      phone: "447700900124",
+      name: "X",
+      agentId: "agent-a",
+    });
     refused("a trigger on a contact", { ...mom, trigger: "all" });
     h.phones.set(U, null);
     refused("not linked", mom);

@@ -8,8 +8,9 @@
 //                     unlinked (unlinked_by_phone), one page
 //   connectionReplaced - another client uses the same session: dead
 //                     (replaced), no restart, one page
-//   timedOut while linking - nobody scanned: unlinked (link_expired), no page
-//   any, after a `code-refused` event - unlinked (code_refused), no page
+//   any other while linking - unlinked, no page: code_refused after a
+//                     `code-refused` event, code_expired when a pairing code
+//                     was shown, else link_expired (nobody scanned)
 //   anything else, or an exit - a failure: restart with a backoff; after
 //                     WHATSAPP_MAX_FAILURES within WHATSAPP_FAILURE_WINDOW_MS,
 //                     dead (crash_loop), one page. It keeps restarting the
@@ -234,7 +235,8 @@ interface MemberRecord {
   restartTimer: unknown;
   // Failure times within WHATSAPP_FAILURE_WINDOW_MS.
   failures: number[];
-  lastCodeAt: number | null;
+  // The last pairing code asked for: when, and for which number.
+  lastCode: { at: number; phone: string } | null;
   // When the contact ended (WhatsAppStatus.since): from the first loss until
   // the bridge is open again. Null before the first contact, and for a new
   // link.
@@ -297,7 +299,7 @@ export function createWhatsAppSupervisor(
         child: null,
         restartTimer: null,
         failures: [],
-        lastCodeAt: null,
+        lastCode: null,
         lostAt: null,
         stopping: false,
         gen: 0,
@@ -654,12 +656,7 @@ export function createWhatsAppSupervisor(
       return;
     }
     if (status.state === "linking") {
-      // Nobody scanned the QR or typed the code in time, or the link failed.
-      clearSessionOrLog(m.userId);
-      setStatus(m, {
-        state: "unlinked",
-        reason: rec.codeRefused ? "code_refused" : "link_expired",
-      });
+      linkFailed(m, rec.codeRefused);
       return;
     }
     if (status.state !== "linked" && !retrying(m)) return;
@@ -683,6 +680,24 @@ export function createWhatsAppSupervisor(
     failure(m);
   }
 
+  // A link in progress ended by itself. A pairing code dies with its
+  // connection: once one was shown, the member gets its number back, and a new
+  // code does not wait for the cooldown.
+  function linkFailed(m: MemberRecord, codeRefused: boolean): void {
+    const { status, lastCode } = m;
+    clearSessionOrLog(m.userId);
+    if (codeRefused)
+      setStatus(m, { state: "unlinked", reason: "code_refused" });
+    else if (status.state === "linking" && status.pairingCode && lastCode) {
+      m.lastCode = null;
+      setStatus(m, {
+        state: "unlinked",
+        reason: "code_expired",
+        phone: lastCode.phone,
+      });
+    } else setStatus(m, { state: "unlinked", reason: "link_expired" });
+  }
+
   function failure(m: MemberRecord): void {
     if (retrying(m)) {
       spawnAfter(m, WHATSAPP_BACKOFF_MAX_MS);
@@ -690,8 +705,7 @@ export function createWhatsAppSupervisor(
     }
     const status = m.status;
     if (status.state === "linking") {
-      clearSessionOrLog(m.userId);
-      setStatus(m, { state: "unlinked", reason: "link_expired" });
+      linkFailed(m, false);
       return;
     }
     if (status.state !== "linked") return;
@@ -878,7 +892,7 @@ export function createWhatsAppSupervisor(
       // The removal goes on after its unlink. A link from before the unlink
       // stops by `gen`.
       assertMemberOpen(userId);
-      let command: BridgeCommand;
+      let command: Extract<BridgeCommand, { op: "link" }>;
       if (req.method === "code") {
         const phone = normaliseWhatsAppPhone(req.phone);
         if (!phone)
@@ -886,7 +900,7 @@ export function createWhatsAppSupervisor(
             ok: false,
             status: 400,
             error:
-              "phone must be the full number with the country code, 8 to 15 digits",
+              "phone must be the full number, starting with + and the country code, 8 to 15 digits",
           };
         command = { op: "link", method: "code", phone };
       } else if (req.method === "qr") {
@@ -909,19 +923,19 @@ export function createWhatsAppSupervisor(
           status: 409,
           error: "WhatsApp is already linked or linking",
         };
-      if (req.method === "code") {
+      if (command.method === "code") {
         // A code pushes a notification to the number: at most one a minute.
         const now = clock.now();
         if (
-          m.lastCodeAt !== null &&
-          now - m.lastCodeAt < WHATSAPP_PAIRING_COOLDOWN_MS
+          m.lastCode !== null &&
+          now - m.lastCode.at < WHATSAPP_PAIRING_COOLDOWN_MS
         )
           return {
             ok: false,
             status: 429,
             error: "Wait a minute before you ask for another code",
           };
-        m.lastCodeAt = now;
+        m.lastCode = { at: now, phone: command.phone };
       }
       // A dead link's session goes before a new one. A crash loop's retry
       // child stops first: it would write the old credentials into the new

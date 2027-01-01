@@ -223,7 +223,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
         if (digits === null)
           return refuse(
             400,
-            "phone must be the full number with the country code",
+            "phone must be the full number, starting with + and the country code",
           );
         chat = `${digits}@s.whatsapp.net`;
       } else {

@@ -257,6 +257,62 @@ it("a refused code shows its reason, and the QR code is one click away", async (
   expect(s.q("[data-whatsapp-reason]")).toBeNull();
 });
 
+// Task c0d270a9: a code dies with its connection, and the page must not leave
+// the member with a dead one.
+it("a code that no longer works says so, and one click asks for a new one for the same number, also after a reload", async () => {
+  const dead = {
+    state: "unlinked",
+    reason: "code_expired",
+    phone: "447700900123",
+  } as const;
+  const getCode = "[data-whatsapp-get-code]";
+  const reason = (s: Awaited<ReturnType<typeof show>>) =>
+    s.q("[data-whatsapp-reason]")?.textContent?.trim() ?? "";
+  // The usual form, for what differs.
+  current = { state: "unlinked", reason: "link_expired" };
+  const usual = await show();
+  expect(usual.q(getCode)).toBeNull();
+  await usual.click("[data-whatsapp-code-form]");
+  const [usualReason, usualButton] = [
+    reason(usual),
+    usual.q(getCode)?.textContent,
+  ];
+  usual.view.unmount();
+
+  for (const how of ["pushed", "read"]) {
+    calls = [];
+    current = how === "read" ? dead : { state: "unlinked" };
+    const s = await show();
+    if (how === "pushed") {
+      await s.push({
+        state: "linking",
+        method: "code",
+        pairingCode: "ABCD1234",
+      });
+      await s.push(dead);
+    }
+    expect(s.q("[data-whatsapp-pairing-code]"), how).toBeNull();
+    expect(s.q("[data-whatsapp-reason=code_expired]"), how).not.toBeNull();
+    expect(reason(s)).toBeTruthy();
+    expect(reason(s)).not.toBe(usualReason);
+    expect(s.q(getCode)?.textContent).not.toBe(usualButton);
+    expect(s.q("[data-whatsapp-link]"), how).not.toBeNull();
+    const field = s.q('input[name="whatsappPhone"]') as HTMLInputElement | null;
+    expect(field?.value, how).toBe("+447700900123");
+    linkAnswer = async () => ({ state: "linking", method: "code" });
+    await s.click(getCode);
+    expect(writes(), how).toEqual([
+      {
+        method: "POST",
+        path: "/api/whatsapp/link",
+        body: { method: "code", phone: "+447700900123" },
+      },
+    ]);
+    expect(s.q("[data-whatsapp-reason]"), how).toBeNull();
+    s.view.unmount();
+  }
+});
+
 it("a refused number and a code asked too soon each show their own line", async () => {
   const s = await show();
   await s.click("[data-whatsapp-code-form]");
@@ -490,7 +546,7 @@ it("by number takes over a searched number that is complete, and nothing else", 
   const phone = () =>
     (field(form, "whatsappRowPhone") as HTMLInputElement).value;
   // With no country code it would go to another person's number.
-  for (const query of ["07700 900125", "0044 7700 900125", "7700", "Dad"]) {
+  for (const query of ["07700 900125", "447700900125", "+44 7700", "Dad"]) {
     await menu.search(query);
     await pickByNumber(form);
     expect(phone(), query).toBe("");
@@ -501,6 +557,9 @@ it("by number takes over a searched number that is complete, and nothing else", 
   // A pick with no such search keeps the number that is there.
   await pickByNumber(form);
   expect(phone()).toBe("+44 7700 900125");
+  await menu.search("0044 7700 900126");
+  await pickByNumber(form);
+  expect(phone()).toBe("0044 7700 900126");
 });
 
 it("the chat menu cannot open until the seen chats are read; a read that fails still offers the own chat and by number", async () => {

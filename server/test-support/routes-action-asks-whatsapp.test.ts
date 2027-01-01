@@ -736,7 +736,15 @@ describe("a whatsapp-route ask with the chat's number", () => {
       phone: LAURA_PHONE,
       keepRight: true,
     });
-    for (const phone of ["1234567", "not a number", "", 447700900456, LAURA])
+    for (const phone of [
+      "+1234567",
+      "not a number",
+      "",
+      447700900456,
+      LAURA,
+      // No +: it can lack the country code.
+      LAURA_PHONE,
+    ])
       expect({
         phone,
         ...outcome(
@@ -758,7 +766,7 @@ describe("a whatsapp-route ask with the chat's number", () => {
     const entry = await opened(
       o,
       asker.id,
-      routeStep(pm.id, "Laura", { phone: LAURA_PHONE }),
+      routeStep(pm.id, "Laura", { phone: `+${LAURA_PHONE}` }),
     );
     // Another unseen contact, the same digits as a LID, a seen chat that
     // matches neither the name nor the number.
@@ -802,7 +810,7 @@ describe("a whatsapp-route ask with the chat's number", () => {
       const entry = await opened(
         o,
         asker.id,
-        routeStep(helper.id, "Laura", { phone: LAURA_PHONE }),
+        routeStep(helper.id, "Laura", { phone: `+${LAURA_PHONE}` }),
       );
       expect(
         (await apply(o, o.morgan, entry.id, { chat: LAURA })).status,
@@ -828,7 +836,7 @@ describe("a whatsapp-route ask with the chat's number", () => {
         await ask(
           o,
           asker.id,
-          routeStep(helper.id, "Laura", { phone: LAURA_PHONE }),
+          routeStep(helper.id, "Laura", { phone: `+${LAURA_PHONE}` }),
         ),
       ),
     ).toEqual({ status: 409, code: "step_done" });
@@ -837,7 +845,7 @@ describe("a whatsapp-route ask with the chat's number", () => {
     const entry = await opened(
       o,
       asker.id,
-      routeStep(pm.id, "Laura", { phone: LAURA_PHONE }),
+      routeStep(pm.id, "Laura", { phone: `+${LAURA_PHONE}` }),
     );
     expect(
       (await apply(o, o.morgan, entry.id, { chat: LAURA })).status,
@@ -882,7 +890,7 @@ describe("a whatsapp-route ask from /mcp", () => {
       prefix: "[bot]",
       ownMessages: true,
       // zod strips a key its schema lacks (task a23a66d3).
-      phone: "447700900456",
+      phone: "+447700900456",
     });
     const result = (await client.callTool({
       name: "open_ask",
@@ -890,7 +898,7 @@ describe("a whatsapp-route ask from /mcp", () => {
     })) as { isError?: boolean; content?: Array<{ text?: string }> };
     expect(result.isError ?? false).toBe(false);
     const entry = JSON.parse(result.content?.[0]?.text ?? "{}") as AskEntry;
-    expect(entry.step as unknown).toEqual(step);
+    expect(entry.step as unknown).toEqual({ ...step, phone: "447700900456" });
     // Read only excludes sendDirect, so it goes in a step of its own.
     const readOnly = (await client.callTool({
       name: "open_ask",
@@ -1001,7 +1009,7 @@ describe("the agent's edit of a whatsapp-route step", () => {
     const entry = await opened(o, asker.id, routeStep(helper.id, "Laura"));
     for (const [step, want] of [
       [
-        routeStep(helper.id, "Laura", { phone: "1234567" }),
+        routeStep(helper.id, "Laura", { phone: LAURA_PHONE }),
         { status: 400, code: "invalid_request" },
       ],
       [
@@ -1049,7 +1057,7 @@ describe("the agent's edit of a whatsapp-route step", () => {
       sendDirect: true,
       prefix: "[bot]",
       ownMessages: true,
-      phone: LAURA_PHONE,
+      phone: `+${LAURA_PHONE}`,
     });
     const result = (await client.callTool({
       name: "edit_ask",
@@ -1059,6 +1067,9 @@ describe("the agent's edit of a whatsapp-route step", () => {
       isError: result.isError ?? false,
       text: (result.content ?? []).map((p) => p.text ?? "").join("\n"),
     }).toMatchObject({ isError: false });
-    expect((await stepOf(o, asker.id, entry.id)).step as unknown).toEqual(step);
+    expect((await stepOf(o, asker.id, entry.id)).step as unknown).toEqual({
+      ...step,
+      phone: LAURA_PHONE,
+    });
   });
 });

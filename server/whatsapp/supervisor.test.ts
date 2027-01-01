@@ -423,15 +423,19 @@ describe("whatsapp supervisor: linking", () => {
 
   it("refuses a bad number before any download, a second link while linking, and a second code within the cooldown", async () => {
     const h = harness();
-    const bad = await h.sup.link(U, { method: "code", phone: "12345" });
-    expect(bad).toMatchObject({ ok: false, status: 400 });
+    // Too short, and with no + for its country code.
+    for (const phone of ["+12345", PHONE])
+      expect({
+        phone,
+        ...(await h.sup.link(U, { method: "code", phone })),
+      }).toMatchObject({ phone, ok: false, status: 400 });
     expect(h.installs).toBe(0);
     expect(h.spawns).toHaveLength(0);
     expect(h.sup.status(U)).toEqual({ state: "unlinked" });
 
-    expect((await h.sup.link(U, { method: "code", phone: PHONE })).ok).toBe(
-      true,
-    );
+    expect(
+      (await h.sup.link(U, { method: "code", phone: `+${PHONE}` })).ok,
+    ).toBe(true);
     expect(await h.sup.link(U, { method: "qr" })).toMatchObject({
       ok: false,
       status: 409,
@@ -440,9 +444,9 @@ describe("whatsapp supervisor: linking", () => {
 
     // Cancelled, then a new code at once: the number gets no second push.
     await h.sup.unlink(U);
-    expect(await h.sup.link(U, { method: "code", phone: PHONE })).toMatchObject(
-      { ok: false, status: 429 },
-    );
+    expect(
+      await h.sup.link(U, { method: "code", phone: `+${PHONE}` }),
+    ).toMatchObject({ ok: false, status: 429 });
     expect(h.spawns).toHaveLength(1);
     // The cooldown is for codes only.
     expect((await h.sup.link(U, { method: "qr" })).ok).toBe(true);
@@ -450,9 +454,9 @@ describe("whatsapp supervisor: linking", () => {
     await h.sup.unlink(U);
 
     await h.clock.advance(WHATSAPP_PAIRING_COOLDOWN_MS);
-    expect((await h.sup.link(U, { method: "code", phone: PHONE })).ok).toBe(
-      true,
-    );
+    expect(
+      (await h.sup.link(U, { method: "code", phone: `+${PHONE}` })).ok,
+    ).toBe(true);
     expect(h.spawns).toHaveLength(3);
   });
 
@@ -492,6 +496,78 @@ describe("whatsapp supervisor: linking", () => {
     expect(h.pages).toEqual([]);
   });
 
+  // Task c0d270a9. A code dies with its connection. A 515 before the account
+  // is saved starts a bridge that has no code to show.
+  it.each<[string, (h: Harness) => Promise<void> | void]>([
+    ["a close", (h) => h.spawns[0].child.close(DISCONNECT.timedOut)],
+    ["an exit alone", (h) => h.spawns[0].child.exit(1)],
+    [
+      "a restart that does not start",
+      async (h) => {
+        h.spawnFailures = 1;
+        h.spawns[0].child.close(DISCONNECT.restartRequired);
+        await h.clock.advance(0);
+      },
+    ],
+    [
+      "a restart that ends too",
+      async (h) => {
+        h.spawns[0].child.close(DISCONNECT.restartRequired);
+        await h.clock.advance(0);
+        h.spawns[1].child.close(DISCONNECT.loggedOut);
+      },
+    ],
+  ])(
+    "%s after the code was shown: the code no longer works, its number stays with the member, and a new code needs no wait",
+    async (_, end) => {
+      const h = harness();
+      await h.sup.link(U, { method: "code", phone: `+${PHONE}` });
+      h.spawns[0].child.emit({ ev: "pairing-code", code: "ABCD1234" });
+      await end(h);
+      await settle();
+      expect(h.sup.status(U)).toEqual({
+        state: "unlinked",
+        reason: "code_expired",
+        phone: PHONE,
+      });
+      expect(last(h.emits)).toEqual({ userId: U, status: h.sup.status(U) });
+      expect(existsSync(memberDir(h.stateRoot, U))).toBe(false);
+      expect(h.pages).toEqual([]);
+
+      const again = { method: "code", phone: `+${PHONE}` } as const;
+      expect(await h.sup.link(U, again)).toEqual({
+        ok: true,
+        status: { state: "linking", method: "code" },
+      });
+      expect(last(h.spawns).child.sent.at(-1)).toEqual({
+        op: "link",
+        method: "code",
+        phone: PHONE,
+      });
+    },
+  );
+
+  it("a code link that ends with no code shown has expired without a number; that one and a cancelled code keep the wait", async () => {
+    const h = harness();
+    const again = { method: "code", phone: `+${PHONE}` } as const;
+    await h.sup.link(U, again);
+    h.spawns[0].child.close(DISCONNECT.timedOut);
+    await settle();
+    expect(h.sup.status(U)).toStrictEqual({
+      state: "unlinked",
+      reason: "link_expired",
+    });
+    expect(await h.sup.link(U, again)).toMatchObject({ status: 429 });
+
+    await h.clock.advance(WHATSAPP_PAIRING_COOLDOWN_MS);
+    expect((await h.sup.link(U, again)).ok).toBe(true);
+    last(h.spawns).child.emit({ ev: "pairing-code", code: "ABCD1234" });
+    expect(h.sup.status(U)).toMatchObject({ pairingCode: "ABCD1234" });
+    await h.sup.unlink(U);
+    expect(h.sup.status(U)).toStrictEqual({ state: "unlinked" });
+    expect(await h.sup.link(U, again)).toMatchObject({ status: 429 });
+  });
+
   // Task 43fca2c4. The connection can close around the refusal; a 515 there
   // must not start a bridge that has no link to make.
   it.each<[string, BridgeEvent[]]>([
@@ -514,7 +590,7 @@ describe("whatsapp supervisor: linking", () => {
     "a refused code request, %s, ends the link with its own reason and the bridge with it; a QR link can start at once",
     async (_, events) => {
       const h = harness();
-      await h.sup.link(U, { method: "code", phone: PHONE });
+      await h.sup.link(U, { method: "code", phone: `+${PHONE}` });
       const auth = join(memberDir(h.stateRoot, U), "auth");
       mkdirSync(auth, { recursive: true });
       writeFileSync(join(auth, "creds.json"), "{}");
@@ -2158,6 +2234,18 @@ describe("whatsapp supervisor: a pause of the member", () => {
     ends(h);
     expect((await h.sup.link(U, { method: "qr" })).ok).toBe(true);
     expect(alive(h)).toBe(1);
+  });
+
+  it("a code on the page goes with the pause: the member ended nothing, so no dead code is offered again", async () => {
+    const h = harness();
+    await h.sup.link(U, { method: "code", phone: `+${PHONE}` });
+    h.childOf(U)[0].emit({ ev: "pairing-code", code: "ABCD1234" });
+    begins(h);
+    await h.clock.advance(HOUR);
+    expect([h.sup.status(U), alive(h)]).toEqual([
+      { state: "unlinked", reason: "link_expired" },
+      0,
+    ]);
   });
 
   it("an unlink in the pause goes through, and nothing starts after it", async () => {

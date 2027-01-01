@@ -1840,16 +1840,18 @@ export const zh: Catalog = {
   "integrations.whatsapp.phoneLabel": "你的 WhatsApp 号码",
   "integrations.whatsapp.phonePlaceholder": "+44 7700 900123",
   "integrations.whatsapp.getCode": "获取配对码",
+  "integrations.whatsapp.newCode": "获取新的配对码",
   "integrations.whatsapp.warning":
     "这是非官方的 WhatsApp 连接。WhatsApp 可能会限制使用这种连接的号码，因此用第二个号码更安全。",
   "integrations.whatsapp.starting": "正在启动…",
   "integrations.whatsapp.scanSteps":
     "在手机上的 WhatsApp 中打开“已关联的设备” › “关联新设备”，然后扫描此二维码。",
   "integrations.whatsapp.codeSteps":
-    "在手机上的 WhatsApp 中打开“已关联的设备” › “关联新设备” › “改用电话号码关联”，然后输入此配对码。",
+    "在手机上的 WhatsApp 中打开“已关联的设备” › “关联新设备” › “改用电话号码关联”，然后在 2 分钟内输入此配对码。",
   "integrations.whatsapp.qrAlt": "用于关联 WhatsApp 的二维码",
   "integrations.whatsapp.unlink": "取消关联",
   "integrations.whatsapp.reason.linkExpired": "关联未完成。",
+  "integrations.whatsapp.reason.codeExpired": "此配对码已失效。",
   "integrations.whatsapp.reason.codeRefused":
     "WhatsApp 没有给出配对码。请改用二维码关联。",
   "integrations.whatsapp.reason.installFailed":
@@ -1857,7 +1859,7 @@ export const zh: Catalog = {
   "integrations.whatsapp.reason.unlinkedByPhone": "你的手机已取消关联 Isomux。",
   "integrations.whatsapp.reason.replaced": "另一个连接接管了此 WhatsApp 连接。",
   "integrations.whatsapp.reason.crashLoop": "WhatsApp 连接反复失败。",
-  "integrations.whatsapp.error.phone": "请输入完整号码，包括国家代码。",
+  "integrations.whatsapp.error.phone": "请输入完整号码，以 + 和国家代码开头。",
   "integrations.whatsapp.error.tooSoon": "请等一分钟再获取新的配对码。",
   "integrations.whatsapp.error.failed": "出了点问题。请重试。",
   "integrations.whatsapp.rows.empty": "还没有聊天。",

@@ -466,7 +466,7 @@ describe("the right of a row", () => {
     let n = 0;
     const add = (right: object) =>
       send("POST", "", {
-        phone: `44770090012${++n}`,
+        phone: `+44770090012${++n}`,
         name: `Contact ${n}`,
         agentId: helper.id,
         ...right,

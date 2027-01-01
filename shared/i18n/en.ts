@@ -2010,16 +2010,19 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.phoneLabel": "Your WhatsApp number",
   "integrations.whatsapp.phonePlaceholder": "+44 7700 900123",
   "integrations.whatsapp.getCode": "Get code",
+  "integrations.whatsapp.newCode": "Get a new code",
   "integrations.whatsapp.warning":
     "This is an unofficial WhatsApp link. WhatsApp can restrict a number that uses one, so a second number is safer.",
   "integrations.whatsapp.starting": "Starting…",
   "integrations.whatsapp.scanSteps":
     "In WhatsApp on your phone, open Linked devices › Link a device, and scan this code.",
   "integrations.whatsapp.codeSteps":
-    "In WhatsApp on your phone, open Linked devices › Link a device › Link with phone number instead, and type this code.",
+    "In WhatsApp on your phone, open Linked devices › Link a device › Link with phone number instead, and type this code within 2 minutes.",
   "integrations.whatsapp.qrAlt": "QR code to link WhatsApp",
   "integrations.whatsapp.unlink": "Unlink",
   "integrations.whatsapp.reason.linkExpired": "Linking did not finish.",
+  "integrations.whatsapp.reason.codeExpired":
+    "The pairing code no longer works.",
   "integrations.whatsapp.reason.codeRefused":
     "WhatsApp did not give a pairing code. Link with a QR code instead.",
   "integrations.whatsapp.reason.installFailed":
@@ -2030,7 +2033,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.reason.crashLoop":
     "The WhatsApp connection kept failing.",
   "integrations.whatsapp.error.phone":
-    "Enter your full number, with the country code.",
+    "Enter the full number, starting with + and the country code.",
   "integrations.whatsapp.error.tooSoon":
     "Wait a minute before you ask for another code.",
   "integrations.whatsapp.error.failed": "Something went wrong. Try again.",

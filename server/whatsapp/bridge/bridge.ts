@@ -100,6 +100,8 @@ type Kind =
 
 // The parts of Baileys this file uses.
 interface Creds {
+  // WhatsApp accepted our answer to a pairing code typed on a phone.
+  registered?: boolean;
   me?: { id: string; lid?: string };
   // Set by pair-success only. A pairing code request sets me before the
   // phone has accepted anything.
@@ -194,9 +196,16 @@ interface ConnectionUpdate {
   };
 }
 type WAVersion = [number, number, number];
+// A stanza from WhatsApp.
+interface Stanza {
+  tag: string;
+  attrs: Record<string, string | undefined>;
+  content?: unknown;
+}
 interface Socket {
+  ws: { on(event: string, fn: (node: Stanza) => void): void };
   ev: {
-    on(event: "creds.update", fn: () => void): void;
+    on(event: "creds.update", fn: (u: Partial<Creds>) => void): void;
     on(event: "connection.update", fn: (u: ConnectionUpdate) => void): void;
     on(
       event: "contacts.upsert" | "contacts.update",
@@ -293,6 +302,9 @@ function exit(code: number): void {
   writeOut("", () => process.exit(code));
 }
 
+// Set while a socket runs (start). Baileys tells some failures only to its log.
+let onLibraryError: ((err: unknown) => void) | null = null;
+
 // Baileys logs through pino; nothing it logs leaves this process.
 const silent = {
   level: "silent",
@@ -303,7 +315,10 @@ const silent = {
   debug() {},
   info() {},
   warn() {},
-  error() {},
+  error(fields?: unknown) {
+    if (typeof fields === "object" && fields && "err" in fields)
+      onLibraryError?.(fields.err);
+  },
   fatal() {},
 };
 
@@ -932,6 +947,84 @@ async function waVersion(): Promise<WAVersion | undefined> {
   return undefined;
 }
 
+// WhatsApp's own words ("bad-request", "primary_hello") are safe in the log;
+// any other text can hold a number, a key or an id.
+const isErrorWord = (text: string) => /^[a-z-]{1,32}$/.test(text);
+const isStageWord = (text: string) => /^[a-z_]{1,32}$/.test(text);
+
+// Why our answer to the phone failed, in fixed words. 7.3.1 logs the error
+// itself, with the code of a refusal in `data`; 7.4.0 only its name and texts.
+function whyFinishFailed(err: unknown): string {
+  const { message, data } = Object(err) as {
+    message?: unknown;
+    data?: unknown;
+  };
+  const text =
+    typeof err === "number"
+      ? String(err)
+      : typeof message === "string"
+        ? message
+        : "";
+  if (isErrorWord(text)) return text;
+  if (/^timed out/i.test(text)) return "no answer";
+  // Or the WebSocket's close code alone, when it closes during the finish.
+  if (
+    /^(connection (closed|terminated)|websocket error|[1-4]\d{3}$)/i.test(text)
+  )
+    return "the connection closed";
+  if (Number.isInteger(data) && Number(data) >= 100 && Number(data) <= 599)
+    return `WhatsApp refused it (${Number(data)})`;
+  // Baileys' text for a refusal with no words, in 7.4.0 with no code either.
+  if (text === "Unknown error" && data === undefined)
+    return "WhatsApp refused it";
+  return "an error in the library";
+}
+
+// A line for each step after the pairing code was shown, until the account is
+// linked: the phone's entry arrives, Baileys answers it (the finish), and
+// WhatsApp accepts the answer or not. A code typed wrong can be accepted here
+// and refused by the phone. The function it returns is for the close.
+function logCodeSteps(socket: Socket): () => void {
+  const say = (text: string) => log(`pairing code: ${text}`);
+  // An entry whose finish has no result yet.
+  let entered = false;
+  const failed = (why: string) => {
+    if (!entered) return;
+    entered = false;
+    say(`the finish failed: ${why}`);
+  };
+  socket.ws.on("CB:notification,type:link_code_companion_reg", (node) => {
+    if (state.creds.account) return;
+    const children = Array.isArray(node.content)
+      ? (node.content as Stanza[])
+      : [];
+    const stage =
+      children.find((c) => c.tag === "link_code_companion_reg")?.attrs.stage ??
+      "";
+    if (stage === "primary_hello") {
+      entered = true;
+      say("the phone's entry arrived");
+    } else say(isStageWord(stage) ? `stage ${stage}` : "another stage");
+  });
+  // The type that Baileys 7.4.0 reads. A QR link can get it too.
+  socket.ws.on("CB:notification,type:passkey_prologue_request", () => {
+    if (state.creds.account) return;
+    log(
+      `${link?.method === "qr" ? "QR code" : "pairing code"}: WhatsApp asked for a passkey to finish the link`,
+    );
+  });
+  // Only the update says it: the credentials keep `registered` from an earlier
+  // entry. 7.3.1 can send them whole for another reason (edge_routing), which
+  // then reads as an accept.
+  socket.ev.on("creds.update", (update) => {
+    if (!entered || !update.registered) return;
+    entered = false;
+    say("WhatsApp accepted the finish");
+  });
+  onLibraryError = (err) => failed(whyFinishFailed(err));
+  return () => failed("the connection closed");
+}
+
 // How long a pairing code request waits for WhatsApp's answer.
 const CODE_TIMEOUT_MS = 30_000;
 
@@ -952,6 +1045,7 @@ async function start(): Promise<void> {
       syncType === HistorySyncType.RECENT,
   });
   sock = socket;
+  const codeStepsEnd = logCodeSteps(socket);
   let codeAsked = false;
   // Ends a code request that waits for its answer. WhatsApp did not accept the
   // code, so the phone would refuse it.
@@ -1031,6 +1125,7 @@ async function start(): Promise<void> {
       log(
         `connection closed (${statusCode ?? "no code"}${why ? `: ${reason(why)}` : ""})`,
       );
+      codeStepsEnd();
       refuseCode?.("the connection closed");
       if (!ending) send({ ev: "closed", statusCode });
       exit(0);

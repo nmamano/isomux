@@ -993,7 +993,7 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               : null;
         if (phone === null)
           return invalid(
-            "step.phone is the contact's full number with the country code",
+            "step.phone is the contact's full number, starting with + and the country code",
           );
         if (typeof body.agentId !== "string" || body.agentId === "")
           return invalid("step.agentId is an agent id");

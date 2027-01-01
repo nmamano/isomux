@@ -7,7 +7,9 @@
 export const WHATSAPP_APP = "whatsapp";
 
 // Why the member's link is not up. A code, never copy: the UI words it.
-//   link_expired      - the QR or pairing code was never used
+//   link_expired      - the QR code was never used, or no code was shown
+//   code_expired      - the link ended after its pairing code was shown: that
+//                       code no longer works
 //   code_refused      - WhatsApp refused the request for a pairing code, or did
 //                       not answer it
 //   install_failed    - the WhatsApp package could not be downloaded
@@ -16,6 +18,7 @@ export const WHATSAPP_APP = "whatsapp";
 //   crash_loop        - the bridge kept failing and the server gave up
 export type WhatsAppReason =
   | "link_expired"
+  | "code_expired"
   | "code_refused"
   | "install_failed"
   | "unlinked_by_phone"
@@ -23,7 +26,8 @@ export type WhatsAppReason =
   | "crash_loop";
 
 export type WhatsAppStatus =
-  | { state: "unlinked"; reason?: WhatsAppReason }
+  // phone: with code_expired only, the digits the code was asked for.
+  | { state: "unlinked"; reason?: WhatsAppReason; phone?: string }
   | {
       state: "linking";
       method: "qr" | "code";
@@ -46,12 +50,19 @@ export type WhatsAppStatus =
 export type WhatsAppLinkReq =
   { method: "qr" } | { method: "code"; phone: string };
 
-// The phone number a pairing code is requested for: 8 to 15 digits after
-// removing spaces, dashes, dots, parentheses and one leading "+". Null when
-// the input is not such a number.
+// The digits of a phone number that a member or an agent gives, or null. It
+// starts with "+" or "00", which says that the country code is there, and has 8
+// to 15 digits after it. Spaces, dashes, dots and parentheses are removed.
 export function normaliseWhatsAppPhone(raw: string): string | null {
-  const digits = raw.replace(/[\s\-.()]/g, "").replace(/^\+/, "");
-  return /^[0-9]{8,15}$/.test(digits) ? digits : null;
+  const number = raw
+    // Full-width characters, and the invisible marks of a pasted number.
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\s\-.]/g, "")
+    // "+44 (0)7700": a 0 dialled only inside the country. Italy keeps it.
+    .replace(/^((?:\+|00)(?!39\()[1-9][0-9]{0,2})\(0\)/, "$1")
+    .replace(/[()]/g, "");
+  return /^(?:\+|00)([1-9][0-9]{7,14})$/.exec(number)?.[1] ?? null;
 }
 
 // A contact row (task d03a61d8, slice 2): one WhatsApp chat (a contact or a

@@ -1,7 +1,8 @@
 // The bridge process against a fake Baileys package: the link steps that
 // broke against WhatsApp in 2026-11 (Baileys issues #2679 and #2737, and the
 // pairing code that announced a link before the phone accepted it), and a
-// request for a pairing code that WhatsApp refuses (task 43fca2c4).
+// request for a pairing code that WhatsApp refuses (task 43fca2c4). What
+// happens after the code leaves a line for each step (task c0d270a9).
 
 import { afterAll, describe, expect, test } from "bun:test";
 import {
@@ -46,7 +47,7 @@ if (sc().shortTimers) {
   const real = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...a) => ms >= 10_000 ? real(fn, 30, ...a) : real(fn, ms, ...a);
 }
-const creds = { advSecretKey: "OLD" };
+const creds = { advSecretKey: "OLD", registered: false };
 // The key files by "<type>-<id>": "TORN" does not parse, "EIO" cannot be read.
 // The package does not export this error's class: 7.0.0-rc14, on which the
 // bridge also runs while a new package is not downloaded, has none.
@@ -139,7 +140,39 @@ export default function makeSocket(config) {
   // A code request that waits for its answer.
   let answer = null;
   const closed = (message, statusCode) => ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { message, output: { statusCode } } } });
+  // A stanza from WhatsApp, under each name that Baileys gives it.
+  const frame = (node) => {
+    const child = node.content?.[0]?.tag ?? "";
+    for (const [k, v] of Object.entries(node.attrs))
+      for (const name of [k + ":" + v + "," + child, k + ":" + v, k])
+        ws.emit("CB:" + node.tag + "," + name, node);
+    ws.emit("CB:" + node.tag + ",," + child, node);
+    ws.emit("CB:" + node.tag, node);
+  };
+  const codeStage = (stage) => frame({
+    tag: "notification",
+    attrs: { from: "447700900123@s.whatsapp.net", type: "link_code_companion_reg", id: "NODE-MARK", t: "1798700000" },
+    content: stage === "none" ? undefined : [{ tag: "link_code_companion_reg", attrs: { stage }, content: [
+      { tag: "link_code_pairing_ref", attrs: {}, content: Buffer.from("REF-MARK") },
+      { tag: "primary_identity_pub", attrs: {}, content: Buffer.from("KEY-MARK") },
+    ] }],
+  });
   const steps = {
+    entry: () => codeStage("primary_hello"),
+    stage: (word) => codeStage(word),
+    // As Baileys after WhatsApp took the companion_finish: the whole creds.
+    accept: () => { creds.registered = true; ev.emit("creds.update", creds); },
+    // Any other change of the creds names its own fields alone.
+    renew: () => { creds.advSecretKey = "RENEWED"; ev.emit("creds.update", { advSecretKey: "RENEWED" }); },
+    // A failed handler of a stanza, as Baileys logs it.
+    fail: (which) => {
+      const { bare, plain, message, data, statusCode } = s.errors[which];
+      const err = bare ? bare : plain
+        ? { name: "Error", message, code: undefined, stack: "Error: STACK-MARK" }
+        : Object.assign(new Error(message), { isBoom: true, data, output: { statusCode: statusCode ?? 500, payload: {} } });
+      config.logger.error({ err }, "unexpected error in 'handling notification'");
+    },
+    passkey: () => frame({ tag: "notification", attrs: { from: "s.whatsapp.net", type: "passkey_prologue_request", id: "NODE-MARK" }, content: [{ tag: "passkey_prologue_request", attrs: {}, content: Buffer.from("KEY-MARK") }] }),
     qr1: () => showQr("REF1"),
     qr2: () => showQr("REF2"),
     refresh: () => ws.emit("CB:notification,type:companion_reg_refresh", { tag: "notification", attrs: {}, content: [{ tag: "companion_reg_refresh", attrs: {} }] }),
@@ -174,7 +207,7 @@ export default function makeSocket(config) {
   let i = 0, sent = 0;
   // done once the last step's work had a moment to settle.
   const next = () => {
-    if (i < s.steps.length) { steps[s.steps[i++]](); setTimeout(next, 20); }
+    if (i < s.steps.length) { const [name, arg] = s.steps[i++].split(":"); steps[name](arg); setTimeout(next, 20); }
     else if (!s.untilExit) setTimeout(() => { seen.done = true; note(); }, 50);
   };
   setTimeout(next, 20);
@@ -205,6 +238,7 @@ export default function makeSocket(config) {
 `;
 
 type Scenario = {
+  // "<step>" or "<step>:<its argument>".
   steps: string[];
   versionLatest?: boolean;
   versionThrows?: boolean;
@@ -227,6 +261,19 @@ type Scenario = {
   history?: { chats: unknown[]; contacts: unknown[]; messages: unknown[] };
   lids?: Record<string, string>;
   routes?: string[];
+  // For the fail step, by name: a Boom of 7.3.1, the plain object that 7.4.0
+  // logs, or the bare close code of a WebSocket that ends during a request.
+  errors?: Record<
+    string,
+    | {
+        message: string;
+        data?: unknown;
+        statusCode?: number;
+        plain?: true;
+        bare?: undefined;
+      }
+    | { bare: number }
+  >;
 };
 type Ev = { ev: string; [k: string]: unknown };
 
@@ -396,6 +443,192 @@ describe("whatsapp bridge", () => {
       { ev: "pairing-code", code: "ABCD1234" },
       { ev: "closed", statusCode: 408 },
     ]);
+  });
+
+  // Task c0d270a9: the phone did not link with a code that WhatsApp gave, and
+  // the log did not say which step failed.
+  describe("the steps after the code", () => {
+    // What the log says of them, in order.
+    async function said(scenario: Pick<Scenario, "steps" | "errors">) {
+      const { events } = await run(
+        {
+          ...scenario,
+          steps: ["qr1", ...scenario.steps],
+          versionLatest: true,
+        },
+        { method: "code", phone: "447700900123" },
+      );
+      expect(events.some((e) => e.ev === "pairing-code")).toBe(true);
+      const logs = events
+        .filter((e) => e.ev === "log")
+        .map((e) => String(e.text));
+      // No number, code, key or id.
+      expect(logs.filter((t) => /\d{5,}|ABCD|MARK/.test(t))).toEqual([]);
+      return logs
+        .filter((t) => t.startsWith("pairing code: "))
+        .map((t) => t.slice("pairing code: ".length));
+    }
+    const ENTRY = "the phone's entry arrived";
+    const ACCEPTED = "WhatsApp accepted the finish";
+    const failed = (why: string) => `the finish failed: ${why}`;
+    const refusal = { message: "bad-request", data: 400 };
+
+    test("an entry gives a line and one result; an error or a change of the credentials outside it gives none", async () => {
+      expect(
+        await said({
+          errors: { refusal },
+          steps: [
+            "fail:refusal",
+            "renew",
+            ...["entry", "renew", "accept", "fail:refusal", "renew"],
+            // Once accepted, the credentials say so for good.
+            ...["entry", "renew", "fail:refusal", "fail:refusal", "accept"],
+            ...["entry", "accept", "accept"],
+          ],
+        }),
+      ).toEqual([
+        ...[ENTRY, ACCEPTED],
+        ...[ENTRY, failed("bad-request")],
+        ...[ENTRY, ACCEPTED],
+      ]);
+    });
+
+    test("a failed finish says why in fixed words, for the errors of 7.3.1 and of 7.4.0", async () => {
+      const letters = (length: number) => "x".repeat(length);
+      const timedOut = "Timed out waiting for response to query 12345.67890-9";
+      const library = "an error in the library";
+      const cases: [NonNullable<Scenario["errors"]>[string], string][] = [
+        [refusal, "bad-request"],
+        [{ message: "rate-overlimit", plain: true }, "rate-overlimit"],
+        [{ message: letters(32), data: 400 }, letters(32)],
+        [{ message: letters(33), data: 400 }, "WhatsApp refused it (400)"],
+        [{ message: "Unknown error", data: 503 }, "WhatsApp refused it (503)"],
+        // 7.4.0 logs no code.
+        [{ message: "Unknown error", plain: true }, "WhatsApp refused it"],
+        [
+          { message: "not allowed for 447700900123", data: 403 },
+          "WhatsApp refused it (403)",
+        ],
+        [
+          {
+            message: timedOut,
+            statusCode: 408,
+            data: { msgId: "QUERY-MARK", timeoutMs: 60_000 },
+          },
+          "no answer",
+        ],
+        [{ message: timedOut, plain: true }, "no answer"],
+        [
+          { message: "Connection Closed", statusCode: 428 },
+          "the connection closed",
+        ],
+        [
+          { message: "Connection Closed", plain: true },
+          "the connection closed",
+        ],
+        [
+          { message: "Connection Terminated by Server", statusCode: 428 },
+          "the connection closed",
+        ],
+        [
+          { message: "WebSocket Error (KEY-MARK)", plain: true },
+          "the connection closed",
+        ],
+        [{ bare: 1006 }, "the connection closed"],
+        [{ bare: 4999 }, "the connection closed"],
+        [{ bare: 5000 }, library],
+        [{ bare: 447700900123 }, library],
+        [
+          { message: "undefined is not an object (evaluating 'KEY-MARK')" },
+          library,
+        ],
+        // No code of a refusal.
+        [{ message: "Unknown error", data: 447700900123 }, library],
+        [{ message: "Unknown error", data: 42 }, library],
+        [{ message: "Unknown error", data: { msgId: "QUERY-MARK" } }, library],
+      ];
+      const lines = await said({
+        errors: Object.fromEntries(cases.map(([err], i) => [i, err])),
+        steps: cases.flatMap((_, i) => ["entry", `fail:${i}`]),
+      });
+      expect(lines).toEqual(cases.flatMap(([, why]) => [ENTRY, failed(why)]));
+    });
+
+    test("an entry with no result at the close failed with the connection, once; one with a result did not", async () => {
+      const errors = {
+        gone: { message: "Connection Closed", statusCode: 428 },
+      };
+      const ends: [string[], string[]][] = [
+        [
+          ["entry", "close"],
+          [ENTRY, failed("the connection closed")],
+        ],
+        [
+          ["entry", "fail:gone", "close"],
+          [ENTRY, failed("the connection closed")],
+        ],
+        [
+          ["entry", "accept", "close"],
+          [ENTRY, ACCEPTED],
+        ],
+        [["close"], []],
+      ];
+      // In parallel: each run is a bridge process.
+      expect(
+        await Promise.all(ends.map(([steps]) => said({ steps, errors }))),
+      ).toEqual(ends.map(([, lines]) => lines));
+    });
+
+    test("another stage is named when it is a plain word, and is no entry; a passkey request has its line", async () => {
+      const long = "x".repeat(33);
+      expect(
+        await said({
+          errors: { refusal },
+          steps: [
+            "stage:companion_finish",
+            "fail:refusal",
+            "accept",
+            `stage:${"x".repeat(32)}`,
+            `stage:${long}`,
+            "stage:MARK",
+            "stage:hello 447700900123",
+            "stage:none",
+            "passkey",
+          ],
+        }),
+      ).toEqual([
+        "stage companion_finish",
+        `stage ${"x".repeat(32)}`,
+        ...Array<string>(4).fill("another stage"),
+        "WhatsApp asked for a passkey to finish the link",
+      ]);
+    });
+
+    test("a passkey request during a QR link names the QR code", async () => {
+      const { events } = await run(
+        { steps: ["qr1", "passkey"], versionLatest: true },
+        { method: "qr" },
+      );
+      expect(
+        events
+          .filter((e) => e.ev === "log")
+          .map((e) => String(e.text))
+          .filter((t) => t.includes("passkey")),
+      ).toEqual(["QR code: WhatsApp asked for a passkey to finish the link"]);
+    });
+
+    test("once the account is linked, none of it gives a line", async () => {
+      expect(
+        await said({
+          errors: { refusal },
+          steps: [
+            ...["entry", "accept", "paired"],
+            ...["entry", "accept", "stage:companion_finish", "passkey"],
+            ...["entry", "fail:refusal", "close"],
+          ],
+        }),
+      ).toEqual([ENTRY, ACCEPTED]);
+    });
   });
 
   test("a close leaves a log line with the reason", async () => {

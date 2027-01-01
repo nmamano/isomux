@@ -2063,16 +2063,19 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.phoneLabel": "Tu número de WhatsApp",
   "integrations.whatsapp.phonePlaceholder": "+44 7700 900123",
   "integrations.whatsapp.getCode": "Obtener código",
+  "integrations.whatsapp.newCode": "Obtener un código nuevo",
   "integrations.whatsapp.warning":
     "Este es un enlace no oficial de WhatsApp. WhatsApp puede restringir un número que lo use, así que un segundo número es más seguro.",
   "integrations.whatsapp.starting": "Iniciando…",
   "integrations.whatsapp.scanSteps":
     "En WhatsApp en tu teléfono, abre Dispositivos vinculados › Vincular un dispositivo y escanea este código.",
   "integrations.whatsapp.codeSteps":
-    "En WhatsApp en tu teléfono, abre Dispositivos vinculados › Vincular un dispositivo › Vincular con el número de teléfono y escribe este código.",
+    "En WhatsApp en tu teléfono, abre Dispositivos vinculados › Vincular un dispositivo › Vincular con el número de teléfono y escribe este código en menos de 2 minutos.",
   "integrations.whatsapp.qrAlt": "Código QR para vincular WhatsApp",
   "integrations.whatsapp.unlink": "Desvincular",
   "integrations.whatsapp.reason.linkExpired": "La vinculación no terminó.",
+  "integrations.whatsapp.reason.codeExpired":
+    "El código de vinculación ya no funciona.",
   "integrations.whatsapp.reason.codeRefused":
     "WhatsApp no dio un código de vinculación. Vincula con un código QR.",
   "integrations.whatsapp.reason.installFailed":
@@ -2084,7 +2087,7 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.reason.crashLoop":
     "La conexión de WhatsApp fallaba una y otra vez.",
   "integrations.whatsapp.error.phone":
-    "Escribe el número completo, con el prefijo del país.",
+    "Escribe el número completo, empezando por + y el prefijo del país.",
   "integrations.whatsapp.error.tooSoon":
     "Espera un minuto antes de pedir otro código.",
   "integrations.whatsapp.error.failed": "Algo salió mal. Vuelve a intentarlo.",

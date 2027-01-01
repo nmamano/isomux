@@ -58,6 +58,7 @@ import { sourceState, whatsappSource, type Answer } from "./messages-data.ts";
 
 export const WHATSAPP_REASON: Record<WhatsAppReason, PlainMessageKey> = {
   link_expired: "integrations.whatsapp.reason.linkExpired",
+  code_expired: "integrations.whatsapp.reason.codeExpired",
   code_refused: "integrations.whatsapp.reason.codeRefused",
   install_failed: "integrations.whatsapp.reason.installFailed",
   unlinked_by_phone: "integrations.whatsapp.reason.unlinkedByPhone",
@@ -115,12 +116,18 @@ const alertLine = (text: string) => (
 );
 
 // The buttons that link the member's phone. `again`: after a link that
-// stopped.
-export function WhatsAppLinkForm({ again }: { again?: boolean }) {
+// stopped. `deadCodePhone`: the number of a pairing code that no longer works.
+export function WhatsAppLinkForm({
+  again,
+  deadCodePhone,
+}: {
+  again?: boolean;
+  deadCodePhone?: string;
+}) {
   const { t } = useI18n();
   const { busy, error, link } = useWhatsAppLink();
-  const [codeForm, setCodeForm] = useState(false);
-  const [phone, setPhone] = useState("");
+  const [codeForm, setCodeForm] = useState(!!deadCodePhone);
+  const [phone, setPhone] = useState(deadCodePhone ? `+${deadCodePhone}` : "");
   return (
     <>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -162,7 +169,9 @@ export function WhatsAppLinkForm({ again }: { again?: boolean }) {
             onClick={() => void link({ method: "code", phone })}
             data-whatsapp-get-code=""
           >
-            {t("integrations.whatsapp.getCode")}
+            {deadCodePhone
+              ? t("integrations.whatsapp.newCode")
+              : t("integrations.whatsapp.getCode")}
           </Btn>
         </form>
       )}
@@ -342,7 +351,9 @@ export function WhatsAppSection({
           {status?.state === "linking" && (
             <Linking status={status} write={write} />
           )}
-          {status?.state === "unlinked" && write && <WhatsAppLinkForm />}
+          {status?.state === "unlinked" && write && (
+            <WhatsAppLinkForm key={status.phone} deadCodePhone={status.phone} />
+          )}
           {!status &&
             (failed
               ? alertLine(t("integrations.whatsapp.error.failed"))
@@ -630,12 +641,8 @@ function ChatForm({
   // `query`: what the member searched for before the pick.
   function pick(next: string, query: string) {
     setChat(next);
-    // A searched number goes to the Number field when it is complete: one that
-    // starts with 0 has no country code.
-    if (
-      next === BY_NUMBER &&
-      /^[1-9]/.test(normaliseWhatsAppPhone(query) ?? "")
-    )
+    // A searched number goes to the Number field when it is complete.
+    if (next === BY_NUMBER && normaliseWhatsAppPhone(query))
       setPhone(query.trim());
     const ownName = `+${selfPhone}`;
     // Every message in the member's own chat is theirs.
