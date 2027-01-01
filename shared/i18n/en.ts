@@ -2247,7 +2247,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Your company's Google admin does not allow this. Ask them to allow the key.",
   "integrations.gmail.error.checkFailed":
     "Google did not answer. Sign in again.",
-  "integrations.gmail.error.fileAgain": "Choose the key's file again first.",
+  "integrations.gmail.error.fileAgain":
+    "To try again, choose the key's file in step 2 first.",
   "integrations.gmail.error.badKey":
     "These are not a client ID and client secret from Google.",
   "integrations.gmail.error.badAddress":

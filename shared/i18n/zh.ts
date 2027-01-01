@@ -2062,7 +2062,7 @@ export const zh: Catalog = {
   "integrations.gmail.error.adminPolicy":
     "你公司的 Google 管理员不允许此操作。请让其允许该密钥。",
   "integrations.gmail.error.checkFailed": "Google 没有响应。请重新登录。",
-  "integrations.gmail.error.fileAgain": "请先重新选择密钥文件。",
+  "integrations.gmail.error.fileAgain": "要重试，请先在第 2 步选择密钥文件。",
   "integrations.gmail.error.badKey":
     "这不是 Google 提供的客户端 ID 和客户端密钥。",
   "integrations.gmail.error.badAddress": "这不是该页面的地址。请完整复制。",

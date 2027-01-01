@@ -2310,7 +2310,7 @@ Coses que pots fer per ell:
   "integrations.gmail.error.checkFailed":
     "Google no ha respost. Torna a iniciar la sessió.",
   "integrations.gmail.error.fileAgain":
-    "Abans, torna a triar el fitxer de la clau.",
+    "Per tornar-ho a provar, primer tria el fitxer de la clau al pas 2.",
   "integrations.gmail.error.badKey":
     "Aquests no són un ID de client i un secret de Google.",
   "integrations.gmail.error.badAddress":

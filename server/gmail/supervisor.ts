@@ -174,7 +174,7 @@ const DEAD_TEXT: Record<GmailDeadReason, string> = {
   key_deleted:
     "Your Google key does not exist any more. Your agents get no email until you add a new key in Integrations › Messages.",
   admin_policy:
-    "Your company's Google admin does not allow this access. Your agents get no email.",
+    "Your company's Google admin does not allow this access. Your agents get no email until the admin allows the key and you sign in again in Integrations › Messages.",
 };
 
 // The connection that a check belongs to has ended.

@@ -2308,7 +2308,7 @@ Cosas que puedes hacer por él:
   "integrations.gmail.error.checkFailed":
     "Google no respondió. Inicia sesión de nuevo.",
   "integrations.gmail.error.fileAgain":
-    "Antes, vuelve a elegir el archivo de la clave.",
+    "Para volver a intentarlo, elige primero el archivo de la clave en el paso 2.",
   "integrations.gmail.error.badKey":
     "Estos no son un ID de cliente y un secreto de Google.",
   "integrations.gmail.error.badAddress":
