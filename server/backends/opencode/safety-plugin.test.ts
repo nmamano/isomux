@@ -969,7 +969,13 @@ describe("the safety plugin below Standard", () => {
             ][])),
         ...(stop === "chat" || stop === "office"
           ? ([
+              // The model sees read here (task 6f1d4737), and it opens
+              // nothing: a real file, a missing one, the rules' own path.
               ["read", { path: join(folder, "notes.md") }],
+              ["read", { path: join(folder, "missing.md") }],
+              ...openCodeStopRules(stop, OFFICE_TOOLS)
+                .filter((rule) => rule.action === "read")
+                .map((rule) => ["read", { path: rule.resource }]),
               ["isomux_open_ask", {}],
             ].filter(
               ([tool]) => stop === "chat" || tool !== "isomux_open_ask",
@@ -986,6 +992,51 @@ describe("the safety plugin below Standard", () => {
           tool,
           decision: "deny",
         });
+    }
+  });
+
+  // Task 6f1d4737: at Chat and Office the model sees read, so "use the tools
+  // you have" would send it back to read. Its refusal has its own words, and
+  // every other tool keeps the common ones.
+  it("refuses read at Chat and Office with words of its own", async () => {
+    const { folder } = layout();
+    const file = join(folder, "notes.md");
+    for (const stop of ["chat", "office"] as const) {
+      const hooks = await stopHooks(
+        folder,
+        rulesOf(openCodeStopRules(stop, OFFICE_TOOLS)),
+      );
+      const reason = async (tool: string, input: unknown) => {
+        const error = await Promise.resolve()
+          .then(() =>
+            hooks.get("tool.execute.before")!({
+              tool,
+              sessionID: "ses_below",
+              agent: `isomux-${stop}`,
+              messageID: "msg_1",
+              id: "call_1",
+              input,
+            }),
+          )
+          .then(
+            () => null,
+            (e: unknown) => e,
+          );
+        expect({ stop, tool, refused: error instanceof Error }).toEqual({
+          stop,
+          tool,
+          refused: true,
+        });
+        return (error as Error).message;
+      };
+      const skill = await reason("skill", { name: "x" });
+      expect(skill).toContain("skill");
+      const common = (tool: string) => skill.replace("skill", tool);
+      expect(await reason("read", { path: file })).not.toBe(common("read"));
+      // A media tool's source file is a read too, of a tool it does not see.
+      expect(await reason("generate_image", { images: [file] })).toBe(
+        common("generate_image"),
+      );
     }
   });
 

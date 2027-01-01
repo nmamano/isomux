@@ -40,6 +40,17 @@ const PERMISSION_TOOLS: Readonly<Record<string, readonly string[]>> = {
   edit: ["edit", "write", "patch"],
 };
 
+// Chat and Office list OpenCode's read tool, which opens nothing there:
+// OpenCode's free models refuse a request without it as a usage limit
+// (measured on 2.6.6). The rule allows one path that does not exist, so
+// OpenCode lists the tool and denies every real file, and the safety plugin
+// refuses each call (openCodeAllowedTools).
+const LISTED_READ: OpenCodeRule = {
+  action: "read",
+  resource: "/isomux-no-file",
+  effect: "allow",
+};
+
 const rule = (
   action: string,
   effect: OpenCodeRule["effect"],
@@ -73,10 +84,18 @@ function builtInPermissions(access: AgentAccess): string[] {
   ];
 }
 
+// The rules of a stop's built-in tools, by exact name.
+function builtInRules(access: AgentAccess): OpenCodeRule[] {
+  return [
+    ...builtInPermissions(access).map((name) => rule(name, "allow")),
+    ...(stopHasFolder(access) ? [] : [LISTED_READ]),
+  ];
+}
+
 // The full rule list of a session below standard: deny every tool, then
-// allow the stop's tools by exact name. officeTools: the office MCP server's
-// tool names for this agent ("send_message"), allowed as "isomux_<name>" at
-// office and above. Throws at standard and privileged.
+// allow the stop's tools by exact name (and LISTED_READ). officeTools: the
+// office MCP server's tool names for this agent ("send_message"), allowed as
+// "isomux_<name>" at office and above. Throws at standard and privileged.
 export function openCodeStopRules(
   access: AgentAccess,
   officeTools: readonly string[],
@@ -90,9 +109,8 @@ export function openCodeStopRules(
     : [];
   return [
     rule("*", "deny"),
-    ...[...office, ...builtInPermissions(access)].map((name) =>
-      rule(name, "allow"),
-    ),
+    ...office.map((name) => rule(name, "allow")),
+    ...builtInRules(access),
     rule("external_directory", "deny"),
   ];
 }
@@ -102,7 +120,7 @@ export function openCodeStopRules(
 export function openCodeStopAgentRules(access: AgentAccess): OpenCodeRule[] {
   return [
     rule("*", "deny"),
-    ...builtInPermissions(access).map((name) => rule(name, "allow")),
+    ...builtInRules(access),
     rule("external_directory", "deny"),
   ];
 }
@@ -119,21 +137,24 @@ function actionMatches(action: string, permission: string): boolean {
 }
 
 // The tool names a session's rule list allows by exact name: each allow
-// rule whose action has no wildcard and that no later rule overrides, with
-// OpenCode's permission names mapped to the tools they cover (edit: edit,
-// write and patch). A wildcard allow adds nothing; an unreadable list
-// allows nothing.
+// rule for every resource ("*") whose action has no wildcard and that no
+// later rule overrides, with OpenCode's permission names mapped to the tools
+// they cover (edit: edit, write and patch). A wildcard allow adds nothing, nor
+// does an allow of one path (LISTED_READ); an unreadable list allows nothing.
 export function openCodeAllowedTools(rules: unknown): string[] {
   if (!Array.isArray(rules)) return [];
-  const list: { action: string; effect: unknown }[] = [];
+  const list: { action: string; resource: unknown; effect: unknown }[] = [];
   for (const entry of rules as unknown[]) {
-    const action = (entry as { action?: unknown } | null)?.action;
+    const { action, resource, effect } = (entry ?? {}) as {
+      [key in keyof OpenCodeRule]?: unknown;
+    };
     if (typeof action !== "string") return [];
-    list.push({ action, effect: (entry as { effect?: unknown }).effect });
+    list.push({ action, resource, effect });
   }
   const allowed = new Set<string>();
-  list.forEach(({ action, effect }, index) => {
-    if (effect !== "allow" || /[*?[\]{}]/.test(action)) return;
+  list.forEach(({ action, resource, effect }, index) => {
+    if (effect !== "allow" || resource !== "*") return;
+    if (/[*?[\]{}]/.test(action)) return;
     const later = list.slice(index + 1);
     if (later.some((next) => actionMatches(next.action, action))) return;
     for (const tool of PERMISSION_TOOLS[action] ?? [action]) allowed.add(tool);

@@ -128,6 +128,10 @@ export function checkConfinedAction(
     : toolName.startsWith(OFFICE_MCP_TOOL_PREFIX)
       ? stopHasPack(confine.access)
       : (claudeToolsForStop(confine.access) ?? []).includes(toolName);
+  // OpenCode lists read at chat and office too (stop-rules.ts, LISTED_READ):
+  // "use the tools you have" would send the model back to it.
+  if (!listed && toolName === "read" && confine.folder === null)
+    return deny("This agent cannot open files. Answer without them.");
   if (!listed)
     return deny(
       `${toolName} is not available to this agent. Use the tools you have.`,

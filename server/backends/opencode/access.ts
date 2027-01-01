@@ -2,7 +2,8 @@
 // A session below standard runs on its own OpenCode server per member,
 // started with project config off (OPENCODE_DISABLE_PROJECT_CONFIG), on its
 // own profile. It runs as one of four Isomux agents whose rules deny every
-// tool and allow the stop's tools by exact name; the session gets the same
+// tool and allow the stop's tools by exact name (chat and office also list a
+// read tool that opens nothing: stop-rules.ts); the session gets the same
 // list at create and at every agent switch. The safety plugin refuses any
 // tool call not in the session's exact list. Measured on OpenCode 2.6.6; a
 // new version runs these stops only after a new probe

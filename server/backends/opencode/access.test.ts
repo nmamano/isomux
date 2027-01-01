@@ -6,6 +6,7 @@
 // server/backends/opencode-access.live.test.ts.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -13,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { STATE_ROOT } from "../../config.ts";
 import { CODEX_EMPTY_CWD_ROOT } from "../codex/access.ts";
 import { emptyFolderRoots, ensureEmptyFolder } from "../empty-folder.ts";
@@ -41,17 +42,32 @@ import { openCodeDefaultConfig } from "./supervisor.ts";
 const BELOW = ["chat", "office", "folder", "web"] as const;
 
 // OpenCode's reading of a rule list (probes p0-p6, 2.1.4): the last rule
-// whose action matches the permission name decides; "*" in an action matches
-// any run of characters.
-function decides(rules: unknown, permission: string): string | undefined {
-  let effect: string | undefined;
-  for (const rule of rules as { action: string; effect: string }[]) {
-    const pattern = new RegExp(
-      `^${rule.action.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
-    );
-    if (pattern.test(permission)) effect = rule.effect;
-  }
-  return effect;
+// whose action matches the permission name and whose resource matches what
+// the call names decides; "*" matches any run of characters.
+type Rule = { action: string; resource: string; effect: string };
+const A_FILE = "/srv/repo/notes.md";
+const matches = (pattern: string, value: string) =>
+  new RegExp(
+    `^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
+  ).test(value);
+function decides(
+  rules: unknown,
+  permission: string,
+  resource = A_FILE,
+): string | undefined {
+  return (rules as Rule[]).findLast(
+    (rule) =>
+      matches(rule.action, permission) && matches(rule.resource, resource),
+  )?.effect;
+}
+
+// OpenCode takes a tool off the model's list only when the last rule for its
+// permission denies every resource.
+function offered(rules: unknown, permission: string): boolean {
+  const last = (rules as Rule[]).findLast((rule) =>
+    matches(rule.action, permission),
+  );
+  return !(last?.effect === "deny" && last.resource === "*");
 }
 
 // Permission names a session can meet: the 2.1.4 built-ins, the guard names,
@@ -163,6 +179,50 @@ describe("openCodeStopRules", () => {
     expect(allowedPermissions(openCodeStopRules("office", []))).toEqual([]);
   });
 
+  // Task 6f1d4737: OpenCode's free models refuse a request whose tool list
+  // has no read tool. Chat and Office offer it and let it open nothing: one
+  // allow, for one missing path that only root can make.
+  it("offers read at every stop, and at Chat and Office for no file that exists", () => {
+    for (const [list, rulesOf] of [
+      ["session", (stop) => openCodeStopRules(stop, OFFICE_TOOLS)],
+      ["agent block", openCodeStopAgentRules],
+    ] as [string, (stop: (typeof BELOW)[number]) => Rule[]][])
+      for (const stop of BELOW) {
+        const rules = rulesOf(stop);
+        // MUTANT: no read rule at Chat and Office.
+        expect({ list, stop, read: offered(rules, "read") }).toEqual({
+          list,
+          stop,
+          read: true,
+        });
+        // An ask would show the member a prompt.
+        expect(rules.filter((rule) => rule.effect === "ask")).toEqual([]);
+        if (stop === "folder" || stop === "web") continue;
+        // Nothing else comes with it.
+        expect({
+          list,
+          stop,
+          offered: PERMISSIONS.filter((name) => offered(rules, name)),
+        }).toEqual({
+          list,
+          stop,
+          offered: [
+            "read",
+            ...(list === "session" && stop === "office"
+              ? OFFICE_PERMISSIONS
+              : []),
+          ],
+        });
+        const paths = rules
+          .filter((rule) => rule.action === "read" && rule.effect === "allow")
+          .map((rule) => rule.resource);
+        expect(paths).toHaveLength(1);
+        expect(paths[0]).not.toMatch(/[*?[\]{}]/);
+        expect(dirname(paths[0])).toBe("/");
+        expect(existsSync(paths[0])).toBe(false);
+      }
+  });
+
   it("throws at Standard and Privileged", () => {
     for (const stop of ["standard", "privileged"] as const)
       expect(() => openCodeStopRules(stop, OFFICE_TOOLS)).toThrow();
@@ -251,6 +311,20 @@ describe("openCodeAllowedTools", () => {
       ],
       ["an ask", [rule("*", "deny"), rule("grep", "ask")], []],
       ["one exact allow", [rule("*", "deny"), rule("grep", "allow")], ["grep"]],
+      // The rule that only puts read on the model's list (task 6f1d4737).
+      [
+        "an allow for one path",
+        [
+          rule("*", "deny"),
+          { action: "read", resource: "/no-file", effect: "allow" },
+        ],
+        [],
+      ],
+      [
+        "an allow without a resource",
+        [rule("*", "deny"), { action: "read", effect: "allow" }],
+        [],
+      ],
       ["not a list", { action: "read", effect: "allow" }, []],
       ["null", null, []],
       ["a rule without an action", [{ effect: "allow" }], []],

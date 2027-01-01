@@ -740,8 +740,9 @@ describe("OpenCode below Standard: the one-shot", () => {
   });
 
   // The prompt holds the agent's conversation, strangers' text included:
-  // no tool, no MCP server, on the limited server, in an empty folder.
-  it("runs as the chat agent with no tool, on the limited server, in an empty folder, with no MCP server", async () => {
+  // no tool that runs, no MCP server, on the limited server, in an empty
+  // folder.
+  it("runs as the chat agent with the chat rules, on the limited server, in an empty folder, with no MCP server", async () => {
     for (const access of BELOW) {
       let emptyAtCreate = null as boolean | null;
       const h = await harness({

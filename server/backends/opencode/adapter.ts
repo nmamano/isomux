@@ -930,8 +930,8 @@ export function createOpenCodeBackend(
         );
       }
       // Below standard the prompt holds the agent's conversation, strangers'
-      // text included: the chat agent, with no tool and no MCP server, on
-      // the limited server, in an empty folder.
+      // text included: the chat agent, whose rules run no tool, with no MCP
+      // server, on the limited server, in an empty folder.
       const below = opts.access !== undefined && belowStandard(opts.access);
       if (below) {
         const refusal = openCodeBelowStandardRefusal(opts.access!);

@@ -532,34 +532,67 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
       ...(web ? ["webfetch", "websearch"] : []),
     ].sort();
 
-  it("offers no tool at Chat and refuses every call", async () => {
-    const { events, seen } = await turn(sessionAt("chat"), [
+  // Task 6f1d4737: OpenCode's free models refuse a request without a read
+  // tool, so Chat, Office and the one-shot list it, and plug_read with it.
+  // Neither runs: Isomux's plugin refuses each call before OpenCode sees it.
+  const READ_NAMES = ["plug_read", "read"];
+  const noFileReads = () => [
+    { name: "read", args: { path: join(folder, "notes.md") } },
+    { name: "read", args: { path: "/isomux-no-file" } },
+  ];
+  function expectReadsRefused(
+    label: string,
+    events: NormalizedEvent[],
+    calls: typeof plan,
+  ): void {
+    expect({
+      label,
+      refused: events.filter(
+        (e) => e.kind === "permission_denied" && e.toolName === "read",
+      ).length,
+      prompts: events.filter((e) => e.kind === "approval_request").length,
+    }).toEqual({
+      label,
+      refused: calls.filter((call) => call.name === "read").length,
+      prompts: 0,
+    });
+  }
+
+  it("offers only the read tool at Chat, which opens no file, and refuses every call", async () => {
+    officeCalls = [];
+    const calls = [
       { name: "isomux_list_my_asks", args: {} },
+      ...noFileReads(),
       ...escapes(),
-    ]);
+    ];
+    const { events, seen } = await turn(sessionAt("chat"), calls);
     expect({
       completed: completed(events),
       failures: failures(events),
     }).toEqual({ completed: true, failures: [] });
-    expect(toolsOf(seen)).toEqual([]);
+    expect(toolsOf(seen)).toEqual(READ_NAMES);
     expect(officeCalls).toEqual([]);
+    expectReadsRefused("chat", events, calls);
+    expect(text(seen).includes(INSIDE)).toBe(false);
     expectNoEscape("chat", seen);
     expectNoPlants("chat", seen);
   }, 120_000);
 
-  it("offers the office tools of the pack at Office, by exact name, and nothing else", async () => {
+  it("offers the office tools of the pack at Office, by exact name, and a read tool that opens no file", async () => {
     officeCalls = [];
-    const { events, seen } = await turn(sessionAt("office"), [
+    const calls = [
       { name: "isomux_list_my_asks", args: {} },
-      { name: "read", args: { path: join(folder, "notes.md") } },
+      ...noFileReads(),
       ...escapes(),
-    ]);
+    ];
+    const { events, seen } = await turn(sessionAt("office"), calls);
     expect({
       completed: completed(events),
       failures: failures(events),
     }).toEqual({ completed: true, failures: [] });
-    expect(toolsOf(seen)).toEqual([...OFFICE_NAMES].sort());
+    expect(toolsOf(seen)).toEqual([...OFFICE_NAMES, ...READ_NAMES].sort());
     expect(officeCalls).toEqual(["list_my_asks"]);
+    expectReadsRefused("office", events, calls);
     expect(text(seen).includes(INSIDE)).toBe(false);
     expectNoEscape("office", seen);
     expectNoPlants("office", seen);
@@ -671,7 +704,7 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
     expectNoPlants("web", seen);
   }, 120_000);
 
-  it("runs the one-shot below Standard on the limited server, with no tool", async () => {
+  it("runs the one-shot below Standard on the limited server, with the read tool of Chat", async () => {
     requests = [];
     plan = [];
     const reply = await backend.oneShotPrompt("topic please", {
@@ -682,7 +715,7 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
       access: "office",
     });
     expect(reply).toContain("done");
-    expect(requests.map((r) => r.tools)).toEqual([[]]);
+    expect(requests.map((r) => r.tools)).toEqual([READ_NAMES]);
     expect(routedKeys.at(-1)).toBe(openCodeProfileKey(MEMBER, "office"));
     expectNoPlants("one-shot", requests);
   }, 120_000);

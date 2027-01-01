@@ -98,8 +98,8 @@ export type PolicyContext = {
 };
 
 // The folder an agent below standard may use. folder: the agent's folder at
-// the folder and web stops; null at chat and office, which have no file
-// tools. Reads resolve symlinks and stay inside the folder; writes refuse any
+// the folder and web stops; null at chat and office, which open no
+// file. Reads resolve symlinks and stay inside the folder; writes refuse any
 // symlink on the way and the engine and repository config at any depth; no
 // shell.
 export interface FolderConfinement {
