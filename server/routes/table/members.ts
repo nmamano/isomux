@@ -758,7 +758,8 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     // no specific capability. The not-last-owner lockout runs inside the auth
     // mutex (server/auth.ts).
     auth: authn("authenticated"),
-    tokenArea: { area: "office", level: "write" },
+    // No permission pack keeps a member signed in.
+    tokenArea: "always",
     emits: ["session_expired"],
   }),
 ];

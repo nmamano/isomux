@@ -11,13 +11,13 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { act, fireEvent, render, within } =
+const { act, fireEvent, render, waitFor, within } =
   await import("@testing-library/react");
 const { createElement } = await import("react");
 const { UserSettingsView } = await import("./UserSettingsView.tsx");
 const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
-const { setApiShim } = await import("../api.ts");
+const { ApiError, setApiShim } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 
 const { t } = translatorFor("en");
@@ -27,9 +27,12 @@ const { t } = translatorFor("en");
 const removedSeeds: string[] = [];
 // Every DELETE, in order (Sign out, task c6589760).
 const deletes: string[] = [];
+// The office's answer to them: undefined takes each one.
+let refusal: Error | undefined;
 setApiShim(async (method, path) => {
   if (method === "DELETE") {
     deletes.push(path);
+    if (refusal) throw refusal;
     return undefined;
   }
   if (path === "/api/removed-members") {
@@ -55,6 +58,7 @@ beforeEach(() => {
   window.localStorage.clear();
   removedSeeds.length = 0;
   deletes.length = 0;
+  refusal = undefined;
 });
 
 type View = ReturnType<typeof render>;
@@ -478,7 +482,8 @@ describe("Removed members (task 321e7b8e)", () => {
 // Signing out ends this device's session: it needs a new invite link to come
 // back, with no Undo (task c6589760). Sign out asks first.
 describe("Sign out", () => {
-  it("arms on the first click and sends nothing; the second ends this session once", async () => {
+  it("arms on the first click and sends nothing; the second ends this session once, and a refusal shows its words", async () => {
+    refusal = new ApiError(403, "forbidden", "Not for you.");
     const view = await mount({}, "member");
     const signOut = row(view, t("common.signOut"));
     expect(signOut).not.toBeNull();
@@ -489,8 +494,10 @@ describe("Sign out", () => {
     expect(signOut!.hasAttribute("data-confirm-armed")).toBe(true);
     await act(async () => {
       fireEvent.click(signOut!);
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    await waitFor(() =>
+      expect(view.queryByText("Not for you.")).not.toBeNull(),
+    );
     expect(deletes).toEqual(["/api/sessions/current"]);
     view.unmount();
   });

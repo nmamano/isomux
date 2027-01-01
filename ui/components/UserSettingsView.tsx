@@ -20,6 +20,7 @@ import { AuditPane } from "./AuditList.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import {
   setUsername as saveLocalUsername,
   getUsername,
@@ -748,12 +749,10 @@ export function UserSettingsView({
     if (sessionContext) await forgetThisDevice(sessionContext);
     // DELETE /api/sessions/current revokes this session; the server core then
     // fans out session_expired and closes the socket, so the page reload lands
-    // us on the login wall. A 409 means the lockout-prevention refused it
-    // (last owner session); surface the reason inline.
+    // us on the login wall. Every failure shows, or the member believes that
+    // they are out.
     apiFetch("DELETE", "/api/sessions/current").catch((err) => {
-      if (err instanceof ApiError && err.status === 409) {
-        setLogoutBlockedReason(err.message);
-      }
+      setLogoutBlockedReason(errorText(t, err));
     });
   }
 

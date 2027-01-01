@@ -382,6 +382,16 @@ describe("every identity of the member is capped to the pack, read live", () => 
     ).toBe(201);
   });
 
+  it("the member signs out under any pack, and the session ends", async () => {
+    const o = await office();
+    await packCasey(o, READ_TASKS);
+    expect((await asCasey(o, "GET", "/api/tasks")).status).toBe(200);
+    expect((await asCasey(o, "DELETE", "/api/sessions/current")).status).toBe(
+      204,
+    );
+    expect((await asCasey(o, "GET", "/api/tasks")).status).toBe(401);
+  });
+
   it("the member's API tokens: a full token gets the pack, a wider one is cut, both live", async () => {
     const o = await office();
     const full = await mintAsCasey(o);

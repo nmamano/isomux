@@ -147,6 +147,7 @@ it("the routes every pack lets a member call are their own pages", () => {
       "prefs.update",
       "pushPhones.add",
       "sessions.list",
+      "sessions.logout",
       "sessions.revoke",
       "users.delete",
       "users.update",

@@ -359,6 +359,10 @@ describe("route table: API token areas", () => {
   // member with a pack, who edits their own record; an agent reaches it only
   // through user:rename, and the test below keeps every holder unlimited.
   const UNLIMITED_ONLY = ["users.update"];
+  // "always" for a member with a pack. Every caller passes its stage 1, and
+  // the handler refuses one with no sign-in session: a token, an agent and an
+  // app end none (routes-sessions-rest.test.ts, routes-api-tokens-rest.test.ts).
+  const SESSION_ONLY = ["sessions.logout"];
 
   it("every route an API token passes stage 1 on declares a known area", () => {
     // Authenticated rows pass stage 1 for every identity, so they count too.
@@ -385,7 +389,9 @@ describe("route table: API token areas", () => {
         route.audit?.owner !== "none" &&
         route.tokenArea !== undefined &&
         (route.tokenArea === "always"
-          ? tokenOrAgentReaches(route) && !UNLIMITED_ONLY.includes(route.opId)
+          ? tokenOrAgentReaches(route) &&
+            !UNLIMITED_ONLY.includes(route.opId) &&
+            !SESSION_ONLY.includes(route.opId)
           : route.tokenArea.level !== "write"),
     ).map((route) => route.opId);
     expect(wrong).toEqual([]);
@@ -396,7 +402,8 @@ describe("route table: API token areas", () => {
       (route) =>
         route.tokenArea === "always" &&
         tokenOrAgentReaches(route) &&
-        !UNLIMITED_ONLY.includes(route.opId),
+        !UNLIMITED_ONLY.includes(route.opId) &&
+        !SESSION_ONLY.includes(route.opId),
     )
       .map((route) => route.opId)
       .sort();
