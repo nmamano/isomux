@@ -25,6 +25,7 @@ const STORE_DIRS = [
   "whatsapp",
   "discord",
   "telegram",
+  "gmail",
   // The office's mail account (its password) and the members' sign-in
   // emails (task 3be8a01f).
   "mail",

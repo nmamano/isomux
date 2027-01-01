@@ -13,6 +13,11 @@ import {
   type DiscordRoute,
 } from "../../shared/discord.ts";
 import {
+  GMAIL_APP,
+  type GmailRoute,
+  type GmailStatus,
+} from "../../shared/gmail.ts";
+import {
   TELEGRAM_APP,
   type TelegramBot,
   type TelegramChatSeen,
@@ -51,6 +56,12 @@ export interface MessageSourcesDeps {
     bot(userId: string): TelegramBot | null;
     routes(userId: string): TelegramRoute[];
     chatsSeen(userId: string): TelegramChatSeen[];
+  };
+  // With no count of chats: GmailStatus.others counts the emails with no
+  // route.
+  gmail: {
+    status(userId: string): GmailStatus | null;
+    routes(userId: string): GmailRoute[];
   };
 }
 
@@ -128,6 +139,12 @@ export function messageSources(
       lastAt: newest(chats.map((c) => c.lastAt)),
       others: withoutRoute(chats, rows),
     });
+  }
+
+  const gmail = deps.gmail.status(userId);
+  if (gmail) {
+    routes.push(...deps.gmail.routes(userId));
+    found.push({ id: GMAIL_APP, lastAt: gmail.lastEmailAt });
   }
 
   const summary = deps.log.summary(

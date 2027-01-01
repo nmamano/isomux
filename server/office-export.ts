@@ -1062,7 +1062,7 @@ class Exporter {
       ``,
       `## Left out`,
       ``,
-      `These items of the office's state folder are not in the export: credentials, keys, tokens, and anything the export does not know how to copy safely. The raw logs and database are not copied either; their content is in the files above, except the log of which WhatsApp, Discord and Telegram messages came and what happened to them.`,
+      `These items of the office's state folder are not in the export: credentials, keys, tokens, and anything the export does not know how to copy safely. The raw logs and database are not copied either; their content is in the files above, except the log of which WhatsApp, Discord, Telegram and Gmail messages came (for Gmail with the sender and the subject) and what happened to them.`,
       ``,
       ...leftOut.map(
         (name) =>

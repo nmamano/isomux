@@ -248,6 +248,14 @@ import {
   type TelegramReplies,
 } from "./telegram/replies.ts";
 import { TELEGRAM_APP } from "../shared/telegram.ts";
+import {
+  createGmailSupervisor,
+  type GmailSupervisor,
+} from "./gmail/supervisor.ts";
+import { createGmailRoutes, type GmailRoutes } from "./gmail/routes.ts";
+import { createGoogleApi } from "./gmail/google.ts";
+import { GMAIL_APP } from "../shared/gmail.ts";
+import { assertMemberOpen } from "./member-removal.ts";
 import { createDiscordInbound } from "./discord/inbound.ts";
 import { DISCORD_API_BASE, createDiscordRest } from "./discord/rest.ts";
 import {
@@ -376,6 +384,7 @@ export let officePagers: Record<
   | "whatsapp"
   | "discord"
   | "telegram"
+  | "gmail"
   | "schedules"
   | "webhooks"
   | "backups"
@@ -391,6 +400,10 @@ export let discordRoutes: DiscordRoutes;
 export let telegramSupervisor: TelegramSupervisor;
 export let telegramRoutes: TelegramRoutes;
 export let telegramReplies: TelegramReplies;
+// One mailbox per member, read every few minutes (server/gmail/), and the
+// routes from its emails to the member's agents.
+export let gmailSupervisor: GmailSupervisor;
+export let gmailRoutes: GmailRoutes;
 // An agent's reply on any messaging route, dispatched by app (slice 2).
 export let messagingReplies: MessagingRoutesApi;
 // What happened to each message of the members' contacts (task eea114cc), in
@@ -1133,6 +1146,7 @@ export function createManagers(
     whatsapp: officePager(asks, { feature: "whatsapp", name: "WhatsApp" }),
     discord: officePager(asks, { feature: "discord", name: "Discord" }),
     telegram: officePager(asks, { feature: "telegram", name: "Telegram" }),
+    gmail: officePager(asks, { feature: "gmail", name: "Gmail" }),
     schedules: officePager(
       asks,
       { feature: "schedules", name: "Schedules" },
@@ -1678,6 +1692,57 @@ export function createManagers(
     },
     now: () => Date.now(),
   });
+  gmailRoutes = createGmailRoutes({
+    stateRoot: STATE_ROOT,
+    now: () => Date.now(),
+    newId: () => `g_${randomBytes(4).toString("hex")}`,
+    agent: (agentId) => {
+      const info = agentManager.getAgent(agentId);
+      return info
+        ? { userId: info.userId, access: agentAccessOf(info), name: info.name }
+        : null;
+    },
+    agentsRestored: deps.agentsRestored,
+    isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
+    memberReachesAgentRoom: (userId, agentId) =>
+      deps.memberReachesAgentRoom(userId, agentId),
+    onChange: (userId) => messagesChanged.changed(userId),
+  });
+  fitRoutes.push({
+    name: "gmail",
+    checkAgent: (agentId) => gmailRoutes.checkAgent(agentId),
+  });
+  gmailSupervisor = createGmailSupervisor({
+    stateRoot: STATE_ROOT,
+    clock: telegramClock,
+    google: createGoogleApi({ fetch, now: () => Date.now() }),
+    publicOrigin: () => buildPublicOrigin().origin,
+    randomToken: () => randomBytes(32).toString("base64url"),
+    routes: {
+      rows: (userId) => gmailRoutes.rows(userId),
+      check: (userId, route) => gmailRoutes.check(userId, route),
+      labelsNow: (userId, labels) => gmailRoutes.labelsNow(userId, labels),
+    },
+    log: (userId) => inboundLog(userId, GMAIL_APP),
+    deliver: (userId, route, text, notes) =>
+      deliverMessages(GMAIL_APP, GMAIL_APP, { userId, route, text, notes }),
+    forget: (userId) => {
+      const waiting = new Set(messageLog.removeSource(userId, GMAIL_APP));
+      if (waiting.size > 0) agentManager.cancelDeliveries(waiting);
+    },
+    paused: bridgePaused,
+    assertMemberOpen,
+    memberName: (userId) => getUserById(userId)?.name ?? "the member",
+    emitStatus: (userId, gmail) => {
+      liveEmit("gmail_status", { gmail }, { userId });
+    },
+    onError: (userId, error) => {
+      console.error(
+        `[gmail] ${userId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    },
+    pager: officePagers.gmail,
+  });
   telegramReplies = createTelegramReplies({
     routes: telegramRoutes,
     agent: (agentId) => {
@@ -1741,6 +1806,7 @@ export function createManagers(
       if (discordRoutes.rowMember(agentId, routeId)) return "discord";
       if (whatsappRoutes.rowMember(agentId, routeId)) return "whatsapp";
       if (telegramRoutes.rowMember(agentId, routeId)) return "telegram";
+      if (gmailRoutes.rowMember(agentId, routeId)) return "gmail";
       return null;
     },
     routesOf: {

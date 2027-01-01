@@ -1,4 +1,4 @@
-// WhatsApp, Telegram and Discord.
+// WhatsApp, Telegram, Gmail and Discord.
 
 import {
   MESSAGING_EDIT_PLAIN_TEXT_PARAMS,
@@ -42,6 +42,16 @@ import type {
   TelegramRouteCreateReq,
   TelegramRouteUpdateReq,
 } from "../../../shared/telegram.ts";
+import type {
+  GmailFinishReq,
+  GmailLabel,
+  GmailRoute,
+  GmailRouteCreateReq,
+  GmailRouteUpdateReq,
+  GmailSignInReq,
+  GmailSignInRes,
+  GmailStatus,
+} from "../../../shared/gmail.ts";
 import {
   type RouteDef,
   defineRoute,
@@ -296,6 +306,97 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/telegram/routes/:routeId",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+
+  // The member's Gmail mailbox and its routes (task 1afcdfba): the caller's
+  // own. The sign-in, its callback and its finish are the member's own, by
+  // cookie; the rest has the Telegram routes' gate. No answer carries the key.
+  defineRoute<void, GmailStatus | null>({
+    opId: "gmail.status",
+    method: "GET",
+    path: "/api/gmail",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<GmailSignInReq, GmailSignInRes>({
+    opId: "gmail.signIn",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/gmail/sign-in",
+    auth: member(cap("user:self", "authenticated")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+  defineRoute<void, void>({
+    opId: "gmail.callback",
+    method: "GET",
+    path: "/api/gmail/callback",
+    query: ["state", "code", "error", "scope", "iss", "authuser", "prompt"],
+    auth: member(cap("user:self", "authenticated")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: ["gmail_status"],
+  }),
+  defineRoute<GmailFinishReq, GmailStatus>({
+    opId: "gmail.finish",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/gmail/sign-in/finish",
+    auth: member(cap("user:self", "authenticated")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: ["gmail_status"],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "gmail.disconnect",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "DELETE",
+    path: "/api/gmail",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: ["gmail_status"],
+  }),
+  defineRoute<void, GmailLabel[]>({
+    opId: "gmail.labels",
+    method: "GET",
+    path: "/api/gmail/labels",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<void, GmailRoute[]>({
+    opId: "gmailRoutes.list",
+    method: "GET",
+    path: "/api/gmail/routes",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<GmailRouteCreateReq, GmailRoute>({
+    opId: "gmailRoutes.create",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/gmail/routes",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+  defineRoute<GmailRouteUpdateReq, GmailRoute>({
+    opId: "gmailRoutes.update",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "PATCH",
+    path: "/api/gmail/routes/:routeId",
+    auth: member(cap("integration:manage", "discordSelf")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "gmailRoutes.delete",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "DELETE",
+    path: "/api/gmail/routes/:routeId",
     auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],

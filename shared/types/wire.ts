@@ -14,6 +14,7 @@ import type { PresencePage } from "../presence-pages.ts";
 import type { RoomDecor } from "../room-decor.ts";
 import type { RoomSkin } from "../room-skins.ts";
 import type { TelegramBot } from "../telegram.ts";
+import type { GmailStatus } from "../gmail.ts";
 import type { WhatsAppStatus } from "../whatsapp.ts";
 import type {
   AgentChoiceInteraction,
@@ -294,6 +295,7 @@ export type ServerMessage =
   | { type: "whatsapp_status"; status: WhatsAppStatus }
   | { type: "discord_status"; bots: DiscordBot[] }
   | { type: "telegram_status"; bot: TelegramBot | null }
+  | { type: "gmail_status"; gmail: GmailStatus | null }
   | { type: "messages_changed" }
   | { type: "session_context"; context: SessionContext }
   // totalOnlineUsers counts distinct userIds across ALL live presence

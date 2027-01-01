@@ -61,7 +61,7 @@
     {
       "path": "server/admin-socket.ts",
       "symbols": {
-        "handleRevoke": "428e22285ff9c90da18e34189e42ad081c2d2cc3cc05708289526a704b5d4323"
+        "handleRevoke": "e84c4775d2d04b3df4658b22e7422564c7f2d363fe5b16c3248c826a331080ba"
       }
     },
     {
@@ -96,7 +96,7 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "b9919e6f959c0a01a127edc2b59413fa08a78fddfd56b334fa68eaac4f1fdab2",
+        "createUsersRoutes": "a95d3909191c671ca2fbdec6e85959906cfea51d398dd2560aa9fe242d96f2fe",
         "turnOffMemberRecords": "cb86b5b50088e4f471b606026575ffa08bf1a99501e42092772bdee527a72b9a",
         "turnOffScheduleOf": "14f0db2f64fa08e704f726b27dcb45ad935622068e368f73323a3fe634d93eb7",
         "passMemberRecordsToHeir": "99cf22b36d6893123294fd4998f203edd5d13bbf41cd114933359035a4d897aa"
@@ -105,7 +105,7 @@
     {
       "path": "server/office-sign-out.ts",
       "symbols": {
-        "signOutEnds": "d1c9d168ded771a493d57ae9f070df8adf671ab91755bcad1cad4f04819217f1"
+        "signOutEnds": "0de51c068f2ae2d71cc3fbd7be8035b6db6cf56b3c4ba98cd9edf6fe2cd74659"
       }
     },
     {
@@ -199,6 +199,18 @@
         "removeMemberDir": "89750831f465912a7da5c9ab2dc1f57c578a9cdd4a483ee38003c6d93550b350",
         "removeSession": "cb49721dab6d921475978d4963e82e1713a9869427964cc29f24840d5ba23923",
         "listMemberDirs": "0882524f9c0671abad0f91793dcc171c3b5d5fe31f4bc85887d28f215bd582be"
+      }
+    },
+    {
+      "path": "server/gmail/supervisor.ts",
+      "symbols": {
+        "createGmailSupervisor": "c8965fae2bcd08fc88f325b19cc0f891dd4fba095fdc4946c00021be29dd7cc5"
+      }
+    },
+    {
+      "path": "server/gmail/store.ts",
+      "symbols": {
+        "removeGmailMember": "aad3bbbcc52773cbf128ab267fe4aeeafb720b6948cea0771359c53a64151177"
       }
     },
     {

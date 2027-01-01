@@ -121,6 +121,7 @@ export const MOVE_CARRIED_UNITS = [
   "whatsapp-sessions",
   "discord-bots",
   "telegram-bots",
+  "gmail-accounts",
   "pager-discord-webhooks",
   "legacy-tls-key",
   "browser-profile",

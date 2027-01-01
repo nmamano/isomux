@@ -215,6 +215,7 @@ const { removal } = createRemoval({
   whatsappSupervisor: { removeMember: () => pause("unlink") },
   discordSupervisor: { removeMember: later },
   telegramSupervisor: { disconnect: quiet },
+  gmailSupervisor: { disconnect: quiet },
   removeMemberSkillFolders: quiet,
   providerAccounts: { signOutRemovedMember: later },
   signOutOpenCodeProfiles: later,

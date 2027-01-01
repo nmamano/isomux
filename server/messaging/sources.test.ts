@@ -87,6 +87,7 @@ function harness() {
               h.tgChats.map((c) => ({ ...c, type: "group", title: c.chat })),
             ),
         },
+        gmail: { status: () => null, routes: () => [] },
       },
       U,
     );

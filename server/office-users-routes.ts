@@ -73,6 +73,7 @@ import {
   webPushStore,
   whatsappSupervisor,
   discordSupervisor,
+  gmailSupervisor,
   telegramSupervisor,
 } from "./office-managers.ts";
 import {
@@ -1415,6 +1416,9 @@ export function createUsersRoutes(
         await discordSupervisor.removeMember(target.id);
         // Stops their Telegram bot and deletes the token, routes and chats.
         telegramSupervisor.disconnect(target.id);
+        // Deletes the Google key, the routes and the log of their email, and
+        // ends the sign-in at Google.
+        gmailSupervisor.disconnect(target.id);
         removeMemberSkillFolders(target.id);
         // Their own Claude and Codex sign-ins, API keys and cloud entry (task
         // 548d607b). Another member's agent can still run a Claude session

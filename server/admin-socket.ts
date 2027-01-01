@@ -83,7 +83,7 @@ export interface AdminSocketDeps {
     pageWebhook: boolean;
     saved: boolean;
   };
-  // Disconnect the member's Telegram bot, Discord bots and WhatsApp, with
+  // Disconnect the member's Telegram bot, Discord bots, WhatsApp and Gmail, with
   // their chats. Beside revokeDevices, synchronous: the processes and the
   // WhatsApp logout end after it. `count`: what there was. `saved: false`: one
   // of them still works, or comes back at a restart.
@@ -574,7 +574,7 @@ export async function handleRevoke(
         ...(inside.bridges.saved
           ? []
           : [
-              "A chat bridge (Telegram, Discord or WhatsApp) could not be removed, so it still works or comes back at a restart.",
+              "A chat bridge (Telegram, Discord, WhatsApp or Gmail) could not be removed, so it still works or comes back at a restart.",
             ]),
         "Run the command again.",
       ].join(" "),

@@ -281,7 +281,7 @@ export interface MessagingRepliesDeps {
   routeApp(
     agentId: string,
     routeId: string,
-  ): "whatsapp" | "discord" | "telegram" | null;
+  ): "whatsapp" | "discord" | "telegram" | "gmail" | null;
   // Each app's live routes to the agent (WhatsAppRoutes, DiscordRoutes and
   // TelegramRoutes routesOf).
   routesOf: Record<
@@ -313,6 +313,12 @@ export function createMessagingReplies(
     code: "not_found",
     error: "no such route",
   };
+  const gmailReadOnly = {
+    ok: false,
+    status: 409,
+    code: "messaging_read_only",
+    error: "Gmail is read only: you cannot answer an email",
+  } as const;
   const given = (value: unknown) =>
     typeof value === "string" ? value : undefined;
 
@@ -355,7 +361,7 @@ export function createMessagingReplies(
     read(agentId, routeId, limit) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
-      if (app === "discord" || app === "telegram")
+      if (app !== "whatsapp")
         return {
           ok: false,
           status: 400,
@@ -368,6 +374,7 @@ export function createMessagingReplies(
     async reply(agentId, routeId, body) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
+      if (app === "gmail") return gmailReadOnly;
       const send = async (to: MessagingAppReplies) => {
         const res = await to.reply(agentId, routeId, body);
         noteReply(agentId, routeId, body, res);
@@ -387,6 +394,7 @@ export function createMessagingReplies(
     async change(agentId, routeId, change) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
+      if (app === "gmail") return gmailReadOnly;
       if (app === "whatsapp")
         return {
           ok: false,

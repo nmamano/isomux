@@ -34,6 +34,7 @@ import type { RoomDecor } from "../../shared/room-decor.ts";
 import type { WhatsAppStatus } from "../../shared/whatsapp.ts";
 import type { DiscordBot } from "../../shared/discord.ts";
 import type { TelegramBot } from "../../shared/telegram.ts";
+import type { GmailStatus } from "../../shared/gmail.ts";
 import type {
   LogEntry,
   AgentInfo,
@@ -223,6 +224,7 @@ export interface EventPayloads {
   // status (task 7fd44c30).
   discord_status: { bots: DiscordBot[] };
   telegram_status: { bot: TelegramBot | null };
+  gmail_status: { gmail: GmailStatus | null };
   // Recipient-scoped (by userId): the member's message log or the state of
   // their sources changed (server/messaging/changed-events.ts).
   messages_changed: Record<never, never>;
@@ -473,6 +475,10 @@ export const EVENT_REGISTRY = {
     projectionKey: { kind: "userId" },
   },
   telegram_status: {
+    audience: "recipient-scoped",
+    projectionKey: { kind: "userId" },
+  },
+  gmail_status: {
     audience: "recipient-scoped",
     projectionKey: { kind: "userId" },
   },

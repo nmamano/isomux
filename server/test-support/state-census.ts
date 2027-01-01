@@ -28,6 +28,7 @@ export const STATE_ENTRIES: Record<string, readonly AccessKind[] | null> = {
   whatsapp: ["chat-bridge"],
   discord: ["chat-bridge"],
   telegram: ["chat-bridge"],
+  gmail: ["chat-bridge"],
   "web-push.json": ["push"],
   "pager-settings.json": ["push"],
   // What agents use outside the office.

@@ -1,6 +1,7 @@
 // The message log (task eea114cc): one row for each message that a member's
 // contacts sent in a chat that has an agent, with what happened to it. No row
-// holds a message's text, a file's name or a sender's name.
+// holds a message's text or a file's name. Only a Gmail row names the sender
+// and the subject, and only its own member reads them.
 
 export const MESSAGE_RESULTS = [
   // In its burst, in the wait for its files, or in the agent's queue.
@@ -66,7 +67,7 @@ export type MessageAnswer = "draft" | "sent" | "approved" | "unknown";
 
 export interface MessageLogItem {
   id: number;
-  // "whatsapp", "discord:<bot>" or "telegram:<bot>".
+  // "whatsapp", "discord:<bot>", "telegram:<bot>" or "gmail".
   source: string;
   app: string;
   // The member's name for the route, when the message came.
@@ -84,6 +85,9 @@ export interface MessageLogItem {
   until?: number;
   answer?: MessageAnswer;
   // GET /api/messages/log only, never for an agent.
+  // Gmail only: the sender's name and address, and the subject.
+  sender?: string;
+  subject?: string;
   // With answer draft: the draft's ask.
   askId?: string;
   // The message in its app, or the contact's chat; absent when no link opens

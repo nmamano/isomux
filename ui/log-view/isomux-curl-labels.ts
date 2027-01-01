@@ -348,6 +348,13 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
     "/api/telegram/routes/*",
     "apiCall.messaging.telegramRoutesDelete",
   ],
+  ["GET", "/api/gmail", "apiCall.messaging.gmailStatus"],
+  ["DELETE", "/api/gmail", "apiCall.messaging.gmailDisconnect"],
+  ["GET", "/api/gmail/labels", "apiCall.messaging.gmailLabels"],
+  ["GET", "/api/gmail/routes", "apiCall.messaging.gmailRoutesList"],
+  ["POST", "/api/gmail/routes", "apiCall.messaging.gmailRoutesCreate"],
+  ["PATCH", "/api/gmail/routes/*", "apiCall.messaging.gmailRoutesUpdate"],
+  ["DELETE", "/api/gmail/routes/*", "apiCall.messaging.gmailRoutesDelete"],
   // Per-user Skill-menu counters (reachable by privileged agent tokens).
   ["GET", "/api/skill-usage", "apiCall.skillUsage.read"],
   // The Skills page routes (server/agent-reference/skills.md).

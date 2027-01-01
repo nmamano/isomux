@@ -63,6 +63,7 @@ const SPEC_AUDIENCES: Record<string, AudienceStrategy> = {
   // The member's own Discord bots and their status (task 7fd44c30).
   discord_status: "recipient-scoped",
   telegram_status: "recipient-scoped",
+  gmail_status: "recipient-scoped",
   // The member's own message log or sources changed (task eea114cc).
   messages_changed: "recipient-scoped",
   editor_external_change: "recipient-scoped",

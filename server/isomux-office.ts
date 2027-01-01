@@ -371,6 +371,7 @@ import {
   telegramConnectFailure,
   telegramHandlers,
 } from "./routes/handlers/telegram.ts";
+import { gmailHandlers } from "./routes/handlers/gmail.ts";
 import { discordHandlers } from "./routes/handlers/discord.ts";
 import { messagingHandlers } from "./routes/handlers/messaging.ts";
 import {
@@ -769,6 +770,8 @@ import {
   discordRoutes,
   telegramSupervisor,
   telegramRoutes,
+  gmailSupervisor,
+  gmailRoutes,
   messagingReplies,
   messageLog,
   messagesChanged,
@@ -1393,7 +1396,12 @@ function registerBootHooks(): void {
         changed.allowedRooms ||
         (changed.role && changed.previous.role === "owner")
       )
-        for (const routes of [whatsappRoutes, discordRoutes, telegramRoutes]) {
+        for (const routes of [
+          whatsappRoutes,
+          discordRoutes,
+          telegramRoutes,
+          gmailRoutes,
+        ]) {
           try {
             routes.checkMember(userId);
           } catch (err) {
@@ -2074,13 +2082,14 @@ function emitInvitesList(): void {
 const messageLogReads: MessageLogDeps = {
   list: (query) => messageLog.list(query),
   routesOf: (agentId) =>
-    [whatsappRoutes, discordRoutes, telegramRoutes].flatMap((routes) =>
-      routes
-        .routesOf(agentId, { readOnly: true })
-        .flatMap(({ id: routeId }) => {
-          const userId = routes.rowMember(agentId, routeId);
-          return userId ? [{ routeId, userId }] : [];
-        }),
+    [whatsappRoutes, discordRoutes, telegramRoutes, gmailRoutes].flatMap(
+      (routes) =>
+        routes
+          .routesOf(agentId, { readOnly: true })
+          .flatMap(({ id: routeId }) => {
+            const userId = routes.rowMember(agentId, routeId);
+            return userId ? [{ routeId, userId }] : [];
+          }),
     ),
   allOf: messageLogReadAllowed,
   // The live routes are read once for all rows of the read.
@@ -2092,6 +2101,8 @@ const messageLogReads: MessageLogDeps = {
       if (!r.dead) routes.set(r.id, { app: "discord", guildId: r.guildId });
     for (const r of telegramRoutes.rows(userId))
       if (!r.dead) routes.set(r.id, { app: "telegram", chat: r.chat });
+    for (const r of gmailRoutes.rows(userId))
+      if (!r.dead) routes.set(r.id, { app: "gmail" });
     return (row) => messageLink(row, routes.get(row.routeId) ?? null);
   },
   sources: (userId) =>
@@ -2118,6 +2129,10 @@ const messageLogReads: MessageLogDeps = {
           bot: (id) => telegramSupervisor.status(id),
           routes: (id) => telegramRoutes.rows(id),
           chatsSeen: (id) => telegramSupervisor.chatsSeen(id),
+        },
+        gmail: {
+          status: (id) => gmailSupervisor.status(id),
+          routes: (id) => gmailRoutes.rows(id),
         },
       },
       userId,
@@ -4116,6 +4131,23 @@ function buildExecutorDeps(
     telegramHandlers({
       supervisor: telegramSupervisor,
       routes: telegramRoutes,
+    }),
+  );
+
+  register(
+    gmailHandlers({
+      supervisor: gmailSupervisor,
+      routes: gmailRoutes,
+      auditSignIn: (ctx) =>
+        recordAudit({
+          actor: auditActor(
+            ctx.identity,
+            attributionFor(ctx.identity).createdBy,
+          ),
+          operation: "gmail.callback",
+          targets: [],
+          fields: [],
+        }),
     }),
   );
 
@@ -7108,7 +7140,12 @@ function runBackgroundBoot(
     // persisted agent back. The flag goes first: without it, the check marks
     // nothing. Each module skips a member whose file fails.
     agentsRestored = true;
-    for (const routes of [whatsappRoutes, discordRoutes, telegramRoutes]) {
+    for (const routes of [
+      whatsappRoutes,
+      discordRoutes,
+      telegramRoutes,
+      gmailRoutes,
+    ]) {
       try {
         routes.checkAll();
       } catch (err) {
@@ -7202,6 +7239,12 @@ function runBackgroundBoot(
     telegramSupervisor.boot();
   } catch {
     console.error("[telegram] the boot of the Telegram bots failed");
+  }
+  // The first check of each connected Gmail mailbox.
+  try {
+    gmailSupervisor.boot();
+  } catch {
+    console.error("[gmail] the boot of the Gmail mailboxes failed");
   }
 
   // Resume the repeat of open pages from their saved last attempt.
@@ -7477,6 +7520,8 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   await discordSupervisor?.shutdown();
   // Stops each Telegram long poll and waits for the open request to settle.
   await telegramSupervisor?.shutdown();
+  // A Gmail check that waits for Google hands nothing over any more.
+  await gmailSupervisor?.shutdown();
   // After the bridges, whose last messages still go to the log.
   messagesChanged?.stop();
   githubSync?.stop();

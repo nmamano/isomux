@@ -47,6 +47,7 @@ export const COPY_UNITS: Readonly<Record<string, CopyUnit>> = {
   "whatsapp-sessions": entered("whatsapp"),
   "discord-bots": entered("discord-bot"),
   "telegram-bots": entered("telegram-bot"),
+  "gmail-accounts": none("Each member connects their Gmail again."),
   "pager-discord-webhooks": entered("pager-webhook"),
   "web-push": none("Each device turns its notifications on again."),
   "legacy-tls-key": none("A new office has its own certificate."),

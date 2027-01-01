@@ -6697,6 +6697,13 @@ export function createAgentManager(deps: ManagerDeps) {
     return { ok: true, item };
   }
 
+  // Takes the waiting items with one of these log refs out of every queue.
+  function cancelDeliveries(refs: ReadonlySet<string>): void {
+    for (const [agentId, { messageQueue }] of agents)
+      for (const { id, logRef } of [...messageQueue])
+        if (logRef !== undefined && refs.has(logRef)) cancelQueued(agentId, id);
+  }
+
   // Steering action: stop whatever the agent is doing and flush the queue.
   // Mapped to the UI "Send now" button. No-op when the queue is empty so members
   // who hit it accidentally don't kill an in-flight turn for no reason.
@@ -10962,6 +10969,7 @@ export function createAgentManager(deps: ManagerDeps) {
     addApiTokenOutbound,
     addAgentOutbound,
     cancelQueued,
+    cancelDeliveries,
     readQueue,
     sendNow,
     sendMessage,

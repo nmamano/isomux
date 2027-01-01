@@ -91,6 +91,24 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
 
     body: async (b) => ({ agentId: await b.make("agent") }),
   },
+  "gmailRoutes.create": {
+    theirs: { agentId: { status: 400, why: "the agent of another member" } },
+
+    // The route that is there already comes with a mailbox.
+    body: async (b) => {
+      await b.make("gmailRoute");
+      return {
+        name: "walk",
+        agentId: await b.make("agent"),
+        match: { kind: "sender", value: `${fresh("walk")}.example` },
+      };
+    },
+  },
+  "gmailRoutes.update": {
+    theirs: { agentId: { status: 400, why: "the agent of another member" } },
+
+    body: async (b) => ({ agentId: await b.make("agent") }),
+  },
   "discordRoutes.create": {
     provenBy: {
       botId: "../discord/routes.test.ts",
@@ -190,6 +208,7 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
     body: async (b) => ({ askId: await b.make("ask") }),
   },
   "mcpOAuth.callback": { query: () => ({ state: "walk", code: "walk" }) },
+  "gmail.callback": { query: () => ({ state: "walk", error: "walk" }) },
   "providerAccounts.start": { body: () => ({ scope: "personal" }) },
   "providerAccounts.callback": {
     body: () => ({ scope: "personal", code: "walk" }),
@@ -246,6 +265,9 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
     reopen: true,
   },
   "telegram.disconnect": {
+    reopen: true,
+  },
+  "gmail.disconnect": {
     reopen: true,
   },
 };

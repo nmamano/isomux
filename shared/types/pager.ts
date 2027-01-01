@@ -32,7 +32,7 @@ export type PagerSource =
   // it.
   | {
       kind: "office";
-      feature: "whatsapp" | "discord" | "telegram";
+      feature: "whatsapp" | "discord" | "telegram" | "gmail";
       name: string; // the feature name, for display
       roomId: null;
     };

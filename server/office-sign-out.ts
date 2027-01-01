@@ -9,6 +9,7 @@ import {
   extensionService,
   pagerDelivery,
   pagerSettings,
+  gmailSupervisor,
   telegramSupervisor,
   webPushDelivery,
   webPushStore,
@@ -89,11 +90,17 @@ export const signOutEnds: Pick<
     const telegramEnded = done("the Telegram bot", () =>
       telegramSupervisor.disconnect(userId),
     );
+    const hadGmail = gmailSupervisor.status(userId) !== null;
+    const gmailEnded = done("Gmail", () => gmailSupervisor.disconnect(userId));
     const discord = discordSupervisor.endMember(userId);
     const whatsapp = whatsappSupervisor.endMember(userId);
     return {
-      count: (hadTelegram ? 1 : 0) + discord.count + whatsapp.count,
-      saved: telegramEnded && discord.saved && whatsapp.saved,
+      count:
+        (hadTelegram ? 1 : 0) +
+        (hadGmail ? 1 : 0) +
+        discord.count +
+        whatsapp.count,
+      saved: telegramEnded && gmailEnded && discord.saved && whatsapp.saved,
     };
   },
 

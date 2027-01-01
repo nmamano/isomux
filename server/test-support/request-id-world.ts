@@ -32,6 +32,11 @@ import {
   writeBot,
   writeRoutes as writeTelegramRoutes,
 } from "../telegram/store.ts";
+import {
+  readGmailRoutes,
+  writeAccount as writeGmailAccount,
+  writeGmailRoutes,
+} from "../gmail/store.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import {
   readRoutes as readWhatsAppRoutes,
@@ -904,6 +909,28 @@ const makers = {
         agentId: agent.id,
         createdAt: 1,
         replyMode: "ask",
+      },
+    ]);
+    return id;
+  },
+  gmailRoute: async (w, p) => {
+    const id = fresh(`${p.name.toLowerCase()}-gm`);
+    const agent = await spawnFor(w, p);
+    writeGmailAccount(w.srv.stateRoot, p.userId, {
+      clientId: "1-walk.apps.googleusercontent.com",
+      clientSecret: "walk",
+      keyType: "web",
+      refreshToken: "walk",
+      connectedAt: 1,
+    });
+    writeGmailRoutes(w.srv.stateRoot, p.userId, [
+      ...readGmailRoutes(w.srv.stateRoot, p.userId),
+      {
+        id,
+        name: p.mark,
+        agentId: agent.id,
+        match: { kind: "sender", value: `m${++counter}.example` },
+        createdAt: 1,
       },
     ]);
     return id;

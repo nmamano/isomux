@@ -100,7 +100,7 @@ The mutants (`Bugs`) and the `W_*` witnesses work as in `MadeByOwner.tla`.
 - **Each write of a sign-out can fail**, and a restart can come at any step. The answer reports what was not saved, and the claims do not hold for that part.
 - **The WhatsApp child ends after the sign-out**: it logs out, and then its folder goes. The member can sign in and link again before that.
 - **A removal ends the runs twice**: when the schedules turn off, and when they pass to the heir. An owner can start a run in between.
-- **One kind at a time.** `push` stands for the device store or the page webhook, `bot` for Telegram or Discord.
+- **One kind at a time.** `push` stands for the device store or the page webhook, `bot` for Telegram, Discord or a Gmail mailbox.
 
 The mutants (`Bugs`) and the `W_*` witnesses work as in `MadeByOwner.tla`. The mutants `end`, `inFlight` and `report` run for each way alone.
 

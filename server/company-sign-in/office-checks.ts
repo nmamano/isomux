@@ -16,6 +16,7 @@ import {
   officePager,
   pagerDelivery,
   scheduledMessageManager,
+  gmailSupervisor,
   telegramSupervisor,
   whatsappSupervisor,
 } from "../office-managers.ts";
@@ -85,7 +86,8 @@ const STANDING_JOBS: Readonly<Record<string, StandingJob>> = {
   WhatsApp: (userId, now) => followPause(whatsappSupervisor, userId, now),
   Discord: (userId, now) => followPause(discordSupervisor, userId, now),
   Telegram: (userId, now) => followPause(telegramSupervisor, userId, now),
-  // After the three bridges: the Messages page says that they are paused.
+  Gmail: (userId, now) => followPause(gmailSupervisor, userId, now),
+  // After the four apps: the Messages page says that they are paused.
   messages: (userId) => messagesChanged.changed(userId),
   pages: (userId, now) => {
     if (now !== "open") return;

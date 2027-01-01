@@ -1,0 +1,174 @@
+// Gmail as a source on the Messages page: a member connects one mailbox with
+// their own Google key, and the office reads it every few minutes through
+// Google's Gmail MCP server (server/gmail/). Read only: nothing is ever sent.
+// Design: internal-docs/gmail-source-design.md.
+
+// Gmail's id among the messaging apps (shared/messaging.ts), and its source in
+// the message log: a member has one mailbox.
+export const GMAIL_APP = "gmail";
+
+export const GMAIL_ROUTES_MAX = 50;
+export const GMAIL_ROUTE_NAME_MAX = 60;
+
+// The most characters of one email that an agent gets, and of one delivery,
+// both counted on the escaped JSON. A longer email is cut with a mark; a check
+// with more email makes more deliveries.
+export const GMAIL_EMAIL_MAX_CHARS = 8_000;
+export const GMAIL_DELIVERY_MAX_CHARS = 40_000;
+
+// What the log keeps of the sender and the subject.
+export const GMAIL_LOG_SENDER_MAX = 200;
+export const GMAIL_LOG_SUBJECT_MAX = 200;
+
+// Why the connection ended for good, until the member signs in again:
+//   signed_out   - Google ended the sign-in (revoked, a new password, 6 months
+//                  without use)
+//   key_deleted  - the member's key is gone at Google
+//   admin_policy - the company's Google admin does not allow it
+export type GmailDeadReason = "signed_out" | "key_deleted" | "admin_policy";
+
+// Google left emails out of the newest check that had any to leave out. The
+// counts are Google's, per reason, and can be too low.
+export interface GmailHeldBack {
+  at: number;
+  reasons: Record<string, number>;
+}
+
+// Times are epoch ms.
+//   connecting - no check has ended yet
+//   no_contact - no good check for longer than the checks are apart. until:
+//                the day's requests are used up, and it goes on then.
+export type GmailState =
+  | { state: "connecting" }
+  | { state: "connected" }
+  | { state: "no_contact"; since: number; until?: number }
+  | { state: "dead"; reason: GmailDeadReason; since: number };
+
+// A connected mailbox as its member sees it. The key never leaves the server.
+export interface GmailStatus {
+  // The mailbox's address as a sent email names it: to show, never to decide
+  // on. Absent when none was found.
+  address?: string;
+  connectedAt: number;
+  // The return address of the stored key, and the kind of the key.
+  keyType: GmailKeyType;
+  status: GmailState;
+  lastCheckAt?: number;
+  // When the newest email arrived, also of one with no route.
+  lastEmailAt?: number;
+  // The emails of the office's day that went to no agent.
+  others: number;
+  heldBack?: GmailHeldBack;
+}
+
+//   web     - Google sends the browser back to the office's https address
+//   desktop - Google sends it to 127.0.0.1, and the member pastes the address
+export type GmailKeyType = "web" | "desktop";
+
+// A key to sign in with. Without one the member signs in again with the stored
+// key.
+export interface GmailSignInReq {
+  clientId?: string;
+  clientSecret?: string;
+  keyType?: GmailKeyType;
+}
+
+// url: Google's sign-in page for the member's browser. redirectUri: the return
+// address that the key must name.
+export interface GmailSignInRes {
+  url: string;
+  redirectUri: string;
+}
+
+// The address that a Desktop key's sign-in ended on, as the member pastes it.
+export interface GmailFinishReq {
+  address: string;
+}
+
+// Why a sign-in did not connect. A code, never copy: the UI words it.
+//   expired       - no such sign-in, or it is older than 10 minutes
+//   refused       - the member pressed Cancel
+//   wrong_account - another account than the one that made the key
+//   no_access     - the read permission or the lasting sign-in is missing
+//   key_refused   - Google does not know the key, or its secret is wrong
+//   admin_policy  - the company's Google admin does not allow it
+//   check_failed  - Google did not answer
+export type GmailSignInError =
+  | "expired"
+  | "refused"
+  | "wrong_account"
+  | "no_access"
+  | "key_refused"
+  | "admin_policy"
+  | "check_failed";
+
+export const GMAIL_TABS = [
+  "primary",
+  "updates",
+  "promotions",
+  "social",
+  "forums",
+] as const;
+export type GmailTab = (typeof GMAIL_TABS)[number];
+
+// Which emails a route takes. The first kind that fits wins, in this order.
+//   sender - an address, or a domain with its subdomains
+//   label  - one of the member's labels, by its id; name is Gmail's own now
+//   tab    - a tab of the inbox, as Gmail shows it to the member
+export type GmailMatch =
+  | { kind: "sender"; value: string }
+  | { kind: "label"; labelId: string; name: string }
+  | { kind: "tab"; tab: GmailTab };
+
+// Why a route delivers nothing now: the codes of the other apps' routes, and
+// a label that is gone.
+export type GmailRouteProblem =
+  | "agent_gone"
+  | "agent_not_yours"
+  | "agent_chat_only"
+  | "agent_out_of_rooms"
+  | "label_gone";
+
+export interface GmailRoute {
+  id: string;
+  name: string;
+  agentId: string;
+  match: GmailMatch;
+  createdAt: number;
+  // Kept until an update passes the check. Its emails stay with it: they get a
+  // refused row and go to no other route.
+  dead?: GmailRouteProblem;
+}
+
+export interface GmailRouteCreateReq {
+  name: string;
+  agentId: string;
+  match: GmailMatch;
+}
+
+export interface GmailRouteUpdateReq {
+  name?: string;
+  agentId?: string;
+  match?: GmailMatch;
+}
+
+// One of the member's own labels, as GET /api/gmail/labels lists it.
+export interface GmailLabel {
+  id: string;
+  name: string;
+}
+
+const DOMAIN = "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9-]{2,63}";
+const DOMAIN_RE = new RegExp(`^${DOMAIN}$`);
+const ADDRESS_RE = new RegExp(
+  `^[a-z0-9.!#$%&'*+/=?^_\`{|}~-]{1,64}@${DOMAIN}$`,
+);
+// The most characters of a domain name.
+const DOMAIN_MAX = 253;
+
+// An address or a domain in lower case, or null when it is neither.
+export function normaliseGmailSender(value: string): string | null {
+  const sender = value.trim().toLowerCase().replace(/^@/, "");
+  if (sender.length > DOMAIN_MAX + 65) return null;
+  return DOMAIN_RE.test(sender) || ADDRESS_RE.test(sender) ? sender : null;
+}

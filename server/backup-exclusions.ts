@@ -206,6 +206,12 @@ export const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
     id: "telegram-bots",
     archivePatterns: (root) => rootedDirectory(root, "telegram"),
   },
+  // Members' Google keys and Gmail sign-ins, with their routes. After a
+  // restore, members connect their Gmail again.
+  {
+    id: "gmail-accounts",
+    archivePatterns: (root) => rootedDirectory(root, "gmail"),
+  },
   // The pager's Discord webhook URLs. After a restore, each member enters
   // theirs again.
   {

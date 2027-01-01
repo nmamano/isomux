@@ -77,6 +77,7 @@ export const PATH_FIELDS: Record<string, FieldClass> = {
   "runs messages/:logEntryId": item("runLogEntry"),
   "whatsapp routes/:routeId": item("whatsappRoute"),
   "telegram routes/:routeId": item("telegramRoute"),
+  "gmail routes/:routeId": item("gmailRoute"),
   "discord routes/:routeId": item("discordRoute"),
   "messaging routes/:routeId": item("agentRoute"),
   "agents files/:filename": item("agentFile"),
@@ -98,6 +99,12 @@ const OWN_KEY = because(
 // itself.
 const PLAIN = [
   "",
+  "authuser",
+  "error",
+  "iss",
+  "prompt",
+  "match.name",
+  "match.value",
   "step.scope",
   "step.email",
   "step.avatarColor",
@@ -373,6 +380,7 @@ export const FIELDS: Record<string, FieldClass> = {
   ),
   discordUserId: OUTSIDE,
   "messaging.reply replyTo": OUTSIDE,
+  "match.labelId": OUTSIDE,
   "oauth.clientId": OUTSIDE,
   clientId: OUTSIDE,
   "entry.projectId": OUTSIDE,

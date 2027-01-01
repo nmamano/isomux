@@ -100,6 +100,7 @@ export const WS_PUSH_AREA = {
   webhook_upserted: "webhooks",
   whatsapp_status: "environment",
   telegram_status: "environment",
+  gmail_status: "environment",
   messages_changed: "environment",
 } as const satisfies Record<WsPushKind, WsPushArea>;
 

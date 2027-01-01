@@ -1,0 +1,534 @@
+// Gmail through the real route table and server (task 1afcdfba): who may call
+// its routes, a sign-in from the page to Google and back, an email from the
+// mailbox to the log and its two readers, and the three ends of a connection.
+// The rules of a check are in server/gmail/checks.test.ts, those of a
+// connection in server/gmail/connection.test.ts.
+//
+// Seam: startTestServer() with the stand-in for Google under the office's own
+// Google client. A pause and its end start a check, so no test waits for the
+// five minutes.
+
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync } from "node:fs";
+import type {
+  GmailRoute,
+  GmailSignInRes,
+  GmailStatus,
+} from "../../shared/gmail.ts";
+import type {
+  MessageLogItem,
+  MessageLogPage,
+  MessageSourcesResult,
+} from "../../shared/message-log.ts";
+import { grantAt } from "../../shared/agent-access.ts";
+import { mintApiToken } from "../api-tokens.ts";
+import * as googleApi from "../gmail/google.ts";
+import { gmailMemberDir } from "../gmail/store.ts";
+import { mintAgentToken } from "../identity/tokens.ts";
+import * as managers from "../office-managers.ts";
+import { signOutEnds } from "../office-sign-out.ts";
+import { getUserByName } from "../users.ts";
+import { FakeBackend } from "./fake-backend.ts";
+import { FakeGoogle } from "./gmail-fake-api.ts";
+import { startTestServer, type TestServer } from "./harness.ts";
+
+let server: TestServer | null = null;
+const spies: { mockRestore(): void }[] = [];
+afterEach(async () => {
+  await server?.stop();
+  server = null;
+  for (const spy of spies.splice(0)) spy.mockRestore();
+});
+
+// The office's own supervisor, as its other parts reach it.
+const supervisor = () => managers.gmailSupervisor;
+
+interface Who {
+  session?: string;
+  bearer?: string;
+}
+async function call(
+  srv: TestServer,
+  method: string,
+  path: string,
+  who: Who,
+  body?: unknown,
+) {
+  const res = await srv.http(path, {
+    method,
+    redirect: "manual",
+    headers: {
+      ...(who.bearer ? { Authorization: `Bearer ${who.bearer}` } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(who.session ? { rawSessionId: who.session } : {}),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return {
+    status: res.status,
+    location: res.headers.get("location"),
+    body: (await res.json().catch(() => null)) as unknown,
+  };
+}
+
+// The code of a refusal.
+function errorOf(body: unknown): unknown {
+  const { error, code } = body as { error?: unknown; code?: unknown };
+  return code ?? (error as { code?: unknown } | undefined)?.code ?? error;
+}
+
+async function until(what: string, done: () => boolean | Promise<boolean>) {
+  const deadline = Date.now() + 1500;
+  while (!(await done())) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await Bun.sleep(10);
+  }
+}
+
+// Each turn writes a word and does not end.
+const parkingBackend = () =>
+  new FakeBackend({
+    session: {
+      onSend: (_t, _a, s) => s.push({ kind: "assistant_text", text: "..." }),
+    },
+  });
+
+// Morgan owns the office; Mia and Ned are members who see its first room. Mia
+// has a privileged agent and two standard ones.
+async function office(opts: { busy?: boolean } = {}) {
+  const google = new FakeGoogle(() => Date.now());
+  const real = googleApi.createGoogleApi;
+  spies.push(
+    spyOn(googleApi, "createGoogleApi").mockImplementation((deps) =>
+      real({ ...deps, fetch: google.fetch }),
+    ),
+  );
+  const srv = (server = await startTestServer(
+    opts.busy ? { fakeBackend: parkingBackend() } : {},
+  ));
+  const people = {
+    morgan: await srv.seedOwner("Morgan"),
+    mia: await srv.seedMember("Mia"),
+    ned: await srv.seedMember("Ned"),
+  };
+  const morgan = { session: people.morgan.rawSessionId };
+  const mia = { session: people.mia.rawSessionId };
+  const ned = { session: people.ned.rawSessionId };
+  const room = srv.agentManager.getRooms()[0].id;
+  for (const { username } of [people.mia, people.ned])
+    expect(
+      (
+        await call(srv, "PUT", `/api/users/${username}/access`, morgan, {
+          allowedRooms: [room],
+        })
+      ).status,
+    ).toBe(200);
+  const miaId = getUserByName(people.mia.username)!.id;
+  const spawn = async (name: string) => {
+    const agent = await srv.agentManager.spawn(
+      name,
+      srv.workDir,
+      "default",
+      undefined,
+      undefined,
+      room,
+      undefined,
+      undefined,
+      undefined,
+      people.mia.username,
+      "claude",
+      undefined,
+      miaId,
+    );
+    if (!agent) throw new Error(`spawn failed: ${name}`);
+    return agent;
+  };
+  const mail = await spawn("Mail");
+  const helper = await spawn("Helper");
+  const key = google.client();
+
+  const start = async () => {
+    const res = await call(srv, "POST", "/api/gmail/sign-in", mia, {
+      clientId: key.id,
+      clientSecret: key.secret,
+      keyType: "web",
+    });
+    expect(res.status).toBe(200);
+    const { url, redirectUri } = res.body as GmailSignInRes;
+    key.redirects.push(redirectUri);
+    return `/api/gmail/callback?${google.consent(url)}`;
+  };
+  // Connected, with a route of Primary to Mail.
+  const connect = async () => {
+    const back = await call(srv, "GET", await start(), mia);
+    expect(back.location).toContain("gmailSignIn=ok");
+    const made = await call(srv, "POST", "/api/gmail/routes", mia, {
+      name: "Primary",
+      agentId: mail.id,
+      match: { kind: "tab", tab: "primary" },
+    });
+    expect(made.status).toBeLessThan(300);
+    return made.body as GmailRoute;
+  };
+  const checkNow = () => {
+    supervisor().pause(miaId);
+    supervisor().resume(miaId);
+  };
+  const log = async () =>
+    ((await call(srv, "GET", "/api/messages/log", mia)).body as MessageLogPage)
+      .items;
+  // An email, once its row says `result`.
+  const email = async (result: MessageLogItem["result"]) => {
+    const sent = google.mail({
+      fromName: "Ana",
+      subject: "Your bill",
+      text: "Pay by Friday",
+      at: Date.now() + 1_000,
+    });
+    checkNow();
+    await until(`the email is ${result}`, async () =>
+      (await log()).some((r) => r.messageId === sent.id && r.result === result),
+    );
+    return sent;
+  };
+  return {
+    srv,
+    google,
+    key,
+    morgan,
+    mia,
+    ned,
+    miaId,
+    miaName: people.mia.username,
+    mail,
+    helper,
+    start,
+    connect,
+    email,
+    log,
+    privileged: { bearer: mintAgentToken(helper.id, miaId, true) },
+    standard: { bearer: mintAgentToken(mail.id, miaId, false) },
+  };
+}
+
+describe("gmail routes: who may call them", () => {
+  const CALLS = [
+    ["GET", "/api/gmail", undefined],
+    ["GET", "/api/gmail/labels", undefined],
+    ["GET", "/api/gmail/routes", undefined],
+    ["POST", "/api/gmail/routes", { name: "x" }],
+    ["PATCH", "/api/gmail/routes/g_none", { name: "x" }],
+    ["DELETE", "/api/gmail/routes/g_none", undefined],
+    ["DELETE", "/api/gmail", undefined],
+  ] as const;
+  const SIGN_IN = [
+    ["POST", "/api/gmail/sign-in", {}],
+    ["POST", "/api/gmail/sign-in/finish", { address: "http://127.0.0.1/?a=b" }],
+    ["GET", "/api/gmail/callback?state=x&code=y", undefined],
+  ] as const;
+
+  it("a standard agent and an API token get 403 on every one, and the mailbox stays", async () => {
+    const o = await office();
+    await o.connect();
+    const api = {
+      bearer: (
+        await mintApiToken({
+          userId: o.miaId,
+          name: "Mia API",
+          expiresInDays: null,
+        })
+      ).token,
+    };
+    for (const who of [o.standard, api])
+      for (const [method, path, body] of [...SIGN_IN, ...CALLS])
+        expect([
+          method,
+          path,
+          (await call(o.srv, method, path, who, body)).status,
+        ]).toEqual([method, path, 403]);
+    expect((await call(o.srv, "GET", "/api/gmail", o.mia)).body).toMatchObject({
+      keyType: "web",
+    });
+  });
+
+  it("the member's privileged agent reads and changes the routes; the sign-in stays the member's", async () => {
+    const o = await office();
+    const route = await o.connect();
+    const as = (method: string, path: string, body?: unknown) =>
+      call(o.srv, method, path, o.privileged, body);
+    for (const [method, path, body] of SIGN_IN)
+      expect([path, (await as(method, path, body)).status]).toEqual([
+        path,
+        403,
+      ]);
+    expect((await as("GET", "/api/gmail")).status).toBe(200);
+    expect((await as("GET", "/api/gmail/routes")).body).toMatchObject([
+      { id: route.id },
+    ]);
+    expect(
+      (await as("PATCH", `/api/gmail/routes/${route.id}`, { name: "Inbox" }))
+        .body,
+    ).toMatchObject({ name: "Inbox", agentId: o.mail.id });
+    expect((await as("DELETE", `/api/gmail/routes/${route.id}`)).status).toBe(
+      204,
+    );
+    expect((await as("GET", "/api/gmail/routes")).body).toEqual([]);
+  });
+
+  it("nobody sees or changes another member's mailbox, an office owner neither", async () => {
+    const o = await office();
+    const route = await o.connect();
+    for (const who of [o.morgan, o.ned]) {
+      expect((await call(o.srv, "GET", "/api/gmail", who)).body).toBeNull();
+      expect((await call(o.srv, "GET", "/api/gmail/routes", who)).body).toEqual(
+        [],
+      );
+      const path = `/api/gmail/routes/${route.id}`;
+      expect((await call(o.srv, "DELETE", path, who)).status).toBe(404);
+      expect(
+        (await call(o.srv, "DELETE", "/api/gmail", who)).status,
+      ).toBeLessThan(500);
+    }
+    expect(
+      (await call(o.srv, "GET", "/api/gmail/routes", o.mia)).body,
+    ).toMatchObject([{ id: route.id }]);
+  });
+});
+
+// The office looks at the routes itself: a read of them does too, so this asks
+// for the stored ones.
+it("gmail routes: one is dead as soon as the member cannot reach its agent", async () => {
+  const o = await office();
+  await o.connect();
+  const stored = () => managers.gmailRoutes.rows(o.miaId)[0];
+  const dead = () => stored().dead;
+  const rooms = (allowedRooms: string[]) =>
+    call(o.srv, "PUT", `/api/users/${o.miaName}/access`, o.morgan, {
+      allowedRooms,
+    });
+  const { agentManager } = o.srv;
+  const [first] = agentManager.getRooms();
+  const other = agentManager.createRoom("Other");
+
+  expect((await rooms([])).status).toBe(200);
+  expect(dead()).toBe("agent_out_of_rooms");
+  expect((await rooms([first.id])).status).toBe(200);
+  const fixed = await call(
+    o.srv,
+    "PATCH",
+    `/api/gmail/routes/${stored().id}`,
+    o.mia,
+    { agentId: o.mail.id },
+  );
+  expect(fixed.status).toBe(200);
+  expect(dead()).toBeUndefined();
+  agentManager.moveAgent(o.mail.id, other);
+  await until("the route is dead", () => dead() === "agent_out_of_rooms");
+});
+
+describe("gmail: a sign-in through the office", () => {
+  it("connects the member who began it, in their own browser, once", async () => {
+    const o = await office();
+    const path = await o.start();
+    const flag = async (who: Who) =>
+      new URL(
+        (await call(o.srv, "GET", path, who)).location ?? "http://none",
+        "http://office",
+      ).searchParams.get("gmailSignIn");
+    expect(await flag(o.ned)).toBe("expired");
+    expect((await call(o.srv, "GET", "/api/gmail", o.ned)).body).toBeNull();
+    expect(await flag(o.mia)).toBe("ok");
+    expect(await flag(o.mia)).toBe("expired");
+    // One line in the audit log: the refused calls connected nothing.
+    const audit = await call(
+      o.srv,
+      "GET",
+      "/api/audit-log?operation=gmail.callback",
+      o.morgan,
+    );
+    expect((audit.body as { items: unknown[] }).items.length).toBe(1);
+  });
+
+  it("never gives the key or the sign-in back", async () => {
+    const o = await office();
+    await o.connect();
+    for (const path of [
+      "/api/gmail",
+      "/api/gmail/routes",
+      "/api/gmail/labels",
+      "/api/messages/sources",
+    ]) {
+      const res = await call(o.srv, "GET", path, o.mia);
+      expect([path, res.status]).toEqual([path, 200]);
+      expect([
+        path,
+        /GOCSPX|ya29|1\/\/0/.test(JSON.stringify(res.body)),
+      ]).toEqual([path, false]);
+    }
+  });
+
+  it("with a Desktop key ends on the address that the member pastes", async () => {
+    const o = await office();
+    const started = await call(o.srv, "POST", "/api/gmail/sign-in", o.mia, {
+      clientId: o.key.id,
+      clientSecret: o.key.secret,
+      keyType: "desktop",
+    });
+    const { url, redirectUri } = started.body as GmailSignInRes;
+    expect(new URL(redirectUri).hostname).toBe("127.0.0.1");
+    const finish = (address: string) =>
+      call(o.srv, "POST", "/api/gmail/sign-in/finish", o.mia, { address });
+    for (const bad of ["", "not an address", redirectUri])
+      expect([bad, (await finish(bad)).status]).toEqual([bad, 400]);
+    const done = await finish(`${redirectUri}?${o.google.consent(url)}`);
+    expect(done.status).toBe(200);
+    expect(done.body as GmailStatus).toMatchObject({ keyType: "desktop" });
+  });
+});
+
+describe("gmail: an email through the office", () => {
+  it("reaches the agent as outside data; the member's log names the sender and the subject, an agent's does not", async () => {
+    const o = await office();
+    const route = await o.connect();
+    const sent = await o.email("delivered");
+    const [row] = await o.log();
+    expect(row).toMatchObject({
+      source: "gmail",
+      app: "gmail",
+      chat: "Primary",
+      routeId: route.id,
+      agentId: o.mail.id,
+      subject: "Your bill",
+    });
+    expect(row.sender).toContain("ana@shop.example");
+    expect(row.url).toContain(sent.id);
+
+    const prompts = o.srv.fakeBackend.sessions
+      .flatMap((s) => s.sent)
+      .map((m) => m.text);
+    const prompt = prompts.find((p) => p.includes("Pay by Friday"));
+    expect(prompt).toContain("[Gmail ");
+    expect(prompt).toContain("<messaging-data>");
+
+    const agents: (() => Who)[] = [
+      () => o.standard,
+      () => o.privileged,
+      // Below Standard it reads the rows of its own routes alone. Its new
+      // token ends the one of o.standard.
+      () => ({ bearer: mintAgentToken(o.mail.id, o.miaId, grantAt("office")) }),
+    ];
+    for (const who of agents) {
+      const res = await call(o.srv, "GET", "/api/messaging/log", who());
+      const items = (res.body as MessageLogPage).items;
+      expect(items.map((i) => i.messageId)).toEqual([sent.id]);
+      expect(JSON.stringify(items)).not.toMatch(/shop\.example|bill/i);
+    }
+  });
+
+  it("is in the sources of the member's page, with its time and no count of chats", async () => {
+    const o = await office();
+    await o.connect();
+    const sent = await o.email("delivered");
+    const res = await call(o.srv, "GET", "/api/messages/sources", o.mia);
+    const source = (res.body as MessageSourcesResult).sources.find(
+      (s) => s.id === "gmail",
+    );
+    expect(source).toMatchObject({ lastAt: sent.at });
+    expect(source?.others).toBeUndefined();
+  });
+
+  it("takes no reply: the agent's reply on its route is refused, and nothing goes to Google", async () => {
+    const o = await office();
+    const route = await o.connect();
+    await o.email("delivered");
+    const calls = o.google.calls.length;
+    const messages = `/api/messaging/routes/${route.id}/messages`;
+    for (const [method, path] of [
+      ["POST", messages],
+      ["PATCH", `${messages}/19b1`],
+    ]) {
+      const res = await call(o.srv, method, path, o.standard, { text: "Paid" });
+      expect([method, res.status, errorOf(res.body)]).toEqual([
+        method,
+        409,
+        "messaging_read_only",
+      ]);
+    }
+    expect(o.google.calls.length).toBe(calls);
+  });
+});
+
+it("gmail: a restarted office goes on with the mailbox by itself", async () => {
+  const o = await office();
+  await o.connect();
+  await o.email("delivered");
+  const sent = o.google.mail();
+  const next = (server = await o.srv.restart());
+  await until("the email arrives", async () => {
+    const { body } = await call(next, "GET", "/api/messages/log", o.mia);
+    return (body as MessageLogPage).items.some(
+      (r) => r.messageId === sent.id && r.result === "delivered",
+    );
+  });
+});
+
+describe("gmail: the end of a connection", () => {
+  // Mail is in a turn that does not end, so the next email waits in its queue.
+  async function waiting() {
+    const o = await office({ busy: true });
+    await o.connect();
+    await o.email("delivered");
+    await o.email("waiting");
+    const queue = () =>
+      call(o.srv, "GET", `/api/agents/${o.mail.id}/queue`, o.mia).then(
+        (r) => (r.body as { queue: unknown[] }).queue.length,
+      );
+    expect(await queue()).toBe(1);
+    return { ...o, queue };
+  }
+
+  it("a disconnect takes the waiting email out of the queue and leaves no file and no row", async () => {
+    const o = await waiting();
+    expect((await call(o.srv, "DELETE", "/api/gmail", o.mia)).status).toBe(204);
+    expect(await o.queue()).toBe(0);
+    expect(await o.log()).toEqual([]);
+    expect(existsSync(gmailMemberDir(o.srv.stateRoot, o.miaId))).toBe(false);
+    expect((await call(o.srv, "GET", "/api/gmail", o.mia)).body).toBeNull();
+    await until("the revoke", () => o.google.revoked.length === 1);
+  });
+
+  it("the member's sign-out everywhere ends it in the same step", async () => {
+    const o = await office();
+    await o.connect();
+    await o.email("delivered");
+    expect(signOutEnds.endChatBridges(o.miaId)).toEqual({
+      count: 1,
+      saved: true,
+    });
+    expect(existsSync(gmailMemberDir(o.srv.stateRoot, o.miaId))).toBe(false);
+    expect(await o.log()).toEqual([]);
+    await until("the revoke", () => o.google.revoked.length === 1);
+  });
+
+  it("the removal of the member does the same", async () => {
+    const o = await waiting();
+    const removed = await call(
+      o.srv,
+      "DELETE",
+      `/api/users/${o.miaName}`,
+      o.morgan,
+    );
+    expect(removed.status).toBeLessThan(300);
+    expect(existsSync(gmailMemberDir(o.srv.stateRoot, o.miaId))).toBe(false);
+    const queue = o.srv.agentManager.getAgent(o.mail.id)
+      ? await call(
+          o.srv,
+          "GET",
+          `/api/agents/${o.mail.id}/queue`,
+          o.morgan,
+        ).then((r) => JSON.stringify(r.body))
+      : "";
+    expect(queue).not.toContain("Pay by Friday");
+    await until("the revoke", () => o.google.revoked.length === 1);
+  });
+});

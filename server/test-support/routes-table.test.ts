@@ -630,6 +630,21 @@ const SPEC_ROUTE_CONTRACT: Record<
   "telegramRoutes.create": { caps: ["integration:manage"], emits: [] },
   "telegramRoutes.update": { caps: ["integration:manage"], emits: [] },
   "telegramRoutes.delete": { caps: ["integration:manage"], emits: [] },
+  // The member's own Gmail and its routes, as Telegram's. The sign-in is the
+  // member's own.
+  "gmail.status": { caps: ["integration:manage"], emits: [] },
+  "gmail.signIn": { caps: ["user:self"], emits: [] },
+  "gmail.callback": { caps: ["user:self"], emits: ["gmail_status"] },
+  "gmail.finish": { caps: ["user:self"], emits: ["gmail_status"] },
+  "gmail.disconnect": {
+    caps: ["integration:manage"],
+    emits: ["gmail_status"],
+  },
+  "gmail.labels": { caps: ["integration:manage"], emits: [] },
+  "gmailRoutes.list": { caps: ["integration:manage"], emits: [] },
+  "gmailRoutes.create": { caps: ["integration:manage"], emits: [] },
+  "gmailRoutes.update": { caps: ["integration:manage"], emits: [] },
+  "gmailRoutes.delete": { caps: ["integration:manage"], emits: [] },
   // The member's own Discord bots and routes (task 7fd44c30): never an
   // agent, an API token or an owner acting for them. A connect or a
   // disconnect changes the bots the member's card shows.

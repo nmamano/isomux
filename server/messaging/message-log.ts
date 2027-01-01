@@ -45,6 +45,9 @@ export interface MessageNote {
   // role context: why it did not count. role unreadable: why it cannot be
   // read. Kept with the row while it waits.
   reason?: SkipReason | UnreadableReason;
+  // Gmail only: who wrote, and the subject. For the member's own read alone.
+  sender?: string;
+  subject?: string;
 }
 
 // The chat a row is written for.
@@ -178,6 +181,9 @@ export interface MessageLog {
   // The waiting rows of earlier runs. Gives the refs that wait for a resume.
   settleAtBoot(facts: MessageLogBootFacts): { agentId: string; ref: string }[];
   removeMember(userId: string): void;
+  // Every row of one source of the member, for an app that keeps nothing after
+  // its disconnect. Gives the refs of its deliveries that still wait.
+  removeSource(userId: string, source: string): string[];
   list(query: MessageLogQuery): MessageLogPage;
   summary(
     userId: string,
@@ -221,6 +227,8 @@ interface Row {
   answer: MessageAnswer | null;
   ask_id: string | null;
   ref: string | null;
+  sender: string | null;
+  subject: string | null;
 }
 
 // How many of a route's newest rows a reply that names no message can go on:
@@ -308,13 +316,14 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
     run(
       db,
       `INSERT INTO message_log(member,source,route_id,chat,place,key,message_id,
-         at,agent_id,agent_name,role,note,result,reason,ref,run)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         at,agent_id,agent_name,role,note,result,reason,ref,run,sender,subject)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member,source,place,key) DO UPDATE SET
          route_id=excluded.route_id, chat=excluded.chat, at=excluded.at,
          agent_id=excluded.agent_id, agent_name=excluded.agent_name,
          role=excluded.role, note=excluded.note, result=excluded.result,
-         reason=excluded.reason, ref=excluded.ref, run=excluded.run
+         reason=excluded.reason, ref=excluded.ref, run=excluded.run,
+         sender=excluded.sender, subject=excluded.subject
        ${onlyIf ? `WHERE ${onlyIf}` : ""}`,
       chat.userId,
       chat.source,
@@ -332,6 +341,8 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       state.reason ?? null,
       state.ref ?? null,
       deps.run,
+      note.sender ?? null,
+      note.subject ?? null,
     );
   }
 
@@ -451,7 +462,8 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       .all(...args, limit) as Row[];
   }
 
-  // askId and url are on the member's own read alone (query.linkOf).
+  // askId, url, sender and subject are on the member's own read alone
+  // (query.linkOf).
   function itemOf(row: Row, query: MessageLogQuery): MessageLogItem {
     const wait: QueueWait | null =
       row.result !== "waiting"
@@ -486,6 +498,8 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
         ? { askId: row.ask_id }
         : {}),
       ...(url !== undefined ? { url } : {}),
+      ...(query.linkOf && row.sender !== null ? { sender: row.sender } : {}),
+      ...(query.linkOf && row.subject !== null ? { subject: row.subject } : {}),
     };
   }
 
@@ -665,6 +679,27 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       write("a member's removal", (db) =>
         run(db, "DELETE FROM message_log WHERE member=?", userId),
       );
+    },
+
+    removeSource(userId, source) {
+      const refs: string[] = [];
+      write("a source's removal", (db) => {
+        const rows = db
+          .query(
+            `SELECT DISTINCT ref FROM message_log
+             WHERE member=? AND source=? AND result='waiting'
+               AND ref IS NOT NULL`,
+          )
+          .all(userId, source) as { ref: string }[];
+        refs.push(...rows.map((r) => r.ref));
+        run(
+          db,
+          "DELETE FROM message_log WHERE member=? AND source=?",
+          userId,
+          source,
+        );
+      });
+      return refs;
     },
 
     // Each query reads its own index, so an open page can ask after each

@@ -2,11 +2,11 @@
 (***************************************************************************)
 (* What two events end. The emergency sign-out of the admin socket: where  *)
 (* the member's pages go ("push": devices and the page webhook), their     *)
-(* bots ("bot": Telegram, Discord) and their WhatsApp link ("wa"). The     *)
-(* member removal: a run of their schedule that is in flight.              *)
+(* bots ("bot": Telegram, Discord, and a Gmail mailbox) and their WhatsApp *)
+(* link ("wa"). The member removal: a run of their schedule in flight.     *)
 (* Copies: server/office-sign-out.ts, server/admin-socket.ts,              *)
 (* server/web-push-store.ts, server/pager-settings.ts,                     *)
-(* server/{telegram,discord,whatsapp}/supervisor.ts,                       *)
+(* server/{telegram,discord,whatsapp,gmail}/supervisor.ts,                 *)
 (* server/office-users-routes.ts, server/cronjob-manager.ts,               *)
 (* server/cronjob-run-session.ts.                                          *)
 (* See formal/sign-in/README.md.                                           *)
@@ -59,7 +59,7 @@ Ask(w, id) ==
   /\ UNCHANGED <<sess, mem, disk, stale, child, clean, cut, old, bad>> /\ UNCHANGED runVars
 
 \* The write after the wait. A connect from before a sign-out is refused there
-\* (`disconnects`, `ends`, `gen`, authorizeAtWrite). A link waits for the old
+\* (`disconnects`, `changes`, `ends`, `gen`, authorizeAtWrite). A link waits for the old
 \* child first (stopChild); no claim here depends on that.
 Land(p) ==
   /\ p \in pend /\ Has("inFlight") => p \notin stale

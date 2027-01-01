@@ -1018,6 +1018,14 @@ describe("privileged agents", () => {
           "telegramRoutes.create",
           "telegramRoutes.update",
           "telegramRoutes.delete",
+          // The member's Gmail, as their Telegram. The sign-in is user:self.
+          "gmail.status",
+          "gmail.disconnect",
+          "gmail.labels",
+          "gmailRoutes.list",
+          "gmailRoutes.create",
+          "gmailRoutes.update",
+          "gmailRoutes.delete",
         ].sort(),
       );
     });

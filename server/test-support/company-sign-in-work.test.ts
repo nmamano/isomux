@@ -1,6 +1,6 @@
 // Company sign-in, what the office does for a member while nobody is there
 // (task ab6183d8, part 2, slice 2): their schedules, their agents' scheduled
-// messages, their webhooks, chat bridges and push.
+// messages, their webhooks, chat bridges, Gmail and push.
 //
 // What this freezes, in the real office: each kind stops at a hold and at a
 // refusal and goes on after it, and the office asks the member's standing of
@@ -10,6 +10,7 @@
 
 import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mintAgentToken } from "../identity/tokens.ts";
+import * as googleApi from "../gmail/google.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
@@ -40,6 +41,7 @@ import {
   warmUp,
 } from "./company-sign-in-fixture.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { FakeGoogle } from "./gmail-fake-api.ts";
 import { fakeTelegramApi } from "./telegram-fake-api.ts";
 import { browserDevice } from "./web-push-receiver.ts";
 
@@ -54,6 +56,12 @@ afterEach(async () => {
 async function annasOffice() {
   const sent = { discord: 0, push: 0 };
   undo.push(holdTimers());
+  const google = new FakeGoogle(() => Date.now());
+  const real = googleApi.createGoogleApi;
+  const spy = spyOn(googleApi, "createGoogleApi").mockImplementation((deps) =>
+    real({ ...deps, fetch: google.fetch }),
+  );
+  undo.push(() => spy.mockRestore());
   const o = await connectedOffice(["Anna"], newProvider(), {
     server: {
       fakeBackend: new FakeBackend({
@@ -96,7 +104,7 @@ async function annasOffice() {
   const other = await spawn("Other", idOf("Morgan"));
   startOfficeCompanyChecks();
   await companyCheckTurn();
-  return { ...o, sent, anna, agent, other };
+  return { ...o, sent, anna, agent, other, google };
 }
 type Office = Awaited<ReturnType<typeof annasOffice>>;
 
@@ -116,6 +124,20 @@ interface Kind {
 }
 
 const settled = () => Bun.sleep(40);
+
+// How many messages of a messaging app went to an agent from now on.
+function countDeliveries(o: Office): () => number {
+  let delivered = 0;
+  const enqueue = o.srv.agentManager.enqueueMessage;
+  const spy = spyOn(o.srv.agentManager, "enqueueMessage").mockImplementation(
+    (agentId, message) => {
+      if (message.sender.kind === "messaging") delivered += 1;
+      return enqueue(agentId, message);
+    },
+  );
+  undo.push(() => spy.mockRestore());
+  return () => delivered;
+}
 
 const KINDS: Kind[] = [
   {
@@ -226,22 +248,47 @@ const KINDS: Kind[] = [
     name: "a Telegram bridge",
     late: 1,
     async make(o) {
-      let delivered = 0;
-      const enqueue = o.srv.agentManager.enqueueMessage;
-      const spy = spyOn(
-        o.srv.agentManager,
-        "enqueueMessage",
-      ).mockImplementation((agentId, message) => {
-        if (message.sender.kind === "messaging") delivered += 1;
-        return enqueue(agentId, message);
-      });
-      undo.push(() => spy.mockRestore());
+      const delivered = countDeliveries(o);
       const group = telegramGroup(o, o.anna, o.agent.id);
       undo.push(group.restore);
       let n = 0;
       return {
         once: async () => group.say(`line ${++n}`),
-        done: () => delivered,
+        done: delivered,
+      };
+    },
+  },
+  {
+    name: "a Gmail mailbox",
+    late: 1,
+    async make(o) {
+      const { gmailRoutes, gmailSupervisor } = managers;
+      const done = countDeliveries(o);
+      const key = o.google.client();
+      // A sign-in starts a check, and a pause takes none: the email then
+      // waits for the check that the end of the pause starts.
+      const signIn = async () => {
+        const begun = gmailSupervisor.signIn(o.anna, {
+          clientId: key.id,
+          clientSecret: key.secret,
+          keyType: "desktop",
+        });
+        if (begun.ok)
+          await gmailSupervisor.finish(o.anna, o.google.consent(begun.res.url));
+      };
+      await signIn();
+      const made = gmailRoutes.create(o.anna, {
+        name: "Primary",
+        agentId: o.agent.id,
+        match: { kind: "tab", tab: "primary" },
+      });
+      expect(made.ok).toBe(true);
+      return {
+        once: async () => {
+          o.google.mail({ at: Date.now() + 1_000 });
+          await signIn();
+        },
+        done,
       };
     },
   },
