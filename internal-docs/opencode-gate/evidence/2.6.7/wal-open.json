@@ -1,0 +1,72 @@
+{
+  "MB": 400,
+  "N": 3,
+  "runs": [
+    {
+      "version": "2.6.6",
+      "run": 0,
+      "fillOut": "406 MB wal",
+      "walMbBefore": 406,
+      "healthMs": 730,
+      "listStatus": 200,
+      "listMs": 1309,
+      "infoMaxMs": 12,
+      "walMbAfterStop": 0
+    },
+    {
+      "version": "2.6.6",
+      "run": 1,
+      "fillOut": "406 MB wal",
+      "walMbBefore": 406,
+      "healthMs": 686,
+      "listStatus": 200,
+      "listMs": 1431,
+      "infoMaxMs": 16,
+      "walMbAfterStop": 0
+    },
+    {
+      "version": "2.6.6",
+      "run": 2,
+      "fillOut": "406 MB wal",
+      "walMbBefore": 406,
+      "healthMs": 827,
+      "listStatus": 200,
+      "listMs": 1818,
+      "infoMaxMs": 17,
+      "walMbAfterStop": 0
+    },
+    {
+      "version": "2.6.7",
+      "run": 0,
+      "fillOut": "406 MB wal",
+      "walMbBefore": 406,
+      "healthMs": 745,
+      "listStatus": 200,
+      "listMs": 1377,
+      "infoMaxMs": 27,
+      "walMbAfterStop": 0
+    },
+    {
+      "version": "2.6.7",
+      "run": 1,
+      "fillOut": "406 MB wal",
+      "walMbBefore": 406,
+      "healthMs": 777,
+      "listStatus": 200,
+      "listMs": 1645,
+      "infoMaxMs": 26,
+      "walMbAfterStop": 0
+    },
+    {
+      "version": "2.6.7",
+      "run": 2,
+      "fillOut": "406 MB wal",
+      "walMbBefore": 406,
+      "healthMs": 770,
+      "listStatus": 200,
+      "listMs": 1638,
+      "infoMaxMs": 30,
+      "walMbAfterStop": 0
+    }
+  ]
+}

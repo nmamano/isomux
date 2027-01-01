@@ -1,0 +1,241 @@
+{
+  "date": "2027-01-01",
+  "task": "3cc9d863",
+  "script": "harness-2.2.7/flags.ts",
+  "markers": [
+    "todowrite",
+    "schedule_create",
+    "schedule_list",
+    "artifact_create",
+    "artifact_update",
+    "execute"
+  ],
+  "results": {
+    "2.6.6/base": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.6",
+      "offered": [
+        "edit",
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.6/envFlagsAll": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.6",
+      "offered": [
+        "cancel",
+        "execute",
+        "question",
+        "skill",
+        "subagent"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.6/projectAllFlags": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.6",
+      "offered": [
+        "cancel",
+        "execute",
+        "question",
+        "skill",
+        "subagent"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.6/projectNamed": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.6",
+      "offered": [
+        "edit",
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "todowrite",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "markersInToolDefinitions": [
+        "todowrite",
+        "execute"
+      ]
+    },
+    "2.6.6/userDirAllFlags": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.6",
+      "offered": [
+        "cancel",
+        "execute",
+        "question",
+        "skill",
+        "subagent"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.6/projectAllFlagsProjectConfigOff": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.6",
+      "offered": [
+        "edit",
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.7/base": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.7",
+      "offered": [
+        "edit",
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.7/envFlagsAll": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.7",
+      "offered": [
+        "cancel",
+        "execute",
+        "question",
+        "skill",
+        "subagent"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.7/projectAllFlags": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.7",
+      "offered": [
+        "cancel",
+        "execute",
+        "question",
+        "skill",
+        "subagent"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.7/projectNamed": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.7",
+      "offered": [
+        "edit",
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "todowrite",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "markersInToolDefinitions": [
+        "todowrite",
+        "execute"
+      ]
+    },
+    "2.6.7/userDirAllFlags": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.7",
+      "offered": [
+        "cancel",
+        "execute",
+        "question",
+        "skill",
+        "subagent"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    },
+    "2.6.7/projectAllFlagsProjectConfigOff": {
+      "end": "session.execution.succeeded",
+      "requests": 2,
+      "version": "2.6.7",
+      "offered": [
+        "edit",
+        "execute",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "markersInToolDefinitions": [
+        "execute"
+      ]
+    }
+  }
+}

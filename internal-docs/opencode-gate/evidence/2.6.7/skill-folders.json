@@ -1,0 +1,24 @@
+{
+ "2.6.6 DISABLE_CLAUDE_CODE=false": [
+  "cfg-skill",
+  "cfg-skills",
+  "home-agents",
+  "home-claude"
+ ],
+ "2.6.6 DISABLE_CLAUDE_CODE=true": [
+  "cfg-skill",
+  "cfg-skills",
+  "home-agents"
+ ],
+ "2.6.7 DISABLE_CLAUDE_CODE=false": [
+  "cfg-skill",
+  "cfg-skills",
+  "home-agents",
+  "home-claude"
+ ],
+ "2.6.7 DISABLE_CLAUDE_CODE=true": [
+  "cfg-skill",
+  "cfg-skills",
+  "home-agents"
+ ]
+}

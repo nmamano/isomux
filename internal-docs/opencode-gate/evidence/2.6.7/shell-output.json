@@ -1,0 +1,63 @@
+{
+  "2.6.6": {
+    "end": "session.execution.succeeded",
+    "scriptGot": {
+      "exitCode": "number",
+      "truncated": "boolean",
+      "fullOutputPath": 145,
+      "wallTimeSeconds": "number",
+      "output": 51398
+    },
+    "failed": null,
+    "largestFrames": [
+      {
+        "type": "session.instructions.updated",
+        "bytes": 821
+      },
+      {
+        "type": "session.inbox.enqueued",
+        "bytes": 782
+      },
+      {
+        "type": "session.tool.success",
+        "bytes": 748
+      },
+      {
+        "type": "session.tool.input.ended",
+        "bytes": 714
+      }
+    ],
+    "allFrameBytes": 19374,
+    "columnsOver20KB": {}
+  },
+  "2.6.7": {
+    "end": "session.execution.succeeded",
+    "scriptGot": {
+      "exitCode": "number",
+      "truncated": "boolean",
+      "wallTimeSeconds": "number",
+      "output": 909090
+    },
+    "failed": null,
+    "largestFrames": [
+      {
+        "type": "session.instructions.updated",
+        "bytes": 821
+      },
+      {
+        "type": "session.inbox.enqueued",
+        "bytes": 782
+      },
+      {
+        "type": "session.tool.success",
+        "bytes": 726
+      },
+      {
+        "type": "session.tool.input.ended",
+        "bytes": 714
+      }
+    ],
+    "allFrameBytes": 19354,
+    "columnsOver20KB": {}
+  }
+}

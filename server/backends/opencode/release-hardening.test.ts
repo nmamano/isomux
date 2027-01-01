@@ -9,10 +9,11 @@ describe("OpenCode release pin", () => {
   // Nil, 2026-10-23 and 2026-10-25: @opencode/cli exact, with no OpenCode 1
   // package left beside it (task e47be82a). 2.2.5 since 2026-11-03 (task
   // 6dca5910), 2.2.7 since 2026-11-25 (task 3cc9d863), 2.4.4 since
-  // 2026-12-03 (task be6635ff), 2.6.6 since 2026-12-21 (task d4f350f0).
+  // 2026-12-03 (task be6635ff), 2.6.6 since 2026-12-21 (task d4f350f0), 2.6.7
+  // since 2026-12-31 (task 47c59869).
   it("pins the package exactly, the selected platform package, and every Linux lock entry", async () => {
     const manifest = await Bun.file(join(repoRoot, "package.json")).json();
-    expect(OPENCODE_CLI_VERSION).toBe("2.6.6");
+    expect(OPENCODE_CLI_VERSION).toBe("2.6.7");
     expect(manifest.dependencies["@opencode/cli"]).toBe(OPENCODE_CLI_VERSION);
     expect(
       Object.entries(manifest.dependencies as Record<string, string>).filter(

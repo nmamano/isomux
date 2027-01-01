@@ -73,3 +73,12 @@ a restart with a stored wake and the smaller context windows:
 [`report-2.6.6.md`](report-2.6.6.md), evidence in `evidence/2.6.6/`. The other
 probes ran from the earlier harness folders as they are; `harness-2.6.6/`
 holds the new ones.
+
+## OpenCode 2.6.7 re-run (2026-12-31)
+
+The move to `@opencode/cli` 2.6.7 (task `47c59869`) re-ran the items of the
+2.6.6 run and new probes for the effort levels of each model, a turn on the
+effort "persistent" and the shell output of Code Mode:
+[`report-2.6.7.md`](report-2.6.7.md), evidence in `evidence/2.6.7/`. The other
+probes ran from the earlier harness folders as they are; `harness-2.6.7/`
+holds the new ones.

@@ -1,0 +1,243 @@
+{
+  "job-cancel": {
+    "jobsListed": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "idIsChild": true
+      }
+    ],
+    "stop": {
+      "status": 204
+    },
+    "tStop": 5997,
+    "events": [
+      {
+        "ms": 4410,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": {
+          "type": "user"
+        }
+      },
+      {
+        "ms": 4410,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 4412,
+        "type": "session.inbox.delivered",
+        "session": "parent"
+      },
+      {
+        "ms": 4978,
+        "type": "experimental.job.updated",
+        "job": {
+          "kind": "subagent",
+          "status": "running",
+          "owner": "parent",
+          "idIsChild": true
+        }
+      },
+      {
+        "ms": 5001,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 5373,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 6007,
+        "type": "experimental.job.updated",
+        "job": {
+          "kind": "subagent",
+          "status": "cancelled",
+          "owner": "parent",
+          "idIsChild": true
+        }
+      },
+      {
+        "ms": 6157,
+        "type": "session.execution.interrupted",
+        "session": "child"
+      },
+      {
+        "ms": 6157,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": {
+          "type": "synthetic",
+          "source": "subagent",
+          "state": "cancelled"
+        }
+      },
+      {
+        "ms": 6160,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 6162,
+        "type": "session.inbox.delivered",
+        "session": "parent"
+      },
+      {
+        "ms": 6318,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 4319,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 4345,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 4977,
+        "kind": "child"
+      },
+      {
+        "ms": 5185,
+        "kind": "parent-after-tool"
+      },
+      {
+        "ms": 6110,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 6133,
+        "kind": "parent-woken"
+      }
+    ]
+  },
+  "child-interrupt": {
+    "jobsListed": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "idIsChild": true
+      }
+    ],
+    "stop": {
+      "status": 200,
+      "body": {
+        "interrupted": true
+      }
+    },
+    "tStop": 8552,
+    "events": [
+      {
+        "ms": 7147,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": {
+          "type": "user"
+        }
+      },
+      {
+        "ms": 7165,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 7165,
+        "type": "session.inbox.delivered",
+        "session": "parent"
+      },
+      {
+        "ms": 7672,
+        "type": "experimental.job.updated",
+        "job": {
+          "kind": "subagent",
+          "status": "running",
+          "owner": "parent",
+          "idIsChild": true
+        }
+      },
+      {
+        "ms": 7672,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 7981,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 8732,
+        "type": "experimental.job.updated",
+        "job": {
+          "kind": "subagent",
+          "status": "cancelled",
+          "owner": "parent",
+          "idIsChild": true
+        }
+      },
+      {
+        "ms": 8732,
+        "type": "session.execution.interrupted",
+        "session": "child"
+      },
+      {
+        "ms": 8732,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": {
+          "type": "synthetic",
+          "source": "subagent",
+          "state": "cancelled"
+        }
+      },
+      {
+        "ms": 8732,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 8732,
+        "type": "session.inbox.delivered",
+        "session": "parent"
+      },
+      {
+        "ms": 8941,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 7109,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 7146,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 7667,
+        "kind": "child"
+      },
+      {
+        "ms": 7792,
+        "kind": "parent-after-tool"
+      },
+      {
+        "ms": 8694,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 8718,
+        "kind": "parent-woken"
+      }
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+ "root": "/tmp/t-47c59869/gate/run/goal-1798763542644",
+ "version": "2.6.7",
+ "promptReply": "ok",
+ "end": "session.execution.succeeded",
+ "modelRequests": 3,
+ "literalSlashReachedModel": true,
+ "kickoffLike": 0,
+ "executions": [
+  "session.execution.started",
+  "session.execution.succeeded"
+ ],
+ "commandEvents": [
+  "command.updated"
+ ],
+ "sessionGoalMentions": true
+}

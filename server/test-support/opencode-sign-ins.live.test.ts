@@ -30,7 +30,7 @@ import { plantedFiles, plantedKey } from "./opencode-sign-ins-db.ts";
 
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
 
-// Every other table of the pinned OpenCode, read for sign-ins on 2.6.6, with
+// Every other table of the pinned OpenCode, read for sign-ins on 2.6.7, with
 // the ones that only a profile from OpenCode 1 has. A table that is in
 // neither list fails the test below: read what OpenCode writes there, then
 // add it here or to OPENCODE_SIGN_IN_TABLES.

@@ -2,7 +2,7 @@
 
 Status: OC1 implementation in progress\
 Decision dates: 2026-08-27 to 2026-08-28\
-Runtime target: `@opencode/cli` 2.6.6 (since 2026-12-21; 2.4.4 from 2026-12-03, 2.2.7 from 2026-11-25, 2.2.5 from 2026-11-03, 2.1.4 from 2026-10-25, 1.18.35 before)
+Runtime target: `@opencode/cli` 2.6.7 (since 2026-12-31; 2.6.6 from 2026-12-21, 2.4.4 from 2026-12-03, 2.2.7 from 2026-11-25, 2.2.5 from 2026-11-03, 2.1.4 from 2026-10-25, 1.18.35 before)
 
 This is the master implementation document for OC1. Where it conflicts with
 `opencode-backend-scope.md`, this document controls. The feasibility report and
@@ -101,7 +101,7 @@ server emits `permission.asked` and accepts
 route. A small HTTP client with narrow runtime validators avoids a mixed
 contract. Validators accept unknown fields but never log them.
 
-Pin the CLI exactly (2.6.6; 2.4.4 before 2026-12-21, 2.2.7 before 2026-12-03, 2.2.5 before 2026-11-25, 2.1.4 before 2026-11-03). Any CLI version change requires the gate harness and
+Pin the CLI exactly (2.6.7; 2.6.6 before 2026-12-31, 2.4.4 before 2026-12-21, 2.2.7 before 2026-12-03, 2.2.5 before 2026-11-25, 2.1.4 before 2026-11-03). Any CLI version change requires the gate harness and
 event analysis to run again. Keep the historical 1.18.23 recordings as
 regression inputs; an upgrade does not require wholesale re-recording.
 
@@ -460,7 +460,9 @@ config and migration items
 2.4.4 on 2026-12-03
 ([`opencode-gate/report-2.4.4.md`](opencode-gate/report-2.4.4.md)), and to
 2.6.6 on 2026-12-21
-([`opencode-gate/report-2.6.6.md`](opencode-gate/report-2.6.6.md)).
+([`opencode-gate/report-2.6.6.md`](opencode-gate/report-2.6.6.md)), and to
+2.6.7 on 2026-12-31
+([`opencode-gate/report-2.6.7.md`](opencode-gate/report-2.6.7.md)).
 
 The move is wider than the transport module. It also rewrites the safety plugin
 for the version 2 plugin API, the config layers and permission keys, the

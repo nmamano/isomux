@@ -1,0 +1,36 @@
+{
+  "2.6.6": {
+    "started": true,
+    "configStatus": 200,
+    "modelKept": true,
+    "otherFlagKept": true,
+    "removedNamesInConfig": [
+      "env_secrets",
+      "codemode_wait",
+      "idle_compaction",
+      "identity_status"
+    ],
+    "flagStatus": 200,
+    "flags": {
+      "full_codemode": false,
+      "mcp_apps": false,
+      "env_secrets": true,
+      "sidebar_multi_select": false,
+      "no_project": false
+    }
+  },
+  "2.6.7": {
+    "started": true,
+    "configStatus": 200,
+    "modelKept": true,
+    "otherFlagKept": true,
+    "removedNamesInConfig": [],
+    "flagStatus": 200,
+    "flags": {
+      "full_codemode": false,
+      "mcp_apps": false,
+      "sidebar_multi_select": false,
+      "no_project": false
+    }
+  }
+}

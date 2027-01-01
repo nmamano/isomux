@@ -1,8 +1,8 @@
 // The OpenCode 2 transport (task e47be82a): the /api routes and the
 // /api/event frames of @opencode/cli 2.1.4, as recorded on 2026-10-25 in
 // fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5, 2.2.7,
-// 2.4.4 and the pinned 2.6.6 passed the same live tests (report-<version>.md
-// there).
+// 2.4.4, 2.6.6 and the pinned 2.6.7 passed the same live tests
+// (report-<version>.md there).
 //
 // This file sends a turn. The read of its events is in
 // transport-turn-stream.ts, the agent's session in transport-session.ts, its

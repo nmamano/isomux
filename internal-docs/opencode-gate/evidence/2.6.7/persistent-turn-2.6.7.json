@@ -1,0 +1,131 @@
+{
+  "version": "2.6.7",
+  "gate": {
+    "remindersSentToModel": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "persistentTurn": {
+      "kinds": [
+        "system_init",
+        "tool_call",
+        "tool_result",
+        "model_call",
+        "assistant_text",
+        "model_call",
+        "turn_completed"
+      ],
+      "status": "completed",
+      "text": [
+        "PROBE reply."
+      ],
+      "reminderInChat": false,
+      "eventsAfterEnd": []
+    },
+    "nextTurn": {
+      "kinds": [
+        "system_init",
+        "assistant_text",
+        "model_call",
+        "turn_completed"
+      ],
+      "status": "completed",
+      "text": [
+        "PROBE reply."
+      ],
+      "reminderInChat": false,
+      "eventsAfterEnd": []
+    },
+    "stoppedTurn": {
+      "kinds": [
+        "system_init",
+        "assistant_text",
+        "turn_completed"
+      ],
+      "status": "interrupted",
+      "text": [
+        "PROBE partial"
+      ],
+      "reminderInChat": false,
+      "eventsAfterEnd": []
+    },
+    "modelRequestsAfterStop": 0,
+    "droppedByOpenCode": 1,
+    "historyRoles": [
+      "user",
+      "assistant",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant"
+    ],
+    "reminderInHistory": false
+  },
+  "openai": {
+    "remindersSentToModel": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "persistentTurn": {
+      "kinds": [
+        "system_init",
+        "tool_call",
+        "tool_result",
+        "model_call",
+        "assistant_text",
+        "model_call",
+        "turn_completed"
+      ],
+      "status": "completed",
+      "text": [
+        "PROBE reply."
+      ],
+      "reminderInChat": false,
+      "eventsAfterEnd": []
+    },
+    "nextTurn": {
+      "kinds": [
+        "system_init",
+        "assistant_text",
+        "model_call",
+        "turn_completed"
+      ],
+      "status": "completed",
+      "text": [
+        "PROBE reply."
+      ],
+      "reminderInChat": false,
+      "eventsAfterEnd": []
+    },
+    "stoppedTurn": {
+      "kinds": [
+        "system_init",
+        "assistant_text",
+        "turn_completed"
+      ],
+      "status": "interrupted",
+      "text": [
+        "PROBE partial"
+      ],
+      "reminderInChat": false,
+      "eventsAfterEnd": []
+    },
+    "modelRequestsAfterStop": 0,
+    "droppedByOpenCode": 1,
+    "historyRoles": [
+      "user",
+      "assistant",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant"
+    ],
+    "reminderInHistory": false
+  }
+}

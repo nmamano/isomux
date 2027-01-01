@@ -1,0 +1,695 @@
+{
+  "date": "2026-10-25",
+  "probe": "sp-p3-failclosed",
+  "runDir": "/tmp/t-47c59869/gate/run/sp-p3f-1798763424533",
+  "failOpen": {
+    "configuredPlugins": [
+      "<profile>/bad-setup",
+      "<profile>/bad-syntax",
+      "<profile>/v1-shape",
+      "<profile>/does-not-exist",
+      "<profile>/as-file/index.js"
+    ],
+    "settleStatus": 200,
+    "pluginList": {
+      "builtinCount": 0,
+      "total": 0,
+      "rows": []
+    },
+    "isomuxCheckVerdicts": {
+      "badSetup": {
+        "verdict": "missing",
+        "ms": 3538
+      },
+      "badSyntax": {
+        "verdict": "failed",
+        "ms": 1717
+      },
+      "v1Shape": {
+        "verdict": "failed",
+        "ms": 13
+      },
+      "missingDir": {
+        "verdict": "failed",
+        "ms": 175
+      },
+      "fileEntry": {
+        "verdict": "missing",
+        "ms": 3002
+      }
+    },
+    "promptEnd": "session.execution.succeeded",
+    "tools": [
+      "session.tool.called",
+      "session.tool.success"
+    ],
+    "unguardedSideFileExists": true,
+    "logLines": {
+      "failedToLoad": 4,
+      "pathMustBeDirectory": 1
+    }
+  },
+  "race": {
+    "locationGetShape": [],
+    "reload": {
+      "status": 204,
+      "pluginUpdatedLocations": []
+    },
+    "A_pollAfterCreate": {
+      "counts": {
+        "runs": 20,
+        "everEmptyBeforeActive": 20,
+        "everNonEmptyWithoutIsomux": 0,
+        "everFailed": 0,
+        "neverActive": 0,
+        "activeMs": {
+          "min": 706,
+          "max": 4382,
+          "median": 833
+        },
+        "firstPluginUpdatedBeforeOrAtActive": 0,
+        "pluginUpdatedPerFolder": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "runs": [
+        {
+          "i": 0,
+          "createMs": 2182,
+          "activeMs": 4382,
+          "polls": 34,
+          "empty": 33,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            4439
+          ],
+          "sessionID": "ses_d31582092ffeaqCv31gnKj5gY9"
+        },
+        {
+          "i": 1,
+          "createMs": 47,
+          "activeMs": 1273,
+          "polls": 28,
+          "empty": 27,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            1354
+          ],
+          "sessionID": "ses_d31580eddffeshtxmK5mMYGWnk"
+        },
+        {
+          "i": 2,
+          "createMs": 49,
+          "activeMs": 978,
+          "polls": 29,
+          "empty": 28,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            1034
+          ],
+          "sessionID": "ses_d31580920ffeiwPW0ANsd0i5vO"
+        },
+        {
+          "i": 3,
+          "createMs": 87,
+          "activeMs": 825,
+          "polls": 27,
+          "empty": 26,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            867
+          ],
+          "sessionID": "ses_d3158049bffeQ7i5BhBv5IBOgP"
+        },
+        {
+          "i": 4,
+          "createMs": 82,
+          "activeMs": 820,
+          "polls": 27,
+          "empty": 26,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            869
+          ],
+          "sessionID": "ses_d315800a5ffeHm8fbOV5SbJQjL"
+        },
+        {
+          "i": 5,
+          "createMs": 89,
+          "activeMs": 818,
+          "polls": 24,
+          "empty": 23,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            866
+          ],
+          "sessionID": "ses_d3157fcc9fferuiCzm7sVq8ahI"
+        },
+        {
+          "i": 6,
+          "createMs": 41,
+          "activeMs": 827,
+          "polls": 31,
+          "empty": 30,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            878
+          ],
+          "sessionID": "ses_d3157f8e8ffeqbvm2dl0SVF9cP"
+        },
+        {
+          "i": 7,
+          "createMs": 97,
+          "activeMs": 947,
+          "polls": 28,
+          "empty": 27,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            998
+          ],
+          "sessionID": "ses_d3157f4f7ffej59p3YHL2dc3Hc"
+        },
+        {
+          "i": 8,
+          "createMs": 71,
+          "activeMs": 749,
+          "polls": 27,
+          "empty": 26,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            798
+          ],
+          "sessionID": "ses_d3157f08dffeafrVvYmCSaniXs"
+        },
+        {
+          "i": 9,
+          "createMs": 75,
+          "activeMs": 706,
+          "polls": 26,
+          "empty": 25,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            754
+          ],
+          "sessionID": "ses_d3157ecccffethU4ikVSAU8SP8"
+        },
+        {
+          "i": 10,
+          "createMs": 43,
+          "activeMs": 748,
+          "polls": 27,
+          "empty": 26,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            800
+          ],
+          "sessionID": "ses_d3157e975ffeEW7w4C2p3XOp2t"
+        },
+        {
+          "i": 11,
+          "createMs": 43,
+          "activeMs": 886,
+          "polls": 31,
+          "empty": 30,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            949
+          ],
+          "sessionID": "ses_d3157e5d5ffeSeZ1jlITQeDB18"
+        },
+        {
+          "i": 12,
+          "createMs": 34,
+          "activeMs": 738,
+          "polls": 28,
+          "empty": 27,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            802
+          ],
+          "sessionID": "ses_d3157e1acffeQsVjijodGJzp1S"
+        },
+        {
+          "i": 13,
+          "createMs": 35,
+          "activeMs": 789,
+          "polls": 27,
+          "empty": 26,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            848
+          ],
+          "sessionID": "ses_d3157de13ffen080azvGTF9oWP"
+        },
+        {
+          "i": 14,
+          "createMs": 32,
+          "activeMs": 884,
+          "polls": 25,
+          "empty": 24,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            918
+          ],
+          "sessionID": "ses_d3157da48ffeIghR3cclBj0w8Y"
+        },
+        {
+          "i": 15,
+          "createMs": 44,
+          "activeMs": 833,
+          "polls": 29,
+          "empty": 28,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            879
+          ],
+          "sessionID": "ses_d3157d628ffewmmvNgsCWmUdR3"
+        },
+        {
+          "i": 16,
+          "createMs": 49,
+          "activeMs": 863,
+          "polls": 24,
+          "empty": 23,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            924
+          ],
+          "sessionID": "ses_d3157d236ffe9g4Lkodisniw9j"
+        },
+        {
+          "i": 17,
+          "createMs": 33,
+          "activeMs": 722,
+          "polls": 25,
+          "empty": 24,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            772
+          ],
+          "sessionID": "ses_d3157ce24ffe9IPJ36Feqx20n9"
+        },
+        {
+          "i": 18,
+          "createMs": 30,
+          "activeMs": 874,
+          "polls": 30,
+          "empty": 29,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            918
+          ],
+          "sessionID": "ses_d3157caa2ffeQKm80vm90k2fpv"
+        },
+        {
+          "i": 19,
+          "createMs": 48,
+          "activeMs": 906,
+          "polls": 25,
+          "empty": 24,
+          "nonEmptyWithout": 0,
+          "failed": 0,
+          "shapes": [
+            "empty",
+            "active"
+          ],
+          "pluginUpdatedAtMs": [
+            981
+          ],
+          "sessionID": "ses_d3157c67cffeOSZ8kjDGEN3eVe"
+        }
+      ]
+    },
+    "B_modelBarrier": {
+      "counts": {
+        "runs": 20,
+        "status200": 20,
+        "isomuxActiveRightAfter": 0
+      },
+      "runs": [
+        {
+          "i": 0,
+          "modelStatus": 200,
+          "modelMs": 191,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 1,
+          "modelStatus": 200,
+          "modelMs": 625,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 2,
+          "modelStatus": 200,
+          "modelMs": 803,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 3,
+          "modelStatus": 200,
+          "modelMs": 845,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 4,
+          "modelStatus": 200,
+          "modelMs": 483,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 5,
+          "modelStatus": 200,
+          "modelMs": 922,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 6,
+          "modelStatus": 200,
+          "modelMs": 636,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 7,
+          "modelStatus": 200,
+          "modelMs": 760,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 8,
+          "modelStatus": 200,
+          "modelMs": 554,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 9,
+          "modelStatus": 200,
+          "modelMs": 706,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 10,
+          "modelStatus": 200,
+          "modelMs": 647,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 11,
+          "modelStatus": 200,
+          "modelMs": 504,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 12,
+          "modelStatus": 200,
+          "modelMs": 641,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 13,
+          "modelStatus": 200,
+          "modelMs": 532,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 14,
+          "modelStatus": 200,
+          "modelMs": 646,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 15,
+          "modelStatus": 200,
+          "modelMs": 602,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 16,
+          "modelStatus": 200,
+          "modelMs": 483,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 17,
+          "modelStatus": 200,
+          "modelMs": 697,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 18,
+          "modelStatus": 200,
+          "modelMs": 876,
+          "listLen": 0,
+          "isomux": "missing"
+        },
+        {
+          "i": 19,
+          "modelStatus": 200,
+          "modelMs": 715,
+          "listLen": 0,
+          "isomux": "missing"
+        }
+      ]
+    },
+    "B2_modelFirstRequest": [
+      {
+        "i": 0,
+        "modelStatus": 200,
+        "isomux": "missing"
+      },
+      {
+        "i": 1,
+        "modelStatus": 200,
+        "isomux": "missing"
+      },
+      {
+        "i": 2,
+        "modelStatus": 200,
+        "isomux": "missing"
+      },
+      {
+        "i": 3,
+        "modelStatus": 200,
+        "isomux": "missing"
+      },
+      {
+        "i": 4,
+        "modelStatus": 200,
+        "isomux": "missing"
+      }
+    ],
+    "C_promptWithoutCheck": {
+      "counts": {
+        "runs": 8,
+        "denied": 8,
+        "ran": 0
+      },
+      "runs": [
+        {
+          "i": 0,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 1,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 2,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 3,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 4,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 5,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 6,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        },
+        {
+          "i": 7,
+          "end": "session.execution.succeeded",
+          "tools": [
+            "called",
+            "failed"
+          ],
+          "sideFileExists": false
+        }
+      ]
+    }
+  }
+}

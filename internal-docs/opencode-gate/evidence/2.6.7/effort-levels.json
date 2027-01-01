@@ -1,0 +1,70 @@
+{
+  "versions": [
+    "2.6.6",
+    "2.6.7"
+  ],
+  "settled": [
+    {
+      "plugins": "settled",
+      "waitedMs": 9975,
+      "models": 837
+    },
+    {
+      "plugins": "settled",
+      "waitedMs": 9884,
+      "models": 837
+    }
+  ],
+  "persistent": [
+    [
+      "openai/gpt-6.3-astra"
+    ],
+    [
+      "openai/gpt-6.3-astra",
+      "openai/gpt-6.3-astra-healthcare",
+      "opencode/gpt-6.3-astra"
+    ]
+  ],
+  "ultra": [
+    [],
+    []
+  ],
+  "changed": [
+    {
+      "id": "openai/gpt-6.3-astra-healthcare",
+      "before": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "after": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "persistent"
+      ]
+    },
+    {
+      "id": "opencode/gpt-6.3-astra",
+      "before": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "after": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "persistent"
+      ]
+    }
+  ]
+}

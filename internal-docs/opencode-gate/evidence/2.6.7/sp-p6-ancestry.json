@@ -1,0 +1,165 @@
+{
+  "date": "2026-10-25",
+  "probe": "sp-p6-ancestry",
+  "runDir": "/tmp/t-47c59869/gate/run/sp-p6a-1798763508872",
+  "serverPid": 5887,
+  "serverHop": {
+    "pid": 5887,
+    "parentPid": 5848,
+    "startTicks": "12660556"
+  },
+  "cases": {
+    "foreground": {
+      "turnEnd": "session.execution.succeeded",
+      "brokerStatus": "200",
+      "clientChain": [
+        {
+          "pid": 5971,
+          "ppid": 5965,
+          "comm": "bash",
+          "isServer": false
+        },
+        {
+          "pid": 5965,
+          "ppid": 5887,
+          "comm": "opencode-pty",
+          "isServer": false
+        },
+        {
+          "pid": 5887,
+          "ppid": 5848,
+          "comm": "opencode",
+          "isServer": true
+        }
+      ],
+      "brokerLog": [
+        "[opencode-office-proxy] peer=6004 ancestry=6004:12660913,5971:12660906,5965:12660900,5887:12660556,5848:12660533,5847:12660533,5843:12660533,1248:12652103,1246:12652102,2:12632052 method=GET path=/agents"
+      ]
+    },
+    "background": {
+      "turnEnd": "session.execution.succeeded",
+      "brokerStatus": "200",
+      "clientChain": [
+        {
+          "pid": 6018,
+          "ppid": 5965,
+          "comm": "bash",
+          "isServer": false
+        },
+        {
+          "pid": 5965,
+          "ppid": 5887,
+          "comm": "opencode-pty",
+          "isServer": false
+        },
+        {
+          "pid": 5887,
+          "ppid": 5848,
+          "comm": "opencode",
+          "isServer": true
+        }
+      ],
+      "brokerLog": [
+        "[opencode-office-proxy] peer=6058 ancestry=6058:12661106,6018:12660999,5965:12660900,5887:12660556,5848:12660533,5847:12660533,5843:12660533,1248:12652103,1246:12652102,2:12632052 method=GET path=/agents"
+      ]
+    },
+    "setsidOrphan": {
+      "turnEnd": "session.execution.succeeded",
+      "brokerStatus": "403",
+      "clientChain": [
+        {
+          "pid": 6087,
+          "ppid": 1,
+          "comm": "sh",
+          "isServer": false
+        }
+      ],
+      "brokerLog": [
+        "[opencode-office-proxy] peer=6100 ancestry=6100:12661255,6087:12661154 method=GET path=/agents"
+      ]
+    },
+    "persistentTerminal": {
+      "createStatus": 200,
+      "brokerStatus": "200",
+      "clientChain": [
+        {
+          "pid": 6102,
+          "ppid": 5965,
+          "comm": "sh",
+          "isServer": false
+        },
+        {
+          "pid": 5965,
+          "ppid": 5887,
+          "comm": "opencode-pty",
+          "isServer": false
+        },
+        {
+          "pid": 5887,
+          "ppid": 5848,
+          "comm": "opencode",
+          "isServer": true
+        }
+      ],
+      "daemons": [
+        {
+          "pid": 5965,
+          "parentPid": 5887,
+          "parentIsServer": true,
+          "chainReachesServer": true,
+          "chainComms": [
+            "opencode-pty",
+            "opencode",
+            "bun",
+            "timeout",
+            "bash",
+            "bash",
+            "bash",
+            "claude"
+          ]
+        }
+      ],
+      "brokerLog": [
+        "[opencode-office-proxy] peer=6134 ancestry=6134:12661304,6102:12661297,5965:12660900,5887:12660556,5848:12660533,5847:12660533,5843:12660533,1248:12652103,1246:12652102,2:12632052 method=GET path=/agents"
+      ],
+      "list": [
+        {
+          "id": "pty_persistent_3393109277444208",
+          "pid": 6102,
+          "status": "running"
+        }
+      ]
+    },
+    "controlNotServerChild": {
+      "exit": 0,
+      "brokerStatus": "403",
+      "brokerLog": [
+        "[opencode-office-proxy] peer=6138 ancestry=6138:12661312,6137:12661312,5848:12660533,5847:12660533,5843:12660533,1248:12652103,1246:12652102,2:12632052 method=GET path=/agents"
+      ]
+    },
+    "controlWrongHandle": {
+      "brokerStatus": "403",
+      "brokerLog": [
+        "[opencode-office-proxy] peer=6146 ancestry=6146:12661324,6142:12661323,5965:12660900,5887:12660556,5848:12660533,5847:12660533,5843:12660533,1248:12652103,1246:12652102,2:12632052 method=GET path=/agents"
+      ]
+    }
+  },
+  "ptyDaemonsSeen": 1,
+  "ptyDaemonRuntimeDirUnderProfile": true,
+  "toolOutcomes": [
+    "called",
+    "success",
+    "called",
+    "success",
+    "called",
+    "success",
+    "called",
+    "success"
+  ],
+  "upstreamHits": 3,
+  "serverChildrenBeforeStop": [
+    "PID    PPID COMMAND",
+    "   5965    5887 opencode-pty"
+  ],
+  "leftAfterStop": []
+}

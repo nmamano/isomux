@@ -34,7 +34,7 @@ export {
 import { OPENCODE_OFFICE_MCP_SERVER } from "./stop-rules.ts";
 
 // The OpenCode version the probe ran on. OPENCODE_CLI_VERSION must equal it.
-export const OPENCODE_BELOW_STANDARD_PROVEN_VERSION = "2.6.6";
+export const OPENCODE_BELOW_STANDARD_PROVEN_VERSION = "2.6.7";
 
 // The variables the limited server starts with on top of the member's
 // launch env. 2.1.4 reads them once, at boot: per server, never per folder.

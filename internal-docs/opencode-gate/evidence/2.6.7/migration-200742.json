@@ -1,0 +1,51 @@
+{
+  "date": "2027-01-01",
+  "task": "3cc9d863",
+  "script": "harness-2.2.7/migrate.ts",
+  "fresh": {
+    "2.6.6/authKey": {
+      "started": "2.6.6",
+      "migrationRow": 1798763557396,
+      "migrations": 79,
+      "credentials": 1
+    },
+    "2.6.7/authKey": {
+      "started": "2.6.7",
+      "migrationRow": 1798763558160,
+      "migrations": 80,
+      "credentials": 1
+    },
+    "2.6.6/authNotObject": {
+      "started": "2.6.6",
+      "migrationRow": 1798763558904,
+      "migrations": 79,
+      "credentials": 0
+    },
+    "2.6.7/authNotObject": {
+      "started": "2.6.7",
+      "migrationRow": 1798763559674,
+      "migrations": 80,
+      "credentials": 0
+    }
+  },
+  "upgrade": {
+    "made": {
+      "started": "2.6.6",
+      "migrationRow": 1798763560331,
+      "migrations": 79,
+      "credentials": 0
+    },
+    "newWithAuthAdded": {
+      "started": "2.6.7",
+      "migrationRow": 1798763560331,
+      "migrations": 80,
+      "credentials": 0
+    },
+    "backOnOld": {
+      "started": "2.6.6",
+      "migrationRow": 1798763560331,
+      "migrations": 80,
+      "credentials": 0
+    }
+  }
+}
