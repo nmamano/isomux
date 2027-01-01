@@ -273,6 +273,7 @@ for (const [dying, health, serverStopped] of [
         kind: "turn_completed",
         status: "failed",
         error: OPENCODE_SERVER_STOPPED_FAILURE,
+        engineDied: true,
       },
     ]);
     expect(turn.lease.marked).toEqual([]);

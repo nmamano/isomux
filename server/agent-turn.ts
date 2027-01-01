@@ -110,8 +110,11 @@ type AgentTurnDeps = {
    *  out, else null. See BackendSignedOutError. */
   signedOutProvider: (managed: ManagedAgent) => string | null;
   contextNoticeSampleWaitMs: number;
-  /** Arms the wake notice for ended background work that no wake named. */
+  /** Arms the wake notice for ended background work that no wake named, and
+   *  for cut work (ManagedAgent.cutWork) that no notice tells. */
   noteUntakenBackground: (managed: ManagedAgent) => void;
+  /** Saves ManagedAgent.cutWork. */
+  saveCutWork: () => void;
   /** The agent's English text for a pending settings notice. */
   renderSettingsNotice: (
     managed: ManagedAgent,
@@ -378,6 +381,27 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   managed.freeModelResend = opts.resend ?? null;
   managed.freeModelRetryTurn = opts.modelRetry === true;
 
+  // The prompt tells of cut work, so the fact ends here. Before the send, not
+  // after it: a death during the send sets it again, for this turn. A crash
+  // meanwhile is in the turn's own record. It comes back when the engine did
+  // not take the prompt and its notice still waits for the next send.
+  let cutTold =
+    managed.cutWork &&
+    (wakeNotice !== null || settingsNotice?.arm.interrupted === true);
+  const toldGen = managed.contextGen;
+  const { saveCutWork } = deps;
+  if (cutTold) {
+    managed.cutWork = false;
+    saveCutWork();
+  }
+  const cutNotTold = () => {
+    if (!cutTold) return;
+    cutTold = false;
+    if (managed.contextGen !== toldGen || !cutNoticeArmed(managed)) return;
+    managed.cutWork = true;
+    saveCutWork();
+  };
+
   let thrown: unknown = undefined;
   // The unsaved record holds this send's messages.
   let recorded = false;
@@ -395,6 +419,9 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     checkLetGo();
     const taken = receipt?.taken !== false;
     if (!taken) {
+      // Here too, not only in the catch: a turn that failed before its input
+      // went out can end with no throw.
+      cutNotTold();
       // A close, a stop or the end of the process came before the engine got
       // the input. With no cancel the turn ended by itself, and its end says
       // why. The send stays open: its caller settles it as untaken
@@ -416,6 +443,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     if (attempt) endAttempt(managed, attempt, taken ? "taken" : "ended");
     // A notice that no engine got goes out with the next send.
     if (taken) {
+      cutTold = false;
       // Send accepted: consume the fullness notice NOW (never before send, so a
       // failed send doesn't burn a once-per-generation notice). The sample-commit
       // path never touches this set, so runAgentTurn is its sole mutator - see
@@ -524,6 +552,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     await turn;
   } catch (err) {
     thrown = err;
+    cutNotTold();
     // The conversation is gone and no record holds the message (a skill run
     // makes none): the caller puts it back, as after a refused send. Not
     // after a Stop, which ended the message.
@@ -589,6 +618,16 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     // Error subclass.
     throw thrown as Error;
   }
+}
+
+/** Whether a notice that waits for the next send tells of cut work
+ *  (ManagedAgent.cutWork). */
+export function cutNoticeArmed(
+  managed: Pick<ManagedAgent, "wakeNotice" | "settingsNotice">,
+): boolean {
+  return (
+    managed.wakeNotice !== null || managed.settingsNotice?.interrupted === true
+  );
 }
 
 const USER_MESSAGE_SEPARATOR = "\n\nUser message:\n";

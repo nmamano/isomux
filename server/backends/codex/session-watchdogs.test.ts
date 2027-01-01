@@ -410,6 +410,7 @@ describe("CodexSession no-answer watchdog", () => {
     expect(done.error).toEqual(NO_ANSWER);
     expect(done.causedByProviderCapacity).toBeFalsy();
     expect(done.backendStopped).toBe(true);
+    expect(done.engineDied).toBeUndefined();
     expect(
       fake.requests
         .filter((r) => r.method === "turn/interrupt")

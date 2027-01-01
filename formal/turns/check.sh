@@ -138,6 +138,7 @@ witnesses=(
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
   MCQueue:W_OwnInputInTurn MCQueue:W_OwnInputAtRecord
   MCQueue:W_FailRecovered MCQueue:W_CutTold
+  MCCrash:W_BootFromCut MCCrash:W_CutGivenBack MCCrash:W_StopNotWarned
   MCCrash:W_AtLeastOnce MCCrash:W_RestartWake MCCrash:W_DropEmpty
   MCOpenCode:W_ServerRetry MCQueue:W_SendNowResent
   MCOpenCode:W_LateStop MCOpenCode:W_LateNow
@@ -158,6 +159,9 @@ witnesses=(
 # the release that cuts a call, as in a930bbf4, where both were present.
 mutants=(
   'earlyDropsNotice:"earlyDropsNotice":MCCrash:CutTold'
+  'editForgetsCut:"editForgetsCut":MCCrash:CutTold'
+  'cutEndsAtSend:"cutEndsAtSend":MCCrash:CutTold'
+  'stopSetsCut:"stopSetsCut":MCCrash:NoFalseAlarm'
   'wrapWake:"wrapWake":MCLiveTriggers:EveryQueuedGetsTurn'
   'noPostSwapKick:"noPostSwapKick":MCLiveTriggers:EveryQueuedGetsTurn'
   'noPostSwapKickIdle:"noPostSwapKick":MCQueue:NoIdleStall'

@@ -38,6 +38,7 @@ const lost = {
   kind: "turn_completed",
   status: "failed",
   error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  engineDied: true,
 } as const;
 
 it("journals a reset that the turn recovers from with what the turn waited on, once", async () => {
@@ -249,6 +250,7 @@ for (const when of ["at the drop", "after the pause", "at the recovery"])
         kind: "turn_completed",
         status: "failed",
         error: OPENCODE_SERVER_STOPPED_FAILURE,
+        engineDied: true,
       },
     ]);
     if (when === "at the recovery")

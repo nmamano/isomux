@@ -58,7 +58,7 @@
     {
       "path": "server/session-manager.ts",
       "symbols": {
-        "SessionManager.consume": "1fe52b6d17039a70796353c76ef65a3d90dc868e9e26d0e82ce653ba648a6df1"
+        "SessionManager.consume": "b31c2827eece1b73ea47f1464f70c980c15f94b1c989e5bc495d58a69aec6df6"
       }
     },
     {
@@ -77,7 +77,7 @@
     {
       "path": "server/backends/opencode/transport.ts",
       "symbols": {
-        "OpenCodeTransport.turnEmitter": "2e6ea86d849125521d86e3aa9c4249c914f418f33ec8bfa00dc42bcf780338f5"
+        "OpenCodeTransport.turnEmitter": "dac208906815e69e175dc661bd9e5104eca0feba831eff04f35df9053cff941c"
       }
     },
     {

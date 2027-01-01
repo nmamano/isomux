@@ -170,11 +170,13 @@ export const unresponsive = {
   kind: "turn_completed",
   status: "failed",
   error: OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
+  engineDied: true,
 } as const;
 export const streamLost = {
   kind: "turn_completed",
   status: "failed",
   error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  engineDied: true,
 } as const;
 
 // The pre-stream deadline on a frozen server: the bound, and then the bound

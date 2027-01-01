@@ -42,6 +42,7 @@ const lost = {
   kind: "turn_completed",
   status: "failed",
   error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  engineDied: true,
 } as const;
 
 // The turn can end while no stream is open: its end frame is lost then.
@@ -174,6 +175,7 @@ for (const how of ["refuses health", "process is gone"])
       kind: "turn_completed",
       status: "failed",
       error: OPENCODE_SERVER_STOPPED_FAILURE,
+      engineDied: true,
     });
     expect(turn.lease.marked).toEqual([]);
   });

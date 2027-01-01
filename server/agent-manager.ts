@@ -442,6 +442,7 @@ import {
   runAgentTurn,
   stripOutboundEnvelope,
   CONTEXT_NOTICE_SAMPLE_WAIT_MS,
+  cutNoticeArmed,
   formatMemoryNotice,
 } from "./agent-turn.ts";
 import {
@@ -784,6 +785,7 @@ export function createAgentManager(deps: ManagerDeps) {
       signedOutProvider: (managed) => signedOutProvider(managed),
       contextNoticeSampleWaitMs,
       noteUntakenBackground: (managed) => noteUntakenBackground(managed),
+      saveCutWork: () => saveAgentRecords(),
       renderSettingsNotice: (managed, arm) =>
         renderLogText(english, settingsNoticeText(managed, arm)),
       // metadata.notice makes the chat show it as a system message even
@@ -1109,6 +1111,7 @@ export function createAgentManager(deps: ManagerDeps) {
     liveAgentRoom,
     unclaimedQueue,
     accessFields,
+    lateToolCallOpen: (managed) => lateToolCallOpen(managed),
   });
   // Context and subscription readings (server/usage-readings.ts). Built right
   // after `agents` and the message queue so no construction-time call can
@@ -1432,10 +1435,11 @@ export function createAgentManager(deps: ManagerDeps) {
       for (const event of officeState.updateAgent(agentId, changes))
         emit(event);
     },
-    save: () => {
-      if (officeStatePersistenceEnabled) persistAll();
-    },
+    save: saveAgentRecords,
   });
+  function saveAgentRecords(): void {
+    if (officeStatePersistenceEnabled) persistAll();
+  }
   const { writeFailureLine } = createFailedTurnLines({
     agents,
     writeUnlessServerStop,
@@ -2168,6 +2172,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // The owned turn takes over: an engine turn left open (a late event, a
     // result that never came) holds no release after it, and the turn the
     // engine was about to start is no longer waited for.
+    const lateToolCall = lateToolCallOpen(managed);
     managed.engineTurn = null;
     endEngineTurnWait(agentId, managed);
     managed.backgroundEndedInTurn = false;
@@ -2206,6 +2211,8 @@ export function createAgentManager(deps: ManagerDeps) {
     managed.busyTurnWatchdogObserved = false;
     managed.toolCallTimestamps.clear();
     recordTurnStart(agentId, managed);
+    // The turn's record covers it from here.
+    if (lateToolCall) saveAgentRecords();
     updateState(agentId, "thinking");
   }
 
@@ -2947,6 +2954,15 @@ export function createAgentManager(deps: ManagerDeps) {
     return getBackend(managed.info.agentType).engineTurns === true;
   }
 
+  // Whether a tool call runs that turns-in-flight.json does not name: one that
+  // came after the turn's end, on an engine that starts no turns of its own.
+  // The agent's record says so instead (PersistedAgent.cutWork).
+  function lateToolCallOpen(managed: ManagedAgent): boolean {
+    return (
+      (managed.engineTurn?.openTools.size ?? 0) > 0 && !engineTurnsOn(managed)
+    );
+  }
+
   // Background work ended with no owned turn, and the engine starts a turn of
   // its own to report it. Until its first event the desk stays idle, and a
   // flush waits (flushStillWanted), so a message does not go into the CLI as
@@ -3129,7 +3145,26 @@ export function createAgentManager(deps: ManagerDeps) {
     // trackEngineTurn closes it).
     const engineWorked =
       eventManaged !== undefined && eventManaged.engineTurn !== null;
-    if (eventManaged) trackEngineTurn(agentId, eventManaged, ev);
+    if (eventManaged) {
+      // Read before the handling below ends the turn.
+      if (
+        (ev.kind === "turn_completed" || ev.kind === "error") &&
+        ev.engineDied &&
+        (eventManaged.sessionManager.pendingTurn !== null ||
+          engineBusy(eventManaged) ||
+          ownToolCallOpen(eventManaged))
+      ) {
+        eventManaged.cutWork = true;
+        eventManaged.sessionManager.startedAfter = "stream-ended";
+      }
+      const lateToolCall = lateToolCallOpen(eventManaged);
+      trackEngineTurn(agentId, eventManaged, ev);
+      if (
+        lateToolCallOpen(eventManaged) !== lateToolCall &&
+        !isServerStopping()
+      )
+        saveAgentRecords();
+    }
     const newState = deriveStateFromEvent(ev);
     // Activity can arrive after its turn_completed boundary (Codex command
     // completions). Keep the event below, but never let one with no owning
@@ -4470,11 +4505,15 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   // Read once: only the wake right after the end of the work names it. The
-  // record drops it too, so a later restart does not name it again.
+  // record drops it too, so a later restart does not name it again. It can
+  // still warn: cutWork holds until a turn carries the note.
   function takeEndedBackground(managed: ManagedAgent): BackgroundTask[] | null {
     const ended = managed.releasedBackgroundTasks;
     managed.releasedBackgroundTasks = null;
-    if (ended && officeStatePersistenceEnabled) persistAll();
+    if (ended) {
+      managed.cutWork = true;
+      saveAgentRecords();
+    }
     return ended;
   }
 
@@ -4516,7 +4555,10 @@ export function createAgentManager(deps: ManagerDeps) {
   // agent was released for idleness; a lazy-restored one was released by a
   // server (re)start. A genuine crash uses each wake path's own wording.
   //
-  // Both non-idle branches carry the warning. When the Claude CLI is
+  // Each branch warns when the end cut work, or may have
+  // (ManagedAgent.cutWork), and says no more for an agent at rest. It only
+  // reads the fact: the turn that carries the note ends it (runAgentTurn).
+  // When the Claude CLI is
   // SIGTERMed mid-turn it hands the model hardcoded text claiming the USER
   // rejected the tool that was running. The resumed agent can't tell that from
   // a real denial, so it wakes up believing its member countermanded it and
@@ -4553,10 +4595,15 @@ export function createAgentManager(deps: ManagerDeps) {
     reason: DormantReason,
     sessionId: string,
   ): { log: LogText; note: string | null; restartLog?: LogText | null } {
+    // Cut work that no notice tells yet, for example a death in a turn before
+    // this release. Read before the takes: ended background work sets cutWork.
+    const untold = managed.cutWork && !cutNoticeArmed(managed);
     const ended = takeEndedBackground(managed);
     // Read on every wake, so a flag a restart's wording covers is not left
     // for a later one.
     const cut = takeReleaseCutLines(managed);
+    if (untold && cut.length === 0)
+      cut.push(msg("systemEntries.wake.inFlightWarning"));
     // The agent hears of it too: its environment has the current secrets and
     // variables.
     if (reason === "env") {
@@ -4587,7 +4634,11 @@ export function createAgentManager(deps: ManagerDeps) {
       parts.push(
         backgroundEndedLine(ended, "systemEntries.wake.backgroundEndedToo"),
       );
-    parts.push(msg("systemEntries.wake.inFlightWarning"));
+    // Ended background work sets cutWork too (the take above), and so did the
+    // close of a release that cut a call. The marker behind `clause` proves a
+    // cut tool call on its own.
+    if (managed.cutWork || clause)
+      parts.push(msg("systemEntries.wake.inFlightWarning"));
     if (clause) parts.push(msg("systemEntries.wake.shutdownRejection"));
     const log = joinLogText(parts, " ");
     const restartParts: LogText[] = [];
@@ -4607,15 +4658,27 @@ export function createAgentManager(deps: ManagerDeps) {
   // Right before a turn's notices are read. A swap (a setting change) can
   // start the process of a released agent with no wake, so the list of the
   // work that the release or the restart ended is still untaken: this turn
-  // tells the agent, and the member reads the line, as at a wake.
+  // tells the agent, and the member reads the line, as at a wake. The same for
+  // cut work that no notice tells: a swap right after a boot, or an engine
+  // that died in a turn and keeps its slot.
   function noteUntakenBackground(managed: ManagedAgent): void {
-    if (!managed.releasedBackgroundTasks && !managed.releaseCutTool) return;
     const { session, sessionId, startedAfter } = managed.sessionManager;
     if (!session || !sessionId) return;
+    const cutUntold = managed.cutWork && !cutNoticeArmed(managed);
+    if (
+      !managed.releasedBackgroundTasks &&
+      !managed.releaseCutTool &&
+      !cutUntold
+    )
+      return;
     const wake = dormantWakeMessage(managed, startedAfter, sessionId);
     managed.wakeNotice =
       [managed.wakeNotice, wake.note].filter(Boolean).join(" ") || null;
-    const line = startedAfter === "boot" ? wake.restartLog : wake.log;
+    // A restart wake in this flush brings its own line for the restart.
+    const short =
+      startedAfter === "boot" &&
+      (!cutUntold || managed.messageQueue.some((m) => m.restartWake));
+    const line = short ? wake.restartLog : wake.log;
     if (line) addLogEntry(managed.info.id, "system", line);
   }
 
@@ -5923,6 +5986,7 @@ export function createAgentManager(deps: ManagerDeps) {
       engineTurnAwaitedUntil: 0,
       backgroundEndedInTurn: false,
       releaseCutTool: false,
+      cutWork: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
       backgroundWakeOwed: false,
@@ -8240,7 +8304,12 @@ export function createAgentManager(deps: ManagerDeps) {
         if (denied === "failed") {
           try {
             const autoSessionId = resumeIdOrDrop(agentId, managed);
-            await managed.sessionManager.replaceWith(managed, autoSessionId);
+            await managed.sessionManager.replaceWith(
+              managed,
+              autoSessionId,
+              undefined,
+              { stop: true },
+            );
           } catch (err) {
             addLogEntry(
               agentId,
@@ -8384,7 +8453,12 @@ export function createAgentManager(deps: ManagerDeps) {
         // freshest managed.sessionManager.sessionId - the hot-abort path can race with
         // session-died events that leave sessionId stale.
         const autoSessionId = resumeIdOrDrop(agentId, managed);
-        await managed.sessionManager.replaceWith(managed, autoSessionId);
+        await managed.sessionManager.replaceWith(
+          managed,
+          autoSessionId,
+          undefined,
+          { stop: true },
+        );
         // If we got here via a hot-abort failure, processNormalizedEvent
         // flipped state to "error" - restore waiting_for_response so the
         // agent is usable again.
@@ -9164,6 +9238,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // A tool call a release cut is in the old conversation: the fresh one's
       // next wake must not warn of it.
       managed.releaseCutTool = false;
+      managed.cutWork = false;
       managed.topicGenToken++;
       setTopicState(agentId, null);
       // /clear and engine switches both land here: a blank conversation has no

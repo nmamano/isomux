@@ -24,7 +24,10 @@ import {
   releaseFollowedStops,
   settleFollowedStops,
 } from "./stopped-subagents.ts";
-import { OPENCODE_SERVER_STOPPED_FAILURE } from "./failure-texts.ts";
+import {
+  OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  OPENCODE_SERVER_STOPPED_FAILURE,
+} from "./failure-texts.ts";
 import { OpenCodeBackground } from "./transport-background.ts";
 import { OpenTurn, type TurnAccess } from "./transport-open-turn.ts";
 import { OpenCodeSession } from "./transport-session.ts";
@@ -198,6 +201,13 @@ export class OpenCodeTransport {
         }
         event = {
           ...event,
+          // Not for a turn that OpenCode ended or that stalled: its server
+          // lives on.
+          ...(event.error === OPENCODE_SERVER_STOPPED_FAILURE ||
+          event.error === OPENCODE_SERVER_UNRESPONSIVE_FAILURE ||
+          event.error === OPENCODE_EVENT_STREAM_LOST_FAILURE
+            ? { engineDied: true as const }
+            : {}),
           ...(usage ? { usage } : {}),
           ...(cost !== undefined ? { cost } : {}),
           ...(usage || cost !== undefined

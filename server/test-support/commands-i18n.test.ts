@@ -413,7 +413,15 @@ describe("the dormant-wake message is split by reader", () => {
     await server.agentManager.sendMessage(agent.id, "hello", owner.username);
     // A clean stream end while idle is what an earlyoom SIGTERM looks like from
     // here; it sets dormantReason "stream-ended", the branch that arms a notice.
-    server.fakeBackend.sessionForAgent(agent.id)!.endStream();
+    // The open tool call gives the notice its warning.
+    const session = server.fakeBackend.sessionForAgent(agent.id)!;
+    session.push({
+      kind: "tool_call",
+      toolUseId: "late-1",
+      name: "Bash",
+      input: { command: "ls" },
+    });
+    session.endStream();
     await waitUntil(
       () => server!.agentManager.getAgent(agent.id)?.dormant === true,
       3000,

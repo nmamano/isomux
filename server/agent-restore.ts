@@ -552,6 +552,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       engineTurnAwaitedUntil: 0,
       backgroundEndedInTurn: false,
       releaseCutTool: false,
+      cutWork: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
       backgroundWakeOwed: false,
@@ -567,6 +568,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       if (typeof p.restartWokenAt === "number")
         managed.restartWokenAt = p.restartWokenAt;
     }
+    if (releasedAs === "boot" && p.cutWork === true) managed.cutWork = true;
     // Re-seed the durable queue + dedupe window
     // persisted by the previous run so a restart doesn't drop queued messages
     // (delivery order preserved; expired dedupe keys dropped). restoreAgents

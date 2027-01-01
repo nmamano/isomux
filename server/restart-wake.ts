@@ -22,6 +22,11 @@
 // no chat line (stop-holds.ts), and the wake's own
 // restart sentence and interruption marker are left out; the agent still gets
 // the whole notice.
+//
+// The record also tells each agent's next wake whether to warn of commands that
+// may have run in part (task f02ae966): for any entry, also one that gets no
+// wake, and for all agents when the record is not complete. The boot moves that
+// to agents.json (ManagedAgent.cutWork) before it writes the record again.
 
 /** One agent's entry in turns-in-flight.json. */
 export interface TurnInFlightRecord {

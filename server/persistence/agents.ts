@@ -102,6 +102,9 @@ export interface PersistedAgent {
   backgroundWakeOwed?: true;
   // ManagedAgent.restartWokenAt. Written only with backgroundWakeOwed.
   restartWokenAt?: number;
+  // ManagedAgent.cutWork, or a cut that only the live process knows yet.
+  // Absent = false.
+  cutWork?: true;
   // The agent runs on the office sign-in because its member's own sign-in
   // reached its usage limit (server/provider-fallback.ts). Absent when not.
   officeFallback?: true;

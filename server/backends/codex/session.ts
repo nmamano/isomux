@@ -1215,6 +1215,7 @@ export class CodexSession implements BackendSession {
   private finishCapacityBackoff(
     status: "interrupted" | "failed",
     error: string,
+    died: { engineDied?: true } = {},
   ): boolean {
     if (this.turn.kind !== "backoff") return false;
     this.flushHeldRefusalRecords();
@@ -1222,7 +1223,7 @@ export class CodexSession implements BackendSession {
     this.clearCapacityRetry();
     this.clearTurnWatchdog();
     this.activeTurnId = null;
-    this.enqueue({ kind: "turn_completed", status, error });
+    this.enqueue({ kind: "turn_completed", status, error, ...died });
     return true;
   }
 
@@ -2250,6 +2251,7 @@ export class CodexSession implements BackendSession {
       this.finishCapacityBackoff(
         "failed",
         `codex subprocess exited${code != null ? ` (code ${code})` : ""}${signal ? ` (signal ${signal})` : ""} during provider-capacity backoff`,
+        { engineDied: true },
       )
     ) {
       this.markEnded();
@@ -2276,11 +2278,13 @@ export class CodexSession implements BackendSession {
               status: "failed",
               error: refusal,
               providerRefusal: true,
+              engineDied: true,
             }
           : {
               kind: "turn_completed",
               status: "failed",
               error: `codex subprocess exited${code != null ? ` (code ${code})` : ""}${signal ? ` (signal ${signal})` : ""} mid-turn`,
+              engineDied: true,
             },
       );
     } else {

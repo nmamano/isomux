@@ -159,6 +159,7 @@ const unresponsive = {
   kind: "turn_completed",
   status: "failed",
   error: OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
+  engineDied: true,
 } as const;
 
 // The server stops answering: no frame, no heartbeat, health and a new
@@ -454,6 +455,7 @@ it("fails a turn alone when only its stream was lost on a server that still answ
       kind: "turn_completed",
       status: "failed",
       error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
+      engineDied: true,
     },
   ]);
   expect(turn.lease.marked).toEqual([]);

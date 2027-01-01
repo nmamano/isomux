@@ -62,7 +62,7 @@ import {
   UsageCapError,
 } from "./member-usage-cap.ts";
 import {
-  loadTurnsInFlightRaw,
+  loadTurnsInFlight,
   saveTurnsInFlight,
   type PersistedAgent,
 } from "./persistence.ts";
@@ -763,7 +763,11 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       }
       return;
     }
-    if (turnsInFlight.delete(agentId)) writeTurnsInFlight();
+    if (!turnsInFlight.has(agentId)) return;
+    // A death in this turn: from here on only the agent's record tells of it.
+    if (managed?.cutWork) persistAll();
+    turnsInFlight.delete(agentId);
+    writeTurnsInFlight();
   }
 
   function cancelTurnRecordClear(agentId: string): void {
@@ -818,7 +822,10 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // messages gets its wake at once, so it joins the replay; the others go
   // out a few at a time.
   function restoreRestartWakes(): void {
-    let raw = loadTurnsInFlightRaw(deps.turnsInFlightFile);
+    const { records, complete } = loadTurnsInFlight(deps.turnsInFlightFile);
+    // From the whole record: an agent that gets no wake was cut too.
+    const cutSaved = noteCutAtStop(records, complete);
+    let raw = records;
     if (takeCleanStop(restartWakeClock.now())) {
       raw = forgetWoken(raw);
       forgetWokenAt();
@@ -846,7 +853,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     }
     for (const id of plan.wake)
       wakesOwed.set(id, raw[id] as TurnInFlightRecord);
-    writeTurnsInFlight();
+    // Else the old record stays, for the next boot to read.
+    if (cutSaved) writeTurnsInFlight();
     const background = planOwedBackgroundWakes(
       new Set([
         ...plan.wake,
@@ -864,6 +872,23 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       }
       fireRestartWakeAfter(id, restartWakeDelayMs(spread++));
     }
+  }
+
+  // Marks each agent whose turn the last run's end cut, or may have cut
+  // (ManagedAgent.cutWork). False when the marks could not be saved.
+  function noteCutAtStop(
+    records: Record<string, unknown>,
+    complete: boolean,
+  ): boolean {
+    let changed = false;
+    for (const [agentId, managed] of agents) {
+      if (managed.cutWork || managed.sessionManager.releasedReason !== "boot")
+        continue;
+      if (complete && !Object.hasOwn(records, agentId)) continue;
+      managed.cutWork = true;
+      changed = true;
+    }
+    return !changed || persistAll();
   }
 
   // After a clean stop, the wakes of the runs before are no reason to hold one

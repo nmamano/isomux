@@ -71,6 +71,7 @@ export interface OfficePersistenceDeps {
   liveAgentRoom: (info: { id: string; roomId: string }) => RoomWire | undefined;
   unclaimedQueue: ReturnType<typeof createMessageQueue>["unclaimedQueue"];
   accessFields: (src: { access?: AgentAccess }) => { access?: AgentAccess };
+  lateToolCallOpen: (managed: ManagedAgent) => boolean;
 }
 
 export function createOfficePersistence(deps: OfficePersistenceDeps) {
@@ -83,6 +84,7 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     liveAgentRoom,
     unclaimedQueue,
     accessFields,
+    lateToolCallOpen,
   } = deps;
 
   function swapDesks(deskA: number, deskB: number, roomId: string) {
@@ -390,6 +392,8 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
         : {}),
       ...(a.officeFallback ? { officeFallback: true as const } : {}),
       ...persistedBackgroundTasks(a),
+      // An open late tool call is cut when the process ends now.
+      ...(a.cutWork || lateToolCallOpen(a) ? { cutWork: true as const } : {}),
     };
   }
 

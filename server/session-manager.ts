@@ -132,10 +132,12 @@ export type SessionSlot =
 // replaceWith's options. adopt: the swap switches the conversation, and
 // sessionId becomes its target when the swap starts. after: runs after the
 // install (or the failed rebuild), while the swap still holds the lock; not
-// after a kill.
+// after a kill. stop: a Stop or a Send now replaces the process, so the turn
+// ended on purpose, and no later wake warns of it.
 export interface SwapOptions {
   adopt?: boolean;
   after?: () => void;
+  stop?: boolean;
 }
 
 // closeAndDrainSession's options.
@@ -188,6 +190,22 @@ export interface SessionHost {
   // (ManagedAgent.engineTurnAwaitedUntil).
   engineTurn?: EngineTurn | null;
   engineTurnAwaitedUntil?: number;
+  // The process ended in a turn or a tool call (ManagedAgent.cutWork).
+  cutWork?: boolean;
+}
+
+// The process died. Call before the turn is cleared: it may have cut a turn or
+// a tool call. A desk in error is at rest: what ended its turn said so
+// (NormalizedEvent's engineDied).
+function noteCutByDeath(host: SessionHost, pendingTurn: unknown): void {
+  const { state } = host.info;
+  if (
+    pendingTurn ||
+    state === "thinking" ||
+    state === "tool_executing" ||
+    (host.engineTurn?.openTools.size ?? 0) > 0
+  )
+    host.cutWork = true;
 }
 
 // The process died and took its background work with it. Keeps the list for
@@ -366,8 +384,9 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // Why the agent had no process before the installed one started: a swap (a
   // setting change) starts one with no wake, and the next turn tells what the
   // release ended (noteUntakenBackground in agent-manager.ts). A swap of a
-  // live process keeps it. A failed stream sets it too: its slot stays live,
-  // so the next turn is where that work is told.
+  // live process keeps it. A failed stream and an engine's death (engineDied)
+  // set it too: the slot stays live, so the next turn is where that work is
+  // told.
   startedAfter: DormantReason = null;
 
   constructor(
@@ -743,6 +762,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
         !this.aborting
       ) {
         const turn = this.pendingTurn;
+        noteCutByDeath(host, turn);
         this.clearLiveTurn(host);
         this.pendingTurn = null;
         this.current = { kind: "released", reason: "stream-ended" };
@@ -814,6 +834,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       }
 
       const turn = this.pendingTurn;
+      noteCutByDeath(host, turn);
       this.clearLiveTurn(host);
       this.pendingTurn = null;
       // The failed stream's process took its background work with it.
@@ -926,6 +947,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     const { consumer: oldConsumer, endedEngineTurn } = this.teardown(
       host,
       this.bound(),
+      opts.reason !== "fresh",
       opts.swapReason,
     );
     this.current = { kind: "released", reason: opts.reason };
@@ -957,14 +979,17 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   }
 
   // The close steps shared by a release and a swap: cancel the turn, close
-  // `bound`'s process. Returns its consumer, for the caller's drain, and
-  // whether the close ended a turn the engine ran on its own while the desk
-  // showed it busy. No event will end that busy state, so the caller settles
-  // the desk to waiting_for_response once it moved the slot: before, the
-  // idle transition's release would find the old process still installed.
+  // `bound`'s process. `tellCut`: the conversation goes on, and no Stop closed
+  // the process, so work that the close cuts waits for a turn to tell the
+  // agent (ManagedAgent.cutWork). Returns its consumer, for the caller's
+  // drain, and whether the close ended a turn the engine ran on its own while
+  // the desk showed it busy. No event will end that busy state, so the caller
+  // settles the desk to waiting_for_response once it moved the slot: before,
+  // the idle transition's release would find the old process still installed.
   private teardown(
     host: H,
     bound: Bound | null,
+    tellCut: boolean,
     swapReason?: SwapReason,
   ): { consumer: Promise<void> | null; endedEngineTurn: boolean } {
     const endedEngineTurn =
@@ -972,6 +997,13 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       host.turnStartedAt === 0 &&
       (host.engineTurn ?? null) !== null &&
       (host.info.state === "thinking" || host.info.state === "tool_executing");
+    if (
+      tellCut &&
+      (this.pendingTurn !== null ||
+        endedEngineTurn ||
+        (host.engineTurn?.openTools.size ?? 0) > 0)
+    )
+      host.cutWork = true;
     host.engineTurn = null;
     this.stopForSwap = null;
     this.clearLiveTurn(host);
@@ -1043,6 +1075,8 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       }),
     };
     const old = this.bound();
+    const tellCut =
+      !opts.stop && target !== null && target === this.conversationId;
     if (this.current.kind === "released")
       this.startedAfter = this.current.reason;
     this.current = swap;
@@ -1059,6 +1093,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     const { consumer: oldConsumer, endedEngineTurn } = this.teardown(
       host,
       old,
+      tellCut,
       swapReason,
     );
     this.emitChanges({ dormant: this.dormantOnWire(), backgroundTasks: null });

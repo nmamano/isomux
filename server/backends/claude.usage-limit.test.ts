@@ -336,6 +336,7 @@ describe("Claude usage-limit stop", () => {
       expect(await nextEvent(it)).toEqual({
         kind: "error",
         message: "transport boom",
+        engineDied: true,
       });
       expect((await it.next()).done).toBe(true);
     } finally {

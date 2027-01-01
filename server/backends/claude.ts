@@ -1242,7 +1242,7 @@ export class ClaudeSession implements BackendSession {
       this.flushHeldLimitEvents();
       if (!this.closed) {
         for (const ev of claudeAuthSignal(
-          { kind: "error", message: errMessage(err) },
+          { kind: "error", message: errMessage(err), engineDied: true },
           this.translateOptions.provider,
         ))
           this.enqueue(ev);

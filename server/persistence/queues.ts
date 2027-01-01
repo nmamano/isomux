@@ -1,7 +1,7 @@
 // What waits for an agent across a restart: scheduled messages, message
 // queues and turns in flight.
 import { join } from "path";
-import { readFileSync, existsSync } from "fs";
+import { readFileSync, existsSync, statSync, utimesSync } from "fs";
 import type { ScheduledMessageEntry } from "../../shared/types.ts";
 import type { TurnInFlightRecord } from "../restart-wake.ts";
 import {
@@ -108,25 +108,43 @@ const TURNS_IN_FLIGHT_FILE = join(ISOMUX_DIR, "turns-in-flight.json");
 // On-disk shape: { [agentId]: TurnInFlightRecord } (server/restart-wake.ts).
 // Record validation belongs to restart-wake's boot plan. A corrupt file is
 // quarantined, like message-queues.json. Never throws.
-export function loadTurnsInFlightRaw(
-  file = TURNS_IN_FLIGHT_FILE,
-): Record<string, unknown> {
+// complete: whether the file names every turn that the last run's end cut. Not
+// when it is damaged or absent, or when a write of it failed.
+export function loadTurnsInFlight(file = TURNS_IN_FLIGHT_FILE): {
+  records: Record<string, unknown>;
+  complete: boolean;
+} {
   try {
-    if (!existsSync(file)) return {};
+    if (!existsSync(file)) return { records: {}, complete: false };
     const parsed: unknown = JSON.parse(readFileSync(file, "utf-8"));
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
       throw new Error("not an object");
-    return parsed as Record<string, unknown>;
+    return {
+      records: parsed as Record<string, unknown>,
+      complete: statSync(file).mtimeMs !== 0,
+    };
   } catch (err) {
     quarantineCorruptFile(file, err);
-    return {};
+    return { records: {}, complete: false };
   }
 }
 
-// THROWS on failure; agent-manager catches and logs (best-effort).
+// THROWS on failure; agent-manager catches and logs (best-effort). The file
+// then misses a turn, so its time goes to 0, which a full disk still lets it
+// do, and the load reads it as not complete. The next good save replaces the
+// file and its time.
 export function saveTurnsInFlight(
   store: Record<string, TurnInFlightRecord>,
   file = TURNS_IN_FLIGHT_FILE,
 ): void {
-  atomicWriteFileSync(file, JSON.stringify(store, null, 2));
+  try {
+    atomicWriteFileSync(file, JSON.stringify(store, null, 2));
+  } catch (err) {
+    try {
+      utimesSync(file, 0, 0);
+    } catch {
+      // No file, which is not complete either, or a disk that takes nothing.
+    }
+    throw err;
+  }
 }

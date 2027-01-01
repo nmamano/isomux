@@ -179,10 +179,16 @@ describe("ClaudeSession stream", () => {
   });
 
   for (const [message, events] of [
-    ["transport boom", [{ kind: "error", message: "transport boom" }]],
+    [
+      "transport boom",
+      [{ kind: "error", message: "transport boom", engineDied: true }],
+    ],
     [
       "401 Unauthorized",
-      [{ kind: "auth_needed" }, { kind: "error", message: "401 Unauthorized" }],
+      [
+        { kind: "auth_needed" },
+        { kind: "error", message: "401 Unauthorized", engineDied: true },
+      ],
     ],
   ] as const) {
     it(`emits ${events.map((e) => e.kind).join(" + ")} when the conversation throws mid-stream`, async () => {

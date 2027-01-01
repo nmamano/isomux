@@ -309,9 +309,9 @@ describe("CodexSession misc notifications", () => {
       expectKind(await nextEvent(it, "retry"), "provider_capacity_retry");
       expect(session.canAbortInPlace()).toBe(true);
       await exit(session, fake);
-      expect(
-        expectKind(await nextEvent(it, label), "turn_completed").status,
-      ).toBe(status);
+      const end = expectKind(await nextEvent(it, label), "turn_completed");
+      expect(end.status).toBe(status);
+      expect(end.engineDied ?? false).toBe(label === "subprocess exit");
       expect(clock.pending[0].cancelled).toBe(true);
       expect(
         fake.requests.filter((r) => r.method === "turn/start"),
@@ -683,6 +683,7 @@ describe("CodexSession subprocess exit", () => {
     );
     expect(ev.status).toBe("failed");
     expect(ev.error).toContain("exited");
+    expect(ev.engineDied).toBe(true);
   });
 });
 

@@ -336,6 +336,10 @@ export type NormalizedEvent =
       engineInput?: true;
       // Isomux's own words are a message; a provider's text stays a string.
       error?: LogText;
+      // The engine's process or its event stream ended in this turn, or the
+      // process is replaced: a tool call may have run in part. Never for a
+      // turn the engine ended itself.
+      engineDied?: true;
       // The backend stayed healthy, but the provider refused the turn after
       // bounded capacity retries. The orchestrator keeps the session usable.
       causedByProviderCapacity?: boolean;
@@ -398,7 +402,13 @@ export type NormalizedEvent =
   | { kind: "compacted"; summary?: string }
   // Backend-level error (stream / RPC failure, etc.).
   // Isomux's own words are a message; a backend's text stays a string.
-  | { kind: "error"; message: string | LogMessage; code?: string }
+  // engineDied: as on turn_completed.
+  | {
+      kind: "error";
+      message: string | LogMessage;
+      code?: string;
+      engineDied?: true;
+    }
   // The provider refused the member's credentials. The backend decides this
   // (server/backends/auth-signal.ts) and sends it before the error or
   // turn_completed it belongs to; the orchestrator shows the sign-in card.

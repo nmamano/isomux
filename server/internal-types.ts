@@ -642,9 +642,15 @@ export interface ManagedAgent {
   // only.
   backgroundEndedInTurn: boolean;
   // A release closed the process while an engine turn had a tool call open.
-  // The wake after it tells the agent; read once. In-memory only (a restart
-  // wakes with the restart wording, which warns already).
+  // The wake after it tells the agent; read once. The close sets cutWork too,
+  // which is saved.
   releaseCutTool: boolean;
+  // The end of a process cut, or may have cut, a turn or a tool call, and no
+  // turn has told the agent. Not for a Stop. The next wake or turn then warns.
+  // The turn that takes the notice ends it (runAgentTurn), not the wake text:
+  // a call's early start writes that text with no turn
+  // (PersistedAgent.cutWork).
+  cutWork: boolean;
   // The background work a release ended (the idle sweep past
   // BACKGROUND_HOLD_MS, an environment change at a turn start, an account
   // switch), a backend's death ended, or a restart ended (restored from the

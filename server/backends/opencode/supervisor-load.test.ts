@@ -276,6 +276,7 @@ describe("OpenCode shared server under load and loss", () => {
       expect(await inFlight).toMatchObject({
         status: "failed",
         error: OPENCODE_SERVER_STOPPED_FAILURE,
+        engineDied: true,
       });
       provider.release();
       expect((await sendTurn(transport)).status).toBe("completed");

@@ -853,6 +853,8 @@ describe("idle eviction - truthful wake-up after a shutdown", () => {
               customInstructions: null,
               userId: null,
               manager: null,
+              // The restart cut its turn.
+              cutWork: true as const,
             },
           ],
         },

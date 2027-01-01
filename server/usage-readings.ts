@@ -257,6 +257,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     // After the owed wake, whose drop saves the record.
     managed.releasedBackgroundTasks = null;
     managed.releaseCutTool = false;
+    managed.cutWork = false;
     managed.pendingFreshRecoveryNotice = false;
     // Null the slot so nothing ever waits on an orphaned old-conversation
     // request (it still self-discards at commit via the gen check).

@@ -226,6 +226,7 @@ for (const [stage, context, name, statusCode, step] of stages) {
           context === null
             ? OPENCODE_EVENT_STREAM_LOST_FAILURE
             : `${context} (${name}${code ? `/${code}` : ""}; HTTP status: ${statusCode ?? "unavailable"}).`,
+        ...(context === null ? { engineDied: true } : {}),
       },
     ]);
     expect(steps, "the journal names the failed step").toEqual([step]);
