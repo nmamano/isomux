@@ -3672,6 +3672,10 @@ export const zh: Catalog = {
     "内置麦克风不支持你的语言。请选择 Google 或 OpenAI。",
   "logView.voice.noWords":
     "内置麦克风没有听到任何话。请重试，或选择 Google 或 OpenAI。",
+  "logView.voice.waiting":
+    "正在等待内置麦克风启动。请查看是否有询问或下载提示。",
+  "logView.voice.needsDownload":
+    "内置麦克风需要通过浏览器下载文件。请按麦克风重试，或选择 Google 或 OpenAI。",
   "logView.voice.failed": "语音输入失败。",
   "logView.voice.speak": "朗读",
   "logView.voice.stop": "停止",

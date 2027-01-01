@@ -3988,6 +3988,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The built-in mic does not know your language. Pick Google or OpenAI.",
   "logView.voice.noWords":
     "The built-in mic heard no words. Try again, or pick Google or OpenAI.",
+  "logView.voice.waiting":
+    "Waiting for the built-in mic to start. Check for a question or a download.",
+  "logView.voice.needsDownload":
+    "The built-in mic needs a download from your browser. Press the mic to try again, or pick Google or OpenAI.",
   "logView.voice.failed": "Voice input failed.",
   "logView.voice.speak": "Speak",
   "logView.voice.stop": "Stop",

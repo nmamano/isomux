@@ -4,7 +4,7 @@
 // recorder, error lines) are tested through LogView. These tests hold what the
 // widget adds: where the mic shows, where its words go, and how a send meets a
 // dictation that goes on while the message is in flight.
-import { expect, it } from "bun:test";
+import { expect, it, jest } from "bun:test";
 import { setUpDomTestFile, stubGlobal } from "./test-support/dom.ts";
 
 setUpDomTestFile();
@@ -15,6 +15,7 @@ const { WidgetChat } = await import("./AppWidgetPage.tsx");
 const { StateCtx, initialState } = await import("./store.tsx");
 const { LanguageProvider } = await import("./i18n.tsx");
 const { setApiShim } = await import("./api.ts");
+const { translatorFor } = await import("../shared/i18n/translate.ts");
 const { selfUserRecord, stateWithSelfUser } =
   await import("./test-support/language-fixture.tsx");
 const {
@@ -52,6 +53,7 @@ class Recognition {
   continuous = false;
   interimResults = false;
   lang = "";
+  onstart: (() => void) | null = null;
   onresult: ((event: SpeechRecognitionEvent) => void) | null = null;
   onend: (() => void) | null = null;
   onerror: ((event: SpeechRecognitionErrorEvent) => void) | null = null;
@@ -231,6 +233,26 @@ it("shows the mic only with a recognizer, a secure context and the member's own 
   // The recorder path needs no recognizer.
   view = render(appPage("openai"));
   expect(micButton(view.container) !== null).toBe(true);
+  view.unmount();
+});
+
+// The wait itself: log-view/LogView.mic-waiting.dom.test.tsx.
+it("says that its mic waits for the browser", async () => {
+  jest.useFakeTimers();
+  browserRecognizer();
+  const view = render(inboxPanel("browser"));
+  const waits = () =>
+    view
+      .queryAllByRole("status")
+      .some(
+        (line) =>
+          line.textContent === translatorFor("en").t("logView.voice.waiting"),
+      );
+  fireEvent.click(mic(view.container));
+  await act(async () => void jest.advanceTimersByTime(1100));
+  expect(waits()).toBe(true);
+  act(() => lastRecognition().onstart?.());
+  expect(waits()).toBe(false);
   view.unmount();
 });
 

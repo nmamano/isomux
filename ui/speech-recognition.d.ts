@@ -36,6 +36,11 @@ interface SpeechRecognition extends EventTarget {
 
 interface SpeechRecognitionConstructor {
   new (): SpeechRecognition;
+  // Chrome 139, Firefox 160 and their kin; absent in Safari.
+  available?(options: {
+    langs: string[];
+    processLocally: boolean;
+  }): Promise<"unavailable" | "downloadable" | "downloading" | "available">;
 }
 
 interface Window {

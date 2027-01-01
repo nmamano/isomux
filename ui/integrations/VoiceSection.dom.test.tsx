@@ -203,18 +203,26 @@ const notes = (c: HTMLElement) =>
 // appear when selecting that option". The other notes stand under the card, for
 // both tabs: IntegrationsView.voice-tabs.dom.test.tsx.
 // A device with no recognizer for the browser's mic says so in its place (task
-// b198ae59).
+// b198ae59), and so does one whose recognizer has not the member's language.
+const RECOGNIZERS = {
+  none: undefined,
+  any: class {},
+  "no model": class {
+    static available = async () => "unavailable";
+  },
+};
 it("shows the mic's note for the mic that is picked and for this device, and no other note", async () => {
   for (const [recognizer, prefs, shown] of [
-    [true, {}, ["mic-browser"]],
-    [false, {}, ["mic-browser-missing"]],
-    [true, ON.openai, ["mic-recorded"]],
-    [false, ON.openai, ["mic-recorded"]],
-    [false, { voiceInput: "google" }, ["mic-recorded"]],
-    [true, ON.google, ["mic-browser"]],
-    [false, ON.google, ["mic-browser-missing"]],
+    ["any", {}, ["mic-browser"]],
+    ["none", {}, ["mic-browser-missing"]],
+    ["no model", {}, ["mic-browser-missing"]],
+    ["any", ON.openai, ["mic-recorded"]],
+    ["none", ON.openai, ["mic-recorded"]],
+    ["none", { voiceInput: "google" }, ["mic-recorded"]],
+    ["any", ON.google, ["mic-browser"]],
+    ["none", ON.google, ["mic-browser-missing"]],
   ] as const) {
-    stubGlobal("SpeechRecognition", recognizer ? class {} : undefined);
+    stubGlobal("SpeechRecognition", RECOGNIZERS[recognizer]);
     const saved = render(page(prefs));
     await settle();
     expect({ recognizer, prefs, notes: notes(saved.container) }).toEqual({

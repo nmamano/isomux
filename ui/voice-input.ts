@@ -12,6 +12,30 @@ export function builtInRecognizer(): SpeechRecognitionConstructor | undefined {
     : (window.SpeechRecognition ?? window.webkitSpeechRecognition);
 }
 
+// What the built-in recognizer needs for a language. missing: it has no model
+// for the language, or the browser switched it off. download: it listens only
+// after the browser has asked the member and fetched a model.
+export type RecognizerModel = "ready" | "download" | "missing";
+
+export async function recognizerModel(
+  Recognition: SpeechRecognitionConstructor,
+  locale: string,
+): Promise<RecognizerModel> {
+  // In our app the hello says if the phone's recognizer works.
+  if (!Recognition.available || isIsomuxApp(navigator.userAgent))
+    return "ready";
+  const has = (processLocally: boolean) =>
+    Recognition.available!({ langs: [locale], processLocally });
+  try {
+    if ((await has(false)) !== "unavailable") return "ready";
+    const local = await has(true);
+    if (local === "unavailable") return "missing";
+    return local === "available" ? "ready" : "download";
+  } catch {
+    return "ready";
+  }
+}
+
 // Recorder types in order of preference, with the file extension the
 // transcribe route reads each one's format from.
 const RECORDER_TYPES: ReadonlyArray<readonly [string, string]> = [

@@ -157,6 +157,7 @@ import { filledSecondaryBtn } from "../components/dialog-styles.ts";
 import { NoticeCloseButton } from "../components/NoticeCloseButton.tsx";
 import { useComposerVoice } from "../hooks/useComposerVoice.ts";
 import { MicIcon } from "../components/MicIcon.tsx";
+import { BuiltInMicLine } from "./BuiltInMicLine.tsx";
 import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
 import {
   TAG_LABEL,
@@ -2083,17 +2084,11 @@ function ReplyAskCard({
             {voice.path === "recorded" ? (
               <VoiceInputAlert dictation={voice.recorded} isMobile={isMobile} />
             ) : (
-              voice.error && (
-                <div
-                  role="alert"
-                  style={{
-                    color: "var(--red-text)",
-                    fontSize: isMobile ? 12 : 11,
-                  }}
-                >
-                  {voice.error}
-                </div>
-              )
+              <BuiltInMicLine
+                voice={voice}
+                isMobile={isMobile}
+                marginBottom={0}
+              />
             )}
             {suggestionRow}
             <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>

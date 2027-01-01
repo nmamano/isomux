@@ -18,6 +18,7 @@ import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
 import { useBuiltInRecognizer } from "../hooks/useBuiltInRecognizer.ts";
+import { useSpeechLocale } from "../hooks/useSpeechLocale.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { canUse } from "../hooks/useCan.ts";
 import type {
@@ -109,7 +110,7 @@ export function VoiceSection({
   const { t, rich } = useI18n();
   const { isMobile, sessionContext } = useAppState();
   const self = useSelfUser();
-  const recognizer = useBuiltInRecognizer();
+  const recognizer = useBuiltInRecognizer(useSpeechLocale());
   const member = target?.kind === "member" ? target : null;
   const forOffice = target?.kind === "office";
   const path =

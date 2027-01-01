@@ -223,6 +223,7 @@ class Recognition {
   continuous = false;
   interimResults = false;
   lang = "";
+  onstart: (() => void) | null = null;
   onresult: ((event: unknown) => void) | null = null;
   onend: (() => void) | null = null;
   onerror: unknown = null;
@@ -275,6 +276,7 @@ it("opening a read stops the mic and keeps its words; Ctrl+Space starts none unt
   expect(Recognition.instances).toHaveLength(1);
   const mic = Recognition.instances[0];
   expect(mic.startCalls).toBe(1);
+  await act(async () => mic.onstart?.());
   expect(mic.stopCalls).toBe(0);
 
   // The key is still held when the read opens.

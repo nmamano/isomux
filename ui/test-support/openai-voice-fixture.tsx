@@ -352,12 +352,15 @@ export function page(
 
 // The member picks another mic in Integrations > Voice, on this page or on
 // another device: their record comes over the socket.
-// undefined: they go back to the office default.
-export async function pickMic(voiceInput: VoiceInput | undefined) {
+// undefined: they go back to the office default. They can pick a language too.
+export async function pickMic(
+  voiceInput: VoiceInput | undefined,
+  language: Parameters<typeof selfUserRecord>[0] = null,
+) {
   await act(async () =>
     liveDispatch({
       type: "user_self_updated",
-      user: { ...selfUserRecord(null), voiceInput },
+      user: { ...selfUserRecord(language), voiceInput },
     }),
   );
 }

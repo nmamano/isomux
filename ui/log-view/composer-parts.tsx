@@ -7,6 +7,7 @@ import { reasonText } from "../error-text.ts";
 import { useI18n } from "../i18n.tsx";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import type { DraftAttachment } from "./draft-attachments.ts";
+import { BuiltInMicLine } from "./BuiltInMicLine.tsx";
 import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
 
 export function SessionSwapIndicator({ swapping }: { swapping: boolean }) {
@@ -149,17 +150,8 @@ export function ComposerNotices({
       {path === "recorded" && (
         <VoiceInputAlert dictation={recorded} isMobile={isMobile} />
       )}
-      {path === "browser" && voice.error && (
-        <div
-          role="alert"
-          style={{
-            marginBottom: 8,
-            color: "var(--red-text)",
-            fontSize: isMobile ? 12 : 11,
-          }}
-        >
-          {voice.error}
-        </div>
+      {path === "browser" && (
+        <BuiltInMicLine voice={voice} isMobile={isMobile} />
       )}
     </>
   );

@@ -164,6 +164,23 @@ it("our app stops the phone's mic when the page goes out of sight, and keeps the
   }
 });
 
+it("our app stops a mic that has not started yet when the page goes out of sight", () => {
+  try {
+    const { view } = openInApp("Android", ["dictate"]);
+    press(view);
+    const [recognizer] = Recognizer.all;
+    expect(listens(view)).toBe(true);
+    let aborts = 0;
+    recognizer.stop = () => {};
+    recognizer.abort = () => void aborts++;
+    show(false);
+    expect([listens(view), aborts]).toEqual([false, 1]);
+    close(view);
+  } finally {
+    seenAgain();
+  }
+});
+
 it("a stop out of sight that never ends does not leave the mic on when the page is seen again", () => {
   try {
     const { view } = openInApp("Android", ["dictate"]);
@@ -268,6 +285,7 @@ it("a dictation that ends by itself with no word says so, in every browser", asy
 // For a language that Apple hears on its servers, a failure comes only after the stop.
 it("a dictation that the person stops after 5 seconds with no word says so, and one that the page stops does not", async () => {
   const NO_WORDS = EN.t("logView.voice.noWords");
+  const HOLD = "the end of push-to-talk";
   type View = ReturnType<typeof openInApp>["view"];
   type Mic = InstanceType<typeof Recognizer>;
   // Each stops the mic after so many seconds, and the recognizer ends 2 seconds later.
@@ -289,7 +307,7 @@ it("a dictation that the person stops after 5 seconds with no word says so, and 
       },
       NO_WORDS,
     ],
-    ["the end of push-to-talk", 5, () => void key("keyUp"), NO_WORDS],
+    [HOLD, 5, () => void key("keyUp"), NO_WORDS],
     [
       "the way out of the app",
       5,
@@ -318,12 +336,15 @@ it("a dictation that the person stops after 5 seconds with no word says so, and 
       Recognizer.all = [];
       questions.length = 0;
       pass(0);
-      press(view);
+      if (how === HOLD) key("keyDown");
+      else press(view);
       if (questions.length) {
         pass(10);
         await questions[0].allow();
       }
       const [mic] = Recognizer.all;
+      // Nor does the time before the recognizer starts.
+      pass(10);
       mic.allow();
       mic.stop = mic.abort = () => {};
       pass(seconds);

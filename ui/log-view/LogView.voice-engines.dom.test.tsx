@@ -219,7 +219,9 @@ it("a pick during the recording sends the clip to that engine, and one of the br
     voice.uploads = [];
     const recognizers = CountingRecognition.constructed;
     const view = render(page(press));
-    await clickMic(view);
+    // A hold, so that the stop does not go through the button.
+    fireEvent.keyDown(window, { code: "Space", key: " ", ctrlKey: true });
+    await settle();
     for (const pick of picks) {
       await pickMic(pick);
       await settle();
@@ -230,7 +232,7 @@ it("a pick during the recording sends the clip to that engine, and one of the br
       ]);
     }
     voice.replies.push(ok("spoken"));
-    // Ctrl+Space's release stops whatever runs.
+    // The hold's release stops whatever runs.
     fireEvent.keyUp(window, { code: "Space", key: " " });
     await settle();
     expect({

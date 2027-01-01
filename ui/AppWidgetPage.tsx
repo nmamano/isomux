@@ -85,6 +85,7 @@ import { isTouchPrimary } from "./touch-primary.ts";
 import { useComposerVoice } from "./hooks/useComposerVoice.ts";
 import { joinSpoken } from "./spoken-punctuation.ts";
 import { MicIcon } from "./components/MicIcon.tsx";
+import { BuiltInMicLine } from "./log-view/BuiltInMicLine.tsx";
 import { VoiceInputAlert } from "./log-view/VoiceInputAlert.tsx";
 import { followVisibleArea, visibleArea } from "./visible-area.ts";
 import { caretToEnd } from "./textarea-caret.ts";
@@ -158,7 +159,6 @@ export const CHAT_PANEL_CSS = `
 .app-widget-panel .app-widget-mic { display:flex; align-items:center; justify-content:center; padding:9px 11px; color:var(--text-secondary); }
 .app-widget-panel .app-widget-mic[aria-pressed="true"] { border-color:var(--red); background:rgba(255,50,50,0.15); color:var(--red-text); animation:mic-pulse 1.5s ease-in-out infinite; }
 .app-widget-panel .app-widget-mic[aria-busy="true"] { cursor:progress; }
-.app-widget-voice-error { margin:0 0 8px; font-size:12px; color:var(--red-text); }
 /* The figure's parts (the chat poses in ui/office/Character.tsx). Their motion
    is here, so reduced motion stops it; the sweat's keyframes are the office's
    (FIGURE_CSS in that file). */
@@ -1616,11 +1616,7 @@ export function WidgetChat({
         {voice.path === "recorded" ? (
           <VoiceInputAlert dictation={voice.recorded} isMobile={isMobile} />
         ) : (
-          voice.error && (
-            <p className="app-widget-voice-error" role="alert">
-              {voice.error}
-            </p>
-          )
+          <BuiltInMicLine voice={voice} isMobile={isMobile} />
         )}
         <div className="app-widget-images">
           {images.map((image) => (

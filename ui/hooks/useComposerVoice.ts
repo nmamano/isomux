@@ -8,8 +8,11 @@
 // and a new choice counts from the next recording.
 // On WebKit the page asks for the mic itself before the recognizer starts
 // (mic-permission.ts).
-// On a device where the browser cannot listen, the button opens Integrations >
-// Voice instead (setUp, task b198ae59).
+// On a device where the browser cannot listen, or not in the member's language,
+// the button opens Integrations > Voice instead (setUp, task b198ae59).
+// Between the press and the start the browser can ask the person, and Firefox
+// downloads a model there: it sends no event meanwhile, so the page says that
+// the mic waits.
 //
 // The composer owns its draft and its send; the hook reads and writes them
 // through the options, which it keeps in a ref, so its handlers always see the
@@ -30,14 +33,17 @@ import {
   splitSpokenSubmit,
   startDictationSession,
 } from "../spoken-punctuation.ts";
-import { micAvailable, pickRecorderMimeType } from "../voice-input.ts";
+import {
+  micAvailable,
+  pickRecorderMimeType,
+  recognizerModel,
+} from "../voice-input.ts";
 import {
   isWebKit,
   micProblemMessage,
   micProblemOf,
   recognizerNeedsGrant,
   setRecognizerAllowed,
-  type MicProblem,
 } from "../mic-permission.ts";
 import { claimMic, micIsHeld, releaseMic, useMicIsHeld } from "../mic-claim.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
@@ -86,6 +92,8 @@ export interface ComposerVoice {
   transcribing: boolean;
   // The recorded path, for VoiceInputAlert.
   recorded: RecordedDictation;
+  // The browser path: pressed a second ago, and the recognizer has not started.
+  waiting: boolean;
   // The browser path's error line.
   error: string | null;
   // The mic button's click.
@@ -102,8 +110,12 @@ export interface ComposerVoice {
   restartFrom: (text: string) => void;
 }
 
-// The browser's mic. asking: our own question for the mic is open.
-type BrowserMic = "idle" | "asking" | "listening";
+// The browser's mic. asking: our own question for the mic is open. starting:
+// the recognizer got its start and has not said that it listens.
+type BrowserMic = "idle" | "asking" | "starting" | "listening";
+const isOn = (mic: BrowserMic) => mic === "starting" || mic === "listening";
+// A start that takes longer than this gets the line that the mic waits.
+const WAIT_LINE_MS = 1000;
 // A person who stops the browser's mic after this long meant to say something.
 const MEANT_TO_TALK_MS = 5000;
 
@@ -129,7 +141,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // The draft text before voice started + every finalized speech segment since.
   const dictationRef = useRef(startDictationSession(""));
 
-  const SpeechRecognition = useBuiltInRecognizer();
+  const SpeechRecognition = useBuiltInRecognizer(speechLocale);
   // A recorded engine never falls back to the browser's recognizer, which would
   // send the audio to the browser vendor. Until the member's own record arrives
   // the choice is unknown, so there is no mic.
@@ -206,9 +218,14 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   }
   const micShownRef = useRef(micShown);
   const listening =
-    path === "recorded"
-      ? recorded.state === "recording"
-      : browserMic === "listening";
+    path === "recorded" ? recorded.state === "recording" : isOn(browserMic);
+  const pending = browserMic === "asking" || browserMic === "starting";
+  const [pendingLong, setPendingLong] = useState(false);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setPendingLong(true), WAIT_LINE_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
 
   // The latest start and stop, for Ctrl+Space and for another mic's start.
   const startRef = useRef(start);
@@ -230,6 +247,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     if (browserMicRef.current !== "idle" || !SpeechRecognition) return;
     claimMic(stopFromOther);
     setError(null);
+    setPendingLong(false);
     const press = ++pressRef.current;
     if (!recognizerNeedsGrant()) {
       listen(SpeechRecognition, press);
@@ -245,7 +263,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       (err: unknown) => {
         if (pressRef.current !== press) return;
         moveBrowserMic("idle");
-        void showProblem(press, micProblemOf((err as Error).name));
+        void showLine(press, micProblemLine((err as Error).name));
       },
     );
   }
@@ -255,9 +273,46 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     setBrowserMic(next);
   }
 
-  async function showProblem(press: number, problem: Promise<MicProblem>) {
-    const message = i18n.t(micProblemMessage(await problem));
+  async function showLine(press: number, line: Promise<string>) {
+    const message = await line;
     if (pressRef.current === press) setError(message);
+  }
+
+  async function micProblemLine(errorName: string) {
+    return i18n.t(micProblemMessage(await micProblemOf(errorName)));
+  }
+
+  // The line for a recognizer's error. line: the one for its code alone.
+  async function recognizerLine(
+    Recognition: SpeechRecognitionConstructor,
+    code: string,
+    line: string,
+  ): Promise<string> {
+    if (code === "not-allowed") {
+      // WebKit's recognizer keeps this refusal, so "press to ask again"
+      // would be false. In our app its own question came before.
+      if (isWebKit(navigator.vendor) && !isIsomuxApp(navigator.userAgent))
+        return i18n.t(micProblemMessage("blocked"));
+      const problem = await micProblemOf("NotAllowedError");
+      // Firefox has one code for a refused microphone and a refused download,
+      // and asks for the download first.
+      return problem === "refused" &&
+        (await recognizerModel(Recognition, speechLocale)) === "download"
+        ? i18n.t("logView.voice.needsDownload")
+        : i18n.t(micProblemMessage(problem));
+    }
+    // Firefox: a download that was cancelled or failed.
+    if (
+      code === "network" &&
+      (await recognizerModel(Recognition, speechLocale)) === "download"
+    )
+      return i18n.t("logView.voice.needsDownload");
+    if (
+      code === "service-not-allowed" &&
+      (await recognizerModel(Recognition, speechLocale)) === "missing"
+    )
+      return i18n.t("logView.voice.language");
+    return line;
   }
 
   function listen(Recognition: SpeechRecognitionConstructor, press: number) {
@@ -275,8 +330,19 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     recognition.lang = speechLocale;
     let heardWords = false;
     let saidWhy = false;
-    recognition.onstart = () => setRecognizerAllowed(true);
+    const started = () => {
+      if (browserMicRef.current !== "starting") return;
+      listeningSinceRef.current = Date.now();
+      moveBrowserMic("listening");
+    };
+    recognition.onstart = () => {
+      setRecognizerAllowed(true);
+      // Stopped before it started: nothing listens behind a button that is off.
+      if (pressRef.current !== press) recognition.abort();
+      else started();
+    };
     recognition.onresult = (event: SpeechRecognitionEvent) => {
+      if (pressRef.current === press) started();
       let interimRaw = "";
       let session = dictationRef.current;
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -320,24 +386,14 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       if (event.error === "not-allowed") setRecognizerAllowed(false);
       if (pressRef.current !== press) return;
       moveBrowserMic("idle");
-      if (event.error === "not-allowed") {
-        saidWhy = true;
-        // WebKit's recognizer keeps this refusal, so "press to ask again"
-        // would be false. In our app its own question came before.
-        void showProblem(
-          press,
-          isWebKit(navigator.vendor) && !isIsomuxApp(navigator.userAgent)
-            ? Promise.resolve("blocked")
-            : micProblemOf("NotAllowedError"),
-        );
-        return;
-      }
-      const message = voiceInputErrorMessage(i18n, event.error);
-      if (!message) return;
+      const line = voiceInputErrorMessage(i18n, event.error);
+      if (!line) return;
       saidWhy = true;
-      setError(message);
+      void showLine(press, recognizerLine(Recognition, event.error, line));
     };
     recognitionRef.current = recognition;
+    // Before the start: Firefox can fail inside it, with no end after.
+    moveBrowserMic("starting");
     try {
       recognition.start();
     } catch {
@@ -345,10 +401,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       moveBrowserMic("idle");
       const message = voiceInputErrorMessage(i18n, "start-failed");
       if (message) setError(message);
-      return;
     }
-    listeningSinceRef.current = Date.now();
-    moveBrowserMic("listening");
   }
 
   function stop(discard?: boolean, wantsWords = false) {
@@ -363,6 +416,14 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     }
     const recognition = recognitionRef.current;
     if (!recognition) return;
+    if (browserMicRef.current === "starting") {
+      // No end is sure to come, and there are no words to wait for.
+      pressRef.current++;
+      moveBrowserMic("idle");
+      recognition.onresult = null;
+      recognition.abort();
+      return;
+    }
     stoppedRef.current = { recognition, wantsWords };
     if (discard) {
       // Send path: the composer was just cleared, so drop any pending final
@@ -390,18 +451,18 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     if (path === "recorded") {
       if (recorded.state === "recording") recorded.stop();
       else if (recorded.state !== "transcribing") start();
-    } else if (browserMicRef.current === "listening") stopByMember();
+    } else if (isOn(browserMicRef.current)) stopByMember();
     else start();
   }
 
   function reconcileEdit(text: string): string {
-    if (browserMicRef.current !== "listening") return text;
+    if (!isOn(browserMicRef.current)) return text;
     dictationRef.current = reconcileDictationEdit(dictationRef.current, text);
     return dictationRef.current.display;
   }
 
   function restartFrom(text: string) {
-    if (browserMicRef.current === "listening")
+    if (isOn(browserMicRef.current))
       dictationRef.current = startDictationSession(text, speechLocale);
   }
 
@@ -424,9 +485,16 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     pathRef.current = path;
     if (before === "browser" && path === "recorded") stopRef.current();
   }, [path]);
+  // So does one that turns out to have nothing for the member's new language.
+  const canListen = SpeechRecognition !== undefined;
+  useEffect(() => {
+    if (!canListen && browserMicRef.current !== "idle") stopRef.current();
+  }, [canListen]);
   const { pushToTalk } = opts;
   useEffect(() => {
     if (!pushToTalk || !window.isSecureContext) return;
+    // Any other Space, in the text or on a button, ends no hold.
+    let holding = false;
     function onKeyDown(e: KeyboardEvent) {
       if (
         micShownRef.current &&
@@ -438,11 +506,13 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
         !e.repeat
       ) {
         e.preventDefault();
+        holding = true;
         startRef.current();
       }
     }
     function onKeyUp(e: KeyboardEvent) {
-      if (e.code === "Space" && !e.repeat) {
+      if (holding && e.code === "Space") {
+        holding = false;
         stopByMemberRef.current();
       }
     }
@@ -457,7 +527,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   useEffect(() => {
     if (!isIsomuxApp(navigator.userAgent)) return;
     function onVisibilityChange() {
-      if (browserMicRef.current !== "listening") return;
+      if (!isOn(browserMicRef.current)) return;
       if (document.hidden) stopRef.current();
       // The stop had no end: the button would stay on.
       else if (stoppedRef.current?.recognition === recognitionRef.current)
@@ -485,6 +555,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     listening,
     transcribing: recorded.state === "transcribing",
     recorded,
+    waiting: pending && pendingLong,
     error,
     toggle,
     start,

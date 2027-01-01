@@ -11,7 +11,8 @@ import { setUpDomTestFile, stubGlobal } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { act, fireEvent, render } = await import("@testing-library/react");
+const { act, fireEvent, render, within } =
+  await import("@testing-library/react");
 const { createElement, useReducer } = await import("react");
 const { ASK_UNDO_MS } = await import("../components/AsksView.tsx");
 const { LogView } = await import("./LogView.tsx");
@@ -32,6 +33,7 @@ const {
 } = await import("../test-support/openai-voice-fixture.tsx");
 
 const { claimMic, releaseMic } = await import("../mic-claim.ts");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { installEditHistory } = await import("../test-support/edit-history.ts");
 
 type AppState = import("../store.tsx").AppState;
@@ -51,6 +53,7 @@ class Recognition {
   continuous = false;
   interimResults = false;
   lang = "";
+  onstart: (() => void) | null = null;
   onresult: ResultHandler = null;
   onend: (() => void) | null = null;
   onerror: ((event: SpeechRecognitionErrorEvent) => void) | null = null;
@@ -171,6 +174,33 @@ it("shows a mic on each card when this browser has one, and none when it has not
   expect(fieldOf(hidden, "q1") !== null).toBe(true);
   expect(micOf(card(hidden, "q1"))).toBeNull();
   hidden.unmount();
+});
+
+const WAITING = translatorFor("en").t("logView.voice.waiting");
+// The wait itself: LogView.mic-waiting.dom.test.tsx.
+it("says on the card that its mic waits for the browser, and keeps an option tapped meanwhile", async () => {
+  jest.useFakeTimers();
+  installRecognition(Recognition);
+  const view = inbox([
+    { ...ask("q1", "a1", 5), options: ["Yes", "No"] },
+    ask("q2", "a2", 3),
+  ]);
+  const waits = (id: string) =>
+    within(card(view, id)!)
+      .queryAllByRole("status")
+      .some((line) => line.textContent === WAITING);
+  fireEvent.click(micOf(card(view, "q1"))!);
+  await advance(1100);
+  expect([waits("q1"), waits("q2")]).toEqual([true, false]);
+  await act(async () =>
+    fireEvent.click(card(view, "q1")!.querySelectorAll("[data-ask-option]")[1]),
+  );
+  expect(fieldOf(view, "q1").value).toBe("No");
+  act(() => Recognition.instances[0].onstart?.());
+  expect([waits("q1"), waits("q2")]).toEqual([false, false]);
+  Recognition.instances[0].result("on Monday");
+  expect(fieldOf(view, "q1").value).toBe("No on Monday");
+  view.unmount();
 });
 
 // A call with an agent holds the mic of the page (task d49f6630): a press on
@@ -526,8 +556,10 @@ it("stops the composer's mic when a card's mic starts, and the card's when the c
 
   fireEvent.click(composerMic(view)!);
   const composer = Recognition.instances.at(-1)!;
+  act(() => composer.onstart?.());
   fireEvent.click(micOf(card(view, "q1"))!);
   const onCard = Recognition.instances.at(-1)!;
+  act(() => onCard.onstart?.());
   expect(Recognition.instances.length).toBe(2);
   expect(composer.stopCalls).toBe(1);
   expect(onCard.startCalls).toBe(1);
