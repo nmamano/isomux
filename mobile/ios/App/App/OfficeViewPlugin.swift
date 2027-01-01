@@ -72,7 +72,10 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
   /// The person shared something to the open office or to another one, or opened a
   /// link.
   @MainActor static func open(_ tap: Tap) {
-    if case .link = tap { shareTurn.personChose() }
+    switch tap {
+    case .link, .message: shareTurn.personChose()
+    case .office: break
+    }
     guard let plugin = current, let open = plugin.office else {
       self.tap = tap
       // Before the page is there, its takeTap() finds it.
@@ -81,6 +84,11 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     // For a link, also one of this office, the first screen asks before it opens it.
     if case .office(let office) = tap, open.address == office { return open.share() }
+    if case .message(let office, let path) = tap, open.address == office {
+      // The page goes there with a new load, which ends a call.
+      let show = { open.show(path) }
+      return open.askToLeave(ifItEnds: show, show)
+    }
     // The first screen opens the other one.
     let go = {
       self.tap = tap
@@ -167,7 +175,8 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     else { return call.reject("bad address") }
     VoiceConsent.forget(origin)
     let signOut = call.getBool("signOut", false)
-    DispatchQueue.main.async {
+    Task { @MainActor in
+      await PhoneNews.shared.forget(origin)
       Share.forget(origin.text)
       guard signOut else { return call.resolve() }
       if !Self.forgottenHosts.contains(host) { Self.forgottenHosts.append(host) }
@@ -196,7 +205,8 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
   }
 
-  /// keepOffices({offices: [{origin, name}]}): for the share sheet's extension.
+  /// keepOffices({offices: [{origin, name}]}): for the share sheet's extension and the
+  /// notifications.
   @objc func keepOffices(_ call: CAPPluginCall) {
     let offices = (call.getArray("offices") ?? []).compactMap { entry -> OfficeStore.Office? in
       guard let entry = entry as? [String: Any], let address = entry["origin"] as? String,
@@ -205,8 +215,9 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       return OfficeStore.Office(
         office: origin.text, address: address, name: entry["name"] as? String)
     }
-    DispatchQueue.main.async {
+    Task { @MainActor in
       try? OfficeStore.write(offices)
+      await PhoneNews.shared.keep(offices)
       call.resolve()
     }
   }
@@ -219,6 +230,7 @@ public class OfficeViewPlugin: CAPPlugin, CAPBridgedPlugin {
       Self.tap = nil
       switch tap {
       case .office(let origin): call.resolve(["origin": origin, "path": "/"])
+      case .message(let origin, let path): call.resolve(["origin": origin, "path": path])
       case .link(let address): call.resolve(["link": address])
       case nil: call.resolve([:])
       }

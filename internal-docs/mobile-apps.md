@@ -50,7 +50,14 @@ Wall Game carries its pages because it has one server and one version. We have n
 - **The risk:** Google's pages describe this only for browsers. If Google closes it, a new registration fails and the page says so. For a phone that is registered, the office gets Google's error and drops it, or the messages just stop.
 - **Later, only a wake-up:** the office can then send no text at all, and the app asks the office for it. The app handles each message in one place beside the main thread (`Push.onMessage`), and one with no title shows "New message in Isomux", so an app that does not know a wake-up still shows a line.
 
-**iPhone: open.** The app shows none yet. Apple takes a notification for an app only from the owner of the app's key, and we cannot give that key to every office.
+**iPhone: our server only wakes the phone.** Apple takes a notification for an app only from the owner of the app's key, and we cannot give that key to every office. So the office asks our server (`wake-server/`) to wake the phone, our server asks Apple, and Apple starts a small part of the app (`NewsExtension`) for about 30 seconds. That part asks the offices themselves what is new, and shows it.
+
+- **What our server gets:** the wake address, which holds Apple's address of the phone and a last day, and the IP address of the office's server. No text, title, agent, member or number of messages. It writes nothing to disk. Apple gets the same fixed line for everyone.
+- **What each office sees:** the wake-up does not say which office it was, because Apple and we would then see it too. So the phone asks every office with notifications on, also when another one had the news. Each of them learns the phone's IP address and when any of the others had something.
+- **When our server is down,** the messages come later. iOS starts the app now and then, when it likes, and the app then asks the offices in the same way. That does not happen after the person swiped the app away, in Low Power Mode, or with Background App Refresh off.
+- **When an office does not answer,** for example because Tailscale is off, the phone shows "New message in Isomux", and the text comes at a later wake-up.
+- **Tried** with an app of its own on a real iPhone, 2026-12-31: Apple took 10 of 10 wake-ups, the app's part ran at each within about a second, locked or not, and it reached the offices through Tailscale. How often iOS starts the app by itself is not measured yet.
+- **The risk:** who takes over our server can read no message and get into no office. With Apple's key they could show false notifications in the name of Isomux on the phones that are woken in that time, until we revoke the key.
 
 ## 4. A call on a locked phone
 
@@ -79,7 +86,7 @@ Each ships alone. Builds and tests run on GitHub's runners, with Wall Game's wor
 2. A call with a locked phone. (iPhone: built.) Still to do: an Android phone; on a real phone, a locked call whose connection drops (Wi-Fi to mobile data) and comes back by itself; a longer locked call; check that the app sleeps after a call: a day later, Settings > Battery shows its time in the background.
 3. List of offices, with a way back to it on the iPhone that a person sees. (Built.) Files to attach and to save: built. The QR scanner: built, on the app's own page (`mobile/web/scan.ts`), one for both phones. The demo: built, the one of isomux.com as pages of the app (`mobile/build.ts`).
 4. The channel, in the shell and in the office. (Built: `hello`, `theme`, `call`, `call-end`.) `share` comes with task 7. An office without the channel has dark bars on Android. After a sign-in, neither Back nor the swipe leads to the sign-in page again.
-5. Notifications: Android (built), iPhone (open, section 3).
+5. Notifications: Android (built), iPhone (built, section 3; it needs our server, which is not live yet).
 6. "Open in the Isomux app": the app's side (built); `isomux.com/open`, its two files under `/.well-known` and the button on the invite page, when a store has the app. Company sign-in: both halves and the page `isomux.com/app/signed-in` (built); in Apple's file `webcredentials` beside `applinks`, else the iPhone's sheet closes with no word. The real sheets are to be tried on real phones.
 7. Share to an agent ("Sharing" in section 7): the page, Android, iPhone.
 8. (Built: consent, Report, the iPhone's privacy manifest.) Still to do: Google Play's declaration of the microphone service, store pages, test groups, review.
@@ -109,7 +116,7 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 | --- | --- |
 | `{type:"hello", phone:"ios"\|"android", takes:[...]}` | The types that this shell understands. The page shows a control only when its type is in the list. "dictate" is no message: it says that the web view's recognizer works. The shell can say it again: the page then sends its color, its call and its recording mode again, asks for the state of the notifications, and sends no `hello`. Android does so at the start of each load, because it hears of the load late, when the new page can have spoken already. It also does so when the phone has a new address for notifications, because a page can stay open for days, and when the person comes back with another choice in the phone's settings for notifications. |
 | `{type:"call-end"}` | The person ended the call in Android's notification, or by leaving the office. The page sends what still waits and then `{type:"call", on:false}`. The shell leaves then, or after 1 second. |
-| `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, reason?}` | One answer for each question, in their order; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. It is an answer to "state" too, and has the `device` when there is a registration, so that a sign-out finds it. "failed" has a `reason`: "no-google" (no Play services), "refused" (by Google), or "no-answer" (within 20 seconds). An address that comes later is kept, and the next "on" finds it. |
+| `{type:"notifications", want, state:"on"\|"off"\|"denied"\|"failed", device?, phone?, reason?}` | One answer for each question, in their order; `want` is the one of the question. "denied": the person said no, and only the phone's settings change that. It is an answer to "state" too, and has the `device` when there is a registration, so that a sign-out finds it. "failed" has a `reason`: "no-google" (no Play services), "refused" (by Google), or "no-answer" (within 20 seconds). An address that comes later is kept, and the next "on" finds it. An iPhone has `phone` in place of `device`. |
 | `{type:"open", path}` | The person tapped a notification of this office. The page goes there with a new load, which ends a call. So with a call the shell first asks, as before it leaves the office, sends `call-end`, and sends `open` after the page's "off" or after 1 second. When the call ends by itself while the question stands, the question goes and the shell sends `open`. |
 | `{type:"share", id, text?, files:[{name, mime, size?}]}` | The person shared something to this office. It comes after each `hello` with `signedIn:true`, and at once when the page has said it already, until `share-end`. The page skips one that it has. |
 | `{type:"share-part", id, file, offset, data, last}` | At most 256 KB of the file, as base64. `{..., error:true}` for an unknown id, file or offset. |
@@ -120,6 +127,8 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 - Company sign-in needs no message: the app goes by the addresses that the web view opens.
 
 ### Notifications on and off
+
+This is Android's side. The iPhone's differences are under "Notifications on the iPhone".
 
 `key` is the office's public push key. For each office the app keeps at most one registration: a random id (16 bytes, base64url), the address at Google, a key pair (P-256), a 16-byte secret, and the `key` it is for. The page keeps a note in its own storage: in the list of which member this phone is, and as which device.
 
@@ -142,6 +151,36 @@ In the app, `window.isomuxApp` exists in the office's pages, from before their f
 - It makes no sound when there is a `tag` and `renotify` is false. A new one takes the place of the old one with the same id and `tag`; an office never reaches another office's.
 - With several offices in the app, the app adds the office's name from its own list, never from the message.
 - `url` is a path. The page resolves it against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. For a page that does not take `open`, the app loads the path itself, always behind the office's own address, so it leads to no other place. When another office is open, the app changes to the office of the notification.
+
+### Notifications on the iPhone
+
+The page asks "on", "state" and "off" as on Android, and `key` says nothing there. For each office with notifications on, the app keeps a secret of 32 random bytes, a wake address, and which items it showed. The app and its extension share them in the app group's folder: readable after the first unlock, in no backup, and gone with the app.
+
+- **`phone`** is `{secretHash, address?, label}`, the body of `POST /api/me/push-phone`. `secretHash` is the SHA-256 of the secret, so no page sees the secret. The office binds it to the member's session, and it ends with that session.
+- **The wake address** is Apple's address of the phone and a last day, 35 days ahead, sealed for our server (`mobile/ios/App/App/WakeAddress.swift`, `wake-server/address.ts`). Each office gets another one, so two offices cannot compare them. The app gives an office the same one for 7 days: an office that could collect many could wake the phone too often.
+- **Without a wake address** the phone stays in the list, and asks only when iOS starts the app. "Dead" from our server takes away only the address.
+- **After 28 days** in which the person did not open the app, the phone shows "Open Isomux to keep getting notifications", because the session at the office ends after 30.
+- **`PhoneNews` answers iOS** when a line comes while the app is open, and when the person taps one. So `handleApplicationNotifications` is false in `mobile/capacitor.config.json`: else Capacitor takes this place, drops the line, and a tap leads nowhere.
+
+**The question.** `POST /phone-news` at the office, with `Authorization: Bearer <secret>` and no cookie. The secret opens only this, and makes no session longer. The app follows no redirect.
+
+- The body is `{have, last?}`: the ids of the items that the phone showed or counted, and `last` when it asks nothing more.
+- The answer is `{items:[{id, tag, title, body, url, sound}], more, gone}`: what is new, the ids of items whose text is gone, and the tags of lines that go from the phone. 401 means that the session is over. During a pause the answer is empty.
+
+**What the office keeps** (`server/phone-notifications.ts`) is in memory. A restart loses it, and the messages stay in the office.
+
+- An item waits until the phone names its id. The phone does that after it added the lines. In the extension the newest one goes to iOS right after that, because iOS can stop the extension as soon as it has it. An item whose line iOS refuses is not named, so it comes again.
+- At each question the office checks again whether the item still waits for the member, and whether they may still see it.
+- At most 20 items keep their text, for 24 hours. Of the others the phone shows only the number, for up to 30 days. Pages and rings keep their text longest.
+- The office wakes a phone at most once a minute. While an item waits, it wakes the phone again after 1, 10 and 60 minutes, then every 6 hours. A new item starts this from the beginning, because nothing says whether the last wake-up reached the phone.
+
+**On the phone** (`mobile/ios/App/News/`) a wake-up, a start by iOS and the open app all do the same round.
+
+- The round asks all offices at the same time. It ends 2 seconds after the first one with news, or after 20 seconds.
+- A lock in the shared folder stands before and after the questions, never during them: an office that sleeps would hold up the message of another one. When a newer question had its answer first, the older answer is dropped.
+- The newest item takes the place of the wake-up's own line. When there is nothing new, a line that stands takes that place with no sound. With no line at all, it says "Nothing new in Isomux": Apple shows something for each wake-up.
+- When an office does not answer, the wake-up's own line stays. It takes the place of the one before, and makes a sound only when none stood.
+- The name of the office comes from the app's own list, and a tap leads only to a path in that office. In a call the app asks first, as on Android.
 
 ### Sharing
 

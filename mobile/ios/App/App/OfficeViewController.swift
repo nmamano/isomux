@@ -43,6 +43,8 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
   var onOffices: () -> Void = {}
 
   private enum Stage { case opening, open, ended }
+  /// The origin as a page writes it.
+  private let written: String
   private var stage = Stage.opening
   /// The page's process ended, and no page came after it yet.
   private var isBlank = false
@@ -84,6 +86,7 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     origin: Origin, written: String, offices word: String, voice: VoiceQuestion, call: CallQuestion
   ) {
     self.origin = origin
+    self.written = written
     self.voice = voice
     callWords = call
     company = CompanySignIn(office: origin)
@@ -134,7 +137,10 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       self?.keepSignInPages()
       Share.restart()
       self?.share()
+      self?.showWaiting()
     }
+    channel.onNotifications = { [weak self] in self?.notifications($0) }
+    PhoneNews.shared.onNewAddress = { [weak self] in self?.channel.greet() }
     channel.onShareRead = { [weak self] in self?.readShare($0, file: $1, offset: $2) }
     channel.onShareEnd = { [weak self] in
       Share.end($0, of: office.text)
@@ -527,6 +533,56 @@ class OfficeViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard !Task.isCancelled, let self, !channel.isHeard else { return }
         refuseShares()
       }
+    }
+  }
+
+  // MARK: Notifications
+
+  /// A tap on a line of this office, until its page takes it.
+  private var waitingPath: String?
+
+  func show(_ path: String) {
+    waitingPath = path
+    showWaiting()
+  }
+
+  private func showWaiting() {
+    if let path = waitingPath, channel.open(path) { waitingPath = nil }
+  }
+
+  private func notifications(_ want: String) {
+    let office = origin
+    Task { [weak self, written] in
+      if want == "off" {
+        await PhoneNews.shared.forget(office)
+        self?.channel.notifications(want, ["state": "off"])
+      } else if want == "on" || want == "state" {
+        let answer = await PhoneNews.shared.answer(want, office, address: written) {
+          await self?.askForNotifications() ?? false
+        }
+        self?.channel.notifications(want, answer)
+      }
+    }
+  }
+
+  /// iOS asks once for the app. This is for each office.
+  private func askForNotifications() async -> Bool {
+    guard stage == .open else { return false }
+    let host = URL(string: written)?.host ?? written
+    let question = UIAlertController(
+      title: nil,
+      message: NewsLines.word("news_ask").replacingOccurrences(of: "{address}", with: host),
+      preferredStyle: .alert)
+    return await withCheckedContinuation { done in
+      question.addAction(
+        UIAlertAction(title: NewsLines.word("news_cancel"), style: .cancel) { _ in
+          done.resume(returning: false)
+        })
+      question.addAction(
+        UIAlertAction(title: NewsLines.word("news_allow"), style: .default) { _ in
+          done.resume(returning: true)
+        })
+      top.present(question, animated: true)
     }
   }
 

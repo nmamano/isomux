@@ -13,3 +13,4 @@ App/App/capacitor.config.json
 App/App/config.xml
 # Made by mobile/build.ts
 App/Share/Share.xcstrings
+App/News/Localizable.xcstrings

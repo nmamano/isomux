@@ -6706,6 +6706,8 @@ Cosas que puedes hacer por él:
   "mobile.push.allow": "Permitir",
   "mobile.push.channel": "Mensajes",
   "mobile.push.unreadable": "Mensaje nuevo en Isomux",
+  "mobile.push.nothing": "Nada nuevo en Isomux",
+  "mobile.push.more": "Mensajes nuevos en Isomux: {count}",
   "mobile.push.reopen": "Abre Isomux para seguir recibiendo notificaciones",
   "mobile.share.copying": "Preparando…",
   "mobile.share.office": "Elige una oficina",

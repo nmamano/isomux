@@ -4,6 +4,8 @@ import Foundation
 enum Tap {
   /// They shared something to this office (Origin.text).
   case office(String)
+  /// They tapped a notification of this office (Origin.text). The page checks the path.
+  case message(office: String, path: String)
   /// The address that they opened with the app, unread.
   case link(String)
 

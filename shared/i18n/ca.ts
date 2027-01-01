@@ -6711,6 +6711,8 @@ Coses que pots fer per ell:
   "mobile.push.allow": "Permet",
   "mobile.push.channel": "Missatges",
   "mobile.push.unreadable": "Missatge nou a Isomux",
+  "mobile.push.nothing": "Res de nou a Isomux",
+  "mobile.push.more": "Missatges nous a Isomux: {count}",
   "mobile.push.reopen": "Obre Isomux per continuar rebent notificacions",
   "mobile.share.copying": "S'està preparant…",
   "mobile.share.office": "Tria una oficina",

@@ -50,6 +50,7 @@ import {
   tapNotification,
   tellApp,
   unlockScreen,
+  warmBrowser,
 } from "./android-app.ts";
 import { MAX_UPLOAD_BYTES } from "../../shared/types/chat.ts";
 
@@ -1534,6 +1535,7 @@ async function signsInWithTheCompany() {
   await hears(page, `signed in, answer ${none + 4}`);
 }
 
+await warmBrowser();
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,

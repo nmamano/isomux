@@ -4,6 +4,7 @@
   "webDir": "dist",
   "backgroundColor": "#0a0e16",
   "appendUserAgent": "IsomuxApp/1",
+  "ios": { "handleApplicationNotifications": false },
   "plugins": {
     "SystemBars": { "style": "DARK" }
   }

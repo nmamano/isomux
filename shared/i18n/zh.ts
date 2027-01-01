@@ -5968,6 +5968,8 @@ export const zh: Catalog = {
   "mobile.push.allow": "允许",
   "mobile.push.channel": "消息",
   "mobile.push.unreadable": "Isomux 中有新消息",
+  "mobile.push.nothing": "Isomux 中没有新消息",
+  "mobile.push.more": "Isomux 中的新消息：{count}",
   "mobile.push.reopen": "打开 Isomux 才能继续收到通知",
   "mobile.share.copying": "正在准备…",
   "mobile.share.office": "选择办公室",

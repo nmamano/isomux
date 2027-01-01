@@ -10,9 +10,11 @@ import WebKit
   /// The id, the file and the offset.
   var onShareRead: (String, Int, Int) -> Void = { _, _, _ in }
   var onShareEnd: (String) -> Void = { _ in }
+  /// "on", "state" or "off".
+  var onNotifications: (String) -> Void = { _ in }
 
   private static let name = "isomuxApp"
-  private static let takes = ["call", "share", "dictate"]
+  private static let takes = ["call", "share", "dictate", "notifications"]
   /// A page that says nothing for this long has no channel.
   static let helloTime: Duration = .seconds(20)
   private let office: Origin
@@ -64,7 +66,7 @@ import WebKit
       pageTakes = (fields["takes"] as? [Any])?.compactMap { $0 as? String } ?? []
       isSignedIn = fields["signedIn"] as? Bool ?? false
       onCall(false)
-      send(["type": "hello", "phone": "ios", "takes": Self.takes])
+      greet()
       onHello()
     case "call":
       if pageTakes != nil { onCall(fields["on"] as? Bool ?? false) }
@@ -73,8 +75,27 @@ import WebKit
       onShareRead(id, fields["file"] as? Int ?? -1, fields["offset"] as? Int ?? -1)
     case "share-end":
       if pageTakes != nil, let id = fields["id"] as? String { onShareEnd(id) }
+    case "notifications":
+      if isSignedIn, let want = fields["want"] as? String { onNotifications(want) }
     default: break
     }
+  }
+
+  /// Again when the phone has a new address: the page looks at its notifications then.
+  func greet() {
+    if isHeard { send(["type": "hello", "phone": "ios", "takes": Self.takes]) }
+  }
+
+  func notifications(_ want: String, _ answer: [String: Any]) {
+    guard isHeard else { return }
+    send(["type": "notifications", "want": want].merging(answer) { mine, _ in mine })
+  }
+
+  /// False when the page does not take it now.
+  func open(_ path: String) -> Bool {
+    guard isSignedIn, pageTakes?.contains("open") == true else { return false }
+    send(["type": "open", "path": path])
+    return true
   }
 
   var isHeard: Bool { pageTakes != nil }

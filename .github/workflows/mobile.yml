@@ -130,6 +130,9 @@ jobs:
           ./share-test
           swiftc -o company-test mobile/ios/App/App/CompanyAnswer.swift mobile/test/ios-company.swift
           ./company-test
+          swiftc -o news-test mobile/ios/App/News/News{Store,Round,Post}.swift \
+            mobile/ios/App/Share/OfficeStore.swift mobile/test/ios-news.swift
+          ./news-test
       - name: Build the office's pages
         timeout-minutes: 5
         run: bun run build:ui
@@ -138,13 +141,22 @@ jobs:
         run: |
           # The test's office on this computer has no https. Before the build: a
           # change after it breaks the signature.
-          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
-            mobile/ios/App/App/Info.plist
+          for part in App NewsExtension; do
+            plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
+              "mobile/ios/App/$part/Info.plist"
+          done
           # "-" signs for the simulator only, with no account. Without it, the app
           # and its extension share no folder.
           xcodebuild build -project mobile/ios/App/App.xcodeproj -scheme App \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build-ios CODE_SIGN_IDENTITY=- -quiet
+      - name: Compare the app with the server that wakes it
+        timeout-minutes: 5
+        run: |
+          swiftc -o wake-test mobile/ios/App/App/WakeAddress.swift \
+            mobile/ios/App/News/NewsStore.swift mobile/ios/App/Share/OfficeStore.swift \
+            mobile/test/ios-wake.swift
+          bun mobile/test/ios-wake.ts ./wake-test build-ios/Build/Products/Debug-iphonesimulator/App.app
       - name: Start a simulator
         timeout-minutes: 35
         run: |
@@ -196,7 +208,7 @@ jobs:
         continue-on-error: true
         run: |
           xcrun simctl spawn "$phone" log show --last 60m --info --style compact --predicate \
-            '(category == "ProcessSuspension") OR (category == "AVAudioSession") OR (process == "runningboardd" AND eventMessage CONTAINS "com.isomux.app")' \
+            '(category == "ProcessSuspension") OR (category == "AVAudioSession") OR (subsystem == "com.apple.UserNotifications" AND eventMessage CONTAINS "com.isomux.app") OR (process == "runningboardd" AND eventMessage CONTAINS "com.isomux.app")' \
             > phone.log
       # When Safari or the app closes itself, its crash report says why. The
       # simulator's processes report to the Mac's folder, up to some minutes after

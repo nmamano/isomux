@@ -87,6 +87,17 @@ export async function browserInFront(): Promise<string | null> {
   );
 }
 
+// Chrome's first start on a new phone can hang for seconds after another app comes to the
+// front, and Android then closes it. This one belongs to no test.
+export async function warmBrowser(): Promise<void> {
+  await device.shell(
+    "am start -W -a android.intent.action.VIEW -d http://localhost com.android.chrome",
+  );
+  await goHome();
+  await new Promise((done) => setTimeout(done, 10_000));
+  await device.shell("am force-stop com.android.chrome");
+}
+
 // What the phone itself shows, as XML. "" when it gives none.
 export async function nativeScreen(): Promise<string> {
   return String(

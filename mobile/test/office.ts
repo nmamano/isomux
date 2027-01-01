@@ -6,7 +6,8 @@
 //   bun mobile/test/office.ts [port]        (4170; the door is the next port)
 //
 // It prints "ready" when the office takes a sign-in. The member is Ana,
-// ana@example.com, in the office "Test office". A test asks the door:
+// ana@example.com, in the office "Test office". Its Receptionist answers every
+// message with one sentence, from a model that is in the door. A test asks the door:
 //
 //   GET /code   the newest sign-in code mailed to Ana; 404 before the first
 //   GET /link   a new sign-in link for Ana
@@ -36,6 +37,11 @@
 //
 // The port after the next one has an office whose page asks the app for
 // notifications, and so has the one after it, whose page does not know "open".
+// The first of the two also keeps items for an iPhone, which asks it what is new:
+//
+//   GET /news?<title>   a new item, whose line leads to /from-news
+//   GET /news           "waits" until the phone said that it has every item
+//   GET /asked          how often the phone asked with its secret
 //
 // The next one is an office whose page takes what the person shared. The door's
 // /share/<open|locked|silent> says how it answers from then on: as a locked office
@@ -69,6 +75,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +85,10 @@ import { OFFICE_CARD_PATH } from "../../shared/floors.ts";
 import { CATALOGS } from "../../shared/i18n/translate.ts";
 import { getThemeById } from "../../ui/themes.ts";
 import { encryptPushPayload } from "../../server/web-push-crypto.ts";
+import type {
+  PhoneNewsItem,
+  PhoneNewsReq,
+} from "../../shared/contract-shapes.ts";
 import { claimOwner } from "../../scripts/install-smoke/claim.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -92,6 +103,24 @@ env.HOME = `${run}/home`;
 mkdirSync(env.HOME);
 mkdirSync(env.TMPDIR);
 mkdirSync(env.ISOMUX_HOME);
+// The office's agent has a model of ours, as an owner adds an own model server
+// (docs/llm-providers.md).
+mkdirSync(`${env.HOME}/.config/opencode`, { recursive: true });
+writeFileSync(
+  `${env.HOME}/.config/opencode/opencode.json`,
+  JSON.stringify({
+    providers: {
+      door: {
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: {
+          baseURL: `http://127.0.0.1:${PORT + 1}/v1`,
+          apiKey: "none",
+        },
+        models: { parrot: {} },
+      },
+    },
+  }),
+);
 // Only this computer reaches it.
 writeFileSync(
   join(env.ISOMUX_HOME, "office-config.json"),
@@ -272,6 +301,38 @@ async function setUp(): Promise<void> {
   const ana = await ask("POST", "/api/users", { name: "Ana", role: "member" });
   anaId = (ana as { user: { id: string } }).user.id;
   await ask("PUT", "/api/users/Ana/email", { email: ANA });
+  // Every member sees the Receptionist, in the lobby.
+  const agents = (await ask("GET", "/agents")) as {
+    id: string;
+    name: string;
+  }[];
+  const receptionist = agents.find(({ name }) => name === "Receptionist")!;
+  await ask("PATCH", `/api/agents/${receptionist.id}`, {
+    agentType: "opencode",
+    modelFamily: "door/parrot",
+  });
+}
+
+// The model says one sentence, in two pieces, whatever it is asked.
+function modelAnswer(): Response {
+  const pieces = [
+    { role: "assistant", content: "Good morning " },
+    { content: "from the test office." },
+  ].map((delta) => ({ index: 0, delta, finish_reason: null as string | null }));
+  const lines = [...pieces, { index: 0, delta: {}, finish_reason: "stop" }].map(
+    (choice) =>
+      JSON.stringify({
+        id: "answer",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "parrot",
+        choices: [choice],
+      }),
+  );
+  return new Response(
+    [...lines, "[DONE]"].map((line) => `data: ${line}\n\n`).join(""),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
 }
 
 // A command for the started simulator of this Mac.
@@ -385,6 +446,22 @@ interface Device {
   keys: { p256dh: string; auth: string };
 }
 const devices = new Map<string, Device[]>();
+// The iPhone of the push office, by the hash of its secret.
+let phoneHash = "";
+let news: PhoneNewsItem[] = [];
+let newsCount = 0;
+let asked = 0;
+
+// As server/phone-news.ts does it.
+async function phoneNews(req: Request): Promise<Response> {
+  const secret = req.headers.get("authorization")?.replace("Bearer ", "") ?? "";
+  if (createHash("sha256").update(secret).digest("base64url") !== phoneHash)
+    return new Response(null, { status: 401 });
+  const { have, last } = (await req.json()) as PhoneNewsReq;
+  news = news.filter(({ id }) => !have.includes(id));
+  if (!last) asked++;
+  return Response.json({ items: last ? [] : news, more: [], gone: [] });
+}
 
 async function message(port: string, payload: string): Promise<Response> {
   const device = devices.get(port)!.at(-1)!;
@@ -406,6 +483,7 @@ Bun.serve({
   idleTimeout: 120,
   async fetch(req) {
     const { pathname, search } = new URL(req.url);
+    if (pathname === "/v1/chat/completions") return modelAnswer();
     if (pathname === "/sheets") return new Response(String(sheets));
     if (pathname === "/sheet-state") return new Response(sheetState);
     if (pathname === "/callbacks") return new Response(String(callbacks));
@@ -422,6 +500,21 @@ Bun.serve({
     if (pathname.startsWith("/share/")) {
       shareOffice = pathname.slice("/share/".length);
       return new Response();
+    }
+    if (pathname === "/asked") return new Response(String(asked));
+    if (pathname === "/news") {
+      const id = `news.${++newsCount}`;
+      const title = decodeURIComponent(search.slice(1));
+      if (title)
+        news.push({
+          id,
+          tag: id,
+          title,
+          body: "",
+          url: "/from-news",
+          sound: true,
+        });
+      return new Response(news.length ? "waits" : "told");
     }
     if (pathname.startsWith("/devices/"))
       return Response.json(devices.get(pathname.slice("/devices/".length)));
@@ -632,11 +725,14 @@ const PUSH_PAGE = `<!doctype html>
     tell({ type: "notifications", want, key });
   window.isomuxApp.onmessage = async ({ data }) => {
     const message = JSON.parse(data);
-    const { type, want, state, device, reason } = message;
+    const { type, want, state, device, phone, reason } = message;
     if (type === "notifications") {
       if (device)
         await fetch("/device", { method: "POST", body: JSON.stringify(device) });
-      say([want, state, device && "device", reason].filter(Boolean).join(" "));
+      if (phone)
+        await fetch("/phone", { method: "POST", body: phone.secretHash });
+      const what = device ? "device" : phone && "phone";
+      say([want, state, what, reason].filter(Boolean).join(" "));
     } else if (type === "open") say("heard open " + message.path);
     else if (type === "call-end") {
       tell({ type: "call", on: false });
@@ -690,6 +786,12 @@ for (const [port, name] of [
       const { pathname } = new URL(req.url);
       if (pathname === OFFICE_CARD_PATH)
         return Response.json({ isomux: 1, name });
+      if (port === PORT + 7 && pathname === "/phone-news")
+        return phoneNews(req);
+      if (pathname === "/phone") {
+        phoneHash = await req.text();
+        return new Response();
+      }
       if (pathname === "/device") {
         const got = devices.get(String(port)) ?? [];
         devices.set(String(port), [...got, (await req.json()) as Device]);

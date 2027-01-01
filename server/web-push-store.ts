@@ -190,6 +190,7 @@ export function toPushDevice(r: PushDeviceRecord | PhoneRecord): PushDevice {
     label: r.label,
     createdAt: r.createdAt,
     ...(r.lastFailure ? { lastFailure: r.lastFailure } : {}),
+    ...("secretHash" in r && !r.address ? { noAddress: true as const } : {}),
   };
 }
 

@@ -6523,6 +6523,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mobile.push.allow": "Allow",
   "mobile.push.channel": "Messages",
   "mobile.push.unreadable": "New message in Isomux",
+  "mobile.push.nothing": "Nothing new in Isomux",
+  "mobile.push.more": "New messages in Isomux: {count}",
   "mobile.push.reopen": "Open Isomux to keep getting notifications",
   // What the person shares from another app (ShareActivity on Android, ShareExtension on the iPhone).
   "mobile.share.copying": "Preparing…",

@@ -119,6 +119,18 @@ writeApple("Share/Share.xcstrings", (code) => ({
   share_open: CATALOGS[code]["mobile.share.openApp"],
 }));
 
+// "New message in Isomux" is the key that our server names (wake-server/apple.ts).
+writeApple("News/Localizable.xcstrings", (code) => ({
+  "New message in Isomux": CATALOGS[code]["mobile.push.unreadable"],
+  news_nothing: CATALOGS[code]["mobile.push.nothing"],
+  // The phone puts the number and the address in.
+  news_more: translatorFor(code).t("mobile.push.more", { count: "{count}" }),
+  news_ask: translatorFor(code).t("mobile.push.ask", { address: "{address}" }),
+  news_allow: CATALOGS[code]["mobile.push.allow"],
+  news_cancel: CATALOGS[code]["mobile.cancel"],
+  news_reopen: CATALOGS[code]["mobile.push.reopen"],
+}));
+
 for (const code of LANGUAGES) {
   const texts = {
     ...bothPhones(code),

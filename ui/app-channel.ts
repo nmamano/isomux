@@ -38,6 +38,8 @@ export interface NotificationsAnswer {
     keys: { p256dh: string; auth: string };
     label?: string;
   };
+  // Of an iPhone, in place of device: it asks the office itself what is new.
+  phone?: { secretHash: string; address?: string; label?: string };
   // Of "failed".
   reason?: "no-answer" | "no-google" | "refused";
 }

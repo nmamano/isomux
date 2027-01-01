@@ -19,6 +19,7 @@ import type {
   PushDevice,
   PushDeviceReq,
   PushDevicesRes,
+  PushPhoneReq,
 } from "../shared/contract-shapes.ts";
 import type { SessionContext } from "../shared/types.ts";
 
@@ -48,6 +49,8 @@ const NOTE_KEY = "isomux-app-push";
 interface Note {
   userId: string;
   id: string;
+  // Of an iPhone: where our server wakes it, as the office has it.
+  address?: string;
 }
 
 function readNote(): Note | null {
@@ -56,7 +59,7 @@ function readNote(): Note | null {
       localStorage.getItem(NOTE_KEY) ?? "null",
     ) as Partial<Note> | null;
     return typeof note?.userId === "string" && typeof note.id === "string"
-      ? { userId: note.userId, id: note.id }
+      ? { userId: note.userId, id: note.id, address: note.address }
       : null;
   } catch {
     return null;
@@ -116,12 +119,23 @@ async function look(
     STATE_TIMEOUT_MS,
   );
   const blocked = answer?.state === "denied";
-  const device = answer?.device;
+  const device = answer && hereOf(answer);
   if (!device) return { ...off, blocked };
-  const id = await pushDeviceId(device.endpoint);
+  const id = await idOf(device);
   if (signedOut()) return off;
   let { devices } = data;
-  if (!devices.some((d) => d.id === id)) {
+  const listed = devices.find((d) => d.id === id);
+  if (listed && "secretHash" in device && isNewAddress(device, listed)) {
+    try {
+      const saved = await save(path, device);
+      devices = devices.map((d) => (d === listed ? saved : d));
+    } catch {
+      // The next look tries again, and the phone still asks by itself.
+      return { data, id: blocked ? null : id, blocked };
+    }
+    if (signedOut()) return off;
+  }
+  if (!listed) {
     const note = readNote();
     if (note?.userId !== member.userId || note.id === id) {
       // Another member is signed in now, or this one removed the phone, or the
@@ -138,7 +152,7 @@ async function look(
     }
     if (signedOut()) return off;
   }
-  devices = await settle(member, id, devices);
+  devices = await settle(member, id, devices, addressOf(device));
   return {
     data: { ...data, devices },
     id: blocked ? null : id,
@@ -151,6 +165,7 @@ async function settle(
   member: AppMember,
   id: string,
   devices: PushDevice[],
+  address: string | undefined,
 ): Promise<PushDevice[]> {
   const note = readNote();
   if (
@@ -166,15 +181,34 @@ async function settle(
     }
     devices = devices.filter((d) => d.id !== note.id);
   }
-  writeNote({ userId: member.userId, id });
+  writeNote({ userId: member.userId, id, address });
   return devices;
 }
 
-function save(path: string, body: PushDeviceReq): Promise<PushDevice> {
-  return apiFetch<PushDevice>("POST", path, {
-    ...body,
-    label: getDevice() ?? body.label,
-  });
+// This phone, as the app describes it: Android by its address at Google, an
+// iPhone by the secret that it asks this office with.
+type Here = PushDeviceReq | PushPhoneReq;
+
+const hereOf = ({ device, phone }: NotificationsAnswer): Here | null =>
+  phone ?? device ?? null;
+
+const idOf = (here: Here) =>
+  pushDeviceId("secretHash" in here ? here.secretHash : here.endpoint);
+
+const addressOf = (here: Here) =>
+  "secretHash" in here ? here.address : undefined;
+
+// The office has another address of this iPhone, or none, and we have one.
+const isNewAddress = ({ address }: PushPhoneReq, listed: PushDevice) =>
+  address !== undefined &&
+  (listed.noAddress === true || readNote()?.address !== address);
+
+function save(path: string, here: Here): Promise<PushDevice> {
+  return apiFetch<PushDevice>(
+    "POST",
+    "secretHash" in here ? "/api/me/push-phone" : path,
+    { ...here, label: getDevice() ?? here.label },
+  );
 }
 
 function removeDevice(path: string, id: string): Promise<void> {
@@ -192,10 +226,12 @@ export function turnOnAppPush(
     const answer = await askNotifications("on", publicKey);
     if (answer?.state === "denied") return "blocked";
     if (answer?.state === "failed") return whyNot(answer);
-    if (answer?.state !== "on" || !answer.device || started !== signOuts)
+    const here = answer && hereOf(answer);
+    if (answer?.state !== "on" || !here || started !== signOuts)
       return "dismissed";
-    const saved = await save(pathOf(member), answer.device);
-    if (started === signOuts) await settle(member, saved.id, devices);
+    const saved = await save(pathOf(member), here);
+    if (started === signOuts)
+      await settle(member, saved.id, devices, addressOf(here));
     return "on";
   });
 }
@@ -223,7 +259,8 @@ export function removeAppDevice(member: AppMember): Promise<void> {
     if (!publicKey) return;
     const answer = await askNotifications("state", publicKey, STATE_TIMEOUT_MS);
     const ids = new Set<string>();
-    if (answer?.device) ids.add(await pushDeviceId(answer.device.endpoint));
+    const here = answer && hereOf(answer);
+    if (here) ids.add(await idOf(here));
     // A new address that did not reach the office leaves the old one there.
     const note = readNote();
     if (note?.userId === member.userId) ids.add(note.id);

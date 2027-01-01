@@ -15,8 +15,14 @@ One Capacitor project for iPhone and Android. The plan and its reasons:
   (`PhoneAddress`, `TestPush`), so no test run is a phone at Google.
 - `ios/App/ShareExtension/`: Isomux in the share sheet of other apps. It puts what
   the person shares into the app group's folder (`ios/App/Share/`), and the app
-  gives it to the office's page. A build for a real iPhone needs the app group at
-  Apple for both bundle ids.
+  gives it to the office's page.
+- `ios/App/NewsExtension/`: the part of the app that Apple starts for a
+  notification. It asks the offices what is new. `ios/App/News/` is the code that
+  it shares with the app. Our server that wakes the phone is
+  [wake-server/](../wake-server/README.md), and `WakeAddress.swift` has the public
+  half of its key.
+- A build for a real iPhone needs the app group at Apple for the app and both
+  extensions, and push notifications for the app.
 - `test/office.ts`: a scratch office for the phone tests. Its first lines say
   how a test gets a sign-in code or link.
 - `test/`, `ios-ui-test/`: the phone tests. They run on GitHub's emulator and

@@ -458,6 +458,8 @@ export interface PushDevice {
   label: string;
   createdAt: number;
   lastFailure?: PushDeviceFailure;
+  // An iPhone that our server cannot wake: the office has no address of it.
+  noAddress?: true;
 }
 
 export interface PushDevicesRes {

@@ -338,15 +338,31 @@
 
       <h2>Notifications</h2>
       <p>
-        The Android app can show notifications. They are off until you turn them
-        on in an office. Each one is encrypted on the office's server and opened
-        on your phone. On its way it passes through Google, which cannot read
-        it, and through no server of ours.
+        The app can show notifications. They are off until you turn them on in
+        an office. Their text never goes through a server of ours.
       </p>
       <p>
-        Google sees the ID that it gives this installation of the app, the
-        office's public key, the IP address of the office's server, and the time
-        and size of each notification.
+        <strong>On Android</strong>, each one is encrypted on the office's
+        server and opened on your phone. On its way it passes through Google,
+        which cannot read it. Google sees the ID that it gives this installation
+        of the app, the office's public key, the IP address of the office's
+        server, and the time and size of each notification.
+      </p>
+      <p>
+        <strong>On an iPhone</strong>, the office asks our server to wake your
+        phone, and our server asks Apple. The app then gets the text straight
+        from the office. Our server sees the ID that Apple gives this
+        installation of the app, and the IP address of the office's server. It
+        writes neither down. To limit the number of requests, it counts them in
+        its memory for up to 10 minutes. Apple sees when your phone is woken,
+        but not by which office.
+      </p>
+      <p>
+        At each wake-up, the app on your iPhone asks every office where you
+        turned notifications on, also when another office had the news. So each
+        of them gets your phone's IP address and can tell when another one had
+        news. iOS also starts the app by itself now and then, and the app then
+        asks them too.
       </p>
 
       <h2>Reports to us</h2>
@@ -365,13 +381,13 @@
       <h2>What stays on your phone</h2>
       <p>
         The app keeps the addresses and names of your offices, your sign-in to
-        each office, your consent, and the keys that open your notifications.
-        The office's pages keep your view settings there, and messages that you
-        have not sent yet, with the names of their attachments. What you share
-        from another app stays there until your office has it. At its next
-        start, the app deletes what is older than 24 hours. On Android, a photo
-        that you take to attach stays there too. After 24 hours, the app deletes
-        it when you open an office. All of this goes when you delete the app.
+        each office, your consent, and the keys for your notifications. The
+        office's pages keep your view settings there, and messages that you have
+        not sent yet, with the names of their attachments. What you share from
+        another app stays there until your office has it. At its next start, the
+        app deletes what is older than 24 hours. On Android, a photo that you
+        take to attach stays there too. After 24 hours, the app deletes it when
+        you open an office. All of this goes when you delete the app.
       </p>
 
       <h2>Permissions</h2>
@@ -398,8 +414,8 @@
         <tr>
           <td>Notifications</td>
           <td>
-            On Android, messages from your agents, and the notice that a call is
-            on.
+            Messages from your office. On Android, also the notice that a call
+            is on.
           </td>
         </tr>
       </table>

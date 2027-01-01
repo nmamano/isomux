@@ -36,6 +36,24 @@
 		150A003500000000000000B1 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 150A003500000000000000F1 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		150A003800000000000000B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 150A003800000000000000F1 /* PrivacyInfo.xcprivacy */; };
 		150A003800000000000000B2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 150A003800000000000000F1 /* PrivacyInfo.xcprivacy */; };
+		150B000100000000000000B1 /* NewsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000100000000000000F1 /* NewsStore.swift */; };
+		150B000100000000000000B2 /* NewsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000100000000000000F1 /* NewsStore.swift */; };
+		150B000200000000000000B1 /* NewsRound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000200000000000000F1 /* NewsRound.swift */; };
+		150B001400000000000000B1 /* NewsPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B001400000000000000F1 /* NewsPost.swift */; };
+		150B000200000000000000B2 /* NewsRound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000200000000000000F1 /* NewsRound.swift */; };
+		150B001400000000000000B2 /* NewsPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B001400000000000000F1 /* NewsPost.swift */; };
+		150B000300000000000000B1 /* NewsLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000300000000000000F1 /* NewsLines.swift */; };
+		150B000300000000000000B2 /* NewsLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000300000000000000F1 /* NewsLines.swift */; };
+		150B000400000000000000B1 /* NewsRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000400000000000000F1 /* NewsRefresh.swift */; };
+		150B000400000000000000B2 /* NewsRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000400000000000000F1 /* NewsRefresh.swift */; };
+		150B000500000000000000B1 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 150B000500000000000000F1 /* Localizable.xcstrings */; };
+		150B000500000000000000B2 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 150B000500000000000000F1 /* Localizable.xcstrings */; };
+		150B000600000000000000B1 /* PhoneNews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000600000000000000F1 /* PhoneNews.swift */; };
+		150B000700000000000000B1 /* WakeAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000700000000000000F1 /* WakeAddress.swift */; };
+		150B000800000000000000B1 /* NewsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150B000800000000000000F1 /* NewsService.swift */; };
+		150B000900000000000000B1 /* OfficeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150A001000000000000000F1 /* OfficeStore.swift */; };
+		150B001300000000000000B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 150A003800000000000000F1 /* PrivacyInfo.xcprivacy */; };
+		150B001000000000000000B1 /* NewsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 150B001000000000000000F1 /* NewsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -45,6 +63,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 150A00300000000000000001;
 			remoteInfo = ShareExtension;
+		};
+		150B00300000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 150B00300000000000000001;
+			remoteInfo = NewsExtension;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -56,6 +81,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				150A003500000000000000B1 /* ShareExtension.appex in Embed Foundation Extensions */,
+				150B001000000000000000B1 /* NewsExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -92,6 +118,18 @@
 		150A003600000000000000F1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		150A003700000000000000F1 /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		150A003800000000000000F1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		150B000100000000000000F1 /* NewsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsStore.swift; sourceTree = "<group>"; };
+		150B000200000000000000F1 /* NewsRound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsRound.swift; sourceTree = "<group>"; };
+		150B001400000000000000F1 /* NewsPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsPost.swift; sourceTree = "<group>"; };
+		150B000300000000000000F1 /* NewsLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsLines.swift; sourceTree = "<group>"; };
+		150B000400000000000000F1 /* NewsRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsRefresh.swift; sourceTree = "<group>"; };
+		150B000500000000000000F1 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		150B000600000000000000F1 /* PhoneNews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNews.swift; sourceTree = "<group>"; };
+		150B000700000000000000F1 /* WakeAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakeAddress.swift; sourceTree = "<group>"; };
+		150B000800000000000000F1 /* NewsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsService.swift; sourceTree = "<group>"; };
+		150B001000000000000000F1 /* NewsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NewsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		150B001100000000000000F1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		150B001200000000000000F1 /* NewsExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NewsExtension.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -110,6 +148,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		150B00300000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -119,6 +164,8 @@
 				504EC3061FED79650016851F /* App */,
 				150A0030000000000000000B /* Share */,
 				150A0030000000000000000C /* ShareExtension */,
+				150B0030000000000000000B /* News */,
+				150B0030000000000000000C /* NewsExtension */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -128,6 +175,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				150A003500000000000000F1 /* ShareExtension.appex */,
+				150B001000000000000000F1 /* NewsExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -146,6 +194,8 @@
 				150A000300000000000000F1 /* AppChannel.swift */,
 				150A000000000000000000F1 /* OfficeViewPlugin.swift */,
 				150A000800000000000000F1 /* Tap.swift */,
+				150B000600000000000000F1 /* PhoneNews.swift */,
+				150B000700000000000000F1 /* WakeAddress.swift */,
 				150A0C0A00000000000000F1 /* CompanySignIn.swift */,
 				150A0C0900000000000000F1 /* CompanyAnswer.swift */,
 				150A001500000000000000F1 /* App.entitlements */,
@@ -180,6 +230,29 @@
 			path = ShareExtension;
 			sourceTree = "<group>";
 		};
+		150B0030000000000000000B /* News */ = {
+			isa = PBXGroup;
+			children = (
+				150B000100000000000000F1 /* NewsStore.swift */,
+				150B000200000000000000F1 /* NewsRound.swift */,
+				150B001400000000000000F1 /* NewsPost.swift */,
+				150B000300000000000000F1 /* NewsLines.swift */,
+				150B000400000000000000F1 /* NewsRefresh.swift */,
+				150B000500000000000000F1 /* Localizable.xcstrings */,
+			);
+			path = News;
+			sourceTree = "<group>";
+		};
+		150B0030000000000000000C /* NewsExtension */ = {
+			isa = PBXGroup;
+			children = (
+				150B000800000000000000F1 /* NewsService.swift */,
+				150B001100000000000000F1 /* Info.plist */,
+				150B001200000000000000F1 /* NewsExtension.entitlements */,
+			);
+			path = NewsExtension;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -196,6 +269,7 @@
 			);
 			dependencies = (
 				150A00300000000000000006 /* PBXTargetDependency */,
+				150B00300000000000000006 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -222,6 +296,23 @@
 			productReference = 150A003500000000000000F1 /* ShareExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		150B00300000000000000001 /* NewsExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 150B00300000000000000008 /* Build configuration list for PBXNativeTarget "NewsExtension" */;
+			buildPhases = (
+				150B00300000000000000002 /* Sources */,
+				150B00300000000000000003 /* Frameworks */,
+				150B00300000000000000004 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NewsExtension;
+			productName = NewsExtension;
+			productReference = 150B001000000000000000F1 /* NewsExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -237,6 +328,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					150A00300000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+						ProvisioningStyle = Automatic;
+					};
+					150B00300000000000000001 = {
 						CreatedOnToolsVersion = 26.0;
 						ProvisioningStyle = Automatic;
 					};
@@ -263,6 +358,7 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				150A00300000000000000001 /* ShareExtension */,
+				150B00300000000000000001 /* NewsExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -278,6 +374,7 @@
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				150A003200000000000000B1 /* Share.xcstrings in Resources */,
+				150B000500000000000000B1 /* Localizable.xcstrings in Resources */,
 				150A003800000000000000B1 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -288,6 +385,15 @@
 			files = (
 				150A003200000000000000B2 /* Share.xcstrings in Resources */,
 				150A003800000000000000B2 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		150B00300000000000000004 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				150B000500000000000000B2 /* Localizable.xcstrings in Resources */,
+				150B001300000000000000B1 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -308,6 +414,13 @@
 				150A000300000000000000B1 /* AppChannel.swift in Sources */,
 				150A000000000000000000B1 /* OfficeViewPlugin.swift in Sources */,
 				150A000800000000000000B1 /* Tap.swift in Sources */,
+				150B000100000000000000B1 /* NewsStore.swift in Sources */,
+				150B000200000000000000B1 /* NewsRound.swift in Sources */,
+				150B001400000000000000B1 /* NewsPost.swift in Sources */,
+				150B000300000000000000B1 /* NewsLines.swift in Sources */,
+				150B000400000000000000B1 /* NewsRefresh.swift in Sources */,
+				150B000600000000000000B1 /* PhoneNews.swift in Sources */,
+				150B000700000000000000B1 /* WakeAddress.swift in Sources */,
 				150A0C0A00000000000000B1 /* CompanySignIn.swift in Sources */,
 				150A0C0900000000000000B1 /* CompanyAnswer.swift in Sources */,
 				150A001000000000000000B1 /* OfficeStore.swift in Sources */,
@@ -326,6 +439,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		150B00300000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				150B000800000000000000B1 /* NewsService.swift in Sources */,
+				150B000100000000000000B2 /* NewsStore.swift in Sources */,
+				150B000200000000000000B2 /* NewsRound.swift in Sources */,
+				150B001400000000000000B2 /* NewsPost.swift in Sources */,
+				150B000300000000000000B2 /* NewsLines.swift in Sources */,
+				150B000400000000000000B2 /* NewsRefresh.swift in Sources */,
+				150B000900000000000000B1 /* OfficeStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -333,6 +460,11 @@
 			isa = PBXTargetDependency;
 			target = 150A00300000000000000001 /* ShareExtension */;
 			targetProxy = 150A00300000000000000007 /* PBXContainerItemProxy */;
+		};
+		150B00300000000000000006 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 150B00300000000000000001 /* NewsExtension */;
+			targetProxy = 150B00300000000000000007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -353,6 +485,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				APP_GROUP = group.com.isomux.app;
+				APS_ENVIRONMENT = development;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -413,6 +546,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				APP_GROUP = group.com.isomux.app;
+				APS_ENVIRONMENT = production;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -545,6 +679,48 @@
 			};
 			name = Release;
 		};
+		150B00300000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NewsExtension/NewsExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = NewsExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.isomux.app.news;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		150B0030000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NewsExtension/NewsExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = NewsExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.isomux.app.news;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -571,6 +747,15 @@
 			buildConfigurations = (
 				150A00300000000000000009 /* Debug */,
 				150A0030000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		150B00300000000000000008 /* Build configuration list for PBXNativeTarget "NewsExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				150B00300000000000000009 /* Debug */,
+				150B0030000000000000000A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
