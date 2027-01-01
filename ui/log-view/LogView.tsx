@@ -108,6 +108,8 @@ import {
 // The composer's list when the draft has no attachments.
 const NO_ATTACHMENTS: DraftAttachment[] = [];
 
+const PORTRAIT_HEIGHT = 78;
+
 export function LogView({
   agent,
   logs: rawLogs,
@@ -191,6 +193,7 @@ export function LogView({
     sessionReads,
     logsOnOpen,
   } = useAppState();
+  const portraitTop = PINNED_BAR_HEIGHT + (isMobile ? 2 : 6);
   const taskMap: TaskMap = useMemo(
     () => new Map(tasks.map((task) => [task.id, task])),
     [tasks],
@@ -1025,7 +1028,7 @@ export function LogView({
                   // Below the pinned "you:" line's band whether or not that
                   // line is showing, so it never covers the line and never
                   // moves (Nil, 2026-09-13).
-                  top: PINNED_BAR_HEIGHT + (isMobile ? 2 : 6),
+                  top: portraitTop,
                   right: isMobile ? 12 : 24,
                   zIndex: 10,
                   display: "flex",
@@ -1052,7 +1055,7 @@ export function LogView({
                   onClick={() => onEditAgent()}
                   style={{
                     width: 62,
-                    height: 78,
+                    height: PORTRAIT_HEIGHT,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -1110,7 +1113,9 @@ export function LogView({
                   style={{
                     color: "var(--text-ghost)",
                     textAlign: "center",
-                    marginTop: 40,
+                    // Below the portrait and the heads beside it, which the
+                    // centered text would run under on a narrow screen.
+                    marginTop: portraitTop + PORTRAIT_HEIGHT,
                   }}
                 >
                   {connected ? (
