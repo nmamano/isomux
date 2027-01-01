@@ -18,6 +18,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { AskRunResult } from "../ask-command-runner.ts";
 import * as cronPersistence from "../cronjob-persistence.ts";
 import { _testResetTokens, getRunTokenRaw } from "../identity/tokens.ts";
+import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
+import { setFolderOwnersForTest } from "../office-folder-rule.ts";
 import type { ScheduleFallback } from "../provider-fallback.ts";
 import { RESTART_WAKE_TEXT } from "../restart-wake.ts";
 import { createMember, deleteUserById } from "../users.ts";
@@ -702,6 +704,108 @@ describe("what is asked again right before a cut run goes on", () => {
     ]);
     expect(after.fake.sessions).toEqual([]);
   });
+
+  // The run's folder is one of the first owner's former OS user
+  // (office-folder-rule.ts). The schedule left that folder and has a new
+  // owner, whose run may not go on there, unless a person chose the folder
+  // for the schedule again.
+  for (const started of [true, false])
+    for (const [name, at, back] of [
+      ["a new owner while the run works", "live", false],
+      ["a new owner while the go-on waits", "waits", false],
+      ["a new owner, and the folder chosen again", "live", true],
+      ["the same owner", "never", false],
+      // In its session a run goes on for the owner of now; from the start it
+      // is for the owner of when the wait began.
+      ["the first owner again while the go-on waits", "returns", started],
+    ] as const)
+      it(`the folder rule, ${name} (${started ? "in its session" : "from the start"}): ${at === "never" || back ? "goes on" : "nothing goes on"}`, async () => {
+        const uid = 64_123;
+        const people = ["CutAlice", "CutCarol"].map((who) => {
+          const made = createMember(
+            `${who}${crypto.randomUUID().slice(0, 8)}`,
+            {
+              role: "member",
+            },
+          );
+          if (!made.ok) throw new Error(made.error);
+          return made.user;
+        });
+        const [alice, carol] = people;
+        const [hers, fine] = [folder(), folder()];
+        try {
+          setFolderOwnersForTest((path) => ({
+            uids: path === hers ? [0, uid] : [0],
+            complete: true,
+          }));
+          recordMemberOsUser(alice.id, { name: "os-alice", uid });
+          forgetMemberOsUser(alice.id);
+          const passOn = (p: Process, jobId: string) => {
+            p.mgr.updateCronjob(jobId, { cwd: fine });
+            const passed = p.mgr.setCronjobOwner(jobId, carol.id, carol.name)!;
+            // The folder of now fits, so the owner change ends no run and
+            // counts as no host change: only the folder rule can refuse.
+            expect([passed.userId, passed.cwd, passed.hostChanges]).toEqual([
+              carol.id,
+              fine,
+              undefined,
+            ]);
+            if (back && at === "live")
+              p.mgr.updateCronjob(jobId, { cwd: hers });
+          };
+
+          const never = new Promise<void>(() => {});
+          const before = await boot(
+            started ? {} : { over: { mcpStartWait: () => never } },
+          );
+          const job = before.mgr.addCronjob(
+            jobInput({ cwd: hers, userId: alice.id, username: alice.name }),
+          );
+          const run = await before.fire(job.id);
+          expect(before.fake.sessions).toHaveLength(started ? 1 : 0);
+          if (at === "live" || at === "returns") passOn(before, job.id);
+          expect(before.run(job.id, run.id).status).toBe("running");
+          await before.stop();
+
+          const gate = Promise.withResolvers<void>();
+          let asked = 0;
+          const after = await boot({
+            over: {
+              mcpStartWait: () => {
+                asked++;
+                return gate.promise;
+              },
+            },
+          });
+          await after.advance(GONE_ON);
+          expect([asked, after.fake.sessions.length]).toEqual([1, 0]);
+          if (at === "waits") passOn(after, job.id);
+          if (at === "returns")
+            after.mgr.setCronjobOwner(job.id, alice.id, alice.name);
+          gate.resolve();
+          await settle();
+          await after.advance(2 * SECOND);
+
+          const row = after.run(job.id, run.id);
+          const goesOn = at === "never" || back;
+          expect({
+            folders: after.fake.sessions.map((s) => s.opts.cwd),
+            status: row.status,
+            reason: reasonKeys(row),
+          }).toEqual(
+            goesOn
+              ? { folders: [hers], status: "running", reason: [] }
+              : {
+                  folders: [],
+                  status: "failed",
+                  reason: ["goOnRefused", "oldHost"],
+                },
+          );
+        } finally {
+          setFolderOwnersForTest(null);
+          for (const { id } of people) deleteUserById(id);
+        }
+      });
 
   it("with no change it goes on", async () => {
     for (const c of changes.filter(({ over }) => over)) {

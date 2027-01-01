@@ -41,10 +41,17 @@ type RemovalState =
 // A member who is not in here is open.
 const states = new Map<string, RemovalState>();
 
+// A removal of the member runs. False once their record went.
+export function memberRemovalRunning(
+  userId: string | null | undefined,
+): boolean {
+  return userId != null && states.get(userId)?.kind === "removing";
+}
+
 // A removal of the member runs, or a running removal passes another member's
 // things to them.
 export function removalInvolves(userId: string): boolean {
-  if (states.get(userId)?.kind === "removing") return true;
+  if (memberRemovalRunning(userId)) return true;
   for (const state of states.values())
     if (state.kind === "removing" && state.heirId === userId) return true;
   return false;

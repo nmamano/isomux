@@ -658,7 +658,11 @@ import {
   migrateManagedEnvAtBoot,
 } from "./managed-env-migration.ts";
 import { readEnvFile } from "./persistence.ts";
-import { memberClosed, MemberClosedError } from "./member-removal.ts";
+import {
+  memberClosed,
+  MemberClosedError,
+  memberRemovalRunning,
+} from "./member-removal.ts";
 import {
   memberUsageCap,
   officeAccountUsageReader,
@@ -870,10 +874,12 @@ import {
 import { appListForm, type VisibilityMemo } from "./policy/visibility.ts";
 import {
   agentHostMoving,
+  managerChangeRunning,
   moveAgentHost,
   type AgentHostMoveRefusal,
   type ManagerTransferResult,
   type JudgedSchedules,
+  withManagerChange,
 } from "./agent-host-move.ts";
 import { memberSwitchRunning, runForMember } from "./agent-host-work.ts";
 import {
@@ -3293,25 +3299,33 @@ const officeLogSource = fileLogSource(join(STATE_ROOT, "logs"));
 // (to the oldest office owner) both come here. A new manager whose agents
 // run as another OS user moves the agent and its files there
 // (agent-host-move.ts, member-os-user-design.md 2.4).
+// One manager change of an agent runs at a time. While a removal of its
+// manager runs, only that removal (`removal`) gives the agent away.
 async function transferAgentManager(
   agentId: string,
   toUserId: string,
   changedBy: string,
+  opts: { removal?: boolean } = {},
 ): Promise<ManagerTransferResult> {
   const to = getUserById(toUserId);
   // A member who is being removed gets no agent.
   if (!to || memberClosed(toUserId)) return "unknown_member";
   const before = agentManager.getAgent(agentId);
   if (!before) return null;
-  if (agentHostMoving(agentId))
-    return {
-      ok: false,
-      status: 409,
-      code: "move_in_progress",
-      reason: `${before.name} is getting a new manager. Try again when that has ended.`,
-    };
+  const changing: AgentHostMoveRefusal = {
+    ok: false,
+    status: 409,
+    code: "move_in_progress",
+    reason: `${before.name} is getting a new manager. Try again when that has ended.`,
+  };
+  if (agentHostMoving(agentId)) return changing;
   const from = before.userId;
   if (from === toUserId) return before;
+  if (
+    managerChangeRunning(agentId) ||
+    (!opts.removal && memberRemovalRunning(from))
+  )
+    return changing;
   const moving: AgentHostMoveRefusal = {
     ok: false,
     status: 409,
@@ -3327,7 +3341,10 @@ async function transferAgentManager(
   return withNoMemberSwitch<ManagerTransferResult>(
     from ? [from, to.id] : [to.id],
     moving,
-    () => transferOnOneHost(before, to, changedBy),
+    () =>
+      withManagerChange(agentId, () =>
+        transferOnOneHost(before, to, changedBy),
+      ),
   );
 }
 

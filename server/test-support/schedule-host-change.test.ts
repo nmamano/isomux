@@ -817,6 +817,165 @@ for (const move of MOVES)
     }, 30_000);
   });
 
+// One manager change of an agent runs at a time: it waits for the agent's
+// conversation to end, and then passes on what the agent made.
+describe("a manager change while an earlier one of the agent waits", () => {
+  const REFUSED = { status: 409, code: "move_in_progress" };
+
+  async function firstChangeWaits(wait: "conversation" | "access") {
+    const w = await world("agent to a member", { hangOnClose: true });
+    const cleo = await w.srv.seedMember("SchedCleo");
+    if (wait === "access") {
+      // Bob's agents sit lower than this one: it moves down before it is his.
+      const pack = await call(
+        w.srv,
+        "PUT",
+        `/api/users/${w.bob.username}/access`,
+        w.owner.auth,
+        {
+          allowedRooms: [w.am.getRooms()[0].id],
+          pack: { areas: { agents: "write" }, agentCeiling: "office" },
+        },
+      );
+      expect(pack.status).toBe(200);
+    }
+    const live = w.add("Live session", { prompt: "STAY" });
+    const run = w.cm.runCronjobNow(live.id, w.from.username)!;
+    await until(() => w.sessionsOf(run.id).length === 1, "the run runs");
+
+    const sessions = () =>
+      w.srv.fakeBackend.sessions.filter((s) => s.opts.agentId === w.id);
+    const sent = await call(
+      w.srv,
+      "POST",
+      `/api/agents/${w.id}/messages`,
+      w.owner.auth,
+      { text: "hi" },
+    );
+    expect(sent.status).toBeLessThan(300);
+    await until(
+      () =>
+        sessions().some((s) => s.sent.length > 0) &&
+        w.am.getAgent(w.id)?.state === "waiting_for_response",
+      "the agent has a conversation and is idle",
+    );
+
+    const give = async (userId: string) => {
+      const res = await call(
+        w.srv,
+        "PUT",
+        `/api/agents/${w.id}/manager`,
+        w.owner.auth,
+        { userId },
+      );
+      const { agent, error } = (res.body ?? {}) as {
+        agent?: { userId: string };
+        error?: { code: string };
+      };
+      return {
+        status: res.status,
+        ...(error ? { code: error.code } : {}),
+        ...(agent ? { manager: agent.userId } : {}),
+      };
+    };
+    let ended = false;
+    const first = give(w.bob.id).finally(() => (ended = true));
+    running.add(first);
+    await until(() => sessions().some((s) => s.closed), "the first waits");
+    // From here each closed session of the agent and of the run ends.
+    const letGo = () => {
+      const timer = setInterval(() => {
+        for (const s of [...sessions(), ...w.sessionsOf(run.id)])
+          if (s.closed) s.endStream();
+      }, 5);
+      unblock.push(() => clearInterval(timer));
+    };
+    unblock.push(letGo);
+    return {
+      w,
+      cleoId: getUserByName(cleo.username)!.id,
+      live,
+      run,
+      first,
+      ended: () => ended,
+      give,
+      letGo,
+    };
+  }
+
+  for (const wait of ["conversation", "access"] as const)
+    it(`is refused to every other manager until the first has ended (it waits for the ${wait === "access" ? "move down of the access" : "end of the conversation"}); then a change to another host ends the run`, async () => {
+      const { w, cleoId, live, run, first, ended, give, letGo } =
+        await firstChangeWaits(wait);
+      // The enabling condition: the first change is in this wait.
+      const now = wait === "access" ? w.owner.id : w.bob.id;
+      const other = wait === "access" ? w.bob.id : w.owner.id;
+      const state = () => ({
+        manager: w.am.getAgent(w.id)?.userId,
+        schedule: w.job(live.id)?.userId,
+        run: w.row(live.id, run.id).status,
+        firstEnded: ended(),
+      });
+      const waiting = {
+        manager: now,
+        schedule: w.owner.id,
+        run: "running" as const,
+        firstEnded: false,
+      };
+      expect(state()).toEqual(waiting);
+
+      // To the member with an own OS user, to a third one, and to the other
+      // manager of the first change. A request for the manager that the agent
+      // has already changes nothing and is no error. One that is let through
+      // waits like the first.
+      const answers: unknown[] = [];
+      for (const userId of [w.alice.id, cleoId, other, now]) {
+        const answer = give(userId);
+        running.add(answer);
+        answers.push(
+          await Promise.race([
+            answer,
+            Bun.sleep(1_000).then(() => "let through"),
+          ]),
+        );
+      }
+      expect(answers).toEqual([
+        REFUSED,
+        REFUSED,
+        REFUSED,
+        { status: 200, manager: now },
+      ]);
+      // It refuses only a manager change: the agent gets another folder, and
+      // the answer waits for the conversation too.
+      const cwd = newFolder();
+      let refused = false;
+      const edit = call(w.srv, "PATCH", `/api/agents/${w.id}`, w.owner.auth, {
+        cwd,
+      });
+      running.add(edit);
+      void edit.then((res) => (refused = res.status !== 200));
+      await until(
+        () => refused || w.am.getAgent(w.id)?.cwd === cwd,
+        "the edit is taken or refused",
+      );
+      expect(refused).toBe(false);
+      expect(state()).toEqual(waiting);
+
+      letGo();
+      expect((await edit).status).toBe(200);
+      expect(await first).toEqual({ status: 200, manager: w.bob.id });
+      expect(w.job(live.id)?.userId).toBe(w.bob.id);
+
+      const over = w.change();
+      await w.held();
+      expect(w.alive("office")).toEqual([]);
+      w.goOn();
+      expect(await over).toBe(true);
+      expect(w.job(live.id)?.userId).toBe(w.alice.id);
+      expect(w.row(live.id, run.id).status).toBe("failed");
+    }, 30_000);
+});
+
 describe("a follow-up into a run whose schedule was deleted", () => {
   it("is refused when its owner had their own OS user, and works for an owner on the office's host", async () => {
     const w = await world("agent to the office");

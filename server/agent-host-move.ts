@@ -297,6 +297,29 @@ export function agentHostMoving(agentId: string): boolean {
   return agentMoveRunning(agentId);
 }
 
+// The agents whose manager changes on one host now. Not a move's phase
+// (agent-host-work.ts): it refuses another manager change and nothing else.
+const managerChanges = new Set<string>();
+
+export function managerChangeRunning(agentId: string): boolean {
+  return managerChanges.has(agentId);
+}
+
+// Runs `work`, a manager change of the agent on one host, from its first
+// step until what the agent made has passed. The caller asks
+// managerChangeRunning in the same synchronous step.
+export async function withManagerChange<T>(
+  agentId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  managerChanges.add(agentId);
+  try {
+    return await work();
+  } finally {
+    managerChanges.delete(agentId);
+  }
+}
+
 function refused(
   status: 404 | 409,
   code: Exclude<AgentHostMoveRefusal["code"], "host_move_failed">,

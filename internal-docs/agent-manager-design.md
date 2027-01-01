@@ -64,7 +64,8 @@ manager is an office owner (or its app), or an owner's API token, by
 manager's credentials, so such a caller can put an agent on any member's
 credentials. A member cannot give an agent away. Errors: 422
 `invalid_request` for a bad body, 422 `unknown_member`, 404 `agent_not_found`.
-The same manager is a 200 no-op.
+The same manager is a 200 no-op. While a manager change of the agent runs,
+another one is 409 `move_in_progress`.
 
 `transferAgentManager` (`server/isomux-office.ts`) calls
 `agentManager.setManager`, then moves what the agent made. `setManager`, in

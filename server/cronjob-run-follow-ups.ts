@@ -697,6 +697,13 @@ export function createRunFollowUps(ctx: {
       emitRunErrorEntry(jobId, runId, message, {
         [FAILED_EDIT_TEXT_KEY]: newText,
       });
+    // The usage check was awaited, and the read of the messages can start an
+    // engine in the run's folder.
+    const movedAtRead = runHostRefusal(run);
+    if (movedAtRead) {
+      failEdit(movedAtRead);
+      return;
+    }
     const backend = getBackend(run.agentTypeSnapshot);
     let sessionAccess: SessionAccessOptions;
     try {

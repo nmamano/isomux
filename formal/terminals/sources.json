@@ -189,7 +189,7 @@
         "createCronjobManager.stopJobRuns": "a4e8c592799f03013e6c649f9cb531f8dffd6c439ae0e43fa267b75b14ef0ef3",
         "createCronjobManager.endJobRuns": "55ca02d08ebf802ed59ddac4a208d3d391fdfba13b457979257685c893881cae",
         "createCronjobManager.turnOffCronjob": "a5ffe9cad94f71d3c4eec22113b9c4297c6481a7bd7189f7b8791ef71a9b9ff1",
-        "createCronjobManager.runHostRefusal": "427bbdc81f91f045d9fb1a713b582cde53d68ac32c0a7aad15c323e4bac1ec87"
+        "createCronjobManager.runHostRefusal": "540be621deeb9d50f3dba50157c79e93e1003b8aa64e1250e7d9fc708df04000"
       }
     },
     {

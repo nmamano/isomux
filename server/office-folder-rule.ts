@@ -3,7 +3,9 @@
 // another member's OS user owns, also a former one. An owner can rename and
 // change what is in its folder, and that code would run as the office user.
 // Asked at each change that puts an agent, an app or a schedule on the
-// office user, never at a start: a person may choose such a folder by hand.
+// office user, and before an old conversation or an ended or cut run goes on in a
+// folder that its agent or schedule does not work in now. Never at another
+// start: a person may choose such a folder by hand.
 
 import { lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";

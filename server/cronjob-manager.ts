@@ -331,10 +331,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       : msg("systemEntries.scheduleRun.oldHost");
   }
 
-  // Why no follow-up or edit may go into `run`: its schedule's host changes,
-  // or changed since the run started. Of a deleted schedule only the history
-  // is left: with an owner who had their own OS user, the run's host is not
-  // known any more.
+  // Why no follow-up or edit may go into `run`, and why it may not go on
+  // after a restart cut it: its schedule's host changes,
+  // or changed since the run started, or the office user may not use the
+  // run's folder now (office-folder-rule.ts). A folder that the schedule
+  // works in now is not judged: a person chose it. Of a deleted schedule only
+  // the history is left: with an owner who had their own OS user, the run's
+  // host is not known any more; else the turn runs for no member.
   function runHostRefusal(run: CronjobRun): LogText | null {
     const schedule = hostHold.schedule(run.cronjobId);
     if (schedule && hostHold.held(schedule))
@@ -342,9 +345,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const job = cronjobs.find((value) => value.id === run.cronjobId);
     const past = job ? undefined : loadCronjobHistory()[run.cronjobId];
     const hostChanges = (job ?? past)?.hostChanges ?? 0;
-    return hostChanges === (run.hostChanges ?? 0) && !past?.ownerIsolated
-      ? null
-      : msg("systemEntries.scheduleRun.oldHost");
+    const folderTaken = () =>
+      job?.cwd !== run.cwdSnapshot &&
+      officeFolderTaken(run.cwdSnapshot, job?.userId ?? null) !== null;
+    return hostChanges !== (run.hostChanges ?? 0) ||
+      past?.ownerIsolated ||
+      folderTaken()
+      ? msg("systemEntries.scheduleRun.oldHost")
+      : null;
   }
 
   let cronjobs: Cronjob[] = [];
@@ -1285,6 +1293,18 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const memberId = memberRunUserId(run);
     // In the start's own step, after the last await.
     const mayGoOn = (limits: () => LogText | null) => (): LogText | null => {
+      // An edit of the folder and a new owner end no run, so the run can be in
+      // a folder that the owner of now may not use.
+      const moved = runHostRefusal(run);
+      if (moved) return moved;
+      // A start from the beginning runs for the owner of when the wait began,
+      // who can be another one than the owner of now.
+      if (
+        plan.fromStart &&
+        jobOf(owner.jobId)?.cwd !== held.cwd &&
+        officeFolderTaken(held.cwd, held.userId ?? null) !== null
+      )
+        return msg("systemEntries.scheduleRun.oldHost");
       if (held.userId && deps.memberPaused?.(held.userId))
         return msg("systemEntries.scheduleRun.ownerPaused");
       const signIn = signInOf(held);

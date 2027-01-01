@@ -424,6 +424,41 @@ describe("agents.setManager: the agent itself", () => {
     expect(srv.agentManager.getAgentLogs(agent.id)).toHaveLength(logLength);
   });
 
+  // One change of an agent runs at a time (schedule-host-change.test.ts). One
+  // that failed is over.
+  for (const [how, status, fail] of [
+    [
+      "throws",
+      500,
+      () => {
+        throw new Error("no change today");
+      },
+    ],
+    ["is refused", 422, () => "unknown_member" as const],
+  ] as const)
+    it(`takes a new manager after a change that ${how}`, async () => {
+      const { srv, morgan } = await office();
+      const agent = await spawn(srv, "Retried", "Alice");
+      const real = srv.agentManager.setManager;
+      let failed = 0;
+      srv.agentManager.setManager = async () => {
+        failed++;
+        return fail();
+      };
+      const give = (name: string) =>
+        setManager(srv, agent.id, idOf(name), morgan.rawSessionId);
+      try {
+        expect((await give("Bea")).status).toBe(status);
+      } finally {
+        srv.agentManager.setManager = real;
+      }
+      expect(failed).toBe(1);
+      expect(agentOf(srv, agent.id).userId).toBe(idOf("Alice"));
+
+      expect((await give("Cleo")).status).toBe(200);
+      expect(agentOf(srv, agent.id).userId).toBe(idOf("Cleo"));
+    });
+
   it("answers a bad body, an unknown member, an unknown agent and a member caller", async () => {
     const { srv, morgan, alice } = await office();
     const agent = await spawn(srv, "Target", "Alice");

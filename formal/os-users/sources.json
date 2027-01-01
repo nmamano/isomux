@@ -76,7 +76,7 @@
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "22506823fa3096135ffa60ec0fb4e41646aa8c2f815f935153accb9919bf9545"
+      "file": "cee1972cae7257f88e98ac1027884fde1403e6316980430cbcc5198dbd19750c"
     },
     {
       "path": "server/member-move-out.ts",
@@ -194,7 +194,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "1bb06e237807d806d514aae9ee15fadc36fbf69dcaf1ddb349fe4cf8e2ddf093"
+        "transferAgentManager": "eced9439aff1da3949ed298797b59defd1a37112a539bc46ed25d18495c876b0"
       }
     },
     {
