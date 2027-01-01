@@ -42,8 +42,10 @@ import {
 } from "../shared/voice.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import {
+  PACK_VERSION,
   parseMemberPack,
   samePack,
+  storedPackNow,
   type MemberPack,
 } from "../shared/pack-fit.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
@@ -218,6 +220,8 @@ function pushStartOf(value: unknown): { pushStart?: PushStart } {
 type RawUserRecord = Partial<UserRecord> & {
   name?: unknown;
   turnEndPush?: unknown;
+  // The version of the pack (shared/pack-fit.ts), on disk only.
+  packVersion?: unknown;
 };
 
 function load(): Record<string, UserRecord> {
@@ -233,6 +237,7 @@ function load(): Record<string, UserRecord> {
   // bundle or fixes filesystem perms before retrying.
   let migratedAny = false;
   let leveled = 0;
+  let withChats = 0;
   try {
     if (!existsSync(USERS_FILE)) {
       users = {};
@@ -295,6 +300,11 @@ function load(): Record<string, UserRecord> {
         leveled++;
       }
       const { notifRooms, pushRooms } = view;
+      const { converted, ...pack } = loadedPack(value, id);
+      if (converted) {
+        migratedAny = true;
+        withChats++;
+      }
       result[id] = {
         id,
         name: value.name,
@@ -328,13 +338,18 @@ function load(): Record<string, UserRecord> {
         ...(value.pendingSignIn === true
           ? { pendingSignIn: true as const }
           : {}),
-        ...loadedPack(value, id),
+        ...pack,
       };
     }
     users = result;
     if (leveled > 0) {
       console.log(
         `[migration] moved the room view lists of ${leveled} user(s) onto one level per room`,
+      );
+    }
+    if (withChats > 0) {
+      console.log(
+        `[migration] ${withChats} member(s) at Read only or Work with agents now read the chats of their rooms`,
       );
     }
   } catch (err) {
@@ -354,15 +369,19 @@ function load(): Record<string, UserRecord> {
 }
 
 // A member's pack from users.json. A pack on an owner, or one that does not
-// parse (a hand-edited file), is dropped with a log line.
+// parse (a hand-edited file), is dropped with a log line. `converted`: an old
+// level, which the file must get as it counts now.
 function loadedPack(
-  value: { role?: unknown; pack?: unknown },
+  value: { role?: unknown; pack?: unknown; packVersion?: unknown },
   id: string,
-): { pack?: MemberPack } {
+): { pack?: MemberPack; converted?: boolean } {
   if (value.pack === undefined) return {};
   const pack =
     normalizeRole(value.role) === "member" ? parseMemberPack(value.pack) : null;
-  if (pack) return { pack };
+  if (pack) {
+    const now = storedPackNow(pack, value.packVersion);
+    return { pack: now, converted: now !== pack };
+  }
   console.warn(
     `[users] dropped the permission pack of user ${id}: ${normalizeRole(value.role) === "member" ? "it does not parse" : "an owner has none"}`,
   );
@@ -374,7 +393,13 @@ function loadedPack(
 // failure would let us issue a session for an in-memory owner whose role
 // vanishes on restart. Persist must throw so callers can roll back.
 function persist() {
-  atomicWriteFileSync(USERS_FILE, JSON.stringify(users, null, 2));
+  const stored = Object.fromEntries(
+    Object.entries(users).map(([id, user]) => [
+      id,
+      user.pack ? { ...user, packVersion: PACK_VERSION } : user,
+    ]),
+  );
+  atomicWriteFileSync(USERS_FILE, JSON.stringify(stored, null, 2));
 }
 
 export function listUsers(): UserRecord[] {

@@ -133,7 +133,7 @@ The order of the writes is member, refresh token, account, email, role, session.
 
 The name comes from the `name` claim. A character that a member name does not allow becomes a space, and the name is cut at 64. When that leaves no letter or digit, or when the script needs combining marks (Hindi, for example), which a member name does not allow, the part of the email before the @ gives the name. The comparison with the names of the other members uses the same name.
 
-An owner sets once what a new member gets: rooms, and an access level. The default is no rooms and **Work with agents**, not the full access of the New member form. A member with full access has a shell on the server, and here no owner looked at the person. The page asks for the rooms when the switch goes on, because a member with no rooms sees an empty office. A new person of the owners group gets no rooms and hears of every room, like an owner whom an owner made.
+An owner sets once what a new member gets: rooms, and an access level. The default is no rooms and **Work with agents**, not the full access of the New member form. That level reads the whole chats of the agents in the rooms. A member with full access has a shell on the server, and here no owner looked at the person. The page asks for the rooms when the switch goes on, because a member with no rooms sees an empty office. A new person of the owners group gets no rooms and hears of every room, like an owner whom an owner made.
 
 ## Groups
 

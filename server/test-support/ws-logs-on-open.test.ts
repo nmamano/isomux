@@ -259,8 +259,9 @@ describe("chats load when they open", () => {
       expect(res.status).toBe(200);
     };
     await access(mia.username, { allowedRooms: [r1] });
-    // Read only gives no logs (a transcript can hold secrets).
-    const pack: MemberPack = MEMBER_PACK_PRESETS.readOnly;
+    // A Custom level: an owner took the chats out of Read only.
+    const { logs: _logs, ...areas } = MEMBER_PACK_PRESETS.readOnly.areas;
+    const pack: MemberPack = { ...MEMBER_PACK_PRESETS.readOnly, areas };
     await access(casey.username, { allowedRooms: [r1], pack });
     // Enabling condition: Casey's pack gives no logs.
     expect(getUserByName(casey.username)?.pack?.areas.logs).toBeUndefined();

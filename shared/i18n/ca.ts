@@ -1752,7 +1752,7 @@ Coses que pots fer per ell:
   "settings.memberAccess.owner": "Propietari",
   "settings.memberAccess.legendLine": "<strong>{level}.</strong> {text}",
   "settings.memberAccess.legend.readOnly":
-    "Llegeix totes les àrees excepte els registres, els fitxers i l'entorn.",
+    "Llegeix totes les àrees excepte els fitxers i l'entorn.",
   "settings.memberAccess.legend.workWithAgents":
     "A més parla amb agents, els gestiona i escriu tasques.",
   "settings.memberAccess.legend.full":
@@ -1795,7 +1795,7 @@ Coses que pots fer per ell:
   "settings.apiTokens.area.rooms": "Sales i plantes",
   "settings.apiTokens.area.agents": "Agents i missatges",
   "settings.apiTokens.area.agentManagement": "Gestió d'agents",
-  "settings.apiTokens.area.logs": "Registres, terminals i adjunts",
+  "settings.apiTokens.area.logs": "Xats, registres, terminals i adjunts",
   "settings.apiTokens.area.files": "Fitxers i editor",
   "settings.apiTokens.area.tasks": "Tasques",
   "settings.apiTokens.area.asks": "Peticions",
@@ -4224,6 +4224,8 @@ Coses que pots fer per ell:
   "logView.lastMessageFrom": "↑ {name}:",
   "logView.emptyStart": "Envia un missatge per començar una conversa o",
   "logView.emptyResume": "reprèn-ne una d'anterior",
+  "logView.noChats":
+    "El teu accés no inclou els xats. Un propietari de l'oficina el pot canviar.",
   "logView.outbox.sending": "Enviant",
   "logView.outbox.notSent": "No enviat",
   "logView.outbox.resend": "Reenviar",

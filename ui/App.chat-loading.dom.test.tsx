@@ -11,6 +11,8 @@ import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
 
+type ApiTokenAreaLevels =
+  import("../shared/api-token-limits.ts").ApiTokenAreaLevels;
 const { act } = await import("@testing-library/react");
 const {
   FakeSocket,
@@ -177,9 +179,11 @@ it("an agent removed and brought back loads its chat again when the chat opens",
   expect(restLevel(chatPanel(view))).toBe("loading");
 });
 
-it("a member whose permission pack has no chats is not told that a chat loads", async () => {
-  setAskAgents([A.id]);
-  const { view, socket } = await boot("/inbox/asks", [A]);
+// A member with this pack, signed in.
+async function signInWith(
+  socket: InstanceType<typeof FakeSocket>,
+  areas: ApiTokenAreaLevels,
+) {
   await deliver(socket, {
     type: "session_context",
     context: { username: "owner", userId: "u1", role: "member" },
@@ -197,13 +201,58 @@ it("a member whose permission pack has no chats is not told that a chat loads", 
       order: [],
       memberPrompt: null,
       language: "en",
-      pack: { areas: { agents: "read", asks: "write" }, agentCeiling: "web" },
+      pack: { areas, agentCeiling: "web" },
     },
   });
   await settle();
+}
+const count = (root: Element, text: string) =>
+  root.textContent!.split(text).length - 1;
+
+it("the small chat of a member whose access has no chats says so once, and not that a chat loads; with the chats it does not", async () => {
+  setAskAgents([A.id]);
+  const { view, socket } = await boot("/inbox/asks", [A]);
+  await signInWith(socket, { agents: "read", asks: "write" });
   await openPanel(view, A.id);
   // Enabling condition: the pack reads no logs, so nothing was asked.
   expect(commands(socket, "open_log")).toHaveLength(0);
   expect(chatPanel(view)).not.toBeNull();
   expect(restLevel(chatPanel(view))).toBeNull();
+  expect(count(chatPanel(view), t("logView.noChats"))).toBe(1);
+
+  await signInWith(socket, { agents: "read", asks: "write", logs: "read" });
+  await finishOpen(socket, ownOpens(socket, A.id)[0], []);
+  expect(count(chatPanel(view), t("logView.noChats"))).toBe(0);
+});
+
+it("the full chat of a member whose access has no chats says so once, with the link up or down, and offers no past conversation", async () => {
+  const { socket } = await boot(`/agents/${A.id}`, [A]);
+  // With the chats, an empty chat says that it is empty.
+  await finishOpen(socket, ownOpens(socket, A.id)[0], []);
+  expect({ ...shown(), none: count(chat(), t("logView.noChats")) }).toEqual({
+    level: null,
+    loadingTexts: 0,
+    resume: 1,
+    otherButtons: 0,
+    none: 0,
+  });
+
+  await signInWith(socket, { agents: "write" });
+  const NO_CHATS = {
+    level: null,
+    loadingTexts: 0,
+    resume: 0,
+    otherButtons: 0,
+    none: 1,
+  };
+  const now = () => ({
+    ...shown(),
+    none: count(chat(), t("logView.noChats")),
+  });
+  expect(now()).toEqual(NO_CHATS);
+  await act(async () => {
+    socket.readyState = 3;
+    socket.onclose?.();
+  });
+  expect(now()).toEqual(NO_CHATS);
 });

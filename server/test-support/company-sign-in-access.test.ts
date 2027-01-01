@@ -22,7 +22,7 @@ import {
   rulesFor,
   type CompanySignInSettings,
 } from "../company-sign-in/settings.ts";
-import { MEMBER_PACK_PRESETS } from "../../shared/pack-fit.ts";
+import { MEMBER_PACK_PRESETS, type MemberPack } from "../../shared/pack-fit.ts";
 import type {
   CompanySignInReq,
   CompanySignInWire,
@@ -409,6 +409,49 @@ describe("the settings file", () => {
       beforeBoot: () => writeFileSync(path, good),
     });
     expect(signedIn(o.sessions.Anna)).toBe("Anna");
+  });
+
+  // The other files that store a level: member-level-chats.test.ts.
+  it("of an earlier version with the old Work with agents gives the new one, once; a Custom level stays", async () => {
+    const { areas: now, agentCeiling } = MEMBER_PACK_PRESETS.workWithAgents;
+    const { logs: _logs, ...areas } = now;
+    const old: MemberPack = { areas, agentCeiling };
+    const level: MemberPack = {
+      areas: { ...areas, logs: "read" },
+      agentCeiling,
+    };
+    const custom: MemberPack = { ...old, agentCeiling: "chat" };
+    const { srv: before, owner } = await shownOffice();
+    await putSettings(before, owner, requestOf(newProvider()));
+    await chooseAccess(before, owner, { allowedGroups: ["staff"] });
+    const path = join(before.stateRoot, "company-sign-in/settings.json");
+    const loadedWith = async (srv: TestServer, pack: MemberPack) => {
+      const next = (fx.server = await srv.restart({
+        beforeBoot: () => {
+          const { packVersion: _v, ...file } = JSON.parse(
+            readFileSync(path, "utf8"),
+          ) as File;
+          file.newMembers.pack = pack;
+          writeFileSync(path, JSON.stringify(file));
+        },
+      }));
+      return [next, (await settings(next, owner)).access] as const;
+    };
+    const given = (pack: MemberPack) => ({
+      allowedGroups: ["staff"],
+      newMembers: { rooms: [], pack },
+    });
+    let [srv, access] = await loadedWith(before, custom);
+    expect(access).toMatchObject(given(custom));
+    [srv, access] = await loadedWith(srv, old);
+    expect(access).toMatchObject(given(level));
+    expect(JSON.stringify(access)).not.toContain("packVersion");
+
+    // An owner takes the chats out again: that is their own list.
+    await chooseAccess(srv, owner, { newMembers: { rooms: [], pack: old } });
+    srv = fx.server = await srv.restart();
+    const kept = (await settings(srv, owner)).access.newMembers.pack;
+    expect(kept).toEqual(old);
   });
 
   it("of an earlier version, with the switch off, loads with no choice", async () => {

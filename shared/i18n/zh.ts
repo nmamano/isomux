@@ -1568,8 +1568,7 @@ export const zh: Catalog = {
   "settings.memberAccess.title": "访问权限",
   "settings.memberAccess.owner": "所有者",
   "settings.memberAccess.legendLine": "<strong>{level}。</strong>{text}",
-  "settings.memberAccess.legend.readOnly":
-    "可读取除日志、文件和环境外的所有区域。",
+  "settings.memberAccess.legend.readOnly": "可读取除文件和环境外的所有区域。",
   "settings.memberAccess.legend.workWithAgents":
     "还可以与智能体对话、管理智能体并编写任务。",
   "settings.memberAccess.legend.full":
@@ -1610,7 +1609,7 @@ export const zh: Catalog = {
   "settings.apiTokens.area.rooms": "房间和楼层",
   "settings.apiTokens.area.agents": "智能体和消息",
   "settings.apiTokens.area.agentManagement": "智能体管理",
-  "settings.apiTokens.area.logs": "日志、终端和附件",
+  "settings.apiTokens.area.logs": "聊天、日志、终端和附件",
   "settings.apiTokens.area.files": "文件和编辑器",
   "settings.apiTokens.area.tasks": "任务",
   "settings.apiTokens.area.asks": "请示",
@@ -3760,6 +3759,7 @@ export const zh: Catalog = {
   "logView.lastMessageFrom": "↑ {name}：",
   "logView.emptyStart": "发送消息以开始对话，或",
   "logView.emptyResume": "继续过去的对话",
+  "logView.noChats": "你的访问权限不包括聊天。办公室所有者可以更改。",
   "logView.outbox.sending": "发送中",
   "logView.outbox.notSent": "未发送",
   "logView.outbox.resend": "重新发送",

@@ -33,7 +33,8 @@ OFFICE_GRANT_AREAS ==
      <<"membersChat", "write">>}
 PACK_READ_ONLY_AREAS ==
     {<<"office", "read">>, <<"rooms", "read">>, <<"agents", "read">>,
-     <<"agentManagement", "read">>, <<"tasks", "read">>, <<"asks", "write">>,
+     <<"agentManagement", "read">>, <<"logs", "read">>, <<"tasks", "read">>,
+     <<"asks", "write">>,
      <<"membersChat", "read">>, <<"directMessages", "read">>,
      <<"memory", "read">>, <<"skills", "read">>, <<"schedules", "read">>,
      <<"apps", "read">>, <<"webhooks", "read">>, <<"pager", "read">>,
@@ -41,8 +42,8 @@ PACK_READ_ONLY_AREAS ==
 PACK_READ_ONLY_CEILING == "chat"
 PACK_WORK_AREAS ==
     {<<"office", "read">>, <<"rooms", "read">>, <<"agents", "write">>,
-     <<"agentManagement", "write">>, <<"tasks", "write">>,
-     <<"asks", "write">>, <<"membersChat", "read">>,
+     <<"agentManagement", "write">>, <<"logs", "read">>,
+     <<"tasks", "write">>, <<"asks", "write">>, <<"membersChat", "read">>,
      <<"directMessages", "read">>, <<"memory", "read">>, <<"skills", "read">>,
      <<"schedules", "read">>, <<"apps", "read">>, <<"webhooks", "read">>,
      <<"pager", "read">>, <<"voice", "read">>}

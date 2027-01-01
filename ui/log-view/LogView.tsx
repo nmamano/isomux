@@ -210,6 +210,7 @@ export function LogView({
   // with the files area.
   const hasPack = useHasPack();
   const canFiles = useCan("files", "read");
+  const canChats = useCan("logs", "read");
   const canTasks = useCan("tasks", "read");
   const features = useMemo(
     () => ({
@@ -1126,7 +1127,9 @@ export function LogView({
                     marginTop: isMobile ? 12 : portraitBottom,
                   }}
                 >
-                  {connected ? (
+                  {!canChats ? (
+                    i18n.t("logView.noChats")
+                  ) : connected ? (
                     <>
                       {i18n.t("logView.emptyStart")}{" "}
                       <button

@@ -23,7 +23,9 @@ import {
 import type { CompanyRules } from "./rules.ts";
 import {
   MEMBER_PACK_PRESETS,
+  PACK_VERSION,
   parseMemberPack,
+  storedPackNow,
   type MemberPack,
 } from "../../shared/pack-fit.ts";
 
@@ -176,7 +178,12 @@ type StoredAccess = Pick<
 >;
 // Any damaged value makes the file unreadable: read as "not set", it would let
 // in people whom the owner keeps out.
-function storedAccess({ groups, autoMembers, newMembers }: Json): StoredAccess {
+function storedAccess({
+  groups,
+  autoMembers,
+  newMembers,
+  packVersion,
+}: Json): StoredAccess {
   // From before these settings.
   if ([groups, autoMembers, newMembers].every((v) => v === undefined))
     return NOTHING;
@@ -194,7 +201,10 @@ function storedAccess({ groups, autoMembers, newMembers }: Json): StoredAccess {
       Object.entries(groups).map(([key, v]) => [key, storedGroups(v)]),
     ),
     autoMembers,
-    newMembers: { rooms: newMembers.rooms, pack },
+    newMembers: {
+      rooms: newMembers.rooms,
+      pack: pack && storedPackNow(pack, packVersion),
+    },
   };
 }
 function storedGroups(v: unknown): CompanyGroups {
@@ -305,6 +315,7 @@ function save(changed: CompanySignInSettings): CompanySignInSettings {
   };
   writeCompanyFile("settings.json", {
     ...next,
+    packVersion: PACK_VERSION,
     live: stored(next.live, ids.live),
     draft: stored(next.draft, ids.draft),
   });
@@ -327,7 +338,7 @@ function save(changed: CompanySignInSettings): CompanySignInSettings {
 // made links.json, or it is there. The secrets go last: nothing names them now.
 export function emptyCompanySettings(): void {
   const settings = { ...NOTHING, hasRecords: true };
-  writeCompanyFile("settings.json", settings);
+  writeCompanyFile("settings.json", { ...settings, packVersion: PACK_VERSION });
   cache = { settings, ids: { live: null, draft: null } };
   try {
     writeCompanyFile("client-secret", {});

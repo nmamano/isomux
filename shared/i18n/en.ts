@@ -1712,7 +1712,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.memberAccess.owner": "Owner",
   "settings.memberAccess.legendLine": "<strong>{level}.</strong> {text}",
   "settings.memberAccess.legend.readOnly":
-    "Reads every area except logs, files and the environment.",
+    "Reads every area except files and the environment.",
   "settings.memberAccess.legend.workWithAgents":
     "Also talks to agents, manages them and writes tasks.",
   "settings.memberAccess.legend.full":
@@ -1755,7 +1755,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.area.rooms": "Rooms and floors",
   "settings.apiTokens.area.agents": "Agents and messages",
   "settings.apiTokens.area.agentManagement": "Agent management",
-  "settings.apiTokens.area.logs": "Logs, terminals and attachments",
+  "settings.apiTokens.area.logs": "Chats, logs, terminals and attachments",
   "settings.apiTokens.area.files": "Files and editor",
   "settings.apiTokens.area.tasks": "Tasks",
   "settings.apiTokens.area.asks": "Asks",
@@ -4083,6 +4083,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.lastMessageFrom": "↑ {name}:",
   "logView.emptyStart": "Send a message to start a conversation or",
   "logView.emptyResume": "resume a past one",
+  "logView.noChats":
+    "Your access does not include chats. An office owner can change it.",
   "logView.outbox.sending": "Sending",
   "logView.outbox.notSent": "Not sent",
   "logView.outbox.resend": "Resend",

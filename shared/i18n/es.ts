@@ -1755,7 +1755,7 @@ Cosas que puedes hacer por él:
   "settings.memberAccess.owner": "Propietario",
   "settings.memberAccess.legendLine": "<strong>{level}.</strong> {text}",
   "settings.memberAccess.legend.readOnly":
-    "Lee todas las áreas excepto los registros, los archivos y el entorno.",
+    "Lee todas las áreas excepto los archivos y el entorno.",
   "settings.memberAccess.legend.workWithAgents":
     "Además habla con agentes, los gestiona y escribe tareas.",
   "settings.memberAccess.legend.full":
@@ -1798,7 +1798,7 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.area.rooms": "Salas y plantas",
   "settings.apiTokens.area.agents": "Agentes y mensajes",
   "settings.apiTokens.area.agentManagement": "Gestión de agentes",
-  "settings.apiTokens.area.logs": "Registros, terminales y adjuntos",
+  "settings.apiTokens.area.logs": "Chats, registros, terminales y adjuntos",
   "settings.apiTokens.area.files": "Archivos y editor",
   "settings.apiTokens.area.tasks": "Tareas",
   "settings.apiTokens.area.asks": "Peticiones",
@@ -4224,6 +4224,8 @@ Cosas que puedes hacer por él:
   "logView.lastMessageFrom": "↑ {name}:",
   "logView.emptyStart": "Envía un mensaje para empezar una conversación o",
   "logView.emptyResume": "reanuda una anterior",
+  "logView.noChats":
+    "Tu acceso no incluye los chats. Un propietario de la oficina puede cambiarlo.",
   "logView.outbox.sending": "Enviando",
   "logView.outbox.notSent": "No enviado",
   "logView.outbox.resend": "Reenviar",

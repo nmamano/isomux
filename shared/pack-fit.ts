@@ -140,18 +140,20 @@ export function limitedSendReach(
 export const ACCESS_CHANGED_CLOSE_CODE = 4003;
 
 // The member pack presets of the member panel. Both give asks write, which a
-// pack holder uses only to answer and dismiss their own asks.
+// pack holder uses only to answer and dismiss their own asks, and logs read:
+// the rooms of a member decide which chats they see, not the level.
 export const MEMBER_PACK_PRESETS: {
   readOnly: MemberPack;
   workWithAgents: MemberPack;
 } = {
   readOnly: {
-    areas: { ...API_TOKEN_PRESETS.readOnly.areas, asks: "write" },
+    areas: { ...API_TOKEN_PRESETS.readOnly.areas, logs: "read", asks: "write" },
     agentCeiling: "chat",
   },
   workWithAgents: {
     areas: {
       ...API_TOKEN_PRESETS.readOnly.areas,
+      logs: "read",
       asks: "write",
       agents: "write",
       agentManagement: "write",
@@ -160,3 +162,52 @@ export const MEMBER_PACK_PRESETS: {
     agentCeiling: "office",
   },
 };
+
+// The version of the stored level lists: 2 since Read only and Work with agents
+// read the chats. Each file that stores a pack has it as `packVersion`, never
+// inside the pack: an older server drops a pack with a key it does not know,
+// and no pack is full access.
+export const PACK_VERSION = 2;
+
+// The two levels as the files from before version 2 have them, written out:
+// they do not follow the presets.
+const OLD_READ_ONLY: MemberPack = {
+  areas: {
+    office: "read",
+    rooms: "read",
+    agents: "read",
+    agentManagement: "read",
+    tasks: "read",
+    asks: "write",
+    membersChat: "read",
+    directMessages: "read",
+    memory: "read",
+    skills: "read",
+    schedules: "read",
+    apps: "read",
+    webhooks: "read",
+    pager: "read",
+    voice: "read",
+  },
+  agentCeiling: "chat",
+};
+const OLD_WORK_WITH_AGENTS: MemberPack = {
+  areas: {
+    ...OLD_READ_ONLY.areas,
+    agents: "write",
+    agentManagement: "write",
+    tasks: "write",
+  },
+  agentCeiling: "office",
+};
+
+// A stored pack as it counts now. An old level from before version 2 becomes
+// that level with the chats; any other pack stays, and so does a marked one: an
+// owner who takes the chats out again made that list on purpose.
+export function storedPackNow(pack: MemberPack, version: unknown): MemberPack {
+  if (typeof version === "number" && version >= 2) return pack;
+  const old = [OLD_READ_ONLY, OLD_WORK_WITH_AGENTS].some((level) =>
+    samePack(pack, level),
+  );
+  return old ? { ...pack, areas: { ...pack.areas, logs: "read" } } : pack;
+}

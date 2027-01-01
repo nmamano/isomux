@@ -30,6 +30,7 @@ import { STATE_ROOT } from "./config.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import { managedUserEnvNotesPath, managedUserEnvPath } from "./user-env.ts";
 import { lowercaseKey } from "../shared/identity.ts";
+import { PACK_VERSION, storedPackNow } from "../shared/pack-fit.ts";
 import type { UserRecord } from "../shared/types.ts";
 import type { RemovedMemberWire } from "../shared/contract-shapes.ts";
 import type { SecretShape } from "./secret-store.ts";
@@ -78,6 +79,9 @@ function dirOf(userId: string): string {
   return join(ARCHIVE_DIR, userId);
 }
 
+// An entry on disk: with the version of its member's pack (shared/pack-fit.ts).
+type StoredRemovedMember = RemovedMember & { packVersion?: unknown };
+
 // Read on each call: the index is small and rarely read, and no cache can go
 // stale between test boots.
 function readIndex(): Record<string, RemovedMember> {
@@ -85,11 +89,25 @@ function readIndex(): Record<string, RemovedMember> {
   const parsed: unknown = JSON.parse(readFileSync(INDEX_FILE, "utf8"));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
     throw new Error("removed-members.json could not be read");
-  return parsed as Record<string, RemovedMember>;
+  const index = parsed as Record<string, StoredRemovedMember>;
+  return Object.fromEntries(
+    Object.entries(index).map(([id, { packVersion, ...member }]) => {
+      const { user } = member;
+      if (!user.pack) return [id, member];
+      const pack = storedPackNow(user.pack, packVersion);
+      return [id, { ...member, user: { ...user, pack } }];
+    }),
+  );
 }
 
 function writeIndex(index: Record<string, RemovedMember>): void {
-  atomicWriteFileSync(INDEX_FILE, JSON.stringify(index, null, 2), 0o600);
+  const stored = Object.fromEntries(
+    Object.entries(index).map(([id, member]): [string, StoredRemovedMember] => [
+      id,
+      member.user.pack ? { ...member, packVersion: PACK_VERSION } : member,
+    ]),
+  );
+  atomicWriteFileSync(INDEX_FILE, JSON.stringify(stored, null, 2), 0o600);
 }
 
 function ensureDir(path: string): void {
