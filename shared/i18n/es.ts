@@ -741,6 +741,8 @@ Cosas que puedes hacer por él:
   "settings.profile.deleteOwn": "Eliminar cuenta",
   "settings.profile.deleteOwnNote":
     "Esto cierra tu sesión y tus agentes pasan al propietario de la oficina más antiguo. Un propietario puede restaurar tu cuenta durante 30 días; después se elimina para siempre. Tus valores secretos, tus claves de API y tus inicios de sesión de Claude, Codex y OpenCode se borran ahora; esto no revoca nada en el proveedor.",
+  "settings.profile.deleteOwnBlocked":
+    "Un propietario no puede eliminar su propia cuenta. Otro propietario sí puede.",
   "settings.profile.deleteNote":
     "Se queda en Miembros eliminados 30 días. Sus valores secretos, sus claves de API y sus inicios de sesión de Claude, Codex y OpenCode se borran ahora; esto no revoca nada en el proveedor.",
   "settings.profile.roomListFailed":

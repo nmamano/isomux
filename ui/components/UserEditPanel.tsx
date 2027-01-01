@@ -459,6 +459,9 @@ export function UserEditPanel({
   const [savedHere, setSavedHere] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The server refuses it too (403 owner_self_delete).
+  const deleteOwnBlocked = isMe && targetIsOwner;
+  const deleteOwnBlockedId = useId();
   // Holds the server's lockout-prevention reason if delete_user is refused.
   // Same shape as the logout_blocked / revoke_blocked surfaces elsewhere -
   // shown inline next to Delete so the member sees why the row didn't go.
@@ -978,6 +981,20 @@ export function UserEditPanel({
         {/* The item's destructive action, at the end of its first part. */}
         {!creating && (
           <div style={{ marginTop: 24 }}>
+            {deleteOwnBlocked && (
+              <p
+                id={deleteOwnBlockedId}
+                data-delete-own-blocked=""
+                style={{
+                  margin: "0 0 8px",
+                  fontSize: 11,
+                  color: "var(--text-muted)",
+                  lineHeight: 1.4,
+                }}
+              >
+                {t("settings.profile.deleteOwnBlocked")}
+              </p>
+            )}
             {confirmDelete && (
               <p
                 data-delete-member-note=""
@@ -1013,13 +1030,20 @@ export function UserEditPanel({
             <button
               onClick={handleDelete}
               onBlur={() => setConfirmDelete(false)}
-              disabled={saving}
+              disabled={saving || deleteOwnBlocked}
+              aria-describedby={
+                deleteOwnBlocked ? deleteOwnBlockedId : undefined
+              }
               style={{
                 padding: "7px 14px",
                 borderRadius: 6,
-                border: confirmDelete
-                  ? "1px solid var(--red)"
-                  : filledDangerBtn.border,
+                // The disabled look leaves the border: no red on a button
+                // that is never on.
+                border: deleteOwnBlocked
+                  ? "1px solid transparent"
+                  : confirmDelete
+                    ? "1px solid var(--red)"
+                    : filledDangerBtn.border,
                 background: confirmDelete
                   ? "var(--red-text)"
                   : filledDangerBtn.background,

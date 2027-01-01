@@ -371,6 +371,8 @@ describe("Removed members (task 321e7b8e)", () => {
   };
   const removedRow = (view: View) =>
     view.container.querySelector<HTMLElement>("[data-removed-members-row]");
+  const ownBlocked = (view: View) =>
+    view.container.querySelector<HTMLElement>("[data-delete-own-blocked]");
 
   it("an owner with someone in the list gets the row, and it opens the list", async () => {
     const view = await mount({}, "owner", {
@@ -420,6 +422,7 @@ describe("Removed members (task 321e7b8e)", () => {
     const note = () =>
       view.container.querySelector("[data-delete-member-note]")?.textContent;
     const del = row(view, t("settings.profile.deleteOwn"))!;
+    expect(ownBlocked(view)).toBeNull();
     await act(async () => {
       fireEvent.click(del);
     });
@@ -429,6 +432,37 @@ describe("Removed members (task 321e7b8e)", () => {
       fireEvent.click(del);
     });
     expect(deletes).toEqual(["/api/users/Tester"]);
+  });
+
+  // The server refuses this delete (owner_self_delete), so the page says why
+  // before the click (task a3c9e631).
+  it("an owner's own page has the delete disabled, with the reason above it", async () => {
+    const view = await mount({ initialUserId: "u1" });
+    const del = row(view, t("settings.profile.deleteOwn")) as HTMLButtonElement;
+    const reason = ownBlocked(view);
+    expect(del.disabled).toBe(true);
+    expect(reason?.textContent).toBeTruthy();
+    expect(before(reason!, del)).toBe(true);
+    expect(del.getAttribute("aria-describedby")).toBe(reason!.id);
+    expect(reason!.id).not.toBe("");
+  });
+
+  it("an owner deletes another owner on that owner's page", async () => {
+    const view = await mount({ initialUserId: MEMBER.id }, "owner", {
+      users: new Map([
+        ["tester", selfUserRecord(null)],
+        ["stephen", { ...MEMBER, role: "owner" }],
+      ]),
+    });
+    const del = view.container.querySelector<HTMLButtonElement>(
+      `button[title="${t("settings.profile.deleteHint")}"]`,
+    )!;
+    expect(ownBlocked(view)).toBeNull();
+    for (let click = 0; click < 2; click++)
+      await act(async () => {
+        fireEvent.click(del);
+      });
+    expect(deletes).toEqual(["/api/users/Stephen"]);
   });
 
   it("a member has no row and fetches nothing", async () => {

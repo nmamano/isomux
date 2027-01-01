@@ -743,6 +743,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.profile.deleteOwn": "Delete account",
   "settings.profile.deleteOwnNote":
     "This signs you out, and your agents pass to the oldest office owner. An owner can restore your account for 30 days; after that it is deleted for good. Your secret values, API keys, and Claude, Codex and OpenCode sign-ins are deleted now; this revokes nothing at the provider.",
+  "settings.profile.deleteOwnBlocked":
+    "An owner can't delete their own account. Another owner can.",
   "settings.profile.deleteNote":
     "They stay in Removed members for 30 days. Their secret values, API keys, and Claude, Codex and OpenCode sign-ins are deleted now; this revokes nothing at the provider.",
   "settings.profile.roomListFailed":
