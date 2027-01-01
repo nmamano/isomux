@@ -43,6 +43,17 @@ export default {
       "type TheCaller": "O",
       "type TheRoom": "r1",
     },
+    // Two agents (TWO): while the removal gives one away, the other still waits.
+    removal: {
+      MAX_STEPS: 3,
+      MANAGERS: true,
+      WAITS: true,
+      REVIVES: false,
+      "type TheCaller": "O",
+      "type TheRoom": "r1",
+      "type TheCeiling": "office",
+      "type TheMember": '="O" | "M" | "V"',
+    },
     isolated: {
       OWNER: false,
       ISOLATED: true,
@@ -144,8 +155,29 @@ export default {
         model: [["agents.get(id)?.info.spawnedByAgentId ?? null,", '"a",']],
       },
     },
+    // While the removal runs, an owner gives an agent of the member to somebody else.
+    givenAwayMeanwhile: {
+      in: "removal",
+      breaks: "removalEndsWhole",
+      edits: {
+        model: [
+          [
+            'office.transferAgentManager(x, to, "O")',
+            'office.transferAgentManager(x, to, "O", { removal: true })',
+          ],
+        ],
+      },
+    },
+    // The removal starts while a manager change to the member runs.
+    removedInAChange: {
+      in: "removal",
+      breaks: "removalEndsWhole",
+      edits: {
+        model: [['  if (office.memberUserCallRunning("M")) return;\n', ""]],
+      },
+    },
     notClosed: {
-      in: "waits",
+      in: "removal",
       breaks: "nothingOfRemoved",
       edits: {
         model: [
@@ -161,6 +193,7 @@ export default {
     clamped: { in: "revive", when: "seen.clamped" },
     cannot: { in: "revive", when: "seen.cannot" },
     passed: { in: "revive", when: "seen.passed" },
+    givenAway: { in: "revive", when: "!isMember && agents.size === 2" },
     byAgent: { in: "access", when: "seen.byAgent" },
     ownKill: { in: "spawn", when: "seen.ownKill" },
     queued: {

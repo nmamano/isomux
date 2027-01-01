@@ -76,6 +76,7 @@ let faults = {
   spawn: false,
   killedOther: false,
   aboveCeiling: false,
+  halfRemoval: false,
 };
 let seen = {
   revived: false,
@@ -85,7 +86,6 @@ let seen = {
   ownKill: false,
   twinMoved: false,
   passed: false,
-  transferred: false,
   refusedSession: false,
   cannot: false,
 };
@@ -578,6 +578,11 @@ export const move = (x: TheAgent, room: TheRoom) => {
   steps = steps + 1;
   target.info = { ...target.info, roomId: room, desk: freeSeat(room) };
 };
+// As isHostMoveRefusal (server/agent-host-move.ts).
+const isRefusal = (result: unknown) =>
+  typeof result === "object" &&
+  result !== null &&
+  (result as { ok?: unknown }).ok === false;
 export const transfer = (x: TheAgent, to: TheMember) => {
   const target = agents.get(x);
   if (
@@ -589,9 +594,7 @@ export const transfer = (x: TheAgent, to: TheMember) => {
   )
     return;
   steps = steps + 1;
-  void office.transferAgentManager(x, to, "O").then((result: unknown) => {
-    if (typeof result === "object") seen = { ...seen, transferred: true };
-  });
+  void office.transferAgentManager(x, to, "O");
 };
 const twinsAfter = (
   change: (
@@ -641,11 +644,23 @@ export const demote = () => {
 // with an own OS user is not removed.
 export const removeMember = () => {
   if (!isMember || ISOLATED || memberClosed("M") || !begins("O")) return;
+  // As closedForRemoval: no removal starts while a manager change from or to M runs.
+  if (office.memberUserCallRunning("M")) return;
   steps = steps + 1;
   const begun = beginMemberRemoval("M", "O");
   const work = async () => {
     for (const { id, userId } of infos())
-      if (userId === "M") await office.transferAgentManager(id, "O", "O");
+      if (userId === "M") {
+        const moved = await office.transferAgentManager(id, "O", "O", {
+          removal: true,
+        });
+        // As users.delete: a refused change ends the removal halfway, and M stays. On one host that must not happen (removalEndsWhole).
+        if (isRefusal(moved)) {
+          faults = { ...faults, halfRemoval: true };
+          if (begun.ok) begun.removal.end();
+          return;
+        }
+      }
     if (
       office.reassignKilledAgents("M", { userId: "O", manager: "O" }).length > 0
     )
@@ -675,6 +690,8 @@ export const oneDesk = (): boolean =>
 export const settledUnderCeiling = (): boolean =>
   !isIdle() ||
   infos().every((one) => RANK[one.access] <= RANK[ceilingOf(one.userId)]);
+// A removal that began gives away each agent of the member: no other manager change gets in its way.
+export const removalEndsWhole = (): boolean => !faults.halfRemoval;
 export const nothingOfRemoved = (): boolean =>
   isMember ||
   (infos().every((one) => one.userId !== "M") &&

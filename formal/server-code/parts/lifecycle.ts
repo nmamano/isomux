@@ -1,7 +1,7 @@
 // The life of an agent, out of server/agent-manager.ts, server/isomux-office.ts, server/office-access-policy.ts, server/agent-restore.ts and
 // server/agent-folder-change.ts: revive, the access and manager changes, the killed agents of a removed member, the limits of a spawn, the
 // ceiling check that createSession starts with, and the last-room check of a revive. What they read of the office around them is `outside`.
-import { between, functionText, read } from "../text.ts";
+import { between, constant, functionText, read } from "../text.ts";
 
 const OUTSIDE =
   "agents loadAgentHistory saveAgentHistory officeState deps emit getUserById memberCeilingClamp memberCeiling agentCwdProblem memberFolderHost agentHome validateCwd resolveAgentCwd listAgentSessions getSessionCwd restoreOrReviveAgent placementFolderRefusal persistAll logCache mintAgentToken revokeAgentToken restartWithNotice newConversation engineRunsAccessHere accessChanges sameAgentHost agentManager agentHostMoving moveAgentHost madeRecordsMove canAccess preconditions"
@@ -28,6 +28,20 @@ export default () => {
     functionText(read("server/agent-folder-change.ts"), "reviveFolder"),
     functionText(office, "transferAgentManager"),
     functionText(office, "transferOnOneHost"),
+    // Not an import: agent-host-move.ts brings the whole move between hosts into the state.
+    `const managerChanges = ${constant(read("server/agent-host-move.ts"), "managerChanges")};`,
+    ...["goingOn", "busyOsUsers", "officeAgentMoves", "claimedOsUserOf"].map(
+      (name) =>
+        `const ${name} = ${constant(read("server/member-user-admin.ts"), name)};`,
+    ),
+    ...[
+      "memberUserCallRunning",
+      "claimMemberMoves",
+      "releaseMemberMoves",
+      "withNoMemberSwitch",
+    ].map((name) => functionText(read("server/member-user-admin.ts"), name)),
+    functionText(read("server/agent-host-move.ts"), "managerChangeRunning"),
+    functionText(read("server/agent-host-move.ts"), "withManagerChange"),
     functionText(read("server/office-access-policy.ts"), "spawnRefusal"),
     functionText(read("server/agent-restore.ts"), "clampedToCeiling"),
     between(
@@ -46,7 +60,7 @@ import { spawnLimitRefusal } from "../../../server/policy/spawns.ts";
 import { SPAWN_EXCEEDS_AGENT, spawnTreeFields } from "../../../server/spawn-agent-limits.ts";
 import { resolveAgentEngineSettings } from "../../../server/agent-validators.ts";
 import { landingStop } from "../../../server/member-ceiling.ts";
-import { memberClosed } from "../../../server/member-removal.ts";
+import { memberClosed, memberRemovalRunning } from "../../../server/member-removal.ts";
 import { memberSwitchRunning } from "../../../server/agent-host-work.ts";
 import { createEndingKills } from "../../../server/ending-kills.ts";
 const homedir = () => "/home";
@@ -75,7 +89,7 @@ const withinTokenRooms = () => true;
 // No agent stands in a folder that it has to leave, and no member's OS user is switched on or off.
 const officeFolderTaken = () => null;
 const leavesOfficeFolder = () => false;
-const withNoMemberSwitch = (_ids: string[], _refused: unknown, work: () => Promise<unknown>) => work();
+const recordedOsUserName = (_id: string): string | null => null;
 class LocalizedError extends Error {}
 export const createLifecycle = (outside: any): any => {
   const { ${OUTSIDE} } = outside;
@@ -86,7 +100,7 @@ ${texts.map((text) => text.replace(/^export /, "")).join("\n")}
   function sessionGate(managed: any) {
     ${between(manager, "// No session runs above the agent ceiling of its manager's permission", "      );\n")}
   }
-  return { setPrivileged, setAccess, moveAccessDown, setManager, reassignKilledAgents, revive, transferAgentManager, spawnRefusal, sessionGate, clampedToCeiling };
+  return { memberUserCallRunning, setPrivileged, setAccess, moveAccessDown, setManager, reassignKilledAgents, revive, transferAgentManager, spawnRefusal, sessionGate, clampedToCeiling };
 };
 `;
 };
