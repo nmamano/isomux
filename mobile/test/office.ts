@@ -224,10 +224,15 @@ async function stopServer(): Promise<void> {
   await running?.exited;
 }
 
-async function stop(code: number): Promise<never> {
-  await stopServer();
-  rmSync(run, { recursive: true, force: true });
-  process.exit(code);
+// A signal can come twice. The second one must not take the folder away while the
+// office still ends its own processes.
+let ending: Promise<never> | null = null;
+function stop(code: number): Promise<never> {
+  return (ending ??= (async () => {
+    await stopServer();
+    rmSync(run, { recursive: true, force: true });
+    process.exit(code);
+  })());
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => void stop(0));
