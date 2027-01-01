@@ -4,7 +4,13 @@ Models of parts of Isomux that a tool checks. Run them on a machine with free co
 
 A conformance test compares the constants a spec copies with the code. A new one reads its spec's conformance block with `formal/tla-literal.ts`.
 
-Use TLA+ by default. When the decisions are pure TypeScript functions, a model in TypeScript can call them, and a complete search of it runs in CI ([company-sign-in](company-sign-in/README.md)). Use Tamarin only for a claim that needs the network attacker's message deduction (what the attacker can learn from what it reads, replays and forges), or a proof for any number of sessions that TLC's bounds cannot stand in for. Each Tamarin lemma names that reason in a comment.
+Which tool a new model uses:
+
+- **TypeScript, for server logic that exists:** start with a model in [server-code](server-code/README.md), which runs the server's own functions. A TLA+ model can take as one step what the code does with waits and failed writes in between: writing the TypeScript models found at least 25 bugs in areas that had a TLA+ model.
+- **TLA+, checked with TLC:** add one when a claim in `docs/security-audit.md` rests on the model, when the rule is between several programs or machines (the office and the companion, or an office move), when the search needs millions of states, or when the code does not exist yet and the model tests the design.
+- **Tamarin:** only for a claim that needs the network attacker's message deduction (what the attacker can learn from what it reads, replays and forges), or a proof for any number of sessions that TLC's bounds cannot stand in for. Each Tamarin lemma names that reason in a comment.
+
+[company-sign-in](company-sign-in/README.md) has both of the first two: its TypeScript models call the server's decision functions, with a complete search in CI, and the same models in TLA+ carry its claim in the security audit.
 
 ## Models that run the server's code
 

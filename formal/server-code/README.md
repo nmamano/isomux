@@ -44,6 +44,8 @@ The search here (`search/`) is our own, and a checker can be wrong too. So we al
 
 An `ok` counts only when the planted bugs of the model are found and its `reached:` situations are reached. That holds per model, not per clean run: many clean runs have no planted bug of their own. So each clean run also names the steps that never did anything, and one with a single state is not good. For what we say in public about the server we use the TLA+ models and TLC.
 
+Our search stays for now, with repairs and no new features. We look again at a move to tla-ts when its [pull request 3314](https://github.com/aidenybai/tla-ts/pull/3314) is in a release.
+
 ## Files
 
 - `models/<name>.ts`: the model. At the top its constants (the limits of a run), then the world, the steps (`export const accept = (link: 0 | 1) => ...`; the search takes every value of a parameter's type) and the rules (`export const linkSingleUse = (): boolean => ...`).
