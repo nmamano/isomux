@@ -219,6 +219,10 @@ export const zh: Catalog = {
   "office.attention.emailAfter": "在此时间之后联系我们",
   "office.attention.restartFailed":
     "重启没有使其恢复。再次重启很可能也没有帮助。",
+  "office.attention.downOpens":
+    "如果你能打开办公室，请忽略此消息：只是我们的检查未能连通。",
+  "office.attention.downWait":
+    "我们每分钟检查一次你的办公室。如果在该时间之后仍显示此消息，请发送邮件至 <mail>{address}</mail>。",
   "office.attention.downEmail":
     "请立即发送邮件至 <mail>{address}</mail>，我们会帮助你。",
   "office.attention.downNoAccess":

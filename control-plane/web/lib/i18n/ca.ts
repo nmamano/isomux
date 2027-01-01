@@ -270,6 +270,10 @@ export const ca: Catalog = {
   "office.attention.emailAfter": "Escriu-nos després de",
   "office.attention.restartFailed":
     "El reinici no l'ha recuperada. Un altre probablement no ajudarà.",
+  "office.attention.downOpens":
+    "Si pots obrir la teva oficina, ignora aquest missatge: només fallen les nostres comprovacions.",
+  "office.attention.downWait":
+    "Comprovem la teva oficina cada minut. Si aquest missatge encara hi és després d'aquesta hora, escriu a <mail>{address}</mail>.",
   "office.attention.downEmail":
     "Escriu ara a <mail>{address}</mail> i t'ajudarem.",
   "office.attention.downNoAccess":

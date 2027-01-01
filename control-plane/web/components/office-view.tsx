@@ -480,7 +480,9 @@ function AttentionCallout({
     times.push(["office.attention.restartedAt", restartedAt]);
   if (!emailNow) times.push(["office.attention.emailAfter", emailAfter]);
   const advice = !emailNow
-    ? "office.attention.wait"
+    ? group === "down"
+      ? "office.attention.downWait"
+      : "office.attention.wait"
     : group !== "down"
       ? "office.attention.overdue"
       : view.access.state === "gone"
@@ -536,6 +538,7 @@ function AttentionCallout({
       {restartedAt !== null && (
         <p>{i18n.t("office.attention.restartFailed")}</p>
       )}
+      {group === "down" && <p>{i18n.t("office.attention.downOpens")}</p>}
       <p>{i18n.rich(advice, email)}</p>
     </section>
   );

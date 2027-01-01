@@ -1813,8 +1813,9 @@ a provisioner started without one refuses to serve the seam at all, and says so.
   UPDATE, so two overlapping provisioners cannot count one outage twice.
 - **The customer reads a case, not our reason.** `progress.ts` turns each open
   attention reason into a kind: a live office that does not answer (email us
-  now), a setup that still runs, or another problem of an office that is set up
-  (email us 12 hours after the raise). A reason with a source it does not know,
+  15 minutes after the raise, or at once after a restart that did not help), a
+  setup that still runs, or another problem of an office that is set up (email
+  us 12 hours after the raise). A reason with a source it does not know,
   or of an operation that only we can act on (`OPERATION_SHOWN`), is left out.
   A down office says that a restart did not help only when an outside check
   failed 5 minutes or more after it: a restart ends when the provider accepts

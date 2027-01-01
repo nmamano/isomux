@@ -659,7 +659,7 @@ describe("the attention item the customer reads", () => {
     return { store, id, clock, view, check, goDown, raise, restart };
   }
 
-  test("a live office that does not answer: down since the raise, email now, and nothing beside it", async () => {
+  test("a live office that does not answer: down since the raise, email us 15 minutes later, and nothing beside it", async () => {
     const o = await office(true);
     const mint = await addOp(o.store, o.id, "mint_invite", "failed");
     await o.raise(mint);
@@ -677,7 +677,7 @@ describe("the attention item the customer reads", () => {
         severity: "critical",
         raisedAt,
         acknowledged: false,
-        emailAfter: raisedAt,
+        emailAfter: raisedAt + 15 * MINUTE,
         restartedAt: null,
         summary: expect.any(String),
       },
@@ -695,6 +695,8 @@ describe("the attention item the customer reads", () => {
   // The operation ends when the provider accepts the restart, so an end alone
   // does not show that the restart failed: the box needs time to come back.
   // Times are minutes after the raise; `checked` is the last outside check.
+  // A restart that failed leaves nothing to wait for: email us from its end, or
+  // from minute 15 when that is earlier.
   test.each<
     [string, [OperationStatus, number, number][], number, number | null]
   >([
@@ -722,6 +724,7 @@ describe("the attention item the customer reads", () => {
       60,
       21,
     ],
+    ["over at once", [["succeeded", 0, 1]], 6, 1],
   ])("a restart that is %s", async (_name, restarts, checked, expected) => {
     const o = await office(true);
     const raisedAt = await o.goDown();
@@ -733,9 +736,62 @@ describe("the attention item the customer reads", () => {
     // The page is read long after the check: the check is what counts.
     o.clock.now = at(checked + 30);
     const { attention } = await o.view();
-    expect(attention.map((a) => [a.kind, a.restartedAt])).toEqual([
-      ["office_down", expected === null ? null : at(expected)],
-    ]);
+    expect(attention.map((a) => [a.kind, a.restartedAt, a.emailAfter])).toEqual(
+      [
+        [
+          "office_down",
+          expected === null ? null : at(expected),
+          at(Math.min(15, expected ?? 15)),
+        ],
+      ],
+    );
+  });
+
+  // Apps read only the summary. `emailAfter` in it is the field's name: it
+  // sends the reader to a time that is still to come.
+  test("the summary of a down office: wait for minute 15, or email now, and in each case what to do when the office opens", async () => {
+    const sentences = (text: string) => text.split(/(?<=\.) /);
+    const down = async (minute: number, restarted = false) => {
+      const o = await office(true);
+      const raisedAt = await o.goDown();
+      if (restarted)
+        await o.restart("succeeded", raisedAt, raisedAt + MINUTE / 2);
+      o.clock.now = raisedAt + minute * MINUTE;
+      await o.check(false);
+      const [item] = (await o.view()).attention;
+      expect([item.kind, item.restartedAt !== null]).toEqual([
+        "office_down",
+        restarted,
+      ]);
+      return item.summary;
+    };
+    const other = async (ready: boolean) => {
+      const o = await office(ready);
+      await o.raise(await addOp(o.store, o.id, "mint_invite", "running"));
+      return (await o.view()).attention[0].summary;
+    };
+    const wait = await down(14.99);
+    const now = await down(15);
+    const restarted = await down(6, true);
+    expect(
+      [wait, now, restarted].map((text) => text.includes("emailAfter")),
+    ).toEqual([true, false, false]);
+
+    const others = [await other(true), await other(false)];
+    for (const text of others) {
+      expect(text).toContain("emailAfter");
+      // The office is down: it does not get the calm wait of the other cases.
+      const advice = sentences(text).slice(1);
+      expect(advice.every((line) => wait.includes(line))).toBe(false);
+    }
+    // Beside what is wrong, one more sentence stands in every down case and in
+    // no other: what to do when the office opens.
+    const always = sentences(wait).filter((line) =>
+      [now, restarted].every((text) => text.includes(line)),
+    );
+    expect(always).toHaveLength(2);
+    for (const line of always)
+      expect(others.some((text) => text.includes(line))).toBe(false);
   });
 
   // Apps read only the summary, so it carries the facts the page adds.

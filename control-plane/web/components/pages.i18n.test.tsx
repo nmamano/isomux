@@ -313,7 +313,7 @@ describe("the office page", () => {
             severity: "critical",
             raisedAt: 0,
             acknowledged: true,
-            emailAfter: kind === "office_down" ? 0 : 1_000,
+            emailAfter: 1_000,
             restartedAt: kind === "office_down" ? 1 : null,
             summary,
           },

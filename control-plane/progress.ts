@@ -365,6 +365,10 @@ export const OPERATION_SHOWN: Record<OperationKind, boolean> = {
  * that is down. */
 const EMAIL_AFTER_MS = 12 * 60 * 60_000;
 
+/** The same for an office that is down. Many of them answer again by
+ * themselves within minutes. */
+const DOWN_EMAIL_AFTER_MS = 15 * 60_000;
+
 /** A restart ends when the provider accepts it, and the server then needs a
  * few minutes. Only a check at least this long after the end shows that the
  * restart did not help. */
@@ -455,12 +459,20 @@ function attentionSummary(
     words.push(
       "The last restart did not bring it back, and one more will probably not help.",
     );
-  if (item.kind === "office_down" && facts.access.state === "gone")
+  const down = item.kind === "office_down";
+  if (down && facts.access.state === "gone")
     words.push("We cannot look inside the server.");
+  // Our checks can fail on the way to an office that works.
+  if (down)
+    words.push(
+      "If the office opens in a browser, ignore this: only our checks do not get through.",
+    );
   words.push(
     item.emailAfter <= facts.now
       ? "Email us now."
-      : "We were told, and there is nothing to do now. If this is still here after emailAfter, email us.",
+      : down
+        ? "We check the office again every minute. If this is still here after emailAfter, email us."
+        : "We were told, and there is nothing to do now. If this is still here after emailAfter, email us.",
   );
   return words.join(" ");
 }
@@ -477,6 +489,8 @@ function attentionViews(
     if (!kind) continue;
     const seen = items.get(kind);
     const raisedAt = Math.min(reason.raised_at, seen?.raisedAt ?? Infinity);
+    const down = kind === "office_down";
+    const restartedAt = down ? failedRestartAt(raisedAt, facts) : null;
     items.set(kind, {
       kind,
       reasonClass: seen?.reasonClass ?? reason.reason_class,
@@ -485,9 +499,11 @@ function attentionViews(
       // Acknowledging is NOT clearing (slice 2): a seen condition still renders.
       acknowledged:
         reason.acknowledged_at !== null && (seen?.acknowledged ?? true),
-      emailAfter: kind === "office_down" ? raisedAt : raisedAt + EMAIL_AFTER_MS,
-      restartedAt:
-        kind === "office_down" ? failedRestartAt(raisedAt, facts) : null,
+      // After a restart that did not help, a longer wait does not help.
+      emailAfter: down
+        ? Math.min(raisedAt + DOWN_EMAIL_AFTER_MS, restartedAt ?? Infinity)
+        : raisedAt + EMAIL_AFTER_MS,
+      restartedAt,
     });
   }
   const down = items.get("office_down");

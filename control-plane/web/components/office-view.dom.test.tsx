@@ -37,8 +37,10 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-/** How every click request fails. The progress poll always fails too, so the
- * view stays the one the test rendered. */
+/** What the progress poll answers. Null: it fails, so the view stays the one
+ * the test rendered. */
+let polled: ProgressView | null = null;
+/** How every click request fails. */
 let failure: "no-reason" | "unreachable" = "no-reason";
 let clicked: string[] = [];
 /** A test that needs a particular answer for one path sets it here; the call
@@ -54,7 +56,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         ? input.href
         : input.url;
   if (url.startsWith("/api/progress/"))
-    return new Response("{}", { status: 500 });
+    return polled ? Response.json(polled) : new Response("{}", { status: 500 });
   clicked.push(url);
   let body: unknown;
   try {
@@ -1115,7 +1117,8 @@ describe("an end that the customer did not schedule", () => {
 // THE ATTENTION MESSAGE (task e293d062). The projection decides the case; the
 // page says it, with the times, and says whether to email us now or later.
 describe("the attention message", () => {
-  const HOUR = 3_600_000;
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
   const RAISED = Date.UTC(2030, 0, 15, 12);
   type Item = ProgressView["attention"][number];
   const item = (kind: Item["kind"], over: Partial<Item> = {}): Item => ({
@@ -1124,7 +1127,7 @@ describe("the attention message", () => {
     severity: "critical",
     raisedAt: RAISED,
     acknowledged: false,
-    emailAfter: kind === "office_down" ? RAISED : RAISED + 12 * HOUR,
+    emailAfter: RAISED + (kind === "office_down" ? 15 * MINUTE : 12 * HOUR),
     restartedAt: null,
     summary: "English from the projection",
     ...over,
@@ -1158,13 +1161,21 @@ describe("the attention message", () => {
         }),
       );
     });
-    const callout = box.querySelector<HTMLElement>('[data-testid="attention"]');
-    const status = box.querySelector('[data-testid="office-status"]')!;
+    return read();
+  };
+  const read = () => {
+    const callout = box!.querySelector<HTMLElement>(
+      '[data-testid="attention"]',
+    );
+    const status = box!.querySelector('[data-testid="office-status"]')!;
     return {
       group: callout?.getAttribute("data-attention") ?? null,
       email: callout?.getAttribute("data-email") ?? null,
       text: callout?.textContent ?? null,
       lines: callout?.querySelectorAll("li").length ?? 0,
+      advice: [...(callout?.querySelectorAll("p") ?? [])].map(
+        (line) => line.textContent ?? "",
+      ),
       times: [...(callout?.querySelectorAll("time") ?? [])].map((time) =>
         Date.parse(time.getAttribute("datetime") ?? ""),
       ),
@@ -1177,20 +1188,22 @@ describe("the attention message", () => {
   };
 
   const DEADLINE = RAISED + 12 * HOUR;
+  const DOWN_DEADLINE = RAISED + 15 * MINUTE;
   test.each<[Item["kind"], number, string, string, number[], string]>([
-    ["office_down", 1, "down", "now", [RAISED], "failed"],
-    ["office_problem", 1, "problem", "after", [RAISED, DEADLINE], "done"],
-    ["setup_slow", 1, "setup", "after", [RAISED, DEADLINE], "active"],
-    ["setup_overdue", 1, "setup", "after", [RAISED, DEADLINE], "active"],
-    ["setup_problem", 1, "setup", "after", [RAISED, DEADLINE], "active"],
+    ["office_down", 14, "down", "after", [RAISED, DOWN_DEADLINE], "failed"],
+    ["office_problem", 60, "problem", "after", [RAISED, DEADLINE], "done"],
+    ["setup_slow", 60, "setup", "after", [RAISED, DEADLINE], "active"],
+    ["setup_overdue", 60, "setup", "after", [RAISED, DEADLINE], "active"],
+    ["setup_problem", 60, "setup", "after", [RAISED, DEADLINE], "active"],
     // The deadline is over: no date in the past to wait for.
-    ["office_problem", 12, "problem", "now", [RAISED], "done"],
-    ["setup_slow", 100, "setup", "now", [RAISED], "active"],
+    ["office_down", 15, "down", "now", [RAISED], "failed"],
+    ["office_problem", 12 * 60, "problem", "now", [RAISED], "done"],
+    ["setup_slow", 100 * 60, "setup", "now", [RAISED], "active"],
   ])(
-    "%s, read %i hours after: %s, email %s",
-    async (kind, hours, group, email, times, state) => {
+    "%s, read %i minutes after: %s, email %s",
+    async (kind, minutes, group, email, times, state) => {
       const page = await show(
-        office([item(kind)], { asOf: RAISED + hours * HOUR }),
+        office([item(kind)], { asOf: RAISED + minutes * MINUTE }),
       );
       expect(page).toMatchObject({
         group,
@@ -1203,10 +1216,79 @@ describe("the attention message", () => {
   );
 
   test("the wait and the call to email now do not read the same", async () => {
-    for (const kind of ["office_problem", "setup_problem"] as const) {
-      const wait = await show(office([item(kind)]));
+    for (const kind of [
+      "office_down",
+      "office_problem",
+      "setup_problem",
+    ] as const) {
+      const wait = await show(office([item(kind)], { asOf: RAISED }));
       const now = await show(office([item(kind)], { asOf: DEADLINE }));
-      expect([kind, wait.text === now.text]).toEqual([kind, false]);
+      expect([kind, wait.email, now.email]).toEqual([kind, "after", "now"]);
+      // The advice itself, not only the time that goes away.
+      expect([kind, wait.advice.at(-1) === now.advice.at(-1)]).toEqual([
+        kind,
+        false,
+      ]);
+    }
+  });
+
+  // Many of these alarms are over in minutes, and in some of them the
+  // office works and only our check does not get through (task 4a261b47).
+  test("a down office always says what to do when it opens, and never waits in the words of the other cases", async () => {
+    const down = (asOf: number, over: Partial<Item> = {}) =>
+      show(office([item("office_down", over)], { asOf }));
+    const wait = await down(RAISED);
+    const now = await down(DOWN_DEADLINE);
+    const restartedAt = RAISED + MINUTE;
+    const restarted = await down(RAISED + 6 * MINUTE, {
+      restartedAt,
+      emailAfter: restartedAt,
+    });
+    expect([wait.email, now.email, restarted.email]).toEqual([
+      "after",
+      "now",
+      "now",
+    ]);
+    const others = [
+      ...(await show(office([item("office_problem")]))).advice,
+      ...(await show(office([item("setup_slow")]))).advice,
+    ];
+    expect(others).toHaveLength(2);
+    expect(wait.advice.filter((line) => others.includes(line))).toEqual([]);
+    expect(
+      wait.advice.filter(
+        (line) => now.advice.includes(line) && restarted.advice.includes(line),
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("an open page goes from the wait to email now at the next poll", async () => {
+    let poll: (() => void) | undefined;
+    const real = globalThis.setTimeout;
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms !== 30_000) return real(run, ms);
+      poll = run;
+      return 0;
+    }) as typeof setTimeout);
+    try {
+      const view = office([item("office_down")], { asOf: DOWN_DEADLINE - 1 });
+      expect((await show(view)).email).toBe("after");
+      const mounted = box!.querySelector("main")!;
+      mounted.setAttribute("data-same-page", "");
+      // Only the server's clock has moved.
+      polled = { ...view, asOf: DOWN_DEADLINE };
+      await act(async () => {
+        poll!();
+        await new Promise((resolve) => real(resolve, 5));
+      });
+      expect(read()).toMatchObject({ email: "now", times: [RAISED] });
+      expect(box!.querySelectorAll("main[data-same-page]").length).toBe(1);
+    } finally {
+      polled = null;
+      spy.mockRestore();
     }
   });
 
