@@ -2,8 +2,9 @@
 // check can take up to a second, and on the office thread that stalls every
 // member and agent. The Claude hook and the OpenCode permission adapter send
 // each check to a pool of worker threads (safety-check-worker.ts), so a slow
-// check delays only the call it checks. A check that fails, or whose worker
-// dies, rejects, and the caller refuses the call (CHECK_FAILED).
+// check delays only the call it checks. A check that fails, that runs out of
+// time, or whose worker dies, rejects, and the caller refuses the call
+// (CHECK_FAILED).
 import * as os from "os";
 import { Worker } from "node:worker_threads";
 import type {
@@ -44,10 +45,25 @@ interface Call extends SafetyCheckRequest {
   reject: (error: Error) => void;
 }
 
-// A worker and the one call it checks, if any.
+// A worker and the one call it checks, if any, with that call's time limit.
 interface Slot {
   worker: Worker;
   held: Call | null;
+  timer?: ReturnType<typeof setTimeout>;
+  /** Ends the worker and refuses the call it holds. */
+  drop(failure: Error): void;
+}
+
+// A safeguard, far above a real check (up to about 2 s). A new worker's
+// load counts toward it, also on a busy box.
+const CHECK_TIME_LIMIT_MS = 10_000;
+
+// Takes the held call off its worker and ends its time limit.
+function release(slot: Slot): Call | null {
+  clearTimeout(slot.timer);
+  const call = slot.held;
+  slot.held = null;
+  return call;
 }
 
 const WORKER_URL = new URL("./safety-check-worker.ts", import.meta.url);
@@ -81,38 +97,47 @@ export function createSafetyCheckPool(
   function start(): Slot {
     const worker = new Worker(workerUrl);
     worker.unref();
-    const slot: Slot = { worker, held: null };
-    slots.push(slot);
-    worker.on("message", (reply: SafetyCheckReply) => {
-      const call = slot.held;
-      if (!call || reply?.id !== call.id) return;
-      slot.held = null;
-      if (reply.ok) call.resolve(reply.decision);
-      else call.reject(new Error("the safety check threw"));
-      pump();
-    });
-    // A death refuses only the call the worker held; the queue goes to a
+    // A worker that ends refuses only the call it held; the queue goes to a
     // new worker, started only for a call that waits.
-    const drop = (error?: unknown) => {
+    const drop = (failure: Error) => {
       const index = slots.indexOf(slot);
       if (index < 0) return;
       slots.splice(index, 1);
       void worker.terminate();
+      release(slot)?.reject(failure);
+      pump();
+    };
+    const slot: Slot = { worker, held: null, drop };
+    slots.push(slot);
+    worker.on("message", (reply: SafetyCheckReply) => {
       const call = slot.held;
-      slot.held = null;
+      if (!call || reply?.id !== call.id) return;
+      release(slot);
+      if (reply.ok) call.resolve(reply.decision);
+      else call.reject(new Error("the safety check threw"));
+      pump();
+    });
+    const died = (error?: unknown) => {
+      if (!slots.includes(slot)) return;
       const failure =
         error instanceof Error ? error : new Error("the check thread ended");
       if (!closed) logFailure(failure);
-      call?.reject(failure);
-      pump();
+      drop(failure);
     };
-    worker.on("error", drop);
-    worker.on("exit", () => drop());
+    worker.on("error", died);
+    worker.on("exit", () => died());
     return slot;
   }
 
   function send(slot: Slot, call: Call): void {
     slot.held = call;
+    slot.timer = setTimeout(() => {
+      // One line per call, without its text: a command can hold a secret.
+      const limit = `a check ran out of time (${CHECK_TIME_LIMIT_MS / 1000} s)`;
+      console.error(`[safety-check] ${limit}; its call was refused`);
+      slot.drop(new Error(limit));
+    }, CHECK_TIME_LIMIT_MS);
+    slot.timer.unref();
     try {
       slot.worker.postMessage({
         id: call.id,
@@ -121,7 +146,7 @@ export function createSafetyCheckPool(
       } satisfies SafetyCheckRequest);
     } catch (error) {
       // A value that does not clone: the worker got nothing.
-      slot.held = null;
+      release(slot);
       call.reject(error instanceof Error ? error : new Error(String(error)));
     }
   }
@@ -165,7 +190,7 @@ export function createSafetyCheckPool(
       const ended = new Error("the safety check pool is closed");
       for (const call of queue.splice(0)) call.reject(ended);
       const workers = slots.splice(0);
-      for (const slot of workers) slot.held?.reject(ended);
+      for (const slot of workers) release(slot)?.reject(ended);
       await Promise.all(workers.map((slot) => slot.worker.terminate()));
     },
   };
