@@ -5,7 +5,7 @@
 // installer left notes to read (UpdateStatusWire.outcome); other tabs get a
 // Reload button.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { elapsedClock } from "../elapsed-clock.ts";
@@ -21,8 +21,10 @@ import {
   type UpdateScreen,
 } from "../update-watch.ts";
 import { CLOUD_HOST } from "../../shared/cloud-host.ts";
+import { formatDateTime } from "../../shared/i18n/time.ts";
 import {
   UPDATE_RESTART_AFTER_SECONDS,
+  UPDATE_RESTART_NOTICE_AFTER_SECONDS,
   UPDATE_SLOW_AFTER_SECONDS,
   UPDATE_STEP_KEYS,
 } from "../../shared/update-steps.ts";
@@ -66,8 +68,8 @@ function Dots() {
 
 // The two lines under the step. First the time since the updater started, by
 // this browser's clock, and how long an update takes. A box clock ahead of this
-// one shows 0:00, never a negative time. Then whether to restart the server: an
-// update that runs for hours offers it, when the updater says that it is safe.
+// one shows 0:00, never a negative time. Then whether to restart the server: a
+// long update says from when on, when the updater says that it is safe.
 // With no start there is no time to count. The page that Caddy shows while the
 // office is stopped says the same (scripts/office-down-page.ts).
 function UpdateTimeLines({
@@ -109,8 +111,12 @@ function UpdateTimeLines({
           : t("update.screen.hint")}
       </p>
       <p style={{ fontSize: 13, lineHeight: 1.6, margin: "8px 0 0" }}>
-        {restartSafe && ranFor(UPDATE_RESTART_AFTER_SECONDS) ? (
-          <RestartWay />
+        {started !== null &&
+        restartSafe &&
+        ranFor(UPDATE_RESTART_NOTICE_AFTER_SECONDS) ? (
+          <RestartWay
+            started={ranFor(UPDATE_RESTART_AFTER_SECONDS) ? null : started}
+          />
         ) : (
           t("update.screen.noRestart")
         )}
@@ -120,10 +126,25 @@ function UpdateTimeLines({
 }
 
 // How an owner restarts the server: a Hosted one in the customer's account.
-function RestartWay() {
-  const { t, rich } = useI18n();
-  if (!onHostedOrigin()) return t("update.screen.restartSelfHosted");
-  return rich("update.screen.restartHosted", {
+// With the start of the update, also from when on.
+function RestartWay({ started }: { started: number | null }) {
+  const { t, rich, language } = useI18n();
+  const times =
+    started === null
+      ? null
+      : {
+          start: formatDateTime(language, started, "timeShort"),
+          end: formatDateTime(
+            language,
+            started + UPDATE_RESTART_AFTER_SECONDS * 1000,
+            "timeShort",
+          ),
+        };
+  if (!onHostedOrigin())
+    return times
+      ? t("update.screen.restartSelfHostedBy", times)
+      : t("update.screen.restartSelfHosted");
+  const account = {
     host: (
       <a
         href={`https://${CLOUD_HOST}`}
@@ -134,8 +155,11 @@ function RestartWay() {
         {CLOUD_HOST}
       </a>
     ),
-    strong: (chunk) => <strong>{chunk}</strong>,
-  });
+    strong: (chunk: ReactNode) => <strong>{chunk}</strong>,
+  };
+  return times
+    ? rich("update.screen.restartHostedBy", { ...times, ...account })
+    : rich("update.screen.restartHosted", account);
 }
 
 // The installer's messages, as written (they come from the box in English).

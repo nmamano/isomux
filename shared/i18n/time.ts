@@ -37,6 +37,7 @@ export type DateShape =
   | "clock24"
   | "monthDayTime24"
   | "clock"
+  | "timeShort"
   | "monthDay"
   | "monthDayTime"
   | "date"
@@ -55,6 +56,8 @@ const SHAPE_OPTIONS: Record<DateShape, Intl.DateTimeFormatOptions> = {
     hour12: false,
   },
   clock: { hour: "2-digit", minute: "2-digit" },
+  // In a sentence: "9:05 PM", "21:05".
+  timeShort: { timeStyle: "short" },
   monthDay: { month: "short", day: "numeric" },
   monthDayTime: {
     month: "short",

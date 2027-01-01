@@ -8440,6 +8440,7 @@ page. The script and the next visit ask again. */ -}}
 {{- $running := false -}}
 {{- $phase := "" -}}
 {{- $elapsed := -1 -}}
+{{- $start := 0 -}}
 {{- $restartSafe := false -}}
 {{- if ne $kind "app" -}}
 {{- range (list "/run/isomux-update/progress.json" "/var/lib/isomux-update-public/progress.json") -}}
@@ -8466,6 +8467,7 @@ page. The script and the next visit ask again. */ -}}
       {{- $running = and (ge $seconds 0) (lt $seconds 1800) -}}
     {{- end -}}
     {{- if $running -}}{{- $phase = $name -}}{{- $elapsed = $seconds -}}
+      {{- if ge $seconds 0 -}}{{- $start = int64 $started -}}{{- end -}}
       {{- /* Only the updater knows it. An older one says nothing. */ -}}
       {{- $safe := get $rec "restartSafe" -}}{{- $restartSafe = and (kindIs "bool" $safe) $safe -}}
     {{- end -}}
@@ -8515,7 +8517,10 @@ a { color: var(--accent); }
 <h1>{{if eq $lang "es"}}Actualizando Isomux{{else if eq $lang "ca"}}Actualitzant Isomux{{else if eq $lang "zh"}}正在更新 Isomux{{else}}Updating Isomux{{end}}</h1>
 <p>{{if has $phase (list "init" "validate" "fetch" "image" "assets")}}{{if eq $lang "es"}}Preparando{{else if eq $lang "ca"}}Preparant{{else if eq $lang "zh"}}正在准备{{else}}Preparing{{end}}{{else if has $phase (list "deps" "checkout" "install" "build")}}{{if eq $lang "es"}}Instalando{{else if eq $lang "ca"}}Instal·lant{{else if eq $lang "zh"}}正在安装{{else}}Installing{{end}}{{else}}{{if eq $lang "es"}}Reiniciando{{else if eq $lang "ca"}}Reiniciant{{else if eq $lang "zh"}}正在重启{{else}}Restarting{{end}}{{end}}</p>
 <p class="dim">{{if ge $elapsed 0}}<span class="time" data-elapsed="{{$elapsed}}">{{if ge $elapsed 3600}}{{div $elapsed 3600}}:{{printf "%02d" (mod (div $elapsed 60) 60)}}{{else}}{{div $elapsed 60}}{{end}}:{{printf "%02d" (mod $elapsed 60)}}</span> · {{end}}{{if ge $elapsed 1800}}{{if eq $lang "es"}}Esta actualización está tardando más de lo habitual.{{else if eq $lang "ca"}}Aquesta actualització triga més de l'habitual.{{else if eq $lang "zh"}}这次更新花费的时间比平时长。{{else}}This update is taking longer than usual.{{end}}{{else}}{{if eq $lang "es"}}Las actualizaciones suelen tardar unos minutos.{{else if eq $lang "ca"}}Les actualitzacions solen trigar uns minuts.{{else if eq $lang "zh"}}更新通常需要几分钟。{{else}}Updates usually take a few minutes.{{end}}{{end}}</p>
-<p>{{if and $restartSafe (ge $elapsed 7200)}}{{if eq $kind "hosted"}}{{if eq $lang "es"}}Un propietario puede abrir la página de la oficina en <a href="https://cloud.isomux.com">cloud.isomux.com</a> y seleccionar <strong>Reiniciar mi servidor</strong>. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Un propietari pot obrir la pàgina de l'oficina a <a href="https://cloud.isomux.com">cloud.isomux.com</a> i seleccionar <strong>Reinicia el meu servidor</strong>. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}所有者可以在 <a href="https://cloud.isomux.com">cloud.isomux.com</a> 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。办公室就绪后会在此处打开。{{else}}An owner can open the office's page at <a href="https://cloud.isomux.com">cloud.isomux.com</a> and select <strong>Restart my server</strong>. The office opens here when it is ready.{{end}}{{else}}{{if eq $lang "es"}}Un propietario puede reiniciar el servidor en el que funciona la oficina. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Un propietari pot reiniciar el servidor on funciona l'oficina. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}所有者可以重启办公室所在的服务器。办公室就绪后会在此处打开。{{else}}An owner can restart the server that the office runs on. The office opens here when it is ready.{{end}}{{end}}{{else}}{{if eq $lang "es"}}No hace falta reiniciar el servidor. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}No cal reiniciar el servidor. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}无需重启服务器。办公室就绪后会在此处打开。{{else}}You do not need to restart the server. The office opens here when it is ready.{{end}}{{end}}</p>
+<p>{{if and $restartSafe (ge $elapsed 1800)}}{{if eq $kind "hosted"}}{{if eq $lang "es"}}Si no termina, un propietario puede abrir la página de la oficina en <a href="https://cloud.isomux.com">cloud.isomux.com</a> y seleccionar <strong>Reiniciar mi servidor</strong>. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Si no acaba, un propietari pot obrir la pàgina de l'oficina a <a href="https://cloud.isomux.com">cloud.isomux.com</a> i seleccionar <strong>Reinicia el meu servidor</strong>. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}如果更新没有完成，所有者可以在 <a href="https://cloud.isomux.com">cloud.isomux.com</a> 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。办公室就绪后会在此处打开。{{else}}If it does not finish, an owner can open the office's page at <a href="https://cloud.isomux.com">cloud.isomux.com</a> and select <strong>Restart my server</strong>. The office opens here when it is ready.{{end}}{{else}}{{if eq $lang "es"}}Si no termina, un propietario puede reiniciar el servidor en el que funciona la oficina. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Si no acaba, un propietari pot reiniciar el servidor on funciona l'oficina. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}如果更新没有完成，所有者可以重启办公室所在的服务器。办公室就绪后会在此处打开。{{else}}If it does not finish, an owner can restart the server that the office runs on. The office opens here when it is ready.{{end}}{{end}}{{else}}{{if eq $lang "es"}}No hace falta reiniciar el servidor. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}No cal reiniciar el servidor. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}无需重启服务器。办公室就绪后会在此处打开。{{else}}You do not need to restart the server. The office opens here when it is ready.{{end}}{{end}}</p>
+{{- if and $restartSafe (ge $elapsed 600) (lt $elapsed 1800)}}
+<p hidden data-started="{{$start}}">{{if eq $kind "hosted"}}{{if eq $lang "es"}}Esta actualización empezó a las <time data-after="0"></time>. Si a las <time data-after="1800"></time> no ha terminado, un propietario puede abrir la página de la oficina en <a href="https://cloud.isomux.com">cloud.isomux.com</a> y seleccionar <strong>Reiniciar mi servidor</strong>. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Aquesta actualització ha començat a les <time data-after="0"></time>. Si a les <time data-after="1800"></time> no ha acabat, un propietari pot obrir la pàgina de l'oficina a <a href="https://cloud.isomux.com">cloud.isomux.com</a> i seleccionar <strong>Reinicia el meu servidor</strong>. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}这次更新开始于 <time data-after="0"></time>。如果到 <time data-after="1800"></time> 仍未完成，所有者可以在 <a href="https://cloud.isomux.com">cloud.isomux.com</a> 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。办公室就绪后会在此处打开。{{else}}This update started at <time data-after="0"></time>. If it is not done by <time data-after="1800"></time>, an owner can open the office's page at <a href="https://cloud.isomux.com">cloud.isomux.com</a> and select <strong>Restart my server</strong>. The office opens here when it is ready.{{end}}{{else}}{{if eq $lang "es"}}Esta actualización empezó a las <time data-after="0"></time>. Si a las <time data-after="1800"></time> no ha terminado, un propietario puede reiniciar el servidor en el que funciona la oficina. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Aquesta actualització ha començat a les <time data-after="0"></time>. Si a les <time data-after="1800"></time> no ha acabat, un propietari pot reiniciar el servidor on funciona l'oficina. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}这次更新开始于 <time data-after="0"></time>。如果到 <time data-after="1800"></time> 仍未完成，所有者可以重启办公室所在的服务器。办公室就绪后会在此处打开。{{else}}This update started at <time data-after="0"></time>. If it is not done by <time data-after="1800"></time>, an owner can restart the server that the office runs on. The office opens here when it is ready.{{end}}{{end}}</p>
+{{- end}}
 {{- else}}
 <h1>{{if eq $lang "es"}}La oficina no responde{{else if eq $lang "ca"}}L'oficina no respon{{else if eq $lang "zh"}}办公室没有响应{{else}}The office is not answering{{end}}</h1>
 <p>{{if eq $lang "es"}}Puede que se esté reiniciando. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Potser s'està reiniciant. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}它可能正在重启。办公室就绪后会在此处打开。{{else}}It may be restarting. The office opens here when it is ready.{{end}}</p>
@@ -8538,6 +8543,21 @@ setInterval(() => {
   const el = document.querySelector("[data-elapsed]");
   if (el && seconds !== null) el.textContent = clock(++seconds);
 }, 1000);
+// Only the browser knows the visitor's time zone. The line with the times comes
+// hidden, and takes the place of the one before it.
+const times = (main) => {
+  const line = main.querySelector("[data-started]");
+  if (!line) return;
+  const short = new Intl.DateTimeFormat(document.documentElement.lang, {
+    timeStyle: "short",
+  });
+  for (const el of line.querySelectorAll("[data-after]"))
+    el.textContent = short.format(
+      (Number(line.dataset.started) + Number(el.dataset.after)) * 1000,
+    );
+  line.hidden = false;
+  line.previousElementSibling.remove();
+};
 let sent = 0, shown = 0;
 const open = [];
 setInterval(async () => {
@@ -8560,6 +8580,7 @@ setInterval(async () => {
       // Caddy sends an empty page when a record went away while it read it.
       if (next && id > shown) {
         shown = id;
+        times(next);
         document.querySelector("main").replaceWith(next);
         read();
       }
@@ -8573,6 +8594,8 @@ setInterval(async () => {
     // No connection, for example while the server restarts: ask again.
   }
 }, 5000);
+// Last: an error in it stops nothing above.
+times(document.querySelector("main"));
 </script>
 </body>
 </html>
@@ -9216,6 +9239,7 @@ page. The script and the next visit ask again. */ -}}
 {{- $running := false -}}
 {{- $phase := "" -}}
 {{- $elapsed := -1 -}}
+{{- $start := 0 -}}
 {{- $restartSafe := false -}}
 {{- if ne $kind "app" -}}
 {{- range (list "/run/isomux-update/progress.json" "/var/lib/isomux-update-public/progress.json") -}}
@@ -9242,6 +9266,7 @@ page. The script and the next visit ask again. */ -}}
       {{- $running = and (ge $seconds 0) (lt $seconds 1800) -}}
     {{- end -}}
     {{- if $running -}}{{- $phase = $name -}}{{- $elapsed = $seconds -}}
+      {{- if ge $seconds 0 -}}{{- $start = int64 $started -}}{{- end -}}
       {{- /* Only the updater knows it. An older one says nothing. */ -}}
       {{- $safe := get $rec "restartSafe" -}}{{- $restartSafe = and (kindIs "bool" $safe) $safe -}}
     {{- end -}}
@@ -9291,7 +9316,10 @@ a { color: var(--accent); }
 <h1>{{if eq $lang "es"}}Actualizando Isomux{{else if eq $lang "ca"}}Actualitzant Isomux{{else if eq $lang "zh"}}正在更新 Isomux{{else}}Updating Isomux{{end}}</h1>
 <p>{{if has $phase (list "init" "validate" "fetch" "image" "assets")}}{{if eq $lang "es"}}Preparando{{else if eq $lang "ca"}}Preparant{{else if eq $lang "zh"}}正在准备{{else}}Preparing{{end}}{{else if has $phase (list "deps" "checkout" "install" "build")}}{{if eq $lang "es"}}Instalando{{else if eq $lang "ca"}}Instal·lant{{else if eq $lang "zh"}}正在安装{{else}}Installing{{end}}{{else}}{{if eq $lang "es"}}Reiniciando{{else if eq $lang "ca"}}Reiniciant{{else if eq $lang "zh"}}正在重启{{else}}Restarting{{end}}{{end}}</p>
 <p class="dim">{{if ge $elapsed 0}}<span class="time" data-elapsed="{{$elapsed}}">{{if ge $elapsed 3600}}{{div $elapsed 3600}}:{{printf "%02d" (mod (div $elapsed 60) 60)}}{{else}}{{div $elapsed 60}}{{end}}:{{printf "%02d" (mod $elapsed 60)}}</span> · {{end}}{{if ge $elapsed 1800}}{{if eq $lang "es"}}Esta actualización está tardando más de lo habitual.{{else if eq $lang "ca"}}Aquesta actualització triga més de l'habitual.{{else if eq $lang "zh"}}这次更新花费的时间比平时长。{{else}}This update is taking longer than usual.{{end}}{{else}}{{if eq $lang "es"}}Las actualizaciones suelen tardar unos minutos.{{else if eq $lang "ca"}}Les actualitzacions solen trigar uns minuts.{{else if eq $lang "zh"}}更新通常需要几分钟。{{else}}Updates usually take a few minutes.{{end}}{{end}}</p>
-<p>{{if and $restartSafe (ge $elapsed 7200)}}{{if eq $kind "hosted"}}{{if eq $lang "es"}}Un propietario puede abrir la página de la oficina en <a href="https://cloud.isomux.com">cloud.isomux.com</a> y seleccionar <strong>Reiniciar mi servidor</strong>. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Un propietari pot obrir la pàgina de l'oficina a <a href="https://cloud.isomux.com">cloud.isomux.com</a> i seleccionar <strong>Reinicia el meu servidor</strong>. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}所有者可以在 <a href="https://cloud.isomux.com">cloud.isomux.com</a> 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。办公室就绪后会在此处打开。{{else}}An owner can open the office's page at <a href="https://cloud.isomux.com">cloud.isomux.com</a> and select <strong>Restart my server</strong>. The office opens here when it is ready.{{end}}{{else}}{{if eq $lang "es"}}Un propietario puede reiniciar el servidor en el que funciona la oficina. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Un propietari pot reiniciar el servidor on funciona l'oficina. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}所有者可以重启办公室所在的服务器。办公室就绪后会在此处打开。{{else}}An owner can restart the server that the office runs on. The office opens here when it is ready.{{end}}{{end}}{{else}}{{if eq $lang "es"}}No hace falta reiniciar el servidor. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}No cal reiniciar el servidor. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}无需重启服务器。办公室就绪后会在此处打开。{{else}}You do not need to restart the server. The office opens here when it is ready.{{end}}{{end}}</p>
+<p>{{if and $restartSafe (ge $elapsed 1800)}}{{if eq $kind "hosted"}}{{if eq $lang "es"}}Si no termina, un propietario puede abrir la página de la oficina en <a href="https://cloud.isomux.com">cloud.isomux.com</a> y seleccionar <strong>Reiniciar mi servidor</strong>. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Si no acaba, un propietari pot obrir la pàgina de l'oficina a <a href="https://cloud.isomux.com">cloud.isomux.com</a> i seleccionar <strong>Reinicia el meu servidor</strong>. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}如果更新没有完成，所有者可以在 <a href="https://cloud.isomux.com">cloud.isomux.com</a> 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。办公室就绪后会在此处打开。{{else}}If it does not finish, an owner can open the office's page at <a href="https://cloud.isomux.com">cloud.isomux.com</a> and select <strong>Restart my server</strong>. The office opens here when it is ready.{{end}}{{else}}{{if eq $lang "es"}}Si no termina, un propietario puede reiniciar el servidor en el que funciona la oficina. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Si no acaba, un propietari pot reiniciar el servidor on funciona l'oficina. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}如果更新没有完成，所有者可以重启办公室所在的服务器。办公室就绪后会在此处打开。{{else}}If it does not finish, an owner can restart the server that the office runs on. The office opens here when it is ready.{{end}}{{end}}{{else}}{{if eq $lang "es"}}No hace falta reiniciar el servidor. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}No cal reiniciar el servidor. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}无需重启服务器。办公室就绪后会在此处打开。{{else}}You do not need to restart the server. The office opens here when it is ready.{{end}}{{end}}</p>
+{{- if and $restartSafe (ge $elapsed 600) (lt $elapsed 1800)}}
+<p hidden data-started="{{$start}}">{{if eq $kind "hosted"}}{{if eq $lang "es"}}Esta actualización empezó a las <time data-after="0"></time>. Si a las <time data-after="1800"></time> no ha terminado, un propietario puede abrir la página de la oficina en <a href="https://cloud.isomux.com">cloud.isomux.com</a> y seleccionar <strong>Reiniciar mi servidor</strong>. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Aquesta actualització ha començat a les <time data-after="0"></time>. Si a les <time data-after="1800"></time> no ha acabat, un propietari pot obrir la pàgina de l'oficina a <a href="https://cloud.isomux.com">cloud.isomux.com</a> i seleccionar <strong>Reinicia el meu servidor</strong>. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}这次更新开始于 <time data-after="0"></time>。如果到 <time data-after="1800"></time> 仍未完成，所有者可以在 <a href="https://cloud.isomux.com">cloud.isomux.com</a> 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。办公室就绪后会在此处打开。{{else}}This update started at <time data-after="0"></time>. If it is not done by <time data-after="1800"></time>, an owner can open the office's page at <a href="https://cloud.isomux.com">cloud.isomux.com</a> and select <strong>Restart my server</strong>. The office opens here when it is ready.{{end}}{{else}}{{if eq $lang "es"}}Esta actualización empezó a las <time data-after="0"></time>. Si a las <time data-after="1800"></time> no ha terminado, un propietario puede reiniciar el servidor en el que funciona la oficina. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Aquesta actualització ha començat a les <time data-after="0"></time>. Si a les <time data-after="1800"></time> no ha acabat, un propietari pot reiniciar el servidor on funciona l'oficina. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}这次更新开始于 <time data-after="0"></time>。如果到 <time data-after="1800"></time> 仍未完成，所有者可以重启办公室所在的服务器。办公室就绪后会在此处打开。{{else}}This update started at <time data-after="0"></time>. If it is not done by <time data-after="1800"></time>, an owner can restart the server that the office runs on. The office opens here when it is ready.{{end}}{{end}}</p>
+{{- end}}
 {{- else}}
 <h1>{{if eq $lang "es"}}La oficina no responde{{else if eq $lang "ca"}}L'oficina no respon{{else if eq $lang "zh"}}办公室没有响应{{else}}The office is not answering{{end}}</h1>
 <p>{{if eq $lang "es"}}Puede que se esté reiniciando. La oficina se abrirá aquí cuando esté lista.{{else if eq $lang "ca"}}Potser s'està reiniciant. L'oficina s'obrirà aquí quan estigui a punt.{{else if eq $lang "zh"}}它可能正在重启。办公室就绪后会在此处打开。{{else}}It may be restarting. The office opens here when it is ready.{{end}}</p>
@@ -9314,6 +9342,21 @@ setInterval(() => {
   const el = document.querySelector("[data-elapsed]");
   if (el && seconds !== null) el.textContent = clock(++seconds);
 }, 1000);
+// Only the browser knows the visitor's time zone. The line with the times comes
+// hidden, and takes the place of the one before it.
+const times = (main) => {
+  const line = main.querySelector("[data-started]");
+  if (!line) return;
+  const short = new Intl.DateTimeFormat(document.documentElement.lang, {
+    timeStyle: "short",
+  });
+  for (const el of line.querySelectorAll("[data-after]"))
+    el.textContent = short.format(
+      (Number(line.dataset.started) + Number(el.dataset.after)) * 1000,
+    );
+  line.hidden = false;
+  line.previousElementSibling.remove();
+};
 let sent = 0, shown = 0;
 const open = [];
 setInterval(async () => {
@@ -9336,6 +9379,7 @@ setInterval(async () => {
       // Caddy sends an empty page when a record went away while it read it.
       if (next && id > shown) {
         shown = id;
+        times(next);
         document.querySelector("main").replaceWith(next);
         read();
       }
@@ -9349,6 +9393,8 @@ setInterval(async () => {
     // No connection, for example while the server restarts: ask again.
   }
 }, 5000);
+// Last: an error in it stops nothing above.
+times(document.querySelector("main"));
 </script>
 </body>
 </html>

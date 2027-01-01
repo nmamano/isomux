@@ -7,7 +7,8 @@
 //
 // Anyone on the internet can open it before the sign-in. Caddy's templates do
 // not escape HTML, so the page prints no value of a record and no request
-// header. The one exception is a whole number that the template computed.
+// header. The exceptions are two whole numbers: the seconds that the template
+// computed, and the start of the update, which it made an integer first.
 //
 // The step names, the title and the hint are the office's own update screen's
 // (ui/components/UpdateOverlay.tsx), from the same catalog keys.
@@ -27,6 +28,7 @@ import {
 import {
   stepOf,
   UPDATE_RESTART_AFTER_SECONDS,
+  UPDATE_RESTART_NOTICE_AFTER_SECONDS,
   UPDATE_SLOW_AFTER_SECONDS,
   UPDATE_STEP_KEYS,
   type UpdateStep,
@@ -43,7 +45,7 @@ import { LOCKED_HEADER } from "../shared/errors.ts";
 const POLL_PATH = "/__isomux/office-down";
 
 /** The script in the page. Its globals: document, fetch, location, DOMParser,
- *  setInterval. A fixed address, so an invite or a sign-in link is not opened
+ *  setInterval, Intl. A fixed address, so an invite or a sign-in link is not opened
  *  again and again. */
 export const OFFICE_DOWN_SCRIPT = `
 const pad = (n) => String(n).padStart(2, "0");
@@ -61,6 +63,21 @@ setInterval(() => {
   const el = document.querySelector("[data-elapsed]");
   if (el && seconds !== null) el.textContent = clock(++seconds);
 }, 1000);
+// Only the browser knows the visitor's time zone. The line with the times comes
+// hidden, and takes the place of the one before it.
+const times = (main) => {
+  const line = main.querySelector("[data-started]");
+  if (!line) return;
+  const short = new Intl.DateTimeFormat(document.documentElement.lang, {
+    timeStyle: "short",
+  });
+  for (const el of line.querySelectorAll("[data-after]"))
+    el.textContent = short.format(
+      (Number(line.dataset.started) + Number(el.dataset.after)) * 1000,
+    );
+  line.hidden = false;
+  line.previousElementSibling.remove();
+};
 let sent = 0, shown = 0;
 const open = [];
 setInterval(async () => {
@@ -83,6 +100,7 @@ setInterval(async () => {
       // Caddy sends an empty page when a record went away while it read it.
       if (next && id > shown) {
         shown = id;
+        times(next);
         document.querySelector("main").replaceWith(next);
         read();
       }
@@ -96,6 +114,8 @@ setInterval(async () => {
     // No connection, for example while the server restarts: ask again.
   }
 }, 5000);
+// Last: an error in it stops nothing above.
+times(document.querySelector("main"));
 `;
 
 export interface OfficeDownPageOpts {
@@ -141,19 +161,40 @@ const t = (...keys: PlainMessageKey[]) =>
     ),
   );
 
-/** The restart in the customer's account, then more sentences. */
-const inAccount = (
-  key: "officeDown.hosted" | "update.screen.restartHosted",
+// What the restart lines name, and its HTML. The script writes the times.
+const SLOTS = {
+  host: `<a href="https://${CLOUD_HOST}">${CLOUD_HOST}</a>`,
+  start: `<time data-after="0"></time>`,
+  end: `<time data-after="${UPDATE_RESTART_AFTER_SECONDS}"></time>`,
+};
+type Slot = keyof typeof SLOTS;
+const MARKS: Record<Slot, string> = {
+  host: "\u0001",
+  start: "\u0002",
+  end: "\u0003",
+};
+
+/** A line with slots, then more sentences. */
+const withSlots = (
+  key:
+    | "officeDown.hosted"
+    | "update.screen.restartHosted"
+    | "update.screen.restartHostedBy"
+    | "update.screen.restartSelfHostedBy",
   ...then: PlainMessageKey[]
 ) =>
-  inEachLanguage((language) =>
-    join(language, [
-      escapeHtml(translatorFor(language).t(key, { host: "\0" }))
-        .replace(/&lt;(\/?)strong&gt;/g, "<$1strong>")
-        .replace("\0", `<a href="https://${CLOUD_HOST}">${CLOUD_HOST}</a>`),
+  inEachLanguage((language) => {
+    let line = escapeHtml(translatorFor(language).t(key, MARKS)).replace(
+      /&lt;(\/?)strong&gt;/g,
+      "<$1strong>",
+    );
+    for (const slot of Object.keys(SLOTS) as Slot[])
+      line = line.replace(MARKS[slot], SLOTS[slot]);
+    return join(language, [
+      line,
       ...then.map((k) => escapeHtml(translatorFor(language).t(k))),
-    ]),
-  );
+    ]);
+  });
 
 const goList = (values: readonly string[]) =>
   `(list ${values.map((v) => `"${v}"`).join(" ")})`;
@@ -188,6 +229,7 @@ page. The script and the next visit ask again. */ -}}
 {{- $running := false -}}
 {{- $phase := "" -}}
 {{- $elapsed := -1 -}}
+{{- $start := 0 -}}
 {{- $restartSafe := false -}}
 {{- if ne $kind "app" -}}
 {{- range ${goList(records)} -}}
@@ -214,6 +256,7 @@ page. The script and the next visit ask again. */ -}}
       {{- $running = and (ge $seconds 0) (lt $seconds ${UPDATE_SLOW_AFTER_SECONDS}) -}}
     {{- end -}}
     {{- if $running -}}{{- $phase = $name -}}{{- $elapsed = $seconds -}}
+      {{- if ge $seconds 0 -}}{{- $start = int64 $started -}}{{- end -}}
       {{- /* Only the updater knows it. An older one says nothing. */ -}}
       {{- $safe := get $rec "restartSafe" -}}{{- $restartSafe = and (kindIs "bool" $safe) $safe -}}
     {{- end -}}
@@ -263,11 +306,14 @@ a { color: var(--accent); }
 <h1>${t("update.screen.title")}</h1>
 <p>{{if has $phase ${goList(phasesOf("prepare"))}}}${t(UPDATE_STEP_KEYS.prepare)}{{else if has $phase ${goList(phasesOf("install"))}}}${t(UPDATE_STEP_KEYS.install)}{{else}}${t(UPDATE_STEP_KEYS.restart)}{{end}}</p>
 <p class="dim">{{if ge $elapsed 0}}<span class="time" data-elapsed="{{$elapsed}}">{{if ge $elapsed 3600}}{{div $elapsed 3600}}:{{printf "%02d" (mod (div $elapsed 60) 60)}}{{else}}{{div $elapsed 60}}{{end}}:{{printf "%02d" (mod $elapsed 60)}}</span> · {{end}}{{if ge $elapsed ${UPDATE_SLOW_AFTER_SECONDS}}}${t("update.screen.slow")}{{else}}${t("update.screen.hint")}{{end}}</p>
-<p>{{if and $restartSafe (ge $elapsed ${UPDATE_RESTART_AFTER_SECONDS})}}{{if eq $kind "hosted"}}${inAccount("update.screen.restartHosted", "officeDown.opens")}{{else}}${t("update.screen.restartSelfHosted", "officeDown.opens")}{{end}}{{else}}${t("update.screen.noRestart", "officeDown.opens")}{{end}}</p>
+<p>{{if and $restartSafe (ge $elapsed ${UPDATE_RESTART_AFTER_SECONDS})}}{{if eq $kind "hosted"}}${withSlots("update.screen.restartHosted", "officeDown.opens")}{{else}}${t("update.screen.restartSelfHosted", "officeDown.opens")}{{end}}{{else}}${t("update.screen.noRestart", "officeDown.opens")}{{end}}</p>
+{{- if and $restartSafe (ge $elapsed ${UPDATE_RESTART_NOTICE_AFTER_SECONDS}) (lt $elapsed ${UPDATE_RESTART_AFTER_SECONDS})}}
+<p hidden data-started="{{$start}}">{{if eq $kind "hosted"}}${withSlots("update.screen.restartHostedBy", "officeDown.opens")}{{else}}${withSlots("update.screen.restartSelfHostedBy", "officeDown.opens")}{{end}}</p>
+{{- end}}
 {{- else}}
 <h1>${t("officeDown.title")}</h1>
 <p>${t("officeDown.maybeRestarting", "officeDown.opens")}</p>
-<p class="dim">{{if eq $kind "hosted"}}${inAccount("officeDown.hosted")}{{else}}${t("officeDown.selfHosted")}{{end}}</p>
+<p class="dim">{{if eq $kind "hosted"}}${withSlots("officeDown.hosted")}{{else}}${t("officeDown.selfHosted")}{{end}}</p>
 {{- end}}
 </main>
 <script>${OFFICE_DOWN_SCRIPT}</script>

@@ -1,4 +1,13 @@
-import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  jest,
+  spyOn,
+} from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
@@ -9,7 +18,7 @@ const { StateCtx, DispatchCtx, initialState, reducer } =
 const browser = await import("../reload-browser.ts");
 const { UpdateOverlay } = await import("./UpdateOverlay.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { UPDATE_RESTART_AFTER_SECONDS, UPDATE_SLOW_AFTER_SECONDS } =
+const { UPDATE_RESTART_NOTICE_AFTER_SECONDS, UPDATE_SLOW_AFTER_SECONDS } =
   await import("../../shared/update-steps.ts");
 const { REPO_URL } = await import("../repo.ts");
 const { initialUpdateWatch, watchOnClicked, watchOnStatus } =
@@ -422,32 +431,53 @@ describe("update screen elapsed time", () => {
   });
 });
 
-// After 2 hours, and only on the word of the updater that runs, the screen
-// offers a restart of the server (task 4c57a02f). The page that Caddy shows
-// says the same (scripts/office-down-page.test.ts).
+// Only on the word of the updater that runs, the screen names the start and the
+// time to restart the server (task 2eea4404), and once the update takes long it
+// offers the restart (task 4c57a02f). The page that Caddy shows says the same
+// (scripts/office-down-page.test.ts).
 describe("the offer to restart the server", () => {
-  const NOW = Date.UTC(2026, 11, 31, 12, 0, 0);
-  const LIMIT = UPDATE_RESTART_AFTER_SECONDS * 1000;
+  // 9:05 PM in New York, and 9:35 PM at the limit.
+  const START = Date.UTC(2027, 0, 1, 2, 5, 40);
+  const NOTICE = UPDATE_RESTART_NOTICE_AFTER_SECONDS * 1000;
+  const LIMIT = UPDATE_SLOW_AFTER_SECONDS * 1000;
   const HOSTED = "https://acme.isomux.app/";
   const OWN = "https://office.example/";
+  const host = "cloud.isomux.com";
+  const times = { start: "9:05 PM", end: "9:35 PM" };
+  const plain = (text: string) => text.replace(/<\/?strong>/g, "");
   const LINES = {
     noRestart: t("update.screen.noRestart"),
-    hosted: t("update.screen.restartHosted", {
-      host: "cloud.isomux.com",
-    }).replace(/<\/?strong>/g, ""),
+    hostedBy: plain(t("update.screen.restartHostedBy", { host, ...times })),
+    hosted: plain(t("update.screen.restartHosted", { host })),
+    ownBy: t("update.screen.restartSelfHostedBy", times),
     own: t("update.screen.restartSelfHosted"),
   };
-  // Which of the three lines the screen shows.
+  const zone = process.env.TZ;
+  beforeAll(() => void (process.env.TZ = "America/New_York"));
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  // Which of the lines the screen shows. A browser can put a narrow space
+  // before "PM".
   const lines = (view: ReturnType<typeof show>) => {
-    const text = view.getByRole("dialog").textContent ?? "";
+    const text = (view.getByRole("dialog").textContent ?? "").replace(
+      /\s/g,
+      " ",
+    );
     return Object.entries(LINES)
       .filter(([, line]) => text.includes(line))
       .map(([name]) => name);
   };
-  function open(url: string, over: Partial<Progress>, role: Role = "owner") {
+  function open(
+    url: string,
+    after: number,
+    over: Partial<Progress>,
+    role: Role = "owner",
+  ) {
     setURL(url);
     jest.useFakeTimers();
-    jest.setSystemTime(new Date(NOW));
+    jest.setSystemTime(new Date(START + after));
     return show(
       watching(false),
       status(OLD, { ...running("stop"), ...over }),
@@ -462,48 +492,68 @@ describe("the offer to restart the server", () => {
     it(`replaces the line on an open tab (${kind}, ${role})`, async () => {
       const view = open(
         url,
-        { started: NOW - LIMIT + 1000, restartSafe: true },
+        NOTICE - 1000,
+        { started: START, restartSafe: true },
         role,
       );
-      expect(lines(view)).toEqual(["noRestart"]);
-      await act(async () => {
-        jest.advanceTimersByTime(2000);
-      });
-      expect(lines(view)).toEqual([kind]);
+      const pass = (ms: number) =>
+        act(async () => {
+          jest.advanceTimersByTime(ms);
+        });
       // Hosted: the way there, in a new tab, so the office tab stays.
-      expect(
-        Array.from(view.container.querySelectorAll("a"), (a) => [
-          a.getAttribute("href"),
-          a.getAttribute("target"),
-          /noopener/.test(a.getAttribute("rel") ?? ""),
-        ]),
-      ).toEqual(
-        kind === "hosted" ? [["https://cloud.isomux.com", "_blank", true]] : [],
-      );
+      const expectWay = () =>
+        expect(
+          Array.from(view.container.querySelectorAll("a"), (a) => [
+            a.getAttribute("href"),
+            a.getAttribute("target"),
+            /noopener/.test(a.getAttribute("rel") ?? ""),
+          ]),
+        ).toEqual(
+          kind === "hosted"
+            ? [["https://cloud.isomux.com", "_blank", true]]
+            : [],
+        );
+      expect(lines(view)).toEqual(["noRestart"]);
+      await pass(2000);
+      expect(lines(view)).toEqual([`${kind}By`]);
+      expectWay();
+      await pass(LIMIT - NOTICE - 2000);
+      expect(lines(view)).toEqual([`${kind}By`]);
+      await pass(2000);
+      // No line names a time that is over.
+      expect(lines(view)).toEqual([kind]);
+      expectWay();
     });
 
   it("does not come without the updater's word, a start or a running update", () => {
-    const long = NOW - 2 * LIMIT;
-    for (const over of [
-      { started: long },
-      { started: null, restartSafe: true },
-      { restartSafe: true },
-      {
-        attempt: null,
-        phase: null,
-        result: "requested" as const,
-        started: long,
-        restartSafe: true,
-      },
-    ]) {
-      const view = open(OWN, over);
-      expect([over, lines(view)]).toEqual([over, ["noRestart"]]);
+    const lineOf = (after: number, over: Partial<Progress>) => {
+      const view = open(OWN, after, over);
+      const shown = lines(view);
       view.unmount();
       reload?.mockRestore();
+      return shown;
+    };
+    for (const [after, line] of [
+      [NOTICE + 60_000, "ownBy"],
+      [2 * LIMIT, "own"],
+    ] as const) {
+      for (const over of [
+        { started: START },
+        { started: null, restartSafe: true },
+        { restartSafe: true },
+        {
+          attempt: null,
+          phase: null,
+          result: "requested" as const,
+          started: START,
+          restartSafe: true,
+        },
+      ])
+        expect([over, lineOf(after, over)]).toEqual([over, ["noRestart"]]);
+      // The same screen with all of them.
+      expect(lineOf(after, { started: START, restartSafe: true })).toEqual([
+        line,
+      ]);
     }
-    // The same screen with all of them.
-    expect(lines(open(OWN, { started: long, restartSafe: true }))).toEqual([
-      "own",
-    ]);
   });
 });

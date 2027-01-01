@@ -31,6 +31,10 @@ export const UPDATE_STEP_KEYS = {
 // From here on, both say that the update takes longer than usual.
 export const UPDATE_SLOW_AFTER_SECONDS = 30 * 60;
 
-// From here on, both offer a restart of the server, when the updater's record
-// says that one is safe (restartSafe).
-export const UPDATE_RESTART_AFTER_SECONDS = 2 * 60 * 60;
+// From here on, both say when the update started and when to restart the server:
+// UPDATE_RESTART_AFTER_SECONDS after the start. Only when the updater's record
+// says that a restart is safe (restartSafe).
+export const UPDATE_RESTART_NOTICE_AFTER_SECONDS = 10 * 60;
+
+// From here on, both offer the restart with no time, under the same condition.
+export const UPDATE_RESTART_AFTER_SECONDS = UPDATE_SLOW_AFTER_SECONDS;

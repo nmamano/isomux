@@ -38,7 +38,7 @@ import {
   type SupportedLanguageCode,
 } from "../shared/languages.ts";
 import {
-  UPDATE_RESTART_AFTER_SECONDS,
+  UPDATE_RESTART_NOTICE_AFTER_SECONDS,
   UPDATE_SLOW_AFTER_SECONDS,
   UPDATE_STEP_KEYS,
 } from "../shared/update-steps.ts";
@@ -96,9 +96,11 @@ interface Answer {
   status: number;
   headers: Headers;
   html: string;
-  /** What a visitor reads: no script, no style, no tags. */
+  /** What a visitor reads with no script running. */
   text: string;
 }
+
+const HIDDEN_LINE = /<p\b[^>]*\shidden\b[^>]*>([\s\S]*?)<\/p>/g;
 
 function visibleText(html: string): string {
   const entities: Record<string, string> = {
@@ -111,6 +113,7 @@ function visibleText(html: string): string {
   };
   return html
     .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/g, " ")
+    .replace(HIDDEN_LINE, " ")
     .replace(/<[^>]*>/g, "")
     .replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (all, hex, dec, name) =>
       hex
@@ -187,12 +190,13 @@ function writeProcess(pid: number, ticks: string, name = "bash"): void {
 function words(
   key: Parameters<ReturnType<typeof translatorFor>["t"]>[0],
   language: SupportedLanguageCode = "en",
+  vars: Record<string, string> = {},
 ): string {
   const t = translatorFor(language).t as (
     key: string,
     vars?: Record<string, string>,
   ) => string;
-  return visibleText(t(key, { host: "cloud.isomux.com" })).trim();
+  return visibleText(t(key, { host: "cloud.isomux.com", ...vars })).trim();
 }
 
 function expectPage(answer: Answer): void {
@@ -233,6 +237,27 @@ function expectRestartOffer(
   expect(answer.text).not.toContain(kind === "hosted" ? own : hosted);
   expect(answer.text).toContain(words("officeDown.opens", language));
   expect(answer.text).not.toContain(words("update.screen.noRestart", language));
+}
+
+// The line with the two times, which the page's script fills in and shows
+// (office-down-page.dom.test.ts). The server does not know the visitor's time
+// zone, so without the script the visitor reads the line before it.
+function timedLine(answer: Answer): { started: string; text: string } | null {
+  const all = [...answer.html.matchAll(HIDDEN_LINE)];
+  if (!all.length) return null;
+  expect(all.length).toBe(1);
+  const before = answer.html.slice(0, all[0].index).trimEnd();
+  const language = /<html[^>]* lang="([^"]*)"/.exec(answer.html)?.[1];
+  expect(before.endsWith("</p>")).toBe(true);
+  expect(visibleText(before.slice(before.lastIndexOf("<p")))).toContain(
+    words("update.screen.noRestart", language as SupportedLanguageCode),
+  );
+  return {
+    started: /\sdata-started="([^"]*)"/.exec(all[0][0])?.[1] ?? "none",
+    text: visibleText(
+      all[0][1].replace(/<time data-after="(\d+)"><\/time>/g, "[+$1]"),
+    ),
+  };
 }
 
 function expectNotAnswering(answer: Answer) {
@@ -433,13 +458,70 @@ onCaddy("the page Caddy shows while the office does not answer", () => {
     expect(long.text).not.toContain(words("update.screen.hint"));
   });
 
-  // After 2 hours, and only on the word of the updater that runs: with an older
-  // one, a restart in the middle of its update can break the office.
+  // First the line with the two times, then, from the moment the page says that
+  // the update takes long, the offer itself. Only on the word of the updater
+  // that runs: with an older one, a restart in the middle of its update can
+  // break the office.
   describe("the offer to restart the server", () => {
-    const LONG = UPDATE_RESTART_AFTER_SECONDS;
+    const NOTICE = UPDATE_RESTART_NOTICE_AFTER_SECONDS;
+    const LONG = UPDATE_SLOW_AFTER_SECONDS;
     const offered = { started: now() - LONG - 60, restartSafe: true };
+    const soon = { started: now() - NOTICE - 60, restartSafe: true };
 
-    it("comes after 2 hours, with the way of each kind of office", async () => {
+    // The whole line, as the script leaves it but for the two times.
+    const timed = (
+      kind: "hosted" | "self-hosted",
+      language: SupportedLanguageCode = "en",
+    ) =>
+      [
+        words(
+          kind === "hosted"
+            ? "update.screen.restartHostedBy"
+            : "update.screen.restartSelfHostedBy",
+          language,
+          { start: "[+0]", end: `[+${LONG}]` },
+        ),
+        words("officeDown.opens", language),
+      ].join(language === "zh" ? "" : " ");
+
+    it("names the start and the time to restart before the offer", async () => {
+      writeRecord(record({ ...soon, started: now() - NOTICE + 60 }));
+      for (const kind of ["hosted", "self-hosted"] as const) {
+        const early = await ask(`${kind}-office`);
+        expectUpdating(early, "install");
+        expect(timedLine(early)).toBeNull();
+      }
+      for (const started of [now() - NOTICE - 5, now() - LONG + 60]) {
+        writeRecord(record({ ...soon, started }));
+        for (const kind of ["hosted", "self-hosted"] as const) {
+          const answer = await ask(`${kind}-office`);
+          expectUpdating(answer, "install");
+          expect(timedLine(answer)).toEqual({
+            started: String(started),
+            text: timed(kind),
+          });
+        }
+        // An app's visitors learn nothing about the office.
+        expect((await ask("hosted-app")).html).not.toContain("data-started=");
+      }
+      const html = (await ask("hosted-office")).html;
+      const [line] = html.match(HIDDEN_LINE) ?? [];
+      expect(line).toContain('<a href="https://cloud.isomux.com">');
+    });
+
+    it("names the start of the update that runs, not of the other record", async () => {
+      const [mine, other] = [now() - NOTICE - 300, now() - NOTICE - 60];
+      const old = { started: other, restartSafe: true };
+      const runs = record({ ...soon, started: mine });
+      writeRecord(runs, 0);
+      writeRecord(record(old), 1);
+      expect(timedLine(await ask("hosted-office"))?.started).toBe(`${mine}`);
+      writeRecord(record({ ...old, result: "ok" }), 0);
+      writeRecord(runs, 1);
+      expect(timedLine(await ask("hosted-office"))?.started).toBe(`${mine}`);
+    });
+
+    it("comes when the update takes long, with the way of each kind of office", async () => {
       writeRecord(record({ ...offered, started: now() - LONG + 60 }));
       expectUpdating(await ask("hosted-office"), "install");
       expectUpdating(await ask("self-hosted-office"), "install");
@@ -451,6 +533,7 @@ onCaddy("the page Caddy shows while the office does not answer", () => {
         "https://cloud.isomux.com",
       );
       expectRestartOffer(await ask("self-hosted-office"), "self-hosted");
+      expect(timedLine(hosted)).toBeNull();
       // An app's visitors learn nothing about the office.
       expect((await ask("hosted-app")).text).toBe(app.text);
     });
@@ -465,9 +548,14 @@ onCaddy("the page Caddy shows while the office does not answer", () => {
       ["an array", { restartSafe: [true] }],
       ["true, and no start time", { restartSafe: true, started: undefined }],
     ])("does not come with %s", async (_, over) => {
-      writeRecord(record({ started: offered.started, ...over }));
-      expectUpdating(await ask("hosted-office"), "install");
-      expectUpdating(await ask("self-hosted-office"), "install");
+      for (const { started } of [soon, offered]) {
+        writeRecord(record({ started, ...over }));
+        for (const kind of ["hosted", "self-hosted"] as const) {
+          const answer = await ask(`${kind}-office`);
+          expectUpdating(answer, "install");
+          expect(timedLine(answer)).toBeNull();
+        }
+      }
     });
 
     it("comes from the record of the update that runs, not from the other one", async () => {
@@ -490,6 +578,11 @@ onCaddy("the page Caddy shows while the office does not answer", () => {
           await ask(`${kind}-office`, { headers }),
           kind,
           language,
+        );
+      writeRecord(record(soon));
+      for (const kind of ["hosted", "self-hosted"] as const)
+        expect(timedLine(await ask(`${kind}-office`, { headers }))?.text).toBe(
+          timed(kind, language),
         );
     });
   });

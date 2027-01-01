@@ -1010,9 +1010,13 @@ Coses que pots fer per ell:
   "update.screen.slow": "Aquesta actualització triga més de l'habitual.",
   "update.screen.noRestart": "No cal reiniciar el servidor.",
   "update.screen.restartHosted":
-    "Un propietari pot obrir la pàgina de l'oficina a {host} i seleccionar <strong>Reinicia el meu servidor</strong>.",
+    "Si no acaba, un propietari pot obrir la pàgina de l'oficina a {host} i seleccionar <strong>Reinicia el meu servidor</strong>.",
+  "update.screen.restartHostedBy":
+    "Aquesta actualització ha començat a les {start}. Si a les {end} no ha acabat, un propietari pot obrir la pàgina de l'oficina a {host} i seleccionar <strong>Reinicia el meu servidor</strong>.",
   "update.screen.restartSelfHosted":
-    "Un propietari pot reiniciar el servidor on funciona l'oficina.",
+    "Si no acaba, un propietari pot reiniciar el servidor on funciona l'oficina.",
+  "update.screen.restartSelfHostedBy":
+    "Aquesta actualització ha començat a les {start}. Si a les {end} no ha acabat, un propietari pot reiniciar el servidor on funciona l'oficina.",
   "update.screen.done": "Aquesta oficina ara executa {version}.",
   "update.screen.failed":
     "L'actualització no ha acabat. Aquesta oficina executa {version}.",

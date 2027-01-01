@@ -252,8 +252,8 @@ init_progress() {
 }
 
 # A restart of the server ends in a working office now: nothing is changed yet, or
-# the boot unit ends this update. After 2 hours the office's screen and the page
-# of a stopped office offer one then. A run that finds the journal of an earlier
+# the boot unit ends this update. When it takes long, the office's screen and the
+# page of a stopped office offer one then. A run that finds the journal of an earlier
 # one says so only once it armed the resume itself.
 restart_safe() { [[ -n $RESUME_ARMED || ! -e $JOURNAL ]]; }
 

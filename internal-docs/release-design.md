@@ -633,10 +633,13 @@ and the version they come back to decides done or failed.
 A running record says `"restartSafe":true` while a restart of the server ends in
 a working office: before the journal is there, and from then on when the resume
 unit is installed (`restart_safe`). A git update goes on without that unit, with
-a warning, and then has no mark. After 2 hours the update screen and the page
-below offer the restart in place of "You do not need to restart the server."
-Without the mark, as from an older updater, or without a start time, that line
-stays.
+a warning, and then has no mark. From 10 minutes on, the update screen and the
+page below say when the update started and, in place of "You do not need to
+restart the server.", when to restart it: 30 minutes after the start, where they
+also say that the update takes longer than usual. From then on they offer the
+restart with no time (`shared/update-steps.ts`). Without the mark, as from an
+older updater, or without a start time, that line stays. The resume after a
+restart writes a new start, so the count begins again.
 
 While nothing answers on the office's port, Caddy shows a page
 (`handle_errors` in `deploy/caddy/*.caddyfile`) to a browser that asks for
@@ -650,7 +653,9 @@ lives shows the step and the time, anything else shows that the office does
 not answer and what an owner can do. Where `/proc` hides the process, the
 record counts for 30 minutes. Anyone can open the page and Caddy's templates
 escape nothing, so it prints no value of a record or a request, only seconds
-that it computed itself. An app's address says nothing about the office. An
+that it computed itself and the start of the update as a whole number: the
+script writes the times in the visitor's time zone. With no script the page
+names no time. An app's address says nothing about the office. An
 update installs the page only when its updater writes a record: with none, the
 page would advise a restart in the middle of that update.
 

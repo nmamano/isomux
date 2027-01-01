@@ -3,7 +3,7 @@
 // page's words and time current. The page around it is tested on a real Caddy
 // in office-down-page.test.ts.
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../ui/test-support/dom.ts";
 
 setUpDomTestFile();
@@ -32,8 +32,8 @@ const PAGE: Answer = {
   body: NEXT,
 };
 
-function open(answers: Answer[]) {
-  document.body.innerHTML = span(83, "1:23");
+function open(answers: Answer[], body = span(83, "1:23")) {
+  document.body.innerHTML = body;
   const calls: { url: string; init: RequestInit }[] = [];
   let reloads = 0;
   let clock = 1_000_000;
@@ -65,7 +65,11 @@ function open(answers: Answer[]) {
     );
   };
   // Both clocks the script can read follow the test's.
-  const DateStub = Object.assign(function () {}, { now: () => clock });
+  const DateStub = class extends Date {
+    static now() {
+      return clock;
+    }
+  };
   new Function(
     "document",
     "fetch",
@@ -204,5 +208,63 @@ describe("the script of the office-down page", () => {
     ]);
     await page.wait(6);
     expect(page.elapsed()).toBe("1:00:00");
+  });
+
+  // The server does not know the visitor's time zone, so it sends the start as
+  // a number in a hidden line, after the line to read without a script.
+  describe("the line with the time to restart the server", () => {
+    const STARTED = Date.UTC(2027, 0, 1, 2, 5, 40) / 1000;
+    const main = (started: number | null) =>
+      `<main><p>no restart</p>${
+        started === null
+          ? ""
+          : `\n<p hidden data-started="${started}">from <time data-after="0"></time> to <time data-after="1800"></time></p>`
+      }</main>`;
+    const answer = (started: number | null): Answer => ({
+      ...PAGE,
+      body: `<!doctype html><html><body>${main(started)}</body></html>`,
+    });
+    // What a visitor reads. A browser can put a narrow space before "PM".
+    const read = () =>
+      Array.from(document.querySelectorAll("main p"))
+        .filter((p) => !p.closest("[hidden]"))
+        .map((p) => (p.textContent ?? "").replace(/\s/g, " "));
+
+    const zone = process.env.TZ;
+    beforeEach(() => void (process.env.TZ = "America/New_York"));
+    afterEach(() => {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+      document.documentElement.removeAttribute("lang");
+    });
+
+    it.each([
+      ["en", "from 9:05 PM to 9:35 PM"],
+      ["es", "from 21:05 to 21:35"],
+    ])(
+      "takes the other line's place, with the visitor's times in %s",
+      async (language, line) => {
+        document.documentElement.lang = language;
+        open(["no network"], main(STARTED));
+        expect(read()).toEqual([line]);
+      },
+    );
+
+    it("follows the page: no line, the line, and none again", async () => {
+      document.documentElement.lang = "en";
+      const page = open(
+        [answer(STARTED), answer(STARTED), answer(null)],
+        main(null),
+      );
+      expect(read()).toEqual(["no restart"]);
+      for (const lines of [
+        ["from 9:05 PM to 9:35 PM"],
+        ["from 9:05 PM to 9:35 PM"],
+        ["no restart"],
+      ]) {
+        await page.wait(5);
+        expect(read()).toEqual(lines);
+      }
+    });
   });
 });

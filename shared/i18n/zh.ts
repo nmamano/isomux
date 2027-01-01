@@ -916,8 +916,13 @@ export const zh: Catalog = {
   "update.screen.slow": "这次更新花费的时间比平时长。",
   "update.screen.noRestart": "无需重启服务器。",
   "update.screen.restartHosted":
-    "所有者可以在 {host} 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。",
-  "update.screen.restartSelfHosted": "所有者可以重启办公室所在的服务器。",
+    "如果更新没有完成，所有者可以在 {host} 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。",
+  "update.screen.restartHostedBy":
+    "这次更新开始于 {start}。如果到 {end} 仍未完成，所有者可以在 {host} 上打开办公室的页面，然后选择<strong>重启我的服务器</strong>。",
+  "update.screen.restartSelfHosted":
+    "如果更新没有完成，所有者可以重启办公室所在的服务器。",
+  "update.screen.restartSelfHostedBy":
+    "这次更新开始于 {start}。如果到 {end} 仍未完成，所有者可以重启办公室所在的服务器。",
   "update.screen.done": "此办公室现在运行 {version}。",
   "update.screen.failed": "更新未完成。此办公室运行 {version}。",
   "update.screen.nextSteps":
