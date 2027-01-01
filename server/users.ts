@@ -19,6 +19,7 @@ import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { existsSync, readFileSync } from "fs";
 import type {
+  PushStart,
   UserRecord,
   UserRole,
   NotifRoomsSetting,
@@ -205,6 +206,10 @@ function normalizeAvatarVariant(value: unknown): GhostVariant {
   return isGhostVariant(value) ? value : "classic";
 }
 
+function pushStartOf(value: unknown): { pushStart?: PushStart } {
+  return value === "kept" || value === "raised" ? { pushStart: value } : {};
+}
+
 // Treat a raw object as a user record. Used both for the post-migration
 // format (id-keyed) and the legacy name-keyed format - the id field is
 // optional here; load() assigns one if it's missing.
@@ -307,6 +312,7 @@ function load(): Record<string, UserRecord> {
         order: normalizeRoomIdList(value.order),
         tucked: view.tucked,
         pushRooms,
+        ...pushStartOf(value.pushStart),
         memberPrompt: normalizeMemberPrompt(value.memberPrompt),
         avatarColor: normalizeAvatarColor(value.avatarColor, id),
         avatarVariant: normalizeAvatarVariant(value.avatarVariant),
@@ -610,6 +616,32 @@ export function setOnUserAccessChanged(
   onUserAccessChangedHook = cb;
 }
 
+// The rooms that start at Push in a write that changes the member's access
+// (server/office-push-start.ts). Defaults to none, as the access hook.
+let roomsToPushAtAccess: (
+  before: UserRecord,
+  after: UserRecord,
+) => readonly string[] = () => [];
+
+export function setRoomsToPushAtAccess(cb: typeof roomsToPushAtAccess): void {
+  roomsToPushAtAccess = cb;
+}
+
+// An exception must not fail the write.
+function roomsToPush(before: UserRecord, after: UserRecord): readonly string[] {
+  if (
+    before.role === after.role &&
+    sameRoomSet(before.allowedRooms, after.allowedRooms)
+  )
+    return [];
+  try {
+    return roomsToPushAtAccess(before, after);
+  } catch (err) {
+    console.error("[users] roomsToPushAtAccess threw:", err);
+    return [];
+  }
+}
+
 // A member's instructions changed (task 33891b5b): a rule ask may wait for
 // a line in them. Defaults to no-op, as the access hook.
 let onMemberPromptChangedHook: () => void = () => {};
@@ -764,6 +796,7 @@ export function updateUserById(
       | "order"
       | "tucked"
       | "pushRooms"
+      | "pushStart"
       | "memberPrompt"
       | "avatarColor"
       | "avatarVariant"
@@ -838,6 +871,7 @@ export function updateUserById(
       changes.pushRooms !== undefined
         ? normalizeRoomIdList(changes.pushRooms)
         : existing.pushRooms,
+    ...pushStartOf(changes.pushStart ?? existing.pushStart),
     memberPrompt:
       changes.memberPrompt !== undefined
         ? normalizeMemberPrompt(changes.memberPrompt)
@@ -877,6 +911,11 @@ export function updateUserById(
   // refuses a pack for an owner.
   const pack = changes.pack === undefined ? existing.pack : changes.pack;
   if (pack && next.role === "member") next.pack = pack;
+  const raised = roomsToPush(existing, next);
+  if (raised.length > 0) {
+    next.pushRooms = [...new Set([...next.pushRooms, ...raised])];
+    next.notifRooms = [...new Set([...next.notifRooms, ...raised])];
+  }
 
   users[id] = next;
   try {

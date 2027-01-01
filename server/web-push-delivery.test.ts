@@ -6,7 +6,8 @@
 // turn-end push follows them); an open page repeats on the member's interval and
 // stops on ack; a resolve sends one replacing "Resolved" message; a boot
 // arms repeats one interval out without sending; 404/410 drop the device,
-// but not in its first minutes, and other failures stay on it.
+// but not in its first minutes, and other failures stay on it. What rings is the
+// member's choice, and where they are decides with it (task 04db1d0c).
 //
 // Seam: injected fetch, clock and timers; the real store on a temp file.
 
@@ -20,6 +21,7 @@ import {
   NEW_DEVICE_MS,
   TEST_WAITS_MS,
   type PushPayload,
+  type WebPushDeliveryDeps,
   type WebPushDeliveryService,
 } from "./web-push-delivery.ts";
 import {
@@ -28,6 +30,10 @@ import {
   type WebPushStore,
 } from "./web-push-store.ts";
 import { pagerLink } from "./pager-delivery.ts";
+import type {
+  AnswerRingMode,
+  MessageRingMode,
+} from "../shared/contract-shapes.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 import { browserDevice, decrypt } from "./test-support/web-push-receiver.ts";
 import { pagerPageItem } from "./page-items.ts";
@@ -125,6 +131,30 @@ afterEach(() => {
   dirs = [];
 });
 
+// What the members chose and where they are (server/pager-settings.ts,
+// server/presence.ts). A test changes it as it goes.
+function memberNow() {
+  const choices = {
+    pages: true,
+    answers: "every" as AnswerRingMode,
+    messages: "every" as MessageRingMode,
+  };
+  return {
+    choices,
+    unreadable: false,
+    choice<K extends keyof typeof choices>(key: K): (typeof choices)[K] {
+      if (this.unreadable) throw new Error("the settings cannot be read");
+      return choices[key];
+    },
+    // Members at the office, and "<member> <agent or member of the chat>".
+    office: new Set<string>(),
+    chats: new Set<string>(),
+    // The last input, by member, or by "<member> <member of the chat>".
+    used: new Map<string, number>(),
+  };
+}
+type MemberNow = ReturnType<typeof memberNow>;
+
 async function setup(
   opts: {
     status?: (url: string) => number | Promise<number>;
@@ -140,12 +170,14 @@ async function setup(
     // The members whom company sign-in paused, now.
     paused?: Set<string>;
     // The iPhones (server/phone-notifications.ts).
-    addToPhones?: () => boolean;
+    addToPhones?: WebPushDeliveryDeps["phones"]["add"];
+    member?: MemberNow;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "web-push-delivery-"));
   dirs.push(dir);
   const time = fakeTime();
+  const member = opts.member ?? memberNow();
   const store: WebPushStore = createWebPushStore(
     createWebPushFilePersistence(join(dir, "web-push.json")),
     () => time.now(),
@@ -176,6 +208,17 @@ async function setup(
     },
     repeatMinutes: () => interval.minutes,
     pushRooms: (userId) => opts.pushRooms?.[userId] ?? null,
+    pagesRing: () => member.choice("pages"),
+    answerRings: () => member.choice("answers"),
+    messageRings: () => member.choice("messages"),
+    atOffice: (userId) => member.office.has(userId),
+    inChat: (userId, chat) =>
+      member.chats.has(
+        `${userId} ${"agentId" in chat ? chat.agentId : chat.memberId}`,
+      ),
+    lastUse: (userId) => member.used.get(userId) ?? null,
+    lastChatUse: (userId, memberId) =>
+      member.used.get(`${userId} ${memberId}`) ?? null,
     roomAudience: (roomId) => opts.audience?.[roomId] ?? [],
     isLobby: (roomId) => roomId === LOBBY_ROOM_ID,
     paused: (userId) => opts.paused?.has(userId) === true,
@@ -205,7 +248,7 @@ async function setup(
       engine.onTransitioned(pagerPageItem(entry), to),
   };
   time.setDrain(() => engine.flush());
-  return { store, time, calls, pages, service };
+  return { store, time, calls, pages, service, member };
 }
 
 describe("web push delivery: beside the iPhones", () => {
@@ -569,6 +612,341 @@ describe("web push delivery: 1:1 chat messages", () => {
     calls.length = 0;
     await time.advance(60 * MIN);
     expect(calls.length).toBe(0);
+  });
+});
+
+// ----- what rings (task 04db1d0c) -----
+
+const HOUR = 60 * MIN;
+
+describe("web push delivery: pages off", () => {
+  it("sends no page, repeat or resolved message, and an open page goes on after it", async () => {
+    const entry = page();
+    const later = page({ id: "1111222233334444", title: "Later" });
+    const closed = page({ id: "5555666677778888", title: "Closed" });
+    const { store, calls, service, time, pages, member } = await setup({
+      pages: [entry, closed],
+    });
+    const dev = await browserDevice(1);
+    await store.upsert("u-morgan", dev.input);
+    service.onRaised(entry, "created");
+    service.onRaised(closed, "created");
+    await time.advance(MIN);
+    expect(calls).toHaveLength(2);
+
+    member.choices.pages = false;
+    service.rescheduleMember("u-morgan");
+    pages.set(later.id, later);
+    service.onRaised(later, "created");
+    pages.set(closed.id, { ...closed, state: "resolved" });
+    service.onTransitioned(pages.get(closed.id)!, "resolved");
+    await time.advance(HOUR);
+    expect(calls).toHaveLength(2);
+    // A test and another kind still go.
+    const [{ id }] = store.list("u-morgan");
+    expect(await service.sendTest("u-morgan", id)).toEqual({ delivered: true });
+
+    calls.length = 0;
+    member.choices.pages = true;
+    service.rescheduleMember("u-morgan");
+    await time.advance(5 * MIN);
+    const sent = await Promise.all(calls.map((c) => decrypt(c.body, dev)));
+    expect(new Set(sent.map((p) => p.tag))).toEqual(
+      new Set([entry.id, later.id]),
+    );
+  });
+});
+
+describe("web push delivery: an agent's answer", () => {
+  // Morgan has one device and sees both rooms at Push. Her agents are in them.
+  async function away(answers: AnswerRingMode, over: object = {}) {
+    const ctx = await setup({
+      pushRooms: { "u-morgan": ["room-a", "room-b"], "u-mia": ["room-a"] },
+      audience: { "room-a": ["u-morgan", "u-mia"], "room-b": ["u-morgan"] },
+      notifRooms: { "u-morgan": [], "u-mia": [] },
+      ...over,
+    });
+    ctx.member.choices.answers = answers;
+    const dev = await browserDevice(1);
+    await ctx.store.upsert("u-morgan", dev.input);
+    const answer = (id: string, roomId = "room-a", memberId = "u-morgan") =>
+      ctx.service.onTurnEnd({ id, name: id, roomId, memberIds: [memberId] });
+    return {
+      ...ctx,
+      dev,
+      answer,
+      // The agents whose answers rang since the last question.
+      rang: async () => {
+        await ctx.time.advance(0);
+        const tags = await Promise.all(
+          ctx.calls
+            .splice(0)
+            .filter((c) => c.url === dev.input.endpoint)
+            .map(async (c) => (await decrypt(c.body, dev)).tag),
+        );
+        return tags.map((tag) => tag?.replace("turn-end:", "")).sort();
+      },
+    };
+  }
+
+  it.each(["every", "once"] as const)(
+    "%s: is silent in the chat that the member uses, and another agent's rings",
+    async (mode) => {
+      const w = await away(mode);
+      w.member.chats.add("u-morgan a1");
+      w.answer("a1");
+      expect(await w.rang()).toEqual([]);
+      // The silent one is not "the first".
+      w.answer("a2");
+      expect(await w.rang()).toEqual(["a2"]);
+    },
+  );
+
+  it("every: each answer rings, also while the member uses another page", async () => {
+    const w = await away("every");
+    w.member.office.add("u-morgan");
+    w.answer("a1");
+    w.answer("a2", "room-b");
+    w.answer("a1");
+    expect(await w.rang()).toEqual(["a1", "a1", "a2"]);
+  });
+
+  it("once: of ten answers at the same moment one rings, and the next ones of any agent and room are silent", async () => {
+    const w = await away("once");
+    for (let n = 0; n < 10; n++) w.answer(`a${n}`);
+    expect(await w.rang()).toEqual(["a0"]);
+    await w.time.advance(HOUR);
+    w.answer("b1", "room-b");
+    w.answer("a0");
+    expect(await w.rang()).toEqual([]);
+  });
+
+  it("once: silent at the office, and that is not the first", async () => {
+    const w = await away("once");
+    w.member.office.add("u-morgan");
+    w.answer("a1");
+    expect(await w.rang()).toEqual([]);
+    w.member.office.clear();
+    w.answer("a2");
+    expect(await w.rang()).toEqual(["a2"]);
+  });
+
+  it("once: rings again only after a use that is newer than the ring", async () => {
+    const w = await away("once");
+    w.member.used.set("u-morgan", w.time.now() - 1);
+    w.answer("a1");
+    expect(await w.rang()).toEqual(["a1"]);
+    await w.time.advance(MIN);
+    // The use of before the ring ends nothing.
+    w.answer("a2");
+    expect(await w.rang()).toEqual([]);
+    w.member.used.set("u-morgan", w.time.now());
+    await w.time.advance(MIN);
+    w.answer("a3");
+    w.answer("a4");
+    expect(await w.rang()).toEqual(["a3"]);
+  });
+
+  it("once: the silence ends 4 hours after the ring, also with more answers in it", async () => {
+    const w = await away("once");
+    w.answer("a1");
+    expect(await w.rang()).toEqual(["a1"]);
+    await w.time.advance(2 * HOUR);
+    w.answer("a2");
+    await w.time.advance(2 * HOUR - 1);
+    w.answer("a3");
+    expect(await w.rang()).toEqual([]);
+    await w.time.advance(1);
+    w.answer("a4");
+    expect(await w.rang()).toEqual(["a4"]);
+  });
+
+  it("once: an answer that no device took silences nothing", async () => {
+    let status = 503;
+    const w = await away("once", { status: () => status });
+    w.answer("a1");
+    expect(await w.rang()).toEqual(["a1"]);
+    status = 201;
+    w.answer("a2");
+    expect(await w.rang()).toEqual(["a2"]);
+    w.answer("a3");
+    expect(await w.rang()).toEqual([]);
+  });
+
+  it("once: each member has their own silence, and what does not ring for another reason is not the first", async () => {
+    const w = await away("once");
+    const mia = await browserDevice(2);
+    await w.store.upsert("u-mia", mia.input);
+    // A room that is not at Push for Mia.
+    w.answer("b1", "room-b", "u-mia");
+    w.answer("a1");
+    await w.time.advance(0);
+    w.answer("a2", "room-a", "u-mia");
+    w.answer("a3", "room-a", "u-mia");
+    await w.time.advance(0);
+    expect(w.calls.map((c) => c.url)).toEqual([
+      w.dev.input.endpoint,
+      mia.input.endpoint,
+    ]);
+  });
+});
+
+describe("web push delivery: a 1:1 message by the member's choice", () => {
+  async function inbox(messages: MessageRingMode, over: object = {}) {
+    const ctx = await setup(over);
+    ctx.member.choices.messages = messages;
+    const dev = await browserDevice(1);
+    await ctx.store.upsert("u-morgan", dev.input);
+    return {
+      ...ctx,
+      from: (senderId: string) =>
+        ctx.service.onDirectMessage({
+          recipientId: "u-morgan",
+          senderId,
+          title: senderId,
+          preview: "hi",
+          mayGet: () => true,
+        }),
+      rang: async () => {
+        await ctx.time.advance(0);
+        const all = await Promise.all(
+          ctx.calls.splice(0).map((c) => decrypt(c.body, dev)),
+        );
+        // The sends run side by side.
+        return all.map((p) => p.title).sort();
+      },
+    };
+  }
+
+  it("every: also in the chat that the recipient uses, as before", async () => {
+    const w = await inbox("every");
+    w.member.chats.add("u-morgan mia");
+    w.from("mia");
+    w.from("mia");
+    expect(await w.rang()).toEqual(["mia", "mia"]);
+  });
+
+  it("off: none rings", async () => {
+    const w = await inbox("off");
+    w.from("mia");
+    w.from("pau");
+    expect(await w.rang()).toEqual([]);
+    // The same message rings with another choice: nothing else held it.
+    w.member.choices.messages = "every";
+    w.from("mia");
+    expect(await w.rang()).toEqual(["mia"]);
+  });
+
+  it("once: the first of each sender rings; the next after a use of that chat, or 4 hours after the ring", async () => {
+    const w = await inbox("once");
+    w.from("mia");
+    w.from("mia");
+    w.from("pau");
+    w.from("pau");
+    expect(await w.rang()).toEqual(["mia", "pau"]);
+    await w.time.advance(MIN);
+    // At the office, and in Pau's chat: that says nothing of Mia's.
+    w.member.office.add("u-morgan");
+    w.member.used.set("u-morgan", w.time.now());
+    w.member.used.set("u-morgan pau", w.time.now());
+    await w.time.advance(MIN);
+    w.from("mia");
+    w.from("pau");
+    expect(await w.rang()).toEqual(["pau"]);
+    await w.time.advance(4 * HOUR - 2 * MIN - 1);
+    w.from("mia");
+    expect(await w.rang()).toEqual([]);
+    await w.time.advance(1);
+    w.from("mia");
+    expect(await w.rang()).toEqual(["mia"]);
+  });
+
+  it("once: silent in the chat that the recipient uses, and that is not the first", async () => {
+    const w = await inbox("once");
+    w.member.chats.add("u-morgan mia");
+    w.from("mia");
+    w.from("pau");
+    expect(await w.rang()).toEqual(["pau"]);
+    w.member.chats.clear();
+    w.from("mia");
+    expect(await w.rang()).toEqual(["mia"]);
+  });
+
+  it("once: a message that no device took silences nothing", async () => {
+    let status = 503;
+    const w = await inbox("once", { status: () => status });
+    w.from("mia");
+    expect(await w.rang()).toEqual(["mia"]);
+    status = 201;
+    w.from("mia");
+    w.from("mia");
+    expect(await w.rang()).toEqual(["mia"]);
+  });
+});
+
+describe("web push delivery: what rings, at the edges", () => {
+  const kinds = {
+    page: (w: World) => {
+      w.pages.set(page().id, page());
+      w.service.onRaised(page(), "created");
+    },
+    answer: (w: World) =>
+      w.service.onTurnEnd({
+        id: "a1",
+        name: "Bot",
+        roomId: "room-a",
+        memberIds: ["u-morgan"],
+      }),
+    message: (w: World) =>
+      w.service.onDirectMessage({
+        recipientId: "u-morgan",
+        senderId: "mia",
+        title: "Mia",
+        preview: "hi",
+        mayGet: () => true,
+      }),
+  };
+  type World = Awaited<ReturnType<typeof setup>>;
+  const ROOMS = { "u-morgan": ["room-a"] };
+  const opts = () => ({
+    pushRooms: { ...ROOMS } as Record<string, string[]>,
+    audience: { "room-a": ["u-morgan"] },
+  });
+
+  it("every kind rings when the member's choice cannot be read", async () => {
+    for (const [kind, send] of Object.entries(kinds)) {
+      const w = await setup(opts());
+      await w.store.upsert("u-morgan", (await browserDevice(1)).input);
+      w.member.unreadable = true;
+      send(w);
+      await w.time.advance(0);
+      expect([kind, w.calls.length]).toEqual([kind, 1]);
+    }
+  });
+
+  // An iPhone fetches an item later, and asks again if it still waits.
+  it("what an iPhone has not fetched yet waits no more once its kind is off", async () => {
+    const o = opts();
+    const turnOff: Record<string, (w: World) => void> = {
+      page: ({ member }) => (member.choices.pages = false),
+      answer: () => (o.pushRooms["u-morgan"] = []),
+      message: ({ member }) => (member.choices.messages = "off"),
+    };
+    for (const [kind, send] of Object.entries(kinds)) {
+      o.pushRooms["u-morgan"] = ["room-a"];
+      const kept: (() => boolean)[] = [];
+      const w = await setup({
+        ...o,
+        addToPhones: (_userId, item) => kept.push(item.waits) > 0,
+      });
+      // The phones get their items beside a browser.
+      await w.store.upsert("u-morgan", (await browserDevice(1)).input);
+      send(w);
+      await w.time.advance(0);
+      expect([kind, kept.map((waits) => waits())]).toEqual([kind, [true]]);
+      turnOff[kind](w);
+      expect([kind, kept.map((waits) => waits())]).toEqual([kind, [false]]);
+    }
   });
 });
 

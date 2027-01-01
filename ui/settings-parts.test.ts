@@ -30,6 +30,7 @@ describe("memberParts", () => {
     {
       who: "an owner on a member",
       v: {
+        readsPager: true,
         viewerIsOwner: true,
         isMe: false,
         creating: false,
@@ -42,6 +43,7 @@ describe("memberParts", () => {
         "access",
         "signIn",
         "rooms",
+        "notifications",
         "osUser",
       ],
     },
@@ -49,6 +51,7 @@ describe("memberParts", () => {
       // Task 12c796b2: an owner may have their own OS user too.
       who: "an owner on another owner",
       v: {
+        readsPager: true,
         viewerIsOwner: true,
         isMe: false,
         creating: false,
@@ -61,12 +64,14 @@ describe("memberParts", () => {
         "access",
         "signIn",
         "rooms",
+        "notifications",
         "osUser",
       ],
     },
     {
       who: "an owner on themself",
       v: {
+        readsPager: true,
         viewerIsOwner: true,
         isMe: true,
         creating: false,
@@ -79,12 +84,14 @@ describe("memberParts", () => {
         "access",
         "signIn",
         "rooms",
+        "notifications",
         "osUser",
       ],
     },
     {
       who: "an owner creating a member",
       v: {
+        readsPager: true,
         viewerIsOwner: true,
         isMe: false,
         creating: true,
@@ -96,6 +103,7 @@ describe("memberParts", () => {
       // No rooms table (an owner reaches all) and no pins before the record.
       who: "an owner creating an owner",
       v: {
+        readsPager: true,
         viewerIsOwner: true,
         isMe: false,
         creating: true,
@@ -106,6 +114,26 @@ describe("memberParts", () => {
     {
       who: "a member on themself",
       v: {
+        readsPager: true,
+        viewerIsOwner: false,
+        isMe: true,
+        creating: false,
+        targetIsOwner: false,
+      },
+      parts: [
+        "general",
+        "instructions",
+        "looks",
+        "signIn",
+        "rooms",
+        "notifications",
+      ],
+    },
+    {
+      // Their permission pack has no pager area (task 04db1d0c).
+      who: "a member on themself, with no right to the notification settings",
+      v: {
+        readsPager: false,
         viewerIsOwner: false,
         isMe: true,
         creating: false,
@@ -150,6 +178,7 @@ it("every type puts the parts it shares first and in one order, with none of its
   const SHARED = ["general", "instructions", "looks", "access", "signIn"];
   const lists: Record<string, string[]> = {
     member: memberParts({
+      readsPager: true,
       viewerIsOwner: true,
       isMe: false,
       creating: false,
@@ -206,6 +235,7 @@ describe("the field tables", () => {
     const listed = {
       member: new Set<string>(
         memberParts({
+          readsPager: true,
           viewerIsOwner: true,
           isMe: false,
           creating: false,

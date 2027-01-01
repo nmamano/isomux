@@ -400,6 +400,13 @@ export type ClientCommand =
       // This tab's id (ui/presence-tab.ts). A new connection with the id of
       // an older one of the same member replaces that one's ghost at once.
       tab?: string;
+      // How long ago the last input on this page was. A visible page only:
+      // without it the member is not at the office here.
+      inputAgoMs?: number;
+      // The 1:1 chat that shows: the other member's id.
+      chatMemberId?: string | null;
+      // The agent the member is in a call with, also on a hidden page.
+      callAgentId?: string | null;
     }
   | { type: "lobby_move"; spotId: string }
-  | { type: "ping" };
+  | { type: "ping"; inputAgoMs?: number };

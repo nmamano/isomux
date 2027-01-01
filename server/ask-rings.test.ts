@@ -356,6 +356,76 @@ describe("ask rings: every", () => {
   });
 });
 
+// Task 04db1d0c.
+describe("ask rings: only P0 asks and permission waits", () => {
+  it("rings for each of them and for no other ask, and no ring holds the next one back", async () => {
+    const w = await setup({ mode: "urgent" });
+    w.open("q1");
+    await w.time.advance(MIN);
+    w.open("p0", true);
+    await w.time.advance(MIN);
+    w.wait({});
+    await w.time.advance(MIN);
+    w.open("p0b", true);
+    await w.time.advance(3 * ASK_RING_QUIET_MS);
+    expect(w.log()).toEqual([
+      `${1 + D} p0`,
+      `${2 + D} permission:p1`,
+      `${3 + D} p0b`,
+    ]);
+    // A plain ask is not even counted beside them.
+    expect(w.rings[0].payload.body).toBe("Ops · Bot");
+  });
+
+  it("an ask that becomes P0 rings", async () => {
+    const w = await setup({ mode: "urgent" });
+    w.open("q1");
+    await w.time.advance(10 * MIN);
+    w.raise("q1");
+    await w.time.advance(MIN);
+    expect(w.log()).toEqual(["10 q1"]);
+  });
+});
+
+describe("ask rings: off", () => {
+  it("nothing rings, not a P0 ask and not a permission wait; on again, one ring names what still waits", async () => {
+    const w = await setup({ mode: "off" });
+    w.open("q1");
+    w.open("p0", true);
+    w.wait({});
+    await w.time.advance(3 * ASK_RING_QUIET_MS);
+    expect(w.log()).toEqual([]);
+    expect(w.time.pending()).toBe(0);
+    w.close("p0");
+    w.wait(null);
+    w.setMode("once");
+    await w.time.advance(MIN);
+    expect(w.rings.map((r) => r.payload.tag)).toEqual(["ring:q1"]);
+  });
+});
+
+// An iPhone fetches a ring later and asks again if it still waits.
+describe("ask rings: a ring that a phone has not fetched yet", () => {
+  it("waits no more once the member's choice leaves its item out", async () => {
+    const w = await setup({ mode: "every" });
+    w.open("q1");
+    w.open("p0", true);
+    w.wait({});
+    await w.time.advance(HOUR);
+    const waits = () =>
+      ["ring:q1", "ring:p0", "ring:permission:p1"].filter((tag) =>
+        w.world.service.waits(ME, tag),
+      );
+    expect(waits()).toHaveLength(3);
+    w.setMode("once");
+    expect(waits()).toHaveLength(3);
+    w.setMode("urgent");
+    expect(waits()).toEqual(["ring:p0", "ring:permission:p1"]);
+    w.setMode("off");
+    expect(waits()).toEqual([]);
+  });
+});
+
 describe("ask rings: the send", () => {
   it("a ring that no device took silences nothing, and is tried again until one does", async () => {
     const w = await setup();

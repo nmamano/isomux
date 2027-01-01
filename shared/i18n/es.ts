@@ -563,6 +563,7 @@ Cosas que puedes hacer por él:
   "settings.sidebar.updates": "Actualizaciones",
   "settings.sidebar.move": "Trasladar la oficina",
   "settings.sidebar.enterprise": "Enterprise",
+  "settings.part.notifications": "Notificaciones",
   "settings.part.signIn": "Inicio de sesión",
   "settings.part.agents": "Agentes",
   "settings.part.general": "General",
@@ -5234,7 +5235,7 @@ Cosas que puedes hacer por él:
   "officeMove.report.leftBehind.computer":
     "Vuelve a vincular cada ordenador en Integraciones → Uso del ordenador. Donde el acompañante aún se ejecute, selecciona primero Unpair this computer en su menú.",
   "officeMove.report.leftBehind.push":
-    "Vuelve a activar las Notificaciones en cada dispositivo, en Integraciones → Avisos.",
+    "Vuelve a activar las Notificaciones en cada dispositivo, en Ajustes → Tú → Notificaciones.",
   "officeMove.report.leftBehind.mail":
     "Esta oficina aún no puede enviar correo: configúralo en Ajustes → Oficina → Correo.",
   "officeMove.report.leftBehind.sshKeys":
@@ -6637,13 +6638,47 @@ Cosas que puedes hacer por él:
     "Esto es una demo: tu mensaje no se ha enviado a Claude. Para usar Isomux de verdad, sigue las instrucciones de instalación en [isomux.com](https://isomux.com).",
   "demo.receptionistReply":
     "Bienvenidos al vestíbulo. En una oficina real respondo preguntas sobre Isomux y sobre esta oficina. Esto es una demo, así que no se ha enviado nada a un modelo.",
-  "settings.sidebar.pager": "Avisos",
-  "pager.settings.intro":
-    "Los agentes te envían un aviso cuando te necesitan. Los avisos aparecen en tu bandeja de entrada y llegan a los sitios de abajo.",
-  "pager.settings.introTheirs":
-    "Los avisos para {member} aparecen en su bandeja de entrada y llegan a los sitios de abajo.",
-  "pager.settings.thisDevice": "Este dispositivo",
-  "pager.settings.discord": "Discord",
+  "notifications.devices": "Dispositivos",
+  "notifications.whatRings": "Qué suena en ellos",
+  "notifications.whatRingsTheirs": "Qué suena en los dispositivos de {member}",
+  "notifications.off": "Desactivado",
+  "notifications.once": "Solo la primera mientras no estás",
+  "notifications.onceTheirs": "Solo la primera mientras no está",
+  "notifications.pages": "Avisos",
+  "notifications.pagesHint": "Un agente o la oficina te necesita ahora.",
+  "notifications.pagesHintTheirs":
+    "Un agente o la oficina necesita a esta persona ahora.",
+  "notifications.repeatEvery": "Repetir cada {count} min",
+  "notifications.repeatHourly": "Repetir cada hora",
+  "notifications.repeatEveryHours": "Repetir cada {count} horas",
+  "notifications.repeatNever": "No repetir",
+  "notifications.discord": "También a Discord",
+  "notifications.discordSetUp": "Configurar",
+  "notifications.discordChange": "Cambiar",
+  "notifications.asks": "Peticiones de la bandeja de entrada",
+  "notifications.asksHint":
+    "Un agente te pide algo o espera tu permiso. Suena a los 2 minutos, si no lo has visto.",
+  "notifications.asksHintTheirs":
+    "Un agente le pide algo o espera su permiso. Suena a los 2 minutos, si no lo ha visto.",
+  "notifications.asksEvery": "Cada petición",
+  "notifications.asksUrgent": "Solo peticiones P0 y preguntas de permiso",
+  "notifications.asksThen":
+    "Después, silencio hasta que abras la bandeja de entrada, 4 horas como máximo. Las peticiones P0 siempre suenan.",
+  "notifications.asksThenTheirs":
+    "Después, silencio hasta que abra la bandeja de entrada, 4 horas como máximo. Las peticiones P0 siempre suenan.",
+  "notifications.messages": "Mensajes de miembros",
+  "notifications.messagesHint": "Chats 1:1.",
+  "notifications.messagesEvery": "Cada mensaje",
+  "notifications.messagesThen":
+    "Después, silencio hasta que abras el chat, 4 horas como máximo.",
+  "notifications.answers": "Respuestas de los agentes",
+  "notifications.answersHint":
+    "A tus propios mensajes. En silencio mientras usas ese chat.",
+  "notifications.answersEvery": "Cada respuesta",
+  "notifications.answersThen":
+    "Después, silencio hasta que abras Isomux, 4 horas como máximo.",
+  "notifications.answersRooms":
+    "Cada interruptor es el nivel Push de la sala en Salas.",
   "pager.settings.webhook": "URL del webhook",
   "pager.settings.webhookHint":
     "En Discord: ajustes del canal → Integraciones → Webhooks → Nuevo webhook → Copiar URL del webhook.",
@@ -6654,21 +6689,12 @@ Cosas que puedes hacer por él:
     "Los avisos te mencionan para que Discord te notifique. En Discord: Ajustes de usuario → Avanzado → Modo desarrollador, y luego haz clic derecho en tu nombre (mantén pulsado en el móvil) → Copiar ID de usuario.",
   "pager.settings.userIdHintTheirs":
     "Los avisos mencionan a {member} para que Discord le notifique. En Discord: Ajustes de usuario → Avanzado → Modo desarrollador, y luego haz clic derecho en el nombre de {member} (mantén pulsado en el móvil) → Copiar ID de usuario.",
-  "pager.settings.askRings": "Peticiones nuevas",
-  "pager.settings.askRingsOnce": "Sonar una vez",
-  "pager.settings.askRingsEvery": "Suena cada petición",
-  "pager.settings.askRingsHint":
-    "Sonar una vez: después de sonar, las peticiones nuevas llegan en silencio hasta que se abre la bandeja de entrada, 4 horas como máximo. Las peticiones P0 siempre suenan.",
-  "pager.settings.repeat": "Repetir un aviso abierto",
-  "pager.settings.repeatNever": "Nunca",
-  "pager.settings.repeatEvery": "Cada {count} min",
   "pager.settings.phoneHint":
     "En tu móvil, deja activadas las notificaciones de Discord para este servidor, al menos para las @menciones.",
-  "pager.settings.repeatEveryHours.other": "Cada {count} horas",
-  "pager.settings.repeatEveryHours.one": "Cada {count} hora",
   "pager.settings.webhookSaved": "Guardada",
   "pager.settings.saved": "Guardado.",
-  "pager.settings.loadFailed": "No se pudieron cargar los ajustes de avisos.",
+  "pager.settings.loadFailed":
+    "No se pudieron cargar los ajustes de notificaciones.",
   "pager.settings.test": "Enviar aviso de prueba",
   "pager.settings.testSent": "Aviso de prueba enviado.",
   "pager.settings.testFailed": "Aviso de prueba no enviado: {reason}.",
@@ -6720,7 +6746,7 @@ Cosas que puedes hacer por él:
   "push.turnEnd.title": "{agent} ha terminado",
   "push.permission.title": "{agent} espera tu permiso",
   "push.ask.more": "+{count} más",
-  "push.settings.switch": "Notificaciones",
+  "push.settings.switch": "Notificaciones en este dispositivo",
   "push.settings.test": "Enviar notificación de prueba",
   "push.settings.testSent": "Notificación de prueba enviada.",
   "push.settings.testFailed":
@@ -6740,8 +6766,14 @@ Cosas que puedes hacer por él:
     "Google ha rechazado las notificaciones para esta app. Prueba con Chrome en este teléfono.",
   "push.settings.failed":
     "No se pudieron cambiar las notificaciones de este dispositivo.",
-  "push.settings.otherDevices": "Otros dispositivos ({count})",
-  "push.settings.remove": "Eliminar",
+  "push.settings.thisDevice": "este dispositivo",
+  "push.settings.inApp": "{device} (app)",
+  "push.settings.inBrowser": "{device} (navegador)",
+  "push.settings.turnOff": "Desactivar",
+  "push.settings.twice":
+    "Si es este teléfono, cada notificación suena dos veces.",
+  "push.settings.addDevice":
+    "Para añadir un dispositivo, abre esta página en él.",
   "push.settings.unnamed": "Dispositivo sin nombre",
   "push.failure.gone": "la suscripción ha caducado",
   "push.failure.rejected": "el servicio push la rechazó",

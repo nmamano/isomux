@@ -9,8 +9,8 @@ final class SignsOut: OfficeTest {
     consent()
     entersOffice("15-office", by: "preAuth.invite.accept")
 
-    opens("common.integrations")
-    press("settings.sidebar.pager")
+    opens("common.settings")
+    press("settings.part.notifications")
     let onOff = app.webViews.descendants(matching: .any)[words("push.settings.switch")]
       .firstMatch
     XCTAssertTrue(onOff.waitForExistence(timeout: 60), "no switch for notifications")

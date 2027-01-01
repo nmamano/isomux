@@ -24,7 +24,6 @@ const TABS = [
   "secrets",
   "variables",
   "voice",
-  "pager",
   "messages",
 ] as const;
 
@@ -206,7 +205,7 @@ describe("a member's Integrations page keeps the owner's layout", () => {
     for (const tabId of ["mcp", "secrets", "variables"])
       expect(ownerKeys(tabId)).toContain("[data-integrations-add]");
     expect(ownerKeys("providers")).toContain("[data-opencode-key-edit]");
-    for (const tabId of ["secrets", "voice", "pager"])
+    for (const tabId of ["secrets", "voice"])
       expect(ownerKeys(tabId)).toContain("[data-integrations-picker]");
     expect(
       card(owner, "providers", "office").controls.filter((c) => c.ownerOnly)
@@ -275,7 +274,7 @@ describe("a member's Integrations page keeps the owner's layout", () => {
     ).toEqual([]);
     // Cancel has nothing to undo yet.
     expect(ownerOnly("usage").filter((c) => c.disabled).length).toBe(1);
-    for (const tabId of ["secrets", "voice", "pager"]) {
+    for (const tabId of ["secrets", "voice"]) {
       const picker = card(owner, tabId, "personal").controls.find(
         (c) => c.ownerOnly,
       )!;
@@ -284,7 +283,7 @@ describe("a member's Integrations page keeps the owner's layout", () => {
   });
 
   it("shows a member the picker on You and the usage switches as unknown", () => {
-    for (const tabId of ["secrets", "voice", "pager"]) {
+    for (const tabId of ["secrets", "voice"]) {
       const picker = card(member, tabId, "personal").controls.find(
         (c) => c.ownerOnly,
       );

@@ -54,7 +54,12 @@ export function appPush() {
     slow: null as { call: string; until: Promise<void> } | null,
     async has(address: string, name = ANA.username) {
       const id = await idOf(address);
-      office.lists[name].push({ id, label: address, createdAt: 1 });
+      office.lists[name].push({
+        id,
+        label: address,
+        createdAt: 1,
+        kind: "app",
+      });
     },
     ids: (name = ANA.username) => office.lists[name].map(({ id }) => id),
   };
@@ -124,6 +129,7 @@ export function appPush() {
       id: await pushDeviceId(device.endpoint),
       label: device.label ?? "",
       createdAt: 1,
+      ...(device.kind ? { kind: device.kind } : {}),
     };
     drop(saved.id, Object.keys(office.lists));
     office.lists[name].push(saved);

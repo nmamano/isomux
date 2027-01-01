@@ -1,6 +1,6 @@
 // Per-member pager settings: where a member's pages go (a Discord incoming
-// webhook), who to mention, how often an open page repeats, and how new asks
-// ring their devices (server/ask-rings.ts).
+// webhook), who to mention, how often an open page repeats, and what rings
+// their devices (internal-docs/notifications-design.md).
 //
 // The webhook URL is a credential (internal-docs/pager-loop.md, ruling 3). It
 // lives in its own file, STATE_ROOT/pager-settings.json (mode 0600), and NOT
@@ -21,7 +21,9 @@ import { readFileSync, renameSync } from "fs";
 import { atomicWriteFileSync } from "./persistence.ts";
 import { errMessage } from "../shared/errors.ts";
 import type {
+  AnswerRingMode,
   AskRingMode,
+  MessageRingMode,
   PagerSettingsReq,
   PagerSettingsRes,
 } from "../shared/contract-shapes.ts";
@@ -43,7 +45,11 @@ export interface PagerMemberSettings {
   discordUserId?: string;
   // Minutes between repeats of an open page; null = never repeat.
   repeatMinutes: number | null;
+  // False: no page goes out.
+  pagesRing: boolean;
   askRings: AskRingMode;
+  messageRings: MessageRingMode;
+  answerRings: AnswerRingMode;
   // Set by delivery, never by the member: no send to this webhook before
   // this time (Discord's 429 retry_after). Saved so a restart waits too.
   holdUntil?: number;
@@ -51,7 +57,10 @@ export interface PagerMemberSettings {
 
 const DEFAULTS: PagerMemberSettings = {
   repeatMinutes: PAGER_DEFAULT_REPEAT_MINUTES,
+  pagesRing: true,
   askRings: "once",
+  messageRings: "every",
+  answerRings: "every",
 };
 
 // Accept only a Discord incoming-webhook URL: the server POSTs to whatever is
@@ -91,18 +100,35 @@ export function toPagerSettingsRes(
       : null,
     discordUserId: settings.discordUserId ?? null,
     repeatMinutes: settings.repeatMinutes,
+    pagesRing: settings.pagesRing,
     askRings: settings.askRings,
+    messageRings: settings.messageRings,
+    answerRings: settings.answerRings,
   };
 }
 
-const isAskRingMode = (v: unknown): v is AskRingMode =>
-  v === "once" || v === "every";
+// The values that each ring setting takes.
+const RING_VALUES: {
+  [
+    K in "pagesRing" | "askRings" | "messageRings" | "answerRings"
+  ]: readonly PagerMemberSettings[K][];
+} = {
+  pagesRing: [true, false],
+  askRings: ["once", "every", "urgent", "off"],
+  messageRings: ["every", "once", "off"],
+  answerRings: ["every", "once"],
+};
+type RingKey = keyof typeof RING_VALUES;
+const RING_KEYS = Object.keys(RING_VALUES) as RingKey[];
+
+const isRingValue = (key: RingKey, v: unknown): boolean =>
+  (RING_VALUES[key] as readonly unknown[]).includes(v);
 
 const PATCH_KEYS: ReadonlySet<string> = new Set([
   "webhookUrl",
   "discordUserId",
   "repeatMinutes",
-  "askRings",
+  ...RING_KEYS,
 ]);
 
 // Validate a PATCH body. An absent key keeps the saved value; null clears it
@@ -168,11 +194,13 @@ export function parsePagerSettingsPatch(
     }
     patch.repeatMinutes = v;
   }
-  if ("askRings" in body) {
-    if (!isAskRingMode(body.askRings)) {
-      return { ok: false, message: 'askRings must be "once" or "every"' };
+  for (const key of RING_KEYS) {
+    if (!(key in body)) continue;
+    if (!isRingValue(key, body[key])) {
+      const values = RING_VALUES[key].map((v) => JSON.stringify(v)).join(", ");
+      return { ok: false, message: `${key} must be one of ${values}` };
     }
-    patch.askRings = body.askRings;
+    Object.assign(patch, { [key]: body[key] });
   }
   return { ok: true, patch };
 }
@@ -301,7 +329,9 @@ export function createPagerSettingsStore(
       ...(Object.hasOwn(all, userId) ? all[userId] : {}),
     };
     // A file from before the setting, or a value of a later release.
-    if (!isAskRingMode(saved.askRings)) saved.askRings = DEFAULTS.askRings;
+    for (const key of RING_KEYS)
+      if (!isRingValue(key, saved[key]))
+        Object.assign(saved, { [key]: DEFAULTS[key] });
     return saved;
   };
 
@@ -325,7 +355,9 @@ export function createPagerSettingsStore(
       if (patch.repeatMinutes !== undefined) {
         next.repeatMinutes = patch.repeatMinutes;
       }
-      if (patch.askRings !== undefined) next.askRings = patch.askRings;
+      for (const key of RING_KEYS)
+        if (patch[key] !== undefined)
+          Object.assign(next, { [key]: patch[key] });
       const nextAll = { ...all, [userId]: next };
       persistence.save(nextAll);
       all = nextAll;

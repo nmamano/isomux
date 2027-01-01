@@ -27,6 +27,8 @@ export function memberPartLabel(
       return t("settings.part.signIn");
     case "rooms":
       return t("common.rooms");
+    case "notifications":
+      return t("settings.part.notifications");
     case "instructions":
       return t("common.instructionsAndMemory");
   }

@@ -6,4 +6,4 @@ A credential of a Claude or Codex account removed: `step` is `{"kind": "provider
 
 To sign in, use a `provider-sign-in` step (page `ask-steps`); for a key, a request (page `variable-requests`).
 
-Push notifications turned off for one of your manager's devices: `step` is `{"kind": "push-device-off", "device": "<part of the device's name>"}`; without `device` the card offers all of them. It goes only to your manager, who picks the device on the card. You do not learn the names of their devices, nor whether one matches. The create refuses 409 `step_done` when no device has push on. Push can be turned on only in the browser of that device, on the Pager page of Integrations.
+Push notifications turned off for one of your manager's devices: `step` is `{"kind": "push-device-off", "device": "<part of the device's name>"}`; without `device` the card offers all of them. It goes only to your manager, who picks the device on the card. You do not learn the names of their devices, nor whether one matches. The create refuses 409 `step_done` when no device has push on. Push can be turned on only in the browser of that device, in Settings > You > Notifications.

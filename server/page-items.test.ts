@@ -115,6 +115,13 @@ const memAsks = (): AskPersistence => ({
   quarantine: () => true,
 });
 
+const RINGS = {
+  pagesRing: true,
+  askRings: "once",
+  messageRings: "every",
+  answerRings: "every",
+} as const;
+
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 afterEach(() => {
@@ -149,13 +156,13 @@ function world() {
       webhookUrl: HOOK.u1,
       discordUserId: "111",
       repeatMinutes: 5,
-      askRings: "once",
+      ...RINGS,
     },
     u2: {
       webhookUrl: HOOK.u2,
       discordUserId: "222",
       repeatMinutes: 30,
-      askRings: "once",
+      ...RINGS,
     },
   };
   const discordCalls: DiscordCall[] = [];
@@ -200,8 +207,7 @@ function world() {
   const roomName = (id: string) => (id === "room-a" ? "Ops" : null);
   discord = createPagerDelivery({
     store: source,
-    settings: (userId) =>
-      settings[userId] ?? { repeatMinutes: null, askRings: "once" },
+    settings: (userId) => settings[userId] ?? { repeatMinutes: null, ...RINGS },
     setHoldUntil: () => {},
     translator: () => en,
     fetch: async (url, init) => {
@@ -229,6 +235,13 @@ function world() {
     pages: source,
     repeatMinutes: (userId) => settings[userId]?.repeatMinutes ?? null,
     pushRooms: () => [],
+    pagesRing: (userId) => settings[userId]?.pagesRing ?? true,
+    answerRings: () => "every",
+    messageRings: () => "every",
+    atOffice: () => false,
+    inChat: () => false,
+    lastUse: () => null,
+    lastChatUse: () => null,
     roomAudience: () => [],
     isLobby: () => false,
     notifRooms: () => [],

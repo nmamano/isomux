@@ -48,7 +48,10 @@ export function demoPagerSettingsOf(username: string): PagerSettingsRes {
       webhookUrlMasked: null,
       discordUserId: null,
       repeatMinutes: 5,
+      pagesRing: true,
       askRings: "once",
+      messageRings: "every",
+      answerRings: "every",
     };
     demoPagerSettingsByName.set(key, found);
   }
@@ -227,7 +230,14 @@ export function meRoutes(call: DemoCall): unknown {
       if (b.repeatMinutes !== undefined) {
         demoPagerSettings.repeatMinutes = b.repeatMinutes;
       }
-      if (b.askRings !== undefined) demoPagerSettings.askRings = b.askRings;
+      for (const key of [
+        "pagesRing",
+        "askRings",
+        "messageRings",
+        "answerRings",
+      ] as const)
+        if (b[key] !== undefined)
+          Object.assign(demoPagerSettings, { [key]: b[key] });
     }
     return { ...demoPagerSettings };
   }

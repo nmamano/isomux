@@ -24,6 +24,12 @@ import {
 } from "./pager-settings.ts";
 
 const TOKEN = "AbC-dEf_ghIJ1234";
+const RINGS = {
+  pagesRing: true,
+  askRings: "once",
+  messageRings: "every",
+  answerRings: "every",
+} as const;
 const GOOD = `https://discord.com/api/webhooks/123456789012345678/${TOKEN}`;
 
 describe("parseDiscordWebhookUrl", () => {
@@ -111,6 +117,13 @@ describe("parsePagerSettingsPatch", () => {
     ["a string interval", { repeatMinutes: "5" }],
     ["an unknown way to ring", { askRings: "loud" }],
     ["no way to ring", { askRings: null }],
+    ["pages with no yes or no", { pagesRing: "off" }],
+    ["pages with null", { pagesRing: null }],
+    ["an unknown way for messages", { messageRings: "urgent" }],
+    ["no way for messages", { messageRings: null }],
+    // Off is "no room at Push".
+    ["Off for answers", { answerRings: "off" }],
+    ["no way for answers", { answerRings: null }],
   ] as const) {
     it(`refuses ${label}`, () => {
       expect(parsePagerSettingsPatch(body).ok).toBe(false);
@@ -146,7 +159,7 @@ describe("pager settings store", () => {
       webhookUrl: GOOD,
       discordUserId: "112233445566778899",
       repeatMinutes: null,
-      askRings: "once",
+      ...RINGS,
     });
     again.update("u1", { webhookUrl: null });
     expect(again.get("u1").webhookUrl).toBeUndefined();
@@ -166,8 +179,11 @@ describe("pager settings store", () => {
     );
     expect(again.get("u1").holdUntil).toBe(12345);
     expect(Object.keys(toPagerSettingsRes(again.get("u1"))).sort()).toEqual([
+      "answerRings",
       "askRings",
       "discordUserId",
+      "messageRings",
+      "pagesRing",
       "repeatMinutes",
       "webhookUrlMasked",
     ]);
@@ -199,10 +215,56 @@ describe("pager settings store", () => {
       expect(load().get("u1")).toEqual({
         webhookUrl: GOOD,
         repeatMinutes: 15,
-        askRings: "once",
+        ...RINGS,
       });
     }
     expect(readdirSync(d)).toEqual(["pager-settings.json"]);
+  });
+
+  // Task 04db1d0c.
+  it("keeps every choice of what rings across a reload, each alone; a value it does not know reads as the default and costs no other", () => {
+    const path = join(tmp(), "pager-settings.json");
+    const load = () =>
+      createPagerSettingsStore(createPagerSettingsFilePersistence(path));
+    const choices = [
+      { pagesRing: false },
+      { pagesRing: true },
+      { askRings: "urgent" },
+      { askRings: "off" },
+      { messageRings: "once" },
+      { messageRings: "off" },
+      { messageRings: "every" },
+      { answerRings: "once" },
+      { answerRings: "every" },
+    ] as const;
+    let want: Record<string, unknown> = { ...RINGS };
+    for (const choice of choices) {
+      expect(parsePagerSettingsPatch(choice)).toEqual({
+        ok: true,
+        patch: choice,
+      });
+      load().update("u1", choice);
+      want = { ...want, ...choice };
+      expect(toPagerSettingsRes(load().get("u1"))).toMatchObject(want);
+    }
+    const good = {
+      pagesRing: false,
+      askRings: "off",
+      messageRings: "once",
+      answerRings: "once",
+    };
+    for (const key of Object.keys(RINGS) as (keyof typeof RINGS)[])
+      for (const bad of ["daily", 7, null]) {
+        writeFileSync(
+          path,
+          JSON.stringify({ u1: { repeatMinutes: 15, ...good, [key]: bad } }),
+        );
+        expect([key, bad, load().get("u1")]).toEqual([
+          key,
+          bad,
+          { repeatMinutes: 15, ...good, [key]: RINGS[key] },
+        ] as never);
+      }
   });
 
   it("moves a corrupt file aside and starts empty", () => {

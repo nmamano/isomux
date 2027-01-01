@@ -185,7 +185,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 - **Agents and apps page you** when a person must act: a blocked process, a failure they cannot fix, a decision only you can make.
 - **Pages reach your Discord**, with an @mention so your phone rings. An open page repeats until someone acks or resolves it.
-- **Device notifications** on your phone or browser: pages, new asks and agents' answers to your messages.
+- **Device notifications** on your phone or browser: pages, Inbox asks, messages from members and agents' answers. You choose how each one rings.
 
 ## Safety
 

@@ -8,6 +8,7 @@ import {
   LOG_ACK_BYTES,
 } from "../shared/log-stream.ts";
 import type { ServerMessage, ClientCommand } from "../shared/types.ts";
+import { inputAgoMs, keepLastInput, watchMemberInput } from "./member-input.ts";
 import { ACCESS_CHANGED_CLOSE_CODE } from "../shared/pack-fit.ts";
 
 type MessageHandler = (msg: ServerMessage) => void;
@@ -101,6 +102,11 @@ function clearHeartbeat() {
   }
 }
 
+function ping(): string {
+  const command: ClientCommand = { type: "ping", inputAgoMs: inputAgoMs() };
+  return JSON.stringify(command);
+}
+
 function startHeartbeat() {
   clearHeartbeat();
   heartbeatTimer = setInterval(() => {
@@ -113,7 +119,7 @@ function startHeartbeat() {
       return;
     }
     try {
-      socket.send(JSON.stringify({ type: "ping" }));
+      socket.send(ping());
     } catch {
       forceReconnect();
       return;
@@ -185,7 +191,7 @@ export function verifyLink(opts: { keepConnecting?: boolean } = {}): void {
   }
   // iOS/Android can freeze a backgrounded socket without closing it; verify with a ping.
   try {
-    socket.send(JSON.stringify({ type: "ping" }));
+    socket.send(ping());
   } catch {
     connect(handler, connHandler ?? undefined);
     return;
@@ -210,6 +216,7 @@ export function connect(onMessage: MessageHandler, onConn?: ConnHandler) {
     return;
   }
 
+  watchMemberInput();
   if (typeof document !== "undefined" && listenersDocument !== document) {
     listenersDocument?.removeEventListener("visibilitychange", onVisible);
     document.addEventListener("visibilitychange", onVisible);
@@ -310,6 +317,7 @@ export function connect(onMessage: MessageHandler, onConn?: ConnHandler) {
     // The member's permission pack changed: reload, so nothing the pack now
     // hides stays on the page.
     if (event?.code === ACCESS_CHANGED_CLOSE_CODE) {
+      keepLastInput();
       location.reload();
       return;
     }

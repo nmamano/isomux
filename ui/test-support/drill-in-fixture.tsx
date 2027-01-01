@@ -57,6 +57,7 @@ export function resetDrillIn(): void {
     if (path.startsWith("/api/memory"))
       return { text: "", version: "0", size: 0, cap: 4000 };
     if (path === "/api/removed-members") return { members: [] };
+    if (path.endsWith("/push-devices")) return { publicKey: "", devices: [] };
     // A create answers with an id already on the roster: the broadcast that
     // adds a new record is not part of this fixture.
     if (method === "POST" && path === "/api/users")
@@ -164,8 +165,9 @@ export async function mount(
   props: Record<string, unknown> = {},
   state: Record<string, unknown> = {},
   role: "owner" | "member" = "owner",
+  self: Partial<UserRecord> = {},
 ): Promise<View> {
-  const view = render(page(props, state, role));
+  const view = render(page(props, state, role, self));
   await settle();
   return view;
 }

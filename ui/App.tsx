@@ -86,6 +86,9 @@ import {
 } from "./device-settings.ts";
 import { presenceTabId } from "./presence-tab.ts";
 import { usePageVisible } from "./page-visible.ts";
+import { settingsTargetOf } from "./settings-parts.ts";
+import { inputAgoMs, useInputWoke } from "./member-input.ts";
+import { useActiveCall } from "./voice-call/active-call.ts";
 import { languageSeed } from "./preference-form.ts";
 import { useSelfUser } from "./hooks/useSelfUser.ts";
 import { apiFetch } from "./api.ts";
@@ -314,7 +317,7 @@ export function App({ routing = true }: { routing?: boolean }) {
           const section = pageLinkForPath(
             window.location.pathname,
           )?.settingsSection;
-          return section ? { kind: "section", section } : null;
+          return section ? settingsTargetOf(section) : null;
         }
       }
     },
@@ -924,7 +927,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       }
       pageState[link.page].clear();
       if (link.settingsSection) {
-        openSettings({ kind: "section", section: link.settingsSection });
+        openSettings(settingsTargetOf(link.settingsSection));
         return;
       }
       if (link.automationsTab) setAutomationsRequest(link.automationsTab);
@@ -1181,6 +1184,13 @@ export function App({ routing = true }: { routing?: boolean }) {
   // A hidden page has no ghost: an App store app opens in a new tab, and iOS
   // keeps the hidden page's socket open.
   const pageVisible = usePageVisible();
+  // The 1:1 chat that shows, and the agent of a call, which goes on while the
+  // page is hidden.
+  const chatMemberId =
+    page === null && openHumanChat?.kind === "dm" ? openHumanChat.peerId : null;
+  const call = useActiveCall();
+  const callAgentId = call && call.view.phase !== "ended" ? call.agentId : null;
+  const inputWoke = useInputWoke();
   useEffect(() => {
     if (!sessionContext) return;
     send({
@@ -1199,6 +1209,9 @@ export function App({ routing = true }: { routing?: boolean }) {
       timeZone: localTimeZone(),
       // Survives a reload, so the server drops this tab's old ghost at once.
       tab: presenceTabId(),
+      inputAgoMs: pageVisible ? inputAgoMs() : undefined,
+      chatMemberId: pageVisible ? chatMemberId : null,
+      callAgentId,
     });
   }, [
     sessionContext,
@@ -1207,6 +1220,9 @@ export function App({ routing = true }: { routing?: boolean }) {
     viewMode,
     page,
     pageVisible,
+    chatMemberId,
+    callAgentId,
+    inputWoke,
   ]);
 
   // The chat panel over the Inbox (AgentChatPanel): its agent, or null. It

@@ -1,6 +1,6 @@
 # Pager
 
-A page tells your manager that something needs them. It is an ask that rings: the office sends it to your manager's Discord and to the devices where they turned on notifications, if they set these up, and repeats it until they ack it or the ask closes. Raise one only when a person must act soon: a blocked process, a failure you cannot fix, a decision only they can make. Do not page for progress or for finished work.
+A page tells your manager that something needs them. It is an ask that rings: the office sends it to your manager's Discord and to the devices where they turned on notifications, if they set these up and did not turn pages off, and repeats it until they ack it or the ask closes. Raise one only when a person must act soon: a blocked process, a failure you cannot fix, a decision only they can make. Do not page for progress or for finished work.
 
 To page and get an answer, open an ask with `page=1` or `page: true` (`asks` page). It rings on the Discord and devices of each member it is for. It is P1 unless you set a priority. An edit cannot add or remove `page` (400). An ack stops the alerts and keeps the ask open: `page` turns from `{state: "ringing"}` to `{state: "acked", ackedBy, ackedAt}`. `page.pageId` is its page id. An agent or app holds at most 50 open paged asks (429 `too_many_pages`).
 

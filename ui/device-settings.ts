@@ -1208,8 +1208,8 @@ export function setIntegrationsLayout(layout: IntegrationsLayout): void {
   setHeldLayout(KEY_INTEGRATIONS_LAYOUT, layout);
 }
 
-// Integrations → Pager: whether a webhook was saved (its row is taller than
-// the "not set" line).
+// Settings → You → Notifications: whether a Discord webhook was saved (the
+// button of its row says so).
 const KEY_PAGER_LAYOUT = "isomux-pager-layout";
 
 export type PagerLayout = { webhook: boolean };
@@ -1224,6 +1224,28 @@ export function getPagerLayout(): PagerLayout {
 
 export function setPagerLayout(layout: PagerLayout): void {
   setHeldLayout(KEY_PAGER_LAYOUT, layout);
+}
+
+// Settings → You → Notifications: how many other devices the list had (at most
+// PUSH_DEVICES_HELD_MAX).
+const KEY_PUSH_DEVICES_LAYOUT = "isomux-push-devices-layout";
+const PUSH_DEVICES_HELD_MAX = 10;
+
+export type PushDevicesLayout = { others: number };
+
+export function getPushDevicesLayout(): PushDevicesLayout {
+  return getHeldLayout(
+    KEY_PUSH_DEVICES_LAYOUT,
+    ({ others }) =>
+      typeof others === "number" && Number.isInteger(others) && others >= 0
+        ? { others: Math.min(others, PUSH_DEVICES_HELD_MAX) }
+        : null,
+    { others: 0 },
+  );
+}
+
+export function setPushDevicesLayout(layout: PushDevicesLayout): void {
+  setHeldLayout(KEY_PUSH_DEVICES_LAYOUT, layout);
 }
 
 // Integrations → Messages: whether WhatsApp was linked, and how many contact

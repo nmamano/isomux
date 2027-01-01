@@ -425,7 +425,14 @@ export interface McpServerSignInRes {
 
 // How a new ask rings the member's devices (server/ask-rings.ts): "once" is
 // silent after a ring until the member opens the Inbox, "every" is not.
-export type AskRingMode = "once" | "every";
+// "urgent": only P0 asks and permission waits ring.
+export type AskRingMode = "once" | "every" | "urgent" | "off";
+// How a 1:1 message rings them: "once" is silent after a ring until the
+// recipient uses that chat.
+export type MessageRingMode = "every" | "once" | "off";
+// How an agent's answer in a room at Push rings them: "once" is silent after a
+// ring until the member uses the office. No room at Push is its "off".
+export type AnswerRingMode = "every" | "once";
 
 // A member's pager settings (server/pager-settings.ts). The webhook URL is a
 // credential: responses carry only its masked form.
@@ -434,16 +441,23 @@ export interface PagerSettingsRes {
   discordUserId: string | null;
   // Minutes between repeats of an open page; null = never.
   repeatMinutes: number | null;
+  // False: no page rings, on the devices and on Discord.
+  pagesRing: boolean;
   askRings: AskRingMode;
+  messageRings: MessageRingMode;
+  answerRings: AnswerRingMode;
 }
 
-// PATCH body: an absent key keeps the saved value, null clears it. askRings
-// takes no null.
+// PATCH body: an absent key keeps the saved value, null clears it. The
+// four ring settings take no null.
 export interface PagerSettingsReq {
   webhookUrl?: string | null;
   discordUserId?: string | null;
   repeatMinutes?: number | null;
+  pagesRing?: boolean;
   askRings?: AskRingMode;
+  messageRings?: MessageRingMode;
+  answerRings?: AnswerRingMode;
 }
 
 export type PagerTestRes =
@@ -453,9 +467,14 @@ export type PagerTestRes =
 // notifications; the endpoint never leaves the server.
 export type PushDeviceFailure = "gone" | "rejected" | "unreachable";
 
+// What holds the registration: our phone app or a browser.
+export type PushDeviceKind = "app" | "browser";
+
 export interface PushDevice {
   id: string;
   label: string;
+  // Absent: an entry from before the field, at an address that does not tell.
+  kind?: PushDeviceKind;
   createdAt: number;
   lastFailure?: PushDeviceFailure;
   // An iPhone that our server cannot wake: the office has no address of it.
@@ -472,6 +491,7 @@ export interface PushDeviceReq {
   endpoint: string;
   keys: { p256dh: string; auth: string };
   label?: string;
+  kind?: PushDeviceKind;
 }
 
 // The iPhone app (server/phone-notifications.ts). The app makes a secret for

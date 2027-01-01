@@ -2,14 +2,14 @@
 // can use, and how the office reaches the viewer. A sidebar like Settings'
 // (task db800fd8) lists the tabs. The settings that the office and a member
 // both have are on two tabs of one card (ScopeTabsCard.tsx). Browser pairs only
-// the viewer's own Chrome (task f2d5cf9f moved it here from Settings); Pager and
-// API tokens are the viewer's own too (they moved here from Settings in task
-// db800fd8), so they need a session, and API tokens never follow the member
-// picker. GitHub issues links a room to a repo and shows only to an owner (it
-// moved here from Room settings in task 7ac5ba2e). A member with a permission
-// pack sees only the tabs of its areas (task a1d3fa5f). An owner can pick
-// another member's personal ones; the card then turns orange, names the member
-// and offers a way back, and every form names the member, so an owner cannot
+// the viewer's own Chrome (task f2d5cf9f moved it here from Settings); API
+// tokens are the viewer's own too (they moved here from Settings in task
+// db800fd8), so they need a session, and never follow the member picker.
+// GitHub issues links a room to a repo and shows only to an owner (it moved
+// here from Room settings in task 7ac5ba2e). A member with a permission pack
+// sees only the tabs of its areas (task a1d3fa5f). An owner can pick another
+// member's personal ones; the card then turns orange, names the member and
+// offers a way back, and every form names the member, so an owner cannot
 // forget whose items they are changing (Nil, 2026-10-13).
 //
 // The member choice lives in this component only. Each open starts on You.
@@ -32,7 +32,6 @@ import {
 } from "./my-connections.tsx";
 import { useProviderAccounts } from "./ProvidersSection.tsx";
 import { ProviderTabsCard } from "./ProviderTabsCard.tsx";
-import { MemberPicker } from "./MemberPicker.tsx";
 import { AccountUsageCard } from "../components/AccountUsageCard.tsx";
 import { MemberUsageCard } from "../components/MemberUsageCard.tsx";
 import { McpSection, SignInNotice } from "./McpSection.tsx";
@@ -42,7 +41,7 @@ import { VoiceTabsCard } from "./VoiceTabsCard.tsx";
 import { ScopeTabsCard, type Scope } from "./ScopeTabsCard.tsx";
 import { MessagesPage } from "./MessagesPage.tsx";
 import type { GmailSignInError } from "../../shared/gmail.ts";
-import { ChangedForYou, useIntegrationChanges } from "./ChangedForYou.tsx";
+import { useIntegrationChanges } from "./ChangedForYou.tsx";
 import { GithubSection } from "./GithubSection.tsx";
 import {
   ConnectorList,
@@ -50,10 +49,9 @@ import {
   MemberClaudeLists,
 } from "./ClaudeLists.tsx";
 import { takeSignIn, type SignInNote } from "./sign-in-return.ts";
-import { Btn, card, hintText } from "./kit.tsx";
+import { card, hintText } from "./kit.tsx";
 import { Data } from "../components/Data.tsx";
 import { targetKey, type Role, type Target } from "./target.ts";
-import { PersonIcon } from "../components/NavIcons.tsx";
 import {
   getIntegrationsLayout,
   getIntegrationsTab,
@@ -62,7 +60,6 @@ import {
 } from "../device-settings.ts";
 import { BrowserPane } from "../components/BrowserPane.tsx";
 import { ComputerPane } from "../components/ComputerPane.tsx";
-import { PagerSettingsPane } from "../components/PagerSettingsPane.tsx";
 import { TAB_LABEL } from "../office-link.tsx";
 import { hasRequestSupport, RequestSupport } from "./RequestSupport.tsx";
 import { ApiTokensPane } from "../components/ApiTokensPane.tsx";
@@ -93,14 +90,7 @@ export type IntegrationsRequest = {
 
 export type { IntegrationsTab };
 // The tabs shown only with a session.
-const SELF_TABS: readonly IntegrationsTab[] = [
-  "pager",
-  "api-tokens",
-  "messages",
-];
-// The tabs with a personal card and no office card: a member's own setting,
-// which an owner can also set for a member (task 7a3b4114).
-const MEMBER_TABS: readonly IntegrationsTab[] = ["pager"];
+const SELF_TABS: readonly IntegrationsTab[] = ["api-tokens", "messages"];
 
 // The area of the routes each tab calls; null for none (API tokens) or for
 // owners only (GitHub issues: an owner has no pack).
@@ -113,7 +103,6 @@ const TAB_AREA: Record<IntegrationsTab, ApiTokenArea | null> = {
   browser: "agents",
   computer: "agents",
   github: null,
-  pager: "pager",
   "api-tokens": null,
   messages: "environment",
 };
@@ -127,8 +116,7 @@ const TAB_INTRO = {
   browser: "browser.intro",
   computer: "computer.intro",
   github: "integrations.tabIntro.github",
-  // Pager and API tokens: the panes carry their own intro. Messages has none.
-  pager: null,
+  // The pane of API tokens carries its own intro. Messages has none.
   "api-tokens": null,
   messages: null,
 } as const;
@@ -170,8 +158,8 @@ function IntegrationsPage({
       setIntegrationsLayout({ memberLine: sessionRole !== "owner" });
   }, [sessionRole]);
 
-  // Shared with the server, which checks an ask's link to a tab. Pager and
-  // API tokens show only with a session, GitHub issues only to an owner, and
+  // Shared with the server, which checks an ask's link to a tab.
+  // API tokens and Messages show only with a session, GitHub issues only to an owner, and
   // a tab outside the member's pack not at all; a remembered or requested one
   // the viewer lacks falls back like an unknown tab. While the session is
   // still to come, every tab is held as if the viewer may have it.
@@ -371,16 +359,6 @@ function IntegrationsPage({
             onGone={memberGone}
           />
         );
-      case "pager":
-        // The pager is per signed-in member: until the session names them, the
-        // pane reads nothing.
-        return ownPanes ? (
-          <PagerSettingsPane
-            key={key}
-            username={target.kind === "office" ? self : target.username}
-            member={target.kind === "member" ? target.username : undefined}
-          />
-        ) : null;
       // These tabs draw their panes on the page below.
       case "providers":
       case "voice":
@@ -396,21 +374,6 @@ function IntegrationsPage({
   // The viewer's own card lists what others changed for them on this tab.
   const changes = useIntegrationChanges(!!sessionContext && canEnvironment);
   const otherNames = others.map((user) => user.name);
-  const personalCard = (
-    <PersonalCard
-      target={personal}
-      role={role}
-      others={otherNames}
-      onPick={pick}
-      // The roster comes after the session, before the office state.
-      waiting={!hasReceivedInitialState}
-      gone={goneMember}
-    >
-      {personal.kind === "self" && <ChangedForYou tab={tab} items={changes} />}
-      {section(personal)}
-    </PersonalCard>
-  );
-
   // Escape on a phone's tab goes back to the list, like Settings. Capture and
   // stopPropagation, so App's own Escape never closes the page instead.
   useEffect(() => {
@@ -509,9 +472,7 @@ function IntegrationsPage({
           </p>
         )}
 
-        {MEMBER_TABS.includes(tab) ? (
-          personalCard
-        ) : tab === "browser" ? (
+        {tab === "browser" ? (
           // Only a session has its own Chrome to pair.
           ownPanes && <BrowserPane />
         ) : tab === "computer" ? (
@@ -600,127 +561,5 @@ function IntegrationsPage({
         {hasRequestSupport(tab) && <RequestSupport tab={tab} />}
       </div>
     </SidebarPage>
-  );
-}
-
-// The card of a page with no office settings. An owner picks whose items it
-// shows; another member's turn the card orange, put their name in the title and
-// offer the way back.
-function PersonalCard({
-  target,
-  role,
-  others,
-  onPick,
-  waiting = false,
-  gone,
-  children,
-}: {
-  target: Target;
-  role: Role;
-  others: string[];
-  onPick: (member: string | null) => void;
-  // The roster is still to come: the picker keeps its place.
-  waiting?: boolean;
-  // A member who left while picked.
-  gone: string | null;
-  children: ReactNode;
-}) {
-  const { t, rich } = useI18n();
-  const other = target.kind === "member";
-  const picker =
-    others.length > 0 || waiting ? (
-      <MemberPicker
-        target={target}
-        role={role}
-        others={others}
-        onPick={onPick}
-      />
-    ) : null;
-  return (
-    <section
-      data-integrations-card="personal"
-      data-integrations-member={other ? target.username : undefined}
-      style={{
-        ...card,
-        marginTop: 14,
-        ...(other
-          ? {
-              border: "1.5px solid var(--orange-border)",
-              boxShadow: "inset 4px 0 0 var(--orange-border)",
-            }
-          : {}),
-      }}
-    >
-      {/* The picker, then the way back, wrap under the title when they do not
-          fit (Nil, 2026-10-14). */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          margin: "0 0 8px",
-          flexWrap: "wrap",
-        }}
-      >
-        <h2
-          data-card-title
-          style={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: 13,
-            fontWeight: 700,
-            margin: 0,
-            color: other ? "var(--orange-text)" : undefined,
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <span
-            aria-hidden
-            data-card-icon=""
-            style={{
-              color: other ? "var(--orange-text)" : "var(--text-muted)",
-            }}
-          >
-            {PersonIcon}
-          </span>
-          {/* One flex item, so the name chip stays inside its sentence. */}
-          <span>
-            {other
-              ? rich("integrations.memberTitle", {
-                  member: <Data>{target.username}</Data>,
-                })
-              : t("integrations.personal")}
-          </span>
-          {picker}
-        </h2>
-        {other && (
-          <Btn
-            small
-            onClick={() => onPick(null)}
-            style={{ flexShrink: 0 }}
-            data-back-to-yours
-          >
-            {t("integrations.backToYours")}
-          </Btn>
-        )}
-      </div>
-      {gone && (
-        <p
-          role="status"
-          data-member-gone
-          style={{
-            ...hintText,
-            color: "var(--orange-text)",
-            margin: "0 0 8px",
-          }}
-        >
-          {rich("integrations.memberGone", { member: <Data>{gone}</Data> })}
-        </p>
-      )}
-      {children}
-    </section>
   );
 }

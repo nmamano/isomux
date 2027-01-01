@@ -119,6 +119,7 @@ import {
 import { createMessagingDelivery } from "./messaging/delivery.ts";
 import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
+import { atOffice, inChat, lastChatUse, lastUse } from "./presence.ts";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
 import { appHostingUnsupportedReason } from "./app-hosting.ts";
 import {
@@ -1272,6 +1273,13 @@ export function createManagers(
     paused: (userId) => !companyAllows(userId, "push"),
     repeatMinutes: (userId) => pagerSettings.get(userId).repeatMinutes,
     pushRooms: (userId) => getUserById(userId)?.pushRooms ?? null,
+    pagesRing: (userId) => pagerSettings.get(userId).pagesRing,
+    answerRings: (userId) => pagerSettings.get(userId).answerRings,
+    messageRings: (userId) => pagerSettings.get(userId).messageRings,
+    atOffice,
+    inChat,
+    lastUse,
+    lastChatUse,
     roomAudience: (roomId) =>
       listUsers()
         .filter((u) => canAccess(u, roomId))

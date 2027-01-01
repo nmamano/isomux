@@ -1,6 +1,6 @@
-// Notifications on this device. PushDevicesBlock is Integrations → Pager →
-// This device: switch pushes on or off for this browser, send a test, and
-// remove the member's other devices (a collapsed row). PushThisDevice is the
+// The member's devices. PushDevicesBlock is Settings → You → Notifications →
+// Devices: the switch of this device, a test, and the other devices, which can
+// only be turned off here. PushThisDevice is the
 // "Turn on for this device" control under the Push level of the room view
 // legend. Both read and change the same devices through usePushDevices, in a
 // browser (ui/push-subscription.ts) and in our phone app (ui/app-push.ts).
@@ -14,6 +14,7 @@ import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
   PushDevice,
   PushDeviceFailure,
+  PushDeviceKind,
   PushDeviceReq,
   PushDevicesRes,
   PushTestRes,
@@ -24,9 +25,11 @@ import {
   cardActionBtn,
   dialogHint,
 } from "./dialog-styles.ts";
-import { cardStyle } from "./access-shared.tsx";
-import { Btn } from "../integrations/kit.tsx";
+import { card, Placeholder } from "../integrations/kit.tsx";
+import { noTranslate } from "../no-translate.ts";
+import { Reserved } from "./Reserved.tsx";
 import { SavedMark, useSavedMark } from "./SavedMark.tsx";
+import { Switch } from "./Switch.tsx";
 import { onShellHello, useShellTakes } from "../app-channel.ts";
 import {
   lookAtAppPush,
@@ -36,7 +39,11 @@ import {
   type PushHere,
   type TurnedOn,
 } from "../app-push.ts";
-import { getDevice } from "../device-settings.ts";
+import {
+  getDevice,
+  getPushDevicesLayout,
+  setPushDevicesLayout,
+} from "../device-settings.ts";
 import { useAppState } from "../store.tsx";
 import {
   currentDeviceId,
@@ -73,6 +80,7 @@ export function usePushDevices(username: string) {
   const [here, setHere] = useState<PushHere | null>(null);
   const data = here?.data ?? null;
   const thisId = here?.id ?? null;
+  const label = getDevice() ?? guessDeviceLabel(env);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(
     null,
@@ -106,11 +114,11 @@ export function usePushDevices(username: string) {
 
   useEffect(() => {
     mounted.current = true;
-    // The viewer is not known yet (PagerSettingsPane.tsx).
+    // The viewer is not known yet (NotificationsPane.tsx).
     if (!username) return;
     const loadNow = () =>
       void load().catch(() => {
-        // The block stays hidden: the pager pane above reports a dead server.
+        // The block stays hidden: the page's menus report a dead server.
       });
     loadNow();
     // The app says hello again when the phone has a new address.
@@ -151,7 +159,8 @@ export function usePushDevices(username: string) {
     const sub = await subscribe(publicKey);
     const body: PushDeviceReq = {
       ...sub,
-      label: getDevice() ?? guessDeviceLabel(env),
+      label,
+      kind: "browser",
     };
     await apiFetch<PushDevice>("POST", path, body);
     return "on";
@@ -214,6 +223,9 @@ export function usePushDevices(username: string) {
     data,
     support,
     thisId,
+    inApp,
+    // What this device is called when it turns on.
+    label,
     on: thisId !== null,
     blocked: support === "ok" && (here?.blocked ?? false),
     blockedText,
@@ -226,7 +238,7 @@ export function usePushDevices(username: string) {
 }
 
 // Under the Push level of the room view legend: turn on notifications for
-// this browser without a trip to the Pager page.
+// this browser without a trip to the Notifications page.
 export function PushThisDevice({
   username,
 }: {
@@ -297,12 +309,36 @@ function statusLine(status: { ok: boolean; text: string }) {
   );
 }
 
+// The name of a device and what holds it. Nothing for an old entry at an
+// address that does not tell.
+function DeviceName({ label, kind }: { label: string; kind?: PushDeviceKind }) {
+  const { t, rich } = useI18n();
+  const name = (
+    <span {...noTranslate()}>{label || t("push.settings.unnamed")}</span>
+  );
+  return (
+    <span>
+      {kind === undefined
+        ? name
+        : rich(
+            kind === "app" ? "push.settings.inApp" : "push.settings.inBrowser",
+            { device: name },
+          )}
+    </span>
+  );
+}
+
+const sameLabel = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
 export function PushDevicesBlock({ username }: { username: string }) {
   const { t } = useI18n();
   const {
     data,
     support,
     thisId,
+    inApp,
+    label,
     on,
     blocked,
     blockedText,
@@ -314,67 +350,51 @@ export function PushDevicesBlock({ username }: { username: string }) {
   } = usePushDevices(username);
   // A pack that gives pager at read lists the devices, not their changes.
   const pagerWrite = useCan("pager", "write");
-  const [othersOpen, setOthersOpen] = useState(false);
-  // A removed device stops getting pages, and only that device can add
-  // itself again: Remove asks first.
+  // A device that is off gets nothing, and only that device can turn itself
+  // on again: Turn off asks first.
   const removeStep = useConfirmStep();
+  // While the list loads, as many rows as last time.
+  const [held] = useState(getPushDevicesLayout);
+  const mine = data?.devices.find((d) => d.id === thisId);
   const others = data?.devices.filter((d) => d.id !== thisId) ?? [];
-  // The switch's own result; removing another device does not change it.
+  useEffect(() => {
+    if (data) setPushDevicesLayout({ others: others.length });
+  }, [data, others.length]);
+  // The switch's own result; turning another device off does not change it.
   const mark = useSavedMark();
   const toggle = async () => {
     mark.clear();
     if (await (thisId ? remove(thisId) : turnOn())) mark.saved();
   };
+  const myLabel = mine?.label || label;
 
   return (
-    <div style={cardStyle} data-testid="push-devices">
+    <div style={{ ...card, marginTop: 12 }} data-testid="push-devices">
       {support === "ok" ? (
-        <div style={{ ...row, minHeight: FIRST_LINE_MIN_HEIGHT }}>
-          {pagerWrite && (
-            <>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={on}
-                data-testid="push-toggle"
-                data-on={on}
-                onClick={() => void toggle()}
-                disabled={busy || !data}
-                style={{
-                  ...switchButton,
-                }}
-              >
-                <span
-                  aria-hidden
-                  style={{
-                    ...switchTrack,
-                    background: on ? "var(--accent)" : "var(--border-medium)",
-                  }}
-                >
-                  <span style={{ ...switchKnob, left: on ? 16 : 2 }} />
-                </span>
-                {t("push.settings.switch")}
-              </button>
-              <SavedMark state={mark.state} />
-              {on && (
-                <button
-                  data-testid="push-test"
-                  onClick={() => void test()}
-                  disabled={busy}
-                  style={cardActionBtn}
-                >
-                  {t("push.settings.test")}
-                </button>
-              )}
-            </>
-          )}
-          {status && statusLine(status)}
+        <div data-testid="push-this-device" style={deviceRow}>
+          <span style={{ minWidth: 0 }}>
+            <DeviceName label={myLabel} kind={inApp ? "app" : "browser"} />{" "}
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              {t("push.settings.thisDevice")}
+            </span>
+          </span>
+          <span style={{ ...row, justifyContent: "flex-end" }}>
+            <SavedMark state={mark.state} />
+            <Switch
+              data-testid="push-toggle"
+              data-on={on}
+              on={on}
+              label={t("push.settings.switch")}
+              disabled={busy || !data || !pagerWrite}
+              onChange={() => void toggle()}
+            />
+          </span>
         </div>
       ) : (
         <p
           data-testid="push-unsupported"
           data-reason={support}
-          style={{ ...dialogHint, margin: 0, minHeight: FIRST_LINE_MIN_HEIGHT }}
+          style={{ ...dialogHint, ...deviceRow, fontSize: 12, margin: 0 }}
         >
           {support === "ios-install"
             ? t("push.settings.iosInstall")
@@ -382,93 +402,97 @@ export function PushDevicesBlock({ username }: { username: string }) {
         </p>
       )}
       {blocked && (
-        <p style={{ ...dialogHint, margin: "8px 0 0" }}>{blockedText}</p>
+        <p style={{ ...dialogHint, margin: "0 0 8px" }}>{blockedText}</p>
       )}
-      {others.length > 0 && (
-        <div style={{ marginTop: 12 }}>
-          <Btn
-            small
-            data-testid="push-others"
-            ariaExpanded={othersOpen}
-            onClick={() => setOthersOpen(!othersOpen)}
-            style={disclosure}
-          >
-            <svg
-              width="10"
-              height="10"
-              viewBox="0 0 10 10"
-              aria-hidden
-              style={{
-                transform: othersOpen ? "rotate(90deg)" : undefined,
-                transition: "transform 120ms",
-              }}
-            >
-              <path
-                d="M3 1.5 L7 5 L3 8.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-            </svg>
-            {t("push.settings.otherDevices", { count: others.length })}
-          </Btn>
-          {othersOpen &&
-            others.map((d) => (
-              <div
-                key={d.id}
-                data-testid="push-device"
+      {!data &&
+        Array.from({ length: held.others }, (_, n) => (
+          <div key={n} style={{ ...deviceRow, ...ruled }}>
+            <span>
+              <Placeholder width="9em" />
+            </span>
+            <Reserved dim>
+              <button type="button" style={cardActionBtn}>
+                {t("push.settings.turnOff")}
+              </button>
+            </Reserved>
+          </div>
+        ))}
+      {others.map((d) => (
+        <div
+          key={d.id}
+          data-testid="push-device"
+          data-device-id={d.id}
+          data-device-kind={d.kind}
+          style={{ ...deviceRow, ...ruled }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <DeviceName label={d.label} kind={d.kind} />
+            {inApp && on && d.kind !== "app" && sameLabel(d.label, myLabel) && (
+              <p
+                data-testid="push-twice"
+                style={{ ...dialogHint, margin: "2px 0 0" }}
+              >
+                {t("push.settings.twice")}
+              </p>
+            )}
+            {d.lastFailure && (
+              <p
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  marginTop: 6,
-                  paddingLeft: 16,
-                  fontSize: 12,
-                  color: "var(--text-secondary)",
+                  ...dialogHint,
+                  margin: "2px 0 0",
+                  color: "var(--red-text)",
                 }}
               >
-                <span>{d.label || t("push.settings.unnamed")}</span>
-                {d.lastFailure && (
-                  <span style={{ color: "var(--red-text)", fontSize: 11 }}>
-                    {t("pager.delivery.failed", {
-                      reason: t(PUSH_FAILURE_KEYS[d.lastFailure]),
-                    })}
-                  </span>
-                )}
-                {pagerWrite && (
-                  <button
-                    data-testid="push-remove"
-                    {...removeStep.bind(d.id)}
-                    onClick={() =>
-                      removeStep.confirm(d.id, () => void remove(d.id))
-                    }
-                    disabled={busy}
-                    style={{
-                      ...cardActionBtn,
-                      ...(removeStep.armed === d.id ? armedConfirmLook : null),
-                    }}
-                  >
-                    {t(
-                      removeStep.armed === d.id
-                        ? "common.confirmQuestion"
-                        : "push.settings.remove",
-                    )}
-                  </button>
-                )}
-              </div>
-            ))}
+                {t("pager.delivery.failed", {
+                  reason: t(PUSH_FAILURE_KEYS[d.lastFailure]),
+                })}
+              </p>
+            )}
+          </div>
+          {pagerWrite && (
+            <button
+              type="button"
+              data-testid="push-remove"
+              {...removeStep.bind(d.id)}
+              onClick={() => removeStep.confirm(d.id, () => void remove(d.id))}
+              disabled={busy}
+              style={{
+                ...cardActionBtn,
+                flexShrink: 0,
+                ...(removeStep.armed === d.id ? armedConfirmLook : null),
+              }}
+            >
+              {t(
+                removeStep.armed === d.id
+                  ? "common.confirmQuestion"
+                  : "push.settings.turnOff",
+              )}
+            </button>
+          )}
+        </div>
+      ))}
+      {pagerWrite && (
+        <div style={{ ...ruled, paddingTop: 10 }}>
+          <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+            {t("push.settings.addDevice")}
+          </p>
+          <div style={row}>
+            <button
+              type="button"
+              data-testid="push-test"
+              onClick={() => void test()}
+              disabled={busy || !on}
+              style={cardActionBtn}
+            >
+              {t("push.settings.test")}
+            </button>
+            {status && statusLine(status)}
+          </div>
         </div>
       )}
     </div>
   );
 }
-
-// The block's first line, the switch row or the line that says this browser
-// cannot take push, keeps one height: before the devices answer, the block
-// guesses from the browser, and the answer can say the office has no push key.
-// The switch track's height.
-const FIRST_LINE_MIN_HEIGHT = 18;
 
 const row: React.CSSProperties = {
   display: "flex",
@@ -477,39 +501,19 @@ const row: React.CSSProperties = {
   gap: 10,
 };
 
-const switchButton: React.CSSProperties = {
-  display: "inline-flex",
+// Before the devices answer, the first row guesses from the browser, and the
+// answer can say that the office has no push key: both fit this height.
+const deviceRow: React.CSSProperties = {
+  display: "flex",
   alignItems: "center",
-  gap: 8,
-  padding: 0,
-  border: "none",
-  background: "transparent",
-  color: "var(--text-primary)",
+  justifyContent: "space-between",
+  gap: 10,
+  minHeight: 40,
+  padding: "6px 0",
   fontSize: 13,
-  cursor: "pointer",
+  color: "var(--text-primary)",
 };
 
-const switchTrack: React.CSSProperties = {
-  position: "relative",
-  display: "inline-block",
-  width: 32,
-  height: 18,
-  borderRadius: 9,
-  transition: "background 120ms",
-};
-
-const switchKnob: React.CSSProperties = {
-  position: "absolute",
-  top: 2,
-  width: 14,
-  height: 14,
-  borderRadius: "50%",
-  background: "#fff",
-  transition: "left 120ms",
-};
-
-const disclosure: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
+const ruled: React.CSSProperties = {
+  borderTop: "1px solid var(--border-subtle)",
 };

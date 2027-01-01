@@ -10,6 +10,9 @@
 //   "every": a fresh item rings.
 //   "once":  a fresh item rings when no held item waits, when the last ring
 //            is ASK_RING_QUIET_MS old, or when it is a P0 ask.
+//   "urgent": only P0 asks and permission waits are items, and a fresh one
+//            rings.
+//   "off":   nothing is an item.
 //
 // So with "once" a ring silences, an ask does not. One check gives at most
 // one ring, which names the newest fresh item and counts the others.
@@ -93,7 +96,8 @@ export interface AskRingsService {
   refresh(userIds: readonly string[]): void;
   // What the agent waits for now, or null when it waits for no permission.
   setPermissionWait(agentId: string, wait: PermissionWait | null): void;
-  // Whether the item with this ring tag is still open and unseen.
+  // Whether the item with this ring tag is still open and unseen, and the
+  // member wants rings for it.
   waits(userId: string, tag: string): boolean;
   // Resolves when every check started so far has ended (tests).
   flush(): Promise<void>;
@@ -105,6 +109,7 @@ interface Item {
   key: string;
   openedAt: number;
   urgent: boolean;
+  isWait: boolean;
   seen: boolean;
   path: string;
   // Null when it is gone.
@@ -148,6 +153,7 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
       key: ask.id,
       openedAt: ask.openedAt,
       urgent: ask.urgent,
+      isWait: false,
       seen: seen.has(ask.id),
       path: `/inbox/asks/${encodeURIComponent(ask.id)}`,
       text: () => deps.askText(userId, ask.id),
@@ -160,6 +166,7 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
         key,
         openedAt,
         urgent: false,
+        isWait: true,
         // With no interaction the Inbox marks the agent, and that mark stays
         // for its later waits.
         seen: wait.interactionId !== null && seen.has(key),
@@ -175,8 +182,14 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
     return items;
   };
 
-  const waitingOf = (items: readonly Item[], since: number) =>
-    items.filter((i) => !i.seen && i.openedAt >= since);
+  const counts = (item: Item, mode: AskRingMode) =>
+    mode === "urgent" ? item.urgent || item.isWait : mode !== "off";
+
+  const waitingOf = (
+    items: readonly Item[],
+    since: number,
+    mode: AskRingMode,
+  ) => items.filter((i) => !i.seen && i.openedAt >= since && counts(i, mode));
 
   const dueOf = (item: Item) => item.openedAt + delay;
 
@@ -201,13 +214,13 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
     }
     const now = deps.now();
     const last = state.lastRingAt;
-    const every = modeOf(userId) === "every";
+    const mode = modeOf(userId);
     let next = Infinity;
-    for (const item of waitingOf(openItems(userId), state.since)) {
+    for (const item of waitingOf(openItems(userId), state.since, mode)) {
       const due = dueOf(item);
       if (due > now) next = Math.min(next, due);
       else if (last === undefined || due > last) {
-        const free = every || item.urgent || last === undefined;
+        const free = mode !== "once" || item.urgent || last === undefined;
         const at = free ? now : last + ASK_RING_QUIET_MS;
         next = Math.min(next, Math.max(at, retryAt.get(userId) ?? 0));
       }
@@ -230,15 +243,18 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
     const state = deps.store.ring(userId);
     if (!state) return;
     const last = state.lastRingAt;
+    const mode = modeOf(userId);
     const items = openItems(userId);
-    const due = waitingOf(items, state.since).filter((i) => dueOf(i) <= at);
+    const due = waitingOf(items, state.since, mode).filter(
+      (i) => dueOf(i) <= at,
+    );
     const fresh = due.filter((i) => last === undefined || dueOf(i) > last);
     const rings =
       last === undefined ||
       fresh.length === due.length ||
       at - last >= ASK_RING_QUIET_MS ||
       fresh.some((i) => i.urgent) ||
-      modeOf(userId) === "every";
+      mode !== "once";
     if (fresh.length === 0 || !rings) return;
     // A P0 ask first, then the newest.
     fresh.sort(
@@ -349,8 +365,12 @@ export function createAskRings(deps: AskRingsDeps): AskRingsService {
       refresh(wait.memberIds);
     },
 
-    waits: (userId, tag) =>
-      openItems(userId).some((i) => !i.seen && RING_TAG_PREFIX + i.key === tag),
+    waits(userId, tag) {
+      const mode = modeOf(userId);
+      return openItems(userId).some(
+        (i) => !i.seen && RING_TAG_PREFIX + i.key === tag && counts(i, mode),
+      );
+    },
 
     async flush() {
       while (inflight.size > 0) await Promise.all([...inflight]);

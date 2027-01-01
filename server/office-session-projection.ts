@@ -20,6 +20,7 @@ import {
   KILLED_AGENT_CHIP_CAP,
   type LogEntry,
   type OfficeWire,
+  type PushStart,
   type RoomWire,
   type ServerMessage,
   type TaskItem,
@@ -1282,6 +1283,8 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     notifRooms?: readonly string[];
     tucked?: readonly string[];
     pushRooms?: readonly string[];
+    // The server's own mark (server/push-start.ts), in the same write.
+    pushStart?: PushStart;
   }
 
   // PURE clamp - the single source of truth for the view invariants. Given the
@@ -1369,6 +1372,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       notifRooms: next.notifRooms,
       tucked: next.tucked,
       pushRooms: next.pushRooms,
+      ...(change.pushStart ? { pushStart: change.pushStart } : {}),
     });
     if (!r.ok) {
       console.error(

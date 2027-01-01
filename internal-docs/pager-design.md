@@ -126,7 +126,7 @@ Discord, not Web Push, because a send is one HTTPS POST with a JSON body to a
 URL the member pastes in. There is no service worker work, no key management,
 and no device subscriptions.
 
-Member settings (Integrations → Pager; Settings → You until task db800fd8):
+Member settings (Settings → You → Notifications → Pages, `internal-docs/notifications-design.md`):
 
 - Discord webhook URL. The URL is a credential: store it with the member's
   other secrets, show it masked, and never log it or put it in a page record.
@@ -149,7 +149,7 @@ Web Push (added later, task dc2dc0ea): the same events also go to each
 device where the member turned on notifications, encrypted for the device
 (RFC 8291) and signed with the office's VAPID key (`web-push.json`, made on
 first use). Every page goes, whatever the member's room notification settings
-(PM ruling, 2026-10-16); the turn-end push follows the rooms the member set to the Push view level (pushRooms). An ask that is no page rings too, by its own rule (`internal-docs/asks-design.md`, "Rings"). Repeat timers are in memory, so a restart between a
+(PM ruling, 2026-10-16), unless the member turned pages off. What else rings: `internal-docs/notifications-design.md`. Repeat timers are in memory, so a restart between a
 resolve and its push loses that "Resolved" push. Sign-out removes the device.
 Code: `server/web-push-*.ts`, `ui/sw.js`, `ui/components/PushDevicesBlock.tsx`.
 

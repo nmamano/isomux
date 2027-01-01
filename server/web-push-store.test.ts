@@ -23,6 +23,7 @@ import {
   createWebPushStore,
   parsePhoneInput,
   parsePushDeviceInput,
+  toPushDevice,
   WebPushUnavailableError,
   type PhoneInput,
   type PushDeviceInput,
@@ -88,6 +89,69 @@ describe("web push store: devices", () => {
     await store.upsert("u-b", device(1));
     expect(store.list("u-a")).toHaveLength(0);
     expect(store.list("u-b")).toHaveLength(1);
+  });
+});
+
+// Task 04db1d0c. The list tells our phone app from a browser.
+describe("web push store: what holds the registration", () => {
+  const at = (endpoint: string): PushDeviceInput => ({
+    ...device(1),
+    endpoint,
+  });
+
+  it("says what the page said, and for an entry from before that only what its address tells", async () => {
+    const path = tmp();
+    const store = createWebPushStore(createWebPushFilePersistence(path));
+    await store.upsert("u-a", { ...device(1), kind: "app" });
+    await store.upsert("u-a", { ...device(2), kind: "browser" });
+    // No word of the page: an entry of an older release.
+    await store.upsert("u-a", device(3));
+    for (const endpoint of [
+      "https://web.push.apple.com/abc",
+      "https://updates.push.services.mozilla.com/wpush/v2/abc",
+      "https://wns2-par02p.notify.windows.com/w/?token=abc",
+    ])
+      await store.upsert("u-a", at(endpoint));
+    await store.savePhone("u-a", "s-1", {
+      secretHash: "a".repeat(43),
+      label: "iPhone",
+    });
+    const again = createWebPushStore(createWebPushFilePersistence(path));
+    expect(
+      [...again.list("u-a"), ...again.phones("u-a")].map(
+        (r) => toPushDevice(r).kind ?? "unknown",
+      ),
+    ).toEqual([
+      "app",
+      "browser",
+      // At Google: Chrome, or our Android app.
+      "unknown",
+      "browser",
+      "browser",
+      "browser",
+      "app",
+    ]);
+  });
+
+  // The push service may not know a new device for some minutes, so createdAt
+  // decides if a refusal drops it (server/web-push-delivery.ts).
+  it("a save of the same registration keeps its age, and one with new keys or of another member starts again", async () => {
+    const now = { t: 100 };
+    const store = createWebPushStore(
+      createWebPushFilePersistence(tmp()),
+      () => now.t,
+    );
+    await store.upsert("u-a", device(1));
+    now.t = 200;
+    const marked = await store.upsert("u-a", { ...device(1), kind: "app" });
+    expect([marked.createdAt, toPushDevice(marked).kind]).toEqual([100, "app"]);
+    now.t = 300;
+    const auth = "AAAAAAAAAAAAAAAAAAAAAA";
+    const keys = await store.upsert("u-a", { ...device(1), auth });
+    expect(keys.createdAt).toBe(300);
+    now.t = 400;
+    const theirs = await store.upsert("u-b", { ...device(1), auth });
+    expect(theirs.createdAt).toBe(400);
   });
 });
 
@@ -380,6 +444,19 @@ describe("parsePushDeviceInput", () => {
         true,
       ]);
     }
+  });
+
+  it("takes only an app or a browser as the kind, or none", () => {
+    for (const kind of ["app", "browser"] as const) {
+      const parsed = parsePushDeviceInput(body({ kind }));
+      expect(parsed.ok && parsed.input.kind).toBe(kind);
+    }
+    expect(parsePushDeviceInput(body()).ok).toBe(true);
+    for (const kind of ["phone", "", null, 1, ["app"]])
+      expect([kind, parsePushDeviceInput(body({ kind })).ok]).toEqual([
+        kind,
+        false,
+      ]);
   });
 
   it("refuses malformed keys", () => {

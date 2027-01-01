@@ -23,10 +23,12 @@
 // ends a turn that member started, in a room on the member's pushRooms (read
 // at each send; the Push view level in the room settings, which includes the
 // sound's notifRooms). These are the turn ends that sound the browser's
-// turn-end sound (shared/turn-end.ts). Not for the lobby: any
-// member or guest talks to the receptionist, and a push reaches every
-// phone. One tag per agent, so the next turn end of that agent replaces the
-// last one.
+// turn-end sound (shared/turn-end.ts). Not for the lobby: any member or guest
+// talks to the receptionist, and a push reaches every phone. One tag per
+// agent, so the next turn end of that agent replaces the last one. None while
+// the member uses that chat or is in a call with the agent. With answerRings
+// "once" also none while they use any page of the office, and after a ring
+// none of any agent until they do (internal-docs/notifications-design.md).
 //
 // A permission wait is no turn end (server/turn-end-watch.ts).
 //
@@ -34,9 +36,10 @@
 // which rings and when.
 //
 // 1:1 chat messages (onDirectMessage): every device of the recipient, with no
-// room gate and no repeat, one tag per sender. The caller skips a recipient
-// whose pack has no 1:1 chats, and an iPhone's question asks the same rule
-// again (mayGet).
+// room gate and no repeat, one tag per sender. With messageRings "once" a ring
+// silences that sender's next ones until the recipient uses the chat. The
+// caller skips a recipient whose pack has no 1:1 chats, and an iPhone's
+// question asks the same rule again (mayGet).
 //
 // A push service that answers 401, 403, 404 or 410 refuses or no longer
 // knows the subscription, so the device is removed. Not for a 404 or 410 in
@@ -53,6 +56,8 @@
 // timers are injected.
 
 import type {
+  AnswerRingMode,
+  MessageRingMode,
   PushDeviceFailure,
   PushTestRes,
 } from "../shared/contract-shapes.ts";
@@ -66,7 +71,9 @@ import type {
   PhoneItem,
   PhoneNotificationsService,
 } from "./phone-notifications.ts";
+import type { ChatInView } from "./presence.ts";
 import type { PushDeviceRecord, WebPushStore } from "./web-push-store.ts";
+import { ASK_RING_QUIET_MS } from "./ask-rings.ts";
 import { encryptPushPayload, vapidAuthorization } from "./web-push-crypto.ts";
 
 const WEB_PUSH_SEND_TIMEOUT_MS = 10_000;
@@ -98,6 +105,15 @@ export interface WebPushDeliveryDeps {
   // The rooms whose turn ends push to the member, or null when the member
   // is gone. May throw.
   pushRooms: (userId: string) => readonly string[] | null;
+  // The member's ring settings (server/pager-settings.ts). May throw.
+  pagesRing: (userId: string) => boolean;
+  answerRings: (userId: string) => AnswerRingMode;
+  messageRings: (userId: string) => MessageRingMode;
+  // Where the member is (server/presence.ts).
+  atOffice: (userId: string, now: number) => boolean;
+  inChat: (userId: string, chat: ChatInView, now: number) => boolean;
+  lastUse: (userId: string) => number | null;
+  lastChatUse: (userId: string, memberId: string) => number | null;
   // Company sign-in paused this member: they count as one with no devices.
   // Omitted: nobody is.
   paused?: (userId: string) => boolean;
@@ -272,6 +288,53 @@ export function createWebPushDelivery(
     }
   };
 
+  // A setting that cannot be read counts as the default.
+  const settingOr = <T>(
+    read: (userId: string) => T,
+    userId: string,
+    fallback: T,
+  ): T => {
+    try {
+      return read(userId);
+    } catch {
+      log("cannot read what rings");
+      return fallback;
+    }
+  };
+  const pagesOn = (userId: string) => settingOr(deps.pagesRing, userId, true);
+  const messagesOf = (userId: string) =>
+    settingOr(deps.messageRings, userId, "every");
+
+  // Each ring of "once" that still silences the next ones, by member, or by
+  // member and sender.
+  const firstRings = new Map<string, number>();
+
+  // Whether the first ring of `key` still holds the next one back: until the
+  // member uses what it was about, for ASK_RING_QUIET_MS at most.
+  const held = (key: string, usedAt: number | null, now: number): boolean => {
+    const rangAt = firstRings.get(key);
+    return (
+      rangAt !== undefined &&
+      (usedAt === null || usedAt <= rangAt) &&
+      now - rangAt < ASK_RING_QUIET_MS
+    );
+  };
+
+  // Noted before the send, so of many at the same moment one rings.
+  const sendFirst = async (
+    key: string,
+    now: number,
+    send: () => Promise<boolean>,
+  ) => {
+    firstRings.set(key, now);
+    let accepted = false;
+    try {
+      accepted = await send();
+    } finally {
+      if (!accepted && firstRings.get(key) === now) firstRings.delete(key);
+    }
+  };
+
   const devicesOf = (userId: string) =>
     deps.paused?.(userId) ? [] : deps.store.list(userId);
 
@@ -370,7 +433,7 @@ export function createWebPushDelivery(
   const sendPage = async (entry: PageItem, kind: MessageKind) => {
     const userId = entry.targetUserId;
     // A gone member has no settings; a page ignores the room filter.
-    if (deps.notifRooms(userId) === null) return;
+    if (deps.notifRooms(userId) === null || !pagesOn(userId)) return;
     await sendToAll(
       userId,
       () =>
@@ -380,9 +443,10 @@ export function createWebPushDelivery(
         }),
       kind === "resolved"
         ? // It repeats only a title that the phone has already.
-          { waits: () => true, isEnd: true }
+          { waits: () => pagesOn(userId), isEnd: true }
         : {
-            waits: () => deps.pages.get(entry.id)?.state === "open",
+            waits: () =>
+              pagesOn(userId) && deps.pages.get(entry.id)?.state === "open",
             isUrgent: true,
           },
     );
@@ -408,12 +472,12 @@ export function createWebPushDelivery(
     }
   };
 
-  const sendTurnEnd = async (
+  const sendTurnEnd = (
     userId: string,
     agent: { id: string; name: string },
     roomId: string,
-  ) => {
-    await sendToAll(
+  ) =>
+    sendToAll(
       userId,
       () => ({
         title: deps.translator(userId)("push.turnEnd.title", {
@@ -424,9 +488,12 @@ export function createWebPushDelivery(
         url: "/",
         renotify: true,
       }),
-      { waits: () => deps.roomAudience(roomId).includes(userId) },
+      {
+        waits: () =>
+          deps.roomAudience(roomId).includes(userId) &&
+          turnEndOn(userId, roomId),
+      },
     );
-  };
 
   const clearTimer = (pageId: string) => {
     if (!timers.has(pageId)) return;
@@ -465,6 +532,8 @@ export function createWebPushDelivery(
   // Arm the next repeat of an open page, one interval after `from`.
   const arm = (entry: PageItem, from: number) => {
     clearTimer(entry.id);
+    // The switch back to on arms it again.
+    if (!pagesOn(entry.targetUserId)) return;
     lastPushAt.set(entry.id, from);
     if (stopped || entry.state !== "open") return;
     const minutes = repeatMinutes(entry.targetUserId);
@@ -501,19 +570,36 @@ export function createWebPushDelivery(
     onDirectMessage(message) {
       guard(() => {
         if (stopped) return;
-        track(
+        const { recipientId, senderId } = message;
+        const mode = messagesOf(recipientId);
+        if (mode === "off") return;
+        const send = () =>
           sendToAll(
-            message.recipientId,
+            recipientId,
             () => ({
               title: message.title,
               body: message.preview,
-              tag: `dm:${message.senderId}`,
-              url: `/chats/${encodeURIComponent(message.senderId)}`,
+              tag: `dm:${senderId}`,
+              url: `/chats/${encodeURIComponent(senderId)}`,
               renotify: true,
             }),
-            { waits: message.mayGet },
-          ),
-        );
+            {
+              waits: () =>
+                message.mayGet() && messagesOf(recipientId) !== "off",
+            },
+          );
+        if (mode === "every") {
+          track(send());
+          return;
+        }
+        const now = deps.now();
+        const key = `${recipientId}\0${senderId}`;
+        if (
+          deps.inChat(recipientId, { memberId: senderId }, now) ||
+          held(key, deps.lastChatUse(recipientId, senderId), now)
+        )
+          return;
+        track(sendFirst(key, now, send));
       });
     },
 
@@ -532,10 +618,22 @@ export function createWebPushDelivery(
         if (stopped || roomId === null) return;
         if (deps.isLobby(roomId)) return;
         const audience = deps.roomAudience(roomId);
+        const now = deps.now();
         for (const userId of agent.memberIds) {
           if (!audience.includes(userId) || !turnEndOn(userId, roomId))
             continue;
-          track(sendTurnEnd(userId, agent, roomId));
+          if (deps.inChat(userId, { agentId: agent.id }, now)) continue;
+          const send = () => sendTurnEnd(userId, agent, roomId);
+          if (settingOr(deps.answerRings, userId, "every") === "every") {
+            track(send());
+            continue;
+          }
+          if (
+            deps.atOffice(userId, now) ||
+            held(userId, deps.lastUse(userId), now)
+          )
+            continue;
+          track(sendFirst(userId, now, send));
         }
       });
     },

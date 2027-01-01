@@ -804,8 +804,8 @@ async function signsOut() {
     until(`${count} phones`, async () => (await ask("/phones")) === count);
   const before = (await google()).length;
 
-  await opens("integrations");
-  await (await button("settings.sidebar.pager")).click();
+  await opens("settings");
+  await (await button("settings.part.notifications")).click();
   await office.locator('[data-testid="push-toggle"]').click();
   await tapNative(await ask("/text/mobile.push.allow"));
   await office.locator('[data-testid="push-toggle"][data-on="true"]').waitFor();

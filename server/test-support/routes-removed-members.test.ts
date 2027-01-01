@@ -1135,6 +1135,8 @@ describe("where the member's pages go", () => {
       discordUserId: DISCORD_ID,
       repeatMinutes: 30,
       askRings: "every",
+      messageRings: "once",
+      answerRings: "once",
     });
     return { srv, owner, miaId: idOf("Mia"), sent, saveSettings };
   }
@@ -1178,6 +1180,9 @@ describe("where the member's pages go", () => {
     expect(managers.pagerSettings.get(miaId)).toEqual({
       repeatMinutes: 30,
       askRings: "every",
+      pagesRing: true,
+      messageRings: "once",
+      answerRings: "once",
     });
   });
 

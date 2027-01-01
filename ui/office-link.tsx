@@ -38,7 +38,6 @@ export const TAB_LABEL: Record<IntegrationsTab, PlainMessageKey> = {
   browser: "integrations.tabs.browser",
   computer: "integrations.tabs.computer",
   github: "integrations.tabs.github",
-  pager: "settings.sidebar.pager",
   "api-tokens": "settings.sidebar.apiTokens",
   messages: "integrations.tabs.messages",
 };
@@ -54,6 +53,7 @@ const SECTION_LABEL: Record<LinkedSettingsSection, PlainMessageKey> = {
   mail: "settings.sidebar.mail",
   storage: "settings.sidebar.storage",
   enterprise: "settings.sidebar.enterprise",
+  notifications: "settings.part.notifications",
 };
 
 /** The catalog key of the page, tab or section a link opens. */

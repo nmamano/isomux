@@ -55,7 +55,9 @@ import {
   RoomViewLevelControl,
   RoomViewLevelLegend,
 } from "./RoomViewLevelControl.tsx";
+import { NotificationsDoor, NotificationsPane } from "./NotificationsPane.tsx";
 import { PushThisDevice } from "./PushDevicesBlock.tsx";
+import { useCan } from "../hooks/useCan.ts";
 import { MemberAccessControl } from "./MemberAccessControl.tsx";
 import { MemberOsUserSection } from "./MemberOsUserSection.tsx";
 import { MemberPinnedAgents } from "./MemberPinnedAgents.tsx";
@@ -217,6 +219,8 @@ type UserEditPanelProps = {
   // the part list on a phone; null, the part list.
   part: MemberPart | null | undefined;
   onPart: (part: MemberPart | null) => void;
+  // Opens your Notifications from your Rooms.
+  onNotifications?: () => void;
   // Settings draws the member's parts: drilled in for another member, as
   // You rows for yourself.
   children: (view: SettingsItemView<MemberPart>) => React.ReactNode;
@@ -238,8 +242,10 @@ export function UserEditPanel({
   closeRef,
   part,
   onPart,
+  onNotifications,
   children,
 }: UserEditPanelProps) {
+  const readsPager = useCan("pager", "read");
   const { rooms, sessionContext, agents, users } = useAppState();
   const { t, rich } = useI18n();
   // Owner-only fields: role and allowedRooms. The server rejects
@@ -903,6 +909,7 @@ export function UserEditPanel({
     isMe,
     creating,
     targetIsOwner: officeOwner,
+    readsPager,
   });
   const open = resolvePart(part, ids, isMobile);
 
@@ -1304,6 +1311,10 @@ export function UserEditPanel({
           </>
         ) : null}
 
+        {isMe && onNotifications && (
+          <NotificationsDoor onOpen={onNotifications} />
+        )}
+
         {editsPins && (
           <MemberPinnedAgents
             pinned={pinsSetting}
@@ -1317,6 +1328,12 @@ export function UserEditPanel({
           />
         )}
       </>
+    ),
+    notifications: (
+      <NotificationsPane
+        username={user.name}
+        member={isMe ? undefined : user.name}
+      />
     ),
     instructions: (
       <>
@@ -1418,21 +1435,23 @@ export function UserEditPanel({
       <span {...noTranslate()}>{user.name}</span>
     ),
     body: open === null ? null : bodies[open],
-    footer: (
-      <SettingsSaveFooter
-        error={error}
-        prompt={discardPrompt}
-        dirty={dirty || languageSaves}
-        saving={saving}
-        saved={savedHere}
-        canSave={!!name.trim()}
-        // Cancel throws the edits away and stays, as on the room and agent
-        // parts; the back row and the header's close leave.
-        onCancel={revert}
-        onSave={() => void handleSave()}
-        saveLabel={creating ? t("settings.members.create") : undefined}
-      />
-    ),
+    // The Notifications part saves at once.
+    footer:
+      open === "notifications" && !dirty ? null : (
+        <SettingsSaveFooter
+          error={error}
+          prompt={discardPrompt}
+          dirty={dirty || languageSaves}
+          saving={saving}
+          saved={savedHere}
+          canSave={!!name.trim()}
+          // Cancel throws the edits away and stays, as on the room and agent
+          // parts; the back row and the header's close leave.
+          onCancel={revert}
+          onSave={() => void handleSave()}
+          saveLabel={creating ? t("settings.members.create") : undefined}
+        />
+      ),
     prompt: discardPrompt,
     busy: saving,
   });

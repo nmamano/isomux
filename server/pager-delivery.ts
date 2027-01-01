@@ -389,6 +389,8 @@ export function createPagerDelivery(
     clearTimer(entry.id);
     if (stopped || entry.state !== "open") return;
     const userId = entry.targetUserId;
+    // Pages off: the switch back to on arms it again.
+    if (settingsFor(userId)?.pagesRing === false) return;
     const saved = entry.delivery.lastAttemptAt;
     const last =
       attemptedAt === undefined
@@ -452,6 +454,13 @@ export function createPagerDelivery(
     const settings = settingsFor(userId);
     // A pending resolved message stays pending and is retried after a restart.
     if (!settings) return false;
+    if (!settings.pagesRing) {
+      // Nobody tried, so a page keeps its record. A resolved message would be
+      // old news later.
+      if (job.kind === "resolved")
+        record(entry.id, { ...entry.delivery, resolvedNotice: "done" });
+      return false;
+    }
     // A repeat (the member already got the page) is re-checked against the
     // CURRENT settings: the member may have chosen "never" or a longer
     // interval while it waited in the queue.

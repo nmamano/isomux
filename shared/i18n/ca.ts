@@ -563,6 +563,7 @@ Coses que pots fer per ell:
   "settings.sidebar.updates": "Actualitzacions",
   "settings.sidebar.move": "Traslladar l'oficina",
   "settings.sidebar.enterprise": "Enterprise",
+  "settings.part.notifications": "Notificacions",
   "settings.part.signIn": "Inici de sessió",
   "settings.part.agents": "Agents",
   "settings.part.general": "General",
@@ -5243,7 +5244,7 @@ Coses que pots fer per ell:
   "officeMove.report.leftBehind.computer":
     "Torna a vincular cada ordinador a Integracions → Ús de l'ordinador. On l'acompanyant encara s'executi, selecciona primer Unpair this computer al seu menú.",
   "officeMove.report.leftBehind.push":
-    "Torna a activar les Notificacions a cada dispositiu, a Integracions → Avisos.",
+    "Torna a activar les Notificacions a cada dispositiu, a Configuració → Tu → Notificacions.",
   "officeMove.report.leftBehind.mail":
     "Aquesta oficina encara no pot enviar correu: configura'l a Configuració → Oficina → Correu.",
   "officeMove.report.leftBehind.sshKeys":
@@ -6642,13 +6643,47 @@ Coses que pots fer per ell:
     "Això és una demo: el teu missatge no s'ha enviat a Claude. Per fer servir Isomux de debò, segueix les instruccions d'instal·lació a [isomux.com](https://isomux.com).",
   "demo.receptionistReply":
     "Benvinguts al vestíbul. En una oficina real responc preguntes sobre Isomux i sobre aquesta oficina. Això és una demo, així que no s'ha enviat res a cap model.",
-  "settings.sidebar.pager": "Avisos",
-  "pager.settings.intro":
-    "Els agents t'envien un avís quan et necessiten. Els avisos apareixen a la teva safata d'entrada i arriben als llocs de sota.",
-  "pager.settings.introTheirs":
-    "Els avisos per a {member} apareixen a la seva safata d'entrada i arriben als llocs de sota.",
-  "pager.settings.thisDevice": "Aquest dispositiu",
-  "pager.settings.discord": "Discord",
+  "notifications.devices": "Dispositius",
+  "notifications.whatRings": "Què hi sona",
+  "notifications.whatRingsTheirs": "Què sona als dispositius de {member}",
+  "notifications.off": "Desactivat",
+  "notifications.once": "Només la primera mentre no hi ets",
+  "notifications.onceTheirs": "Només la primera mentre no hi és",
+  "notifications.pages": "Avisos",
+  "notifications.pagesHint": "Un agent o l'oficina et necessita ara.",
+  "notifications.pagesHintTheirs":
+    "Un agent o l'oficina necessita aquesta persona ara.",
+  "notifications.repeatEvery": "Repeteix cada {count} min",
+  "notifications.repeatHourly": "Repeteix cada hora",
+  "notifications.repeatEveryHours": "Repeteix cada {count} hores",
+  "notifications.repeatNever": "No repeteixis",
+  "notifications.discord": "També a Discord",
+  "notifications.discordSetUp": "Configura",
+  "notifications.discordChange": "Canvia",
+  "notifications.asks": "Peticions de la safata d'entrada",
+  "notifications.asksHint":
+    "Un agent et demana alguna cosa o espera el teu permís. Sona al cap de 2 minuts, si no ho has vist.",
+  "notifications.asksHintTheirs":
+    "Un agent li demana alguna cosa o espera el seu permís. Sona al cap de 2 minuts, si no ho ha vist.",
+  "notifications.asksEvery": "Cada petició",
+  "notifications.asksUrgent": "Només peticions P0 i preguntes de permís",
+  "notifications.asksThen":
+    "Després, silenci fins que obris la safata d'entrada, 4 hores com a màxim. Les peticions P0 sempre sonen.",
+  "notifications.asksThenTheirs":
+    "Després, silenci fins que obri la safata d'entrada, 4 hores com a màxim. Les peticions P0 sempre sonen.",
+  "notifications.messages": "Missatges de membres",
+  "notifications.messagesHint": "Xats 1:1.",
+  "notifications.messagesEvery": "Cada missatge",
+  "notifications.messagesThen":
+    "Després, silenci fins que obris el xat, 4 hores com a màxim.",
+  "notifications.answers": "Respostes dels agents",
+  "notifications.answersHint":
+    "Als teus missatges. En silenci mentre fas servir aquell xat.",
+  "notifications.answersEvery": "Cada resposta",
+  "notifications.answersThen":
+    "Després, silenci fins que obris Isomux, 4 hores com a màxim.",
+  "notifications.answersRooms":
+    "Cada interruptor és el nivell Push de la sala a Sales.",
   "pager.settings.webhook": "URL del webhook",
   "pager.settings.webhookHint":
     "A Discord: configuració del canal → Integracions → Webhooks → Webhook nou → Copia l'URL del webhook.",
@@ -6659,21 +6694,12 @@ Coses que pots fer per ell:
     "Els avisos et mencionen perquè Discord et notifiqui. A Discord: Configuració d'usuari → Avançat → Mode de desenvolupador, i després fes clic dret al teu nom (mantén premut al mòbil) → Copia l'ID d'usuari.",
   "pager.settings.userIdHintTheirs":
     "Els avisos mencionen {member} perquè Discord li ho notifiqui. A Discord: Configuració d'usuari → Avançat → Mode de desenvolupador, i després fes clic dret al nom de {member} (mantén premut al mòbil) → Copia l'ID d'usuari.",
-  "pager.settings.askRings": "Peticions noves",
-  "pager.settings.askRingsOnce": "Sona una vegada",
-  "pager.settings.askRingsEvery": "Sona cada petició",
-  "pager.settings.askRingsHint":
-    "Sona una vegada: després de sonar, les peticions noves arriben en silenci fins que s'obre la safata d'entrada, 4 hores com a màxim. Les peticions P0 sempre sonen.",
-  "pager.settings.repeat": "Repeteix un avís obert",
-  "pager.settings.repeatNever": "Mai",
-  "pager.settings.repeatEvery": "Cada {count} min",
   "pager.settings.phoneHint":
     "Al mòbil, deixa activades les notificacions de Discord per a aquest servidor, almenys per a les @mencions.",
-  "pager.settings.repeatEveryHours.other": "Cada {count} hores",
-  "pager.settings.repeatEveryHours.one": "Cada {count} hora",
   "pager.settings.webhookSaved": "Desada",
   "pager.settings.saved": "Desat.",
-  "pager.settings.loadFailed": "No s'han pogut carregar els ajustos d'avisos.",
+  "pager.settings.loadFailed":
+    "No s'han pogut carregar els ajustos de notificacions.",
   "pager.settings.test": "Envia un avís de prova",
   "pager.settings.testSent": "Avís de prova enviat.",
   "pager.settings.testFailed": "No s'ha enviat l'avís de prova: {reason}.",
@@ -6725,7 +6751,7 @@ Coses que pots fer per ell:
   "push.turnEnd.title": "{agent} ha acabat",
   "push.permission.title": "{agent} espera el teu permís",
   "push.ask.more": "+{count} més",
-  "push.settings.switch": "Notificacions",
+  "push.settings.switch": "Notificacions en aquest dispositiu",
   "push.settings.test": "Envia una notificació de prova",
   "push.settings.testSent": "Notificació de prova enviada.",
   "push.settings.testFailed":
@@ -6745,8 +6771,14 @@ Coses que pots fer per ell:
     "Google ha rebutjat les notificacions per a aquesta app. Prova-ho amb Chrome en aquest telèfon.",
   "push.settings.failed":
     "No s'han pogut canviar les notificacions d'aquest dispositiu.",
-  "push.settings.otherDevices": "Altres dispositius ({count})",
-  "push.settings.remove": "Elimina",
+  "push.settings.thisDevice": "aquest dispositiu",
+  "push.settings.inApp": "{device} (app)",
+  "push.settings.inBrowser": "{device} (navegador)",
+  "push.settings.turnOff": "Desactiva",
+  "push.settings.twice":
+    "Si és aquest telèfon, cada notificació sona dues vegades.",
+  "push.settings.addDevice":
+    "Per afegir un dispositiu, obre-hi aquesta pàgina.",
   "push.settings.unnamed": "Dispositiu sense nom",
   "push.failure.gone": "la subscripció ha caducat",
   "push.failure.rejected": "el servei push l'ha rebutjat",

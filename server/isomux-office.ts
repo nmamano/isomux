@@ -89,7 +89,9 @@ import {
   listAllPresence,
   moveLobbyPresence,
   presencePageFromWire,
+  noteInput,
   presenceTabFromWire,
+  presenceWhereFromWire,
   notePresenceActivity,
   sweepStalePresence,
   isPresenceStale,
@@ -243,6 +245,7 @@ import {
   pruneStaleRoomRefs,
   updateUserById,
   setOnUserAccessChanged,
+  setRoomsToPushAtAccess,
   setOnMemberPromptChanged,
   noteUserTimeZone,
 } from "./users.ts";
@@ -392,6 +395,11 @@ import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
 import { serverResources } from "./app-resources.ts";
 import { warmAppCertificate } from "./app-cert-warm.ts";
 import { appShortUrl } from "./app-short-url.ts";
+import {
+  pushDeviceOn,
+  pushNewRoomOfOwners,
+  startPushStart,
+} from "./office-push-start.ts";
 import { signOutEnds } from "./office-sign-out.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 import {
@@ -1384,6 +1392,7 @@ function registerBootHooks(): void {
   // role may also be the change a step ask waits for.
   // A member's instructions may hold the line a rule ask waits for.
   setOnMemberPromptChanged(stepsChanged);
+  startPushStart({ accessibleRoomIdsFor, isLobbyRoom, applyViewChange });
   setOnUserAccessChanged((userId, changed) => {
     try {
       onUserAccessChanged(userId, changed);
@@ -4219,6 +4228,7 @@ function buildExecutorDeps(
       store: webPushStore,
       sendTest: (userId, deviceId) =>
         webPushDelivery.sendTest(userId, deviceId),
+      deviceOn: pushDeviceOn,
     }),
   );
 
@@ -5595,10 +5605,13 @@ function buildExecutorDeps(
         ) {
           // The grant re-projects the creator's sockets through the users.ts
           // access hook. A failed write leaves them without the room, as before.
-          updateUserById(creator.id, {
+          const granted = updateUserById(creator.id, {
             allowedRooms: [...creator.allowedRooms, newRoomId],
           });
+          if (granted.ok && granted.user.pushRooms.includes(newRoomId))
+            emitPrivateUserRecord(granted.user);
         }
+        pushNewRoomOfOwners(newRoomId);
         // A new room is empty so no ghost moves post-cut (room ids are stable);
         // the re-push is harmless and keeps every room mutation paired with a
         // presence refresh.
@@ -6763,6 +6776,7 @@ async function handleInboundMessage(
         // Past the outbox: the pong carries no state, and behind a long
         // replay it would miss the client's heartbeat grace.
         if (ws.send(JSON.stringify({ type: "pong" })) === 0) ws.terminate();
+        noteInput(ws.data.connectionId, cmd.inputAgoMs);
         break;
       case "lobby_move": {
         if (
@@ -6848,6 +6862,7 @@ async function handleInboundMessage(
           page: presencePageFromWire(viewMode, cmd.page),
           lastSeenAt: Date.now(),
           tabId: presenceTabFromWire(cmd.tab),
+          ...presenceWhereFromWire(cmd, Date.now()),
         });
         if (changed) {
           pushPresenceListToEachWs();
@@ -7562,6 +7577,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   setOnInviteConsumed(() => {});
   setOnSessionsChanged(() => {});
   setOnUserAccessChanged(() => {});
+  setRoomsToPushAtAccess(() => []);
   setOnMemberPromptChanged(() => {});
   setOnOwnerCreated(async () => {});
   setInviteSeatGate(null);

@@ -67,6 +67,7 @@ describe("yourself", () => {
         "access",
         "signIn",
         "rooms",
+        "notifications",
         "osUser",
       ],
       current: ["rooms"],
@@ -89,6 +90,7 @@ describe("yourself", () => {
       "looks",
       "signIn",
       "rooms",
+      "notifications",
     ]);
     view.unmount();
   });
@@ -159,6 +161,57 @@ describe("yourself", () => {
     await settle();
     expect(inputWith(body(own, "general"), "Testy")).not.toBeNull();
     own.unmount();
+  });
+});
+
+// Task 04db1d0c: Rooms holds the level Push, and Notifications what it does.
+describe("the way from a room's level to the notifications", () => {
+  const from = {
+    "your Rooms": { kind: "user", id: "u1", part: "rooms" },
+    "a room's view": { kind: "room", roomId: ROOM.id, part: "view" },
+  };
+  const button = (view: Awaited<ReturnType<typeof mount>>) =>
+    view.baseElement.querySelector('[data-testid="open-notifications"]');
+
+  it.each(Object.entries(from))(
+    "a button in %s opens your Notifications",
+    async (_, initialTarget) => {
+      const view = await mount({ initialTarget });
+      await click(button(view));
+      expect({
+        item: item(view),
+        current: current(view),
+        bodies: bodies(view),
+        // Each control saves at once.
+        save: view.baseElement.querySelector("[data-settings-footer]"),
+      }).toEqual({
+        item: null,
+        current: ["notifications"],
+        bodies: ["notifications"],
+        save: null,
+      });
+      view.unmount();
+    },
+  );
+
+  it("is absent, as the page is, for a pack with no right to the settings", async () => {
+    const pack = {
+      areas: { office: "write", rooms: "write" },
+      agentCeiling: "office",
+    } as const;
+    for (const [where, initialTarget] of Object.entries(from)) {
+      const view = await mount({ initialTarget }, {}, "member", {
+        allowedRooms: [ROOM.id],
+        pack,
+      });
+      // The level itself is there.
+      expect([
+        where,
+        view.baseElement.querySelector("[data-view-level]") !== null,
+        button(view),
+      ]).toEqual([where, true, null]);
+      view.unmount();
+    }
   });
 });
 
@@ -254,7 +307,7 @@ describe("on a phone", () => {
       parts: parts(view).length,
       bodies: bodies(view),
       back: backRow(view) !== null,
-    }).toEqual({ item: "user:u2", parts: 7, bodies: [], back: true });
+    }).toEqual({ item: "user:u2", parts: 8, bodies: [], back: true });
     await click(partRow(view, "osUser"));
     expect({
       parts: parts(view).length,
@@ -263,7 +316,7 @@ describe("on a phone", () => {
     }).toEqual({ parts: 0, bodies: ["osUser"], phoneBack: true });
     await click(phoneBack(view));
     expect({ parts: parts(view).length, bodies: bodies(view) }).toEqual({
-      parts: 7,
+      parts: 8,
       bodies: [],
     });
     await click(backRow(view));

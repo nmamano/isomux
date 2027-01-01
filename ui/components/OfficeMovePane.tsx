@@ -27,6 +27,7 @@ import {
   type MoveInLayout,
 } from "../device-settings.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
+import { keepLastInput } from "../member-input.ts";
 import { reloadBrowser } from "../reload-browser.ts";
 import { absoluteTime } from "../../shared/i18n/time.ts";
 import { formatNumber } from "../../shared/i18n/number.ts";
@@ -111,8 +112,10 @@ function useStatusPoll<S>(
       if (!alive || gen !== generation) return;
       const d = decideRef.current(outcome);
       onOutcomeRef.current(outcome, d);
-      if (d.kind === "reload") reloadBrowser();
-      else if (d.kind !== "stop")
+      if (d.kind === "reload") {
+        keepLastInput();
+        reloadBrowser();
+      } else if (d.kind !== "stop")
         timer = setTimeout(
           () => void run(),
           d.kind === "wait" ? d.ms : MOVE_IN_POLL_MS,

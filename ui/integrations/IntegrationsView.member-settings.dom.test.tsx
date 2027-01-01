@@ -1,12 +1,10 @@
-// Voice and Pager for another member (task 7a3b4114, Nil 2026-11-01: "make
+// Voice for another member (task 7a3b4114, Nil 2026-11-01: "make
 // owners able to set Integrations for other users, including the voice
 // selector"), and the member's own "changed for you" list.
 //
-// Pins: the two tabs show the member card with the picker, and only Voice an
-// office one (its two tabs: IntegrationsView.voice-tabs.dom.test.tsx);
-// a picked member's tab reads and writes that member's route, never the
-// owner's own; their Pager shows no push devices (those stay the member's
-// own); the viewer's own card lists the changes others made for them, each on
+// Pins: the tab shows the member card with the picker beside an office one (its
+// two tabs: IntegrationsView.voice-tabs.dom.test.tsx); a picked member's tab
+// reads and writes that member's route, never the owner's own; the viewer's own card lists the changes others made for them, each on
 // its own tab, and another member's card does not.
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
@@ -20,7 +18,7 @@ const { setApiShim } = await import("../api.ts");
 const { IntegrationsFake } =
   await import("../test-support/integrations-fake.ts");
 const { en } = await import("../../shared/i18n/en.ts");
-const { MEMBER, card, click, open, pick, selectedTab, tab, type } =
+const { MEMBER, card, click, open, pick, selectedTab, tab } =
   await import("../test-support/integrations-page-fixture.ts");
 afterAll(() => setApiShim(null));
 
@@ -46,23 +44,19 @@ const radio = (c: HTMLElement, name: string, value: string) => {
   return el;
 };
 
-describe("Voice and Pager for a member", () => {
-  // Voice has an office default (task d1333d7b); a pager is a member's own.
-  it("show the member card with the picker, and an office card for Voice only", async () => {
+describe("Voice for a member", () => {
+  // Voice has an office default (task d1333d7b).
+  it("shows the member card with the picker, and the office card", async () => {
     const view = await open();
-    for (const id of ["voice", "pager"]) {
-      await tab(view, id);
-      expect([id, officeCard(view) !== null]).toEqual([id, id === "voice"]);
-      // The line on which agents use the items: these are for the member.
-      expect([
-        id,
-        personal(view).textContent.includes(en["integrations.personalWhoSelf"]),
-      ]).toEqual([id, false]);
-      expect(
-        personal(view).querySelector("[data-integrations-picker]"),
-        id,
-      ).not.toBeNull();
-    }
+    await tab(view, "voice");
+    expect(officeCard(view)).not.toBeNull();
+    // The line on which agents use the items: these are for the member.
+    expect(personal(view).textContent).not.toContain(
+      en["integrations.personalWhoSelf"],
+    );
+    expect(
+      personal(view).querySelector("[data-integrations-picker]"),
+    ).not.toBeNull();
   });
 
   it("Voice reads and saves the picked member's choices, not the owner's", async () => {
@@ -167,43 +161,6 @@ describe("Voice and Pager for a member", () => {
     expect(personal(view).getAttribute("data-integrations-member")).toBe(
       "Stephen",
     );
-  });
-
-  it("Pager reads and saves the picked member's settings, and shows none of their push devices", async () => {
-    const view = await open();
-    await tab(view, "pager");
-    await pick(view, "Stephen");
-    expect(
-      fake.requests("GET", "/api/users/Stephen/pager-settings"),
-    ).toHaveLength(1);
-    const theirs = personal(view);
-    await type(
-      theirs.querySelector('[data-testid="pager-user-id"]'),
-      "112233445566778899",
-    );
-    await click(theirs.querySelector('[data-testid="pager-save"]'));
-    expect(
-      fake
-        .requests("PATCH", "/api/users/Stephen/pager-settings")
-        .map((c) => c.body),
-    ).toEqual([{ discordUserId: "112233445566778899" }]);
-    expect(
-      fake.requests("PATCH", "/api/users/Ricky/pager-settings"),
-    ).toHaveLength(0);
-    expect(fake.requests("GET", /\/api\/users\/Stephen\/push-devices/)).toEqual(
-      [],
-    );
-  });
-
-  it("the owner's own Pager keeps their push devices", async () => {
-    const view = await open();
-    await tab(view, "pager");
-    expect(
-      fake.requests("GET", "/api/users/Ricky/pager-settings"),
-    ).toHaveLength(1);
-    expect(
-      fake.requests("GET", "/api/users/Ricky/push-devices"),
-    ).not.toHaveLength(0);
   });
 });
 

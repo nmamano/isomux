@@ -18,13 +18,16 @@
 // email's "Send confirmation again" write at once through their own
 // requests, not through the item's Save. No form field maps to the OS user
 // part, so it never shows the dot; the footer stays under it and saves the
-// other parts. The Sign-in part's email is a form field (task 2f39f146).
+// other parts. The Notifications part saves at once too, and the footer leaves
+// it while no other part has an edit. The Sign-in part's email is a form field (task 2f39f146).
 // Your own Looks holds the theme, which saves at once too.
 // Every other part, the room's Your view included, goes through the item's
 // one Save.
 
 import type { AgentSettingsSection } from "./components/EditAgentDialog.tsx";
 import type { AgentFormSnapshot } from "./agent-form.ts";
+import type { Selection } from "./components/UserSettingsView.tsx";
+import type { LinkedSettingsSection } from "../shared/office-links.ts";
 
 export type MemberPart =
   | "general"
@@ -33,6 +36,7 @@ export type MemberPart =
   | "access"
   | "signIn"
   | "rooms"
+  | "notifications"
   | "osUser";
 
 // The member form's fields, as the save writes them.
@@ -75,8 +79,10 @@ export function memberParts(v: {
   isMe: boolean;
   creating: boolean;
   targetIsOwner: boolean;
+  // The viewer may read the notification settings (the area "pager").
+  readsPager: boolean;
 }): MemberPart[] {
-  const { viewerIsOwner, isMe, creating, targetIsOwner } = v;
+  const { viewerIsOwner, isMe, creating, targetIsOwner, readsPager } = v;
   const parts: MemberPart[] = ["general", "instructions", "looks"];
   if (viewerIsOwner) parts.push("access");
   if ((viewerIsOwner || isMe) && !creating) parts.push("signIn");
@@ -84,6 +90,8 @@ export function memberParts(v: {
   // member's Pinned list.
   const rooms = viewerIsOwner ? !targetIsOwner || isMe || !creating : isMe;
   if (rooms) parts.push("rooms");
+  if ((viewerIsOwner || isMe) && !creating && readsPager)
+    parts.push("notifications");
   // Task 12c796b2: an owner may have their own OS user too.
   if (viewerIsOwner && !creating) parts.push("osUser");
   return parts;
@@ -180,4 +188,11 @@ export function resolvePart<P extends string>(
   return fallback !== undefined && ids.includes(fallback)
     ? fallback
     : (ids[0] ?? null);
+}
+
+// The selection that a link to Settings opens: your own part or a section.
+export function settingsTargetOf(section: LinkedSettingsSection): Selection {
+  return section === "notifications"
+    ? { kind: "self", part: "notifications" }
+    : { kind: "section", section };
 }

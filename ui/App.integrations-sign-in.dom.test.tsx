@@ -349,10 +349,10 @@ describe("a pasted tab URL", () => {
   });
 
   // App draws the page before the session arrives, and only the session
-  // brings the Pager row (task 482193cb).
+  // brings the row of the viewer's own tab (task 482193cb).
   it("opens a pasted tab that needs the session on a cold load", async () => {
     localStorage.clear();
-    window.history.replaceState(null, "", "/integrations/pager");
+    window.history.replaceState(null, "", "/integrations/api-tokens");
     const at = (state: typeof initialState) =>
       createElement(StateCtx.Provider, { value: state }, createElement(App));
     const view = render(at(initialState));
@@ -365,9 +365,35 @@ describe("a pasted tab URL", () => {
       view.baseElement
         .querySelector('[data-integrations-tab][aria-current="true"]')
         ?.getAttribute("data-integrations-tab"),
-    ).toBe("pager");
+    ).toBe("api-tokens");
     expect(
-      view.baseElement.querySelector('[data-testid="pager-settings"]'),
+      view.baseElement.querySelector('[data-testid="api-token-create"]'),
     ).not.toBeNull();
   });
+
+  // Task 04db1d0c: old asks and bookmarks hold the address of the Pager tab.
+  it.each(["/integrations/pager", "/settings/notifications"])(
+    "%s opens Settings > You > Notifications, also on a cold load",
+    async (path) => {
+      localStorage.clear();
+      window.history.replaceState(null, "", path);
+      const at = (state: typeof initialState) =>
+        createElement(StateCtx.Provider, { value: state }, createElement(App));
+      const view = render(at(initialState));
+      await act(async () => {});
+      await act(async () => {
+        view.rerender(at(OWNER));
+      });
+      await act(async () => {});
+      expect(page(view)).toBeNull();
+      expect(
+        view.baseElement
+          .querySelector('[data-settings-part][aria-current="true"]')
+          ?.getAttribute("data-settings-part"),
+      ).toBe("notifications");
+      expect(
+        view.baseElement.querySelectorAll('[data-testid="notifications-page"]'),
+      ).toHaveLength(1);
+    },
+  );
 });

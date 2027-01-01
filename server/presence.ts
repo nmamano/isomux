@@ -38,6 +38,7 @@ import {
   pickLobbySpot,
   type LobbyAssignment,
 } from "./lobby-presence.ts";
+import { SEEN_ACTIVE_MS } from "../shared/member-input.ts";
 import type { GhostVariant } from "../shared/avatar.ts";
 
 export interface PresenceState {
@@ -63,6 +64,13 @@ export interface PresenceState {
   // The sender's tab id (ui/presence-tab.ts); absent or null when none.
   // Server-only: never on the wire to other members.
   tabId?: string | null;
+  // Server-only, like tabId. The last input on the page; null or absent while
+  // it is hidden.
+  lastInputAt?: number | null;
+  // The 1:1 chat that shows: the other member's id.
+  chatMemberId?: string | null;
+  // The agent the member is in a call with.
+  callAgentId?: string | null;
 }
 
 const presences = new Map<string, PresenceState>();
@@ -142,6 +150,7 @@ export function _testClearPresence(): void {
   presences.clear();
   replaced.clear();
   stale.clear();
+  uses.clear();
 }
 
 // Upsert. Returns true if the visible-to-clients state actually changed
@@ -190,6 +199,7 @@ export function setPresence(state: PresenceState): boolean {
     state = { ...state, lobbySpotId: undefined };
   }
   presences.set(state.connectionId, state);
+  noteUse(state);
   if (!existing || tookOver) return true;
   return (
     existing.username !== state.username ||
@@ -297,4 +307,98 @@ export function moveLobbyPresence(
   return applyLobbyAssignments(
     pickLobbySpot(lobbyAssignments(), LOBBY_SPOT_IDS, connectionId, spotId),
   );
+}
+
+// When the last input was, from a frame's inputAgoMs, or null when it is not a
+// usable number.
+export function inputAtFromWire(raw: unknown, now: number): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0
+    ? now - raw
+    : null;
+}
+
+// A ping's input (ui/ws.ts).
+export function notePresenceInput(connectionId: string, inputAt: number): void {
+  const p = presences.get(connectionId);
+  if (!p) return;
+  const next = { ...p, lastInputAt: inputAt };
+  presences.set(connectionId, next);
+  noteUse(next);
+}
+
+// A ping's inputAgoMs: absent from a hidden page, and then nothing changes.
+export function noteInput(connectionId: string, inputAgoMs: unknown): void {
+  const at = inputAtFromWire(inputAgoMs, Date.now());
+  if (at !== null) notePresenceInput(connectionId, at);
+}
+
+// Where the member is, from a presence_update.
+export function presenceWhereFromWire(
+  cmd: { inputAgoMs?: unknown; chatMemberId?: unknown; callAgentId?: unknown },
+  now: number,
+): Pick<PresenceState, "lastInputAt" | "chatMemberId" | "callAgentId"> {
+  const idOf = (raw: unknown) =>
+    typeof raw === "string" && raw.length > 0 && raw.length <= 128 ? raw : null;
+  return {
+    lastInputAt: inputAtFromWire(cmd.inputAgoMs, now),
+    chatMemberId: idOf(cmd.chatMemberId),
+    callAgentId: idOf(cmd.callAgentId),
+  };
+}
+
+// The newest input by member, and by member and the 1:1 chat it was in. It
+// outlives the connection.
+const uses = new Map<string, number>();
+const chatKey = (userId: string, memberId: string) => `${userId}\0${memberId}`;
+
+function noteUse(p: PresenceState): void {
+  const at = p.lastInputAt ?? null;
+  if (at === null) return;
+  const note = (key: string) =>
+    uses.set(key, Math.max(uses.get(key) ?? at, at));
+  note(p.userId);
+  if (p.chatMemberId) note(chatKey(p.userId, p.chatMemberId));
+}
+
+// Asked now, not read from `stale`: the sweep comes later.
+const sends = (p: PresenceState, now: number) =>
+  now - p.lastSeenAt <= PRESENCE_STALE_MS;
+
+const inUse = (p: PresenceState, now: number) =>
+  sends(p, now) &&
+  p.lastInputAt !== undefined &&
+  p.lastInputAt !== null &&
+  now - p.lastInputAt <= SEEN_ACTIVE_MS;
+
+export type ChatInView = { agentId: string } | { memberId: string };
+
+// Whether the member uses a page of the office now.
+export function atOffice(userId: string, now: number): boolean {
+  return listAllPresence().some((p) => p.userId === userId && inUse(p, now));
+}
+
+// Whether the member uses this chat now, or is in a call with the agent.
+export function inChat(userId: string, chat: ChatInView, now: number): boolean {
+  return listAllPresence().some((p) => {
+    if (p.userId !== userId) return false;
+    if ("memberId" in chat)
+      return p.chatMemberId === chat.memberId && inUse(p, now);
+    return (
+      (p.callAgentId === chat.agentId && sends(p, now)) ||
+      (p.viewMode === "log" &&
+        p.focusedAgentId === chat.agentId &&
+        inUse(p, now))
+    );
+  });
+}
+
+// The member's newest input on any page, also of a connection that is gone.
+// Null: none since the server started.
+export function lastUse(userId: string): number | null {
+  return uses.get(userId) ?? null;
+}
+
+// The same for their 1:1 chat with this member.
+export function lastChatUse(userId: string, memberId: string): number | null {
+  return uses.get(chatKey(userId, memberId)) ?? null;
 }

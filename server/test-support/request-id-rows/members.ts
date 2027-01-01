@@ -30,7 +30,13 @@ export const MEMBER_ROWS: Record<string, RequestRow> = {
   },
   "pagerSettings.update": {
     alsoReads: { name: "refused" },
-    body: () => ({ repeatMinutes: null }),
+    body: () => ({
+      repeatMinutes: null,
+      pagesRing: false,
+      askRings: "urgent",
+      messageRings: "once",
+      answerRings: "once",
+    }),
   },
   "pushDevices.add": {
     body: () => ({
@@ -41,6 +47,7 @@ export const MEMBER_ROWS: Record<string, RequestRow> = {
         auth: "BTBZMqHH6r4Tts7J_aSIgg",
       },
       label: "walk",
+      kind: "browser",
     }),
   },
   "pushPhones.add": {

@@ -141,7 +141,7 @@ it("an owner has a GitHub tab; a member sees it disabled, and a remembered or re
   const owner = await open(withRooms(OWNER));
   expect(rows(owner)).toContain("github");
   // The viewer's own tabs stay last.
-  expect(rows(owner).slice(-3)).toEqual(["pager", "api-tokens", "messages"]);
+  expect(rows(owner).slice(-2)).toEqual(["api-tokens", "messages"]);
   const ownerRows = rows(owner);
   owner.unmount();
 

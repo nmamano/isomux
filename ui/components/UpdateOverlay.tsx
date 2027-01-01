@@ -10,6 +10,7 @@ import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { elapsedClock } from "../elapsed-clock.ts";
 import { onHostedOrigin } from "../device-settings.ts";
+import { keepLastInput } from "../member-input.ts";
 import { reloadBrowser } from "../reload-browser.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { DISCORD_URL, REPO_URL } from "../repo.ts";
@@ -289,7 +290,9 @@ export function UpdateOverlay() {
       : null;
 
   useEffect(() => {
-    if (reloadSelf) reloadBrowser();
+    if (!reloadSelf) return;
+    keepLastInput();
+    reloadBrowser();
   }, [reloadSelf]);
 
   const shown = visibleScreen(updateWatch, screen);

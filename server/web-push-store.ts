@@ -20,6 +20,7 @@ import { base64UrlDecode, pushDeviceId } from "../shared/web-push.ts";
 import type {
   PushDevice,
   PushDeviceFailure,
+  PushDeviceKind,
 } from "../shared/contract-shapes.ts";
 import { generateVapidKeys, type VapidKeys } from "./web-push-crypto.ts";
 
@@ -30,6 +31,8 @@ export interface PushDeviceRecord {
   p256dh: string;
   auth: string;
   label: string;
+  // Absent on an entry from before the field.
+  kind?: PushDeviceKind;
   createdAt: number;
   lastFailure?: PushDeviceFailure;
 }
@@ -102,9 +105,10 @@ export interface PushDeviceInput {
   p256dh: string;
   auth: string;
   label: string;
+  kind?: PushDeviceKind;
 }
 
-// Validate a subscribe body: { endpoint, keys: { p256dh, auth }, label? }.
+// Validate a subscribe body: { endpoint, keys: { p256dh, auth }, label?, kind? }.
 export function parsePushDeviceInput(
   raw: unknown,
 ): { ok: true; input: PushDeviceInput } | { ok: false; message: string } {
@@ -131,6 +135,10 @@ export function parsePushDeviceInput(
   if (body.label !== undefined && typeof body.label !== "string") {
     return { ok: false, message: "label must be a string" };
   }
+  const { kind } = body;
+  if (kind !== undefined && kind !== "app" && kind !== "browser") {
+    return { ok: false, message: 'kind must be "app" or "browser"' };
+  }
   return {
     ok: true,
     input: {
@@ -138,6 +146,7 @@ export function parsePushDeviceInput(
       p256dh,
       auth,
       label: (body.label ?? "").trim().slice(0, LABEL_MAX),
+      ...(kind ? { kind } : {}),
     },
   };
 }
@@ -184,10 +193,22 @@ export function parsePhoneInput(
   };
 }
 
+// An entry with no word of its page: only Google's address is the one of a
+// browser and of our Android app.
+function kindOf(r: PushDeviceRecord | PhoneRecord): PushDeviceKind | undefined {
+  if ("secretHash" in r) return "app";
+  if (r.kind) return r.kind;
+  return new URL(r.endpoint).hostname === "fcm.googleapis.com"
+    ? undefined
+    : "browser";
+}
+
 export function toPushDevice(r: PushDeviceRecord | PhoneRecord): PushDevice {
+  const kind = kindOf(r);
   return {
     id: r.id,
     label: r.label,
+    ...(kind ? { kind } : {}),
     createdAt: r.createdAt,
     ...(r.lastFailure ? { lastFailure: r.lastFailure } : {}),
     ...("secretHash" in r && !r.address ? { noAddress: true as const } : {}),
@@ -471,6 +492,14 @@ export function createWebPushStore(
       const id = await pushDeviceId(input.endpoint);
       assertMemberOpen(userId);
       if (stillAllowed && !stillAllowed()) throw new PushDeviceRefusedError();
+      // The same registration, saved again: it is not new to its push service.
+      const before = file.devices.find(
+        (d) =>
+          d.id === id &&
+          d.userId === userId &&
+          d.p256dh === input.p256dh &&
+          d.auth === input.auth,
+      );
       const record: PushDeviceRecord = {
         id,
         userId,
@@ -478,7 +507,8 @@ export function createWebPushStore(
         p256dh: input.p256dh,
         auth: input.auth,
         label: input.label,
-        createdAt: now(),
+        ...(input.kind ? { kind: input.kind } : {}),
+        createdAt: before?.createdAt ?? now(),
       };
       write({
         ...file,

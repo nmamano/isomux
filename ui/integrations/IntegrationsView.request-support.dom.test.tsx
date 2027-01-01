@@ -39,11 +39,6 @@ const CASES = [
     "integrations.requestSupport.voice",
   ],
   [
-    "pager",
-    '[data-integrations-card="personal"]',
-    "integrations.requestSupport.pager",
-  ],
-  [
     "messages",
     '[data-integrations-card="discord"]',
     "integrations.requestSupport.messaging",

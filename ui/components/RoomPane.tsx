@@ -30,6 +30,7 @@ import {
   RoomViewLevelControl,
   RoomViewLevelLegend,
 } from "./RoomViewLevelControl.tsx";
+import { NotificationsDoor } from "./NotificationsPane.tsx";
 import { PushThisDevice } from "./PushDevicesBlock.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import {
@@ -58,6 +59,7 @@ export function RoomPane({
   closeRef,
   part,
   onPart,
+  onNotifications,
   children,
 }: {
   roomId: string;
@@ -67,6 +69,8 @@ export function RoomPane({
   // a phone; null, the part list.
   part: RoomPart | null | undefined;
   onPart: (part: RoomPart | null) => void;
+  // Opens your Notifications from Your view.
+  onNotifications?: () => void;
   children: (view: SettingsItemView<RoomPart>) => React.ReactNode;
 }) {
   const { agents, rooms, users, sessionContext, isMobile } = useAppState();
@@ -562,6 +566,7 @@ export function RoomPane({
             ) : undefined
           }
         />
+        {onNotifications && <NotificationsDoor onOpen={onNotifications} />}
       </>
     ),
   };

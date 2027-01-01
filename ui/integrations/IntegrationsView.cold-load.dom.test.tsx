@@ -73,7 +73,6 @@ describe("before the session arrives", () => {
 
   // Each tab that needs the session or the role, with a mark of its pane.
   const LATE = [
-    ["pager", '[data-testid="pager-settings"]'],
     ["api-tokens", '[data-testid="api-token-create"]'],
     ["messages", "[data-whatsapp-state]"],
     ["github", "[data-github-link]"],
@@ -126,40 +125,21 @@ describe("before the session arrives", () => {
     },
   );
 
-  // Pager's reads carry the member's name and GitHub issues' are an owner's,
-  // so neither asks before the session and the rooms are here.
-  it.each([
-    [
-      "pager",
-      ["/api/users/Ricky/pager-settings", "/api/users/Ricky/push-devices"],
-    ],
-    ["github", ["/api/office/secrets", "/api/rooms/r1/github-link"]],
-  ])("reads nothing for a held %s tab, then once", async (id, paths) => {
+  // Its reads are an owner's, so it does not ask before the session and the
+  // rooms are here.
+  it("reads nothing for a held GitHub issues tab, then once", async () => {
     const reads = () =>
       fake
-        .requests(
-          "GET",
-          /pager-settings|push-devices|office\/secrets|github-link/,
-        )
+        .requests("GET", /office\/secrets|github-link/)
         .map((call) => call.path)
         .sort();
-    const view = await open(cold(OWNER), { request: { tab: id } });
+    const view = await open(cold(OWNER), { request: { tab: "github" } });
     expect(reads()).toEqual([]);
     await arrive(view, settled);
-    expect(reads()).toEqual(paths);
-  });
-
-  // A control that leaves for one frame makes the page jump twice.
-  it("keeps the Pager card's picker in every frame", async () => {
-    const picker = (view: View) =>
-      view.container.querySelectorAll("[data-integrations-picker]").length;
-    const view = await open(cold(OWNER), { request: { tab: "pager" } });
-    const seen = [picker(view)];
-    for (const state of [sessionOnly, settled]) {
-      await arrive(view, state);
-      seen.push(picker(view));
-    }
-    expect(seen).toEqual([1, 1, 1]);
+    expect(reads()).toEqual([
+      "/api/office/secrets",
+      "/api/rooms/r1/github-link",
+    ]);
   });
 
   it("holds the API token rows of the last load from the first frame", async () => {
@@ -179,7 +159,7 @@ describe("before the session arrives", () => {
   });
 
   it("keeps the tab a member picked meanwhile, not the asked-for one", async () => {
-    const view = await open(cold(OWNER), { request: { tab: "pager" } });
+    const view = await open(cold(OWNER), { request: { tab: "messages" } });
     await tab(view, "variables");
     expect(selectedTab(view)).toBe("variables");
 
@@ -190,16 +170,16 @@ describe("before the session arrives", () => {
 
   describe("on a phone", () => {
     const listShown = (view: View) => rows(view).length > 0;
-    const pager = (view: View) =>
-      view.container.querySelector('[data-testid="pager-settings"]');
+    const messages = (view: View) =>
+      view.container.querySelector("[data-whatsapp-state]");
     const coldPhone = cold(phone);
 
     it("shows the requested tab, not the list", async () => {
-      const view = await open(coldPhone, { request: { tab: "pager" } });
+      const view = await open(coldPhone, { request: { tab: "messages" } });
       expect(listShown(view)).toBe(false);
       await arrive(view, phone);
       expect(listShown(view)).toBe(false);
-      expect(pager(view)).not.toBeNull();
+      expect(messages(view)).not.toBeNull();
     });
 
     it("shows the list to a member who asked for GitHub issues", async () => {
@@ -211,7 +191,7 @@ describe("before the session arrives", () => {
     });
 
     it("shows the list first when the tab is only remembered", async () => {
-      remember("pager");
+      remember("messages");
       const view = await open(coldPhone);
       expect(listShown(view)).toBe(true);
       await arrive(view, phone);
@@ -219,7 +199,7 @@ describe("before the session arrives", () => {
     });
 
     it("stays on the list when the member went back to it", async () => {
-      const view = await open(coldPhone, { request: { tab: "pager" } });
+      const view = await open(coldPhone, { request: { tab: "messages" } });
       await click(view.container.querySelector("[data-integrations-back]"));
       expect(listShown(view)).toBe(true);
       await arrive(view, phone);

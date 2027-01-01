@@ -32,6 +32,9 @@ import { MemberClosedError } from "../../member-removal.ts";
 export interface PushDevicesDeps {
   store: WebPushStore;
   sendTest(userId: string, deviceId: string): Promise<PushTestRes | null>;
+  // A device or phone of the member is saved (server/push-start.ts). Never
+  // throws.
+  deviceOn(userId: string): void;
 }
 
 // Every failure is answered here, never rethrown: the executor logs a thrown
@@ -81,6 +84,7 @@ export function pushDevicesHandlers(
           parsed.input,
           atWrite.stillAllowed,
         );
+        deps.deviceOn(userId);
         return ok(toPushDevice(record));
       } catch (err) {
         const refused = atWrite.refusal();
@@ -103,6 +107,7 @@ export function pushDevicesHandlers(
           parsed.input,
           atWrite.stillAllowed,
         );
+        deps.deviceOn(userId);
         return ok(toPushDevice(record));
       } catch (err) {
         const refused = atWrite.refusal();

@@ -580,7 +580,7 @@ export function pushDeviceOffView(
   const choices = isMember ? pushChoices(fetched, s) : null;
   const chosen = pushChosen(choices, pushPick);
   const label = (d: { label: string }) => d.label || t("push.settings.unnamed");
-  const name = t("push.settings.switch");
+  const name = t("settings.part.notifications");
   const reading = isMember && !choices && readEnded !== read;
   const only = choices?.length === 1 ? label(choices[0]) : null;
   return {

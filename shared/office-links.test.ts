@@ -1,7 +1,6 @@
 // The office pages an ask can link to: one per page, one per Integrations tab,
 // and the Automations tabs and Settings sections that Isomux's own asks name
-// (task aecb79f9), matched exactly. Pager and API tokens are Integrations tabs since task
-// db800fd8, so an ask can link to them.
+// (task aecb79f9), matched exactly.
 
 import { describe, it, expect } from "bun:test";
 import { readFileSync } from "fs";
@@ -12,6 +11,7 @@ import {
   INTEGRATIONS_TABS,
   OFFICE_LINK_PATHS,
   OFFICE_PAGES,
+  SETTINGS_SECTIONS,
   askLinkFor,
   officeLinkFor,
   outsideLinkFor,
@@ -40,6 +40,10 @@ describe("office links", () => {
       "/automations/webhooks": { page: "cronjobs", automationsTab: "webhooks" },
       "/automations/runs": { page: "cronjobs", automationsTab: "runs" },
       "/settings/sign-in": { page: "settings", settingsSection: "signIn" },
+      "/settings/notifications": {
+        page: "settings",
+        settingsSection: "notifications",
+      },
       "/settings/mail": { page: "settings", settingsSection: "mail" },
       "/settings/storage": { page: "settings", settingsSection: "storage" },
       "/settings/enterprise": {
@@ -66,6 +70,16 @@ describe("office links", () => {
       tab: "messages",
     });
     expect(INTEGRATIONS_TABS as readonly string[]).not.toContain("messaging");
+  });
+
+  // Task 04db1d0c: the Pager tab is gone. Stored asks and older agents still
+  // send its path.
+  it("keep /integrations/pager as a link to Settings > You > Notifications", () => {
+    expect(OFFICE_LINK_PATHS).toContain("/integrations/pager");
+    expect(officeLinkFor("/integrations/pager")).toEqual(
+      officeLinkFor("/settings/notifications"),
+    );
+    expect(INTEGRATIONS_TABS as readonly string[]).not.toContain("pager");
   });
 
   it("refuse anything else, exactly", () => {
@@ -215,14 +229,19 @@ describe("the ask-links reference", () => {
     const canonical = (path: string) => {
       const link = officeLinkFor(path)!;
       if (link.tab) return `/integrations/${link.tab}`;
-      return link.automationsTab || link.settingsSection
-        ? path
-        : pathForPage(link.page);
+      if (link.settingsSection) {
+        const [segment] = Object.entries(SETTINGS_SECTIONS).find(
+          ([, section]) => section === link.settingsSection,
+        )!;
+        return `/settings/${segment}`;
+      }
+      return link.automationsTab ? path : pathForPage(link.page);
     };
     const taught = OFFICE_LINK_PATHS.filter((path) => canonical(path) === path);
     expect(OFFICE_LINK_PATHS.filter((p) => !taught.includes(p))).toEqual([
       "/inbox/pages",
       "/integrations/messaging",
+      "/integrations/pager",
     ]);
     expect(
       listed

@@ -571,6 +571,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.sidebar.updates": "Updates",
   "settings.sidebar.move": "Move office",
   "settings.sidebar.enterprise": "Enterprise",
+  "settings.part.notifications": "Notifications",
   "settings.part.signIn": "Sign-in",
   "settings.part.agents": "Agents",
   "settings.part.general": "General",
@@ -5066,7 +5067,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.report.leftBehind.computer":
     "Pair each computer again in Integrations → Computer Use. Where the companion still runs, select Unpair this computer in its menu first.",
   "officeMove.report.leftBehind.push":
-    "Turn Notifications on again on each device, in Integrations → Pager.",
+    "Turn Notifications on again on each device, in Settings → You → Notifications.",
   "officeMove.report.leftBehind.mail":
     "This office cannot send mail yet: set it up in Settings → Office → Mail.",
   "officeMove.report.leftBehind.sshKeys":
@@ -6449,15 +6450,48 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This is a demo - your message was not actually sent to Claude. To use Isomux for real, follow the setup instructions at [isomux.com](https://isomux.com).",
   "demo.receptionistReply":
     "Welcome to the lobby. In a real office I answer questions about Isomux and about this office. This is a demo, so nothing was sent to a model.",
-  // Integrations → Pager (server/pager-settings.ts) and the delivery
+  // Settings → You → Notifications (server/pager-settings.ts) and the delivery
   // failure classes (server/pager-delivery.ts).
-  "settings.sidebar.pager": "Pager",
-  "pager.settings.intro":
-    "Agents page you when they need you. Pages show in your Inbox and reach the places below.",
-  "pager.settings.introTheirs":
-    "Pages for {member} show in their Inbox and reach the places below.",
-  "pager.settings.thisDevice": "This device",
-  "pager.settings.discord": "Discord",
+  "notifications.devices": "Devices",
+  "notifications.whatRings": "What rings on them",
+  "notifications.whatRingsTheirs": "What rings on {member}'s devices",
+  "notifications.off": "Off",
+  "notifications.once": "Only the first while you are away",
+  "notifications.onceTheirs": "Only the first while they are away",
+  "notifications.pages": "Pages",
+  "notifications.pagesHint": "An agent or the office needs you now.",
+  "notifications.pagesHintTheirs": "An agent or the office needs them now.",
+  "notifications.repeatEvery": "Repeat every {count} min",
+  "notifications.repeatHourly": "Repeat every hour",
+  "notifications.repeatEveryHours": "Repeat every {count} hours",
+  "notifications.repeatNever": "Do not repeat",
+  "notifications.discord": "Also to Discord",
+  "notifications.discordSetUp": "Set up",
+  "notifications.discordChange": "Change",
+  "notifications.asks": "Inbox asks",
+  "notifications.asksHint":
+    "An agent asks you something or waits for your permission. Rings after 2 minutes, if you have not seen it.",
+  "notifications.asksHintTheirs":
+    "An agent asks them something or waits for their permission. Rings after 2 minutes, if they have not seen it.",
+  "notifications.asksEvery": "Every ask",
+  "notifications.asksUrgent": "Only P0 asks and permission questions",
+  "notifications.asksThen":
+    "Then silent until you open the Inbox, for 4 hours at most. P0 asks always ring.",
+  "notifications.asksThenTheirs":
+    "Then silent until they open the Inbox, for 4 hours at most. P0 asks always ring.",
+  "notifications.messages": "Messages from members",
+  "notifications.messagesHint": "1:1 chats.",
+  "notifications.messagesEvery": "Every message",
+  "notifications.messagesThen":
+    "Then silent until you open the chat, for 4 hours at most.",
+  "notifications.answers": "Agents' answers",
+  "notifications.answersHint":
+    "To your own messages. Silent while you use that chat.",
+  "notifications.answersEvery": "Every answer",
+  "notifications.answersThen":
+    "Then silent until you open Isomux, for 4 hours at most.",
+  "notifications.answersRooms":
+    "Each switch is the room's Push level in Rooms.",
   "pager.settings.webhook": "Webhook URL",
   "pager.settings.webhookHint":
     "In Discord: the channel's settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.",
@@ -6468,21 +6502,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Pages mention you, so Discord notifies you. In Discord: User Settings → Advanced → Developer Mode, then right-click your name (long-press on a phone) → Copy User ID.",
   "pager.settings.userIdHintTheirs":
     "Pages mention {member}, so Discord notifies them. In Discord: User Settings → Advanced → Developer Mode, then right-click {member}'s name (long-press on a phone) → Copy User ID.",
-  "pager.settings.askRings": "New asks",
-  "pager.settings.askRingsOnce": "Ring once",
-  "pager.settings.askRingsEvery": "Every ask rings",
-  "pager.settings.askRingsHint":
-    "Ring once: after a ring, new asks stay silent until the Inbox is opened, for 4 hours at most. P0 asks always ring.",
-  "pager.settings.repeat": "Repeat an open page",
-  "pager.settings.repeatNever": "Never",
-  "pager.settings.repeatEvery": "Every {count} min",
   "pager.settings.phoneHint":
     "On your phone, keep Discord notifications on for this server, at least for @mentions.",
-  "pager.settings.repeatEveryHours.other": "Every {count} hours",
-  "pager.settings.repeatEveryHours.one": "Every {count} hour",
   "pager.settings.webhookSaved": "Saved",
   "pager.settings.saved": "Saved.",
-  "pager.settings.loadFailed": "Could not load the pager settings.",
+  "pager.settings.loadFailed": "Could not load the notification settings.",
   "pager.settings.test": "Send test page",
   "pager.settings.testSent": "Test page sent.",
   "pager.settings.testFailed": "Test page not sent: {reason}.",
@@ -6538,7 +6562,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "push.turnEnd.title": "{agent} finished",
   "push.permission.title": "{agent} waits for your permission",
   "push.ask.more": "+{count} more",
-  "push.settings.switch": "Notifications",
+  "push.settings.switch": "Notifications on this device",
   "push.settings.test": "Send test notification",
   "push.settings.testSent": "Test notification sent.",
   "push.settings.testFailed": "Test notification not sent: {reason}.",
@@ -6555,8 +6579,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "push.settings.refused":
     "Google refused notifications for this app. Try Chrome on this phone instead.",
   "push.settings.failed": "Could not change notifications on this device.",
-  "push.settings.otherDevices": "Other devices ({count})",
-  "push.settings.remove": "Remove",
+  "push.settings.thisDevice": "this device",
+  "push.settings.inApp": "{device} (app)",
+  "push.settings.inBrowser": "{device} (browser)",
+  "push.settings.turnOff": "Turn off",
+  "push.settings.twice": "If it is this phone, each notification rings twice.",
+  "push.settings.addDevice": "To add a device, open this page on it.",
   "push.settings.unnamed": "Unnamed device",
   "push.failure.gone": "subscription expired",
   "push.failure.rejected": "the push service rejected it",

@@ -1,5 +1,5 @@
 // The Integrations sidebar (task db800fd8): the tabs became the Settings
-// sidebar, and Pager and API tokens moved here from Settings. Both are the
+// sidebar, and API tokens moved here from Settings. Both are the
 // viewer's own, so they need a session and never follow the member picker. On
 // a phone the list shows first, like Settings.
 
@@ -37,7 +37,7 @@ const noSession = { ...OWNER, sessionContext: null } as unknown as typeof OWNER;
 const phone = { ...OWNER, isMobile: true };
 
 describe("the sidebar", () => {
-  it("lists the tabs in order, the viewer's own (Pager, API tokens, Messages) last, and selects by row", async () => {
+  it("lists the tabs in order, the viewer's own (API tokens, Messages) last, and selects by row", async () => {
     const view = await open();
     // GitHub issues is an owner's tab; where it sits is not this test's.
     expect(rows(view).filter((id) => id !== "github")).toEqual([
@@ -48,7 +48,6 @@ describe("the sidebar", () => {
       "voice",
       "browser",
       "computer",
-      "pager",
       "api-tokens",
       "messages",
     ]);
@@ -84,18 +83,24 @@ describe("the sidebar", () => {
     expect(fake.requests("GET", "/api/me/api-tokens")).toHaveLength(1);
   });
 
-  it("opens on a requested Pager tab", async () => {
+  it("opens on a requested tab of the viewer's own", async () => {
     window.localStorage.setItem(TAB_KEY, "secrets");
-    const view = await open(OWNER, { request: { tab: "pager" } });
-    expect(selectedTab(view)).toBe("pager");
+    const view = await open(OWNER, { request: { tab: "api-tokens" } });
+    expect(selectedTab(view)).toBe("api-tokens");
     expect(
-      view.container.querySelector('[data-testid="pager-settings"]'),
+      view.container.querySelector('[data-testid="api-token-create"]'),
     ).not.toBeNull();
+  });
+
+  // Task 04db1d0c: its settings are on Settings > You > Notifications.
+  it("opens Model providers when this device remembers the Pager tab of before", async () => {
+    window.localStorage.setItem(TAB_KEY, "pager");
+    expect(selectedTab(await open())).toBe("providers");
   });
 });
 
 describe("without a session", () => {
-  it("has no Pager, API tokens or WhatsApp row, and asks for none", async () => {
+  it("has no API tokens or Messages row, and asks for none", async () => {
     const view = await open(noSession);
     // GitHub issues is an owner's: drawn disabled (task 3d517a07).
     expect(rows(view)).toEqual([
@@ -113,13 +118,11 @@ describe("without a session", () => {
         '[data-integrations-tab="github"]',
       )?.disabled,
     ).toBe(true);
-    expect(
-      fake.requests("GET", /pager-settings|api-tokens|whatsapp/),
-    ).toHaveLength(0);
+    expect(fake.requests("GET", /api-tokens|whatsapp/)).toHaveLength(0);
   });
 
-  it("falls back to Model providers from a remembered or requested Pager or API tokens tab", async () => {
-    window.localStorage.setItem(TAB_KEY, "pager");
+  it("falls back to Model providers from a remembered or requested tab that needs one", async () => {
+    window.localStorage.setItem(TAB_KEY, "messages");
     const remembered = await open(noSession);
     expect(selectedTab(remembered)).toBe("providers");
     expect(cards(remembered)).toBe(2);
@@ -140,7 +143,7 @@ describe("on a phone", () => {
   it("shows the list first, a row opens its tab, and the back row returns to the list", async () => {
     let closed = 0;
     const view = await open(phone, { onClose: () => closed++ });
-    expect(rows(view)).toHaveLength(11);
+    expect(rows(view)).toHaveLength(10);
     expect(cards(view)).toBe(0);
     expect(back(view)).toBeNull();
 
@@ -151,7 +154,7 @@ describe("on a phone", () => {
     expect(window.localStorage.getItem(TAB_KEY)).toBe("secrets");
 
     await click(back(view));
-    expect(rows(view)).toHaveLength(11);
+    expect(rows(view)).toHaveLength(10);
     expect(cards(view)).toBe(0);
 
     // Escape on a tab goes back to the list, not out of the page.
@@ -160,7 +163,7 @@ describe("on a phone", () => {
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "Escape" });
     });
-    expect(rows(view)).toHaveLength(11);
+    expect(rows(view)).toHaveLength(10);
     expect(cards(view)).toBe(0);
     expect(closed).toBe(0);
   });
@@ -194,7 +197,7 @@ describe("on a phone", () => {
     await act(async () => {
       fireEvent.keyDown(revoke, { key: "Escape" });
     });
-    expect(rows(view)).toHaveLength(11);
+    expect(rows(view)).toHaveLength(10);
     expect(fake.requests("DELETE", "/api/me/api-tokens/tok1")).toHaveLength(0);
   });
 

@@ -179,19 +179,19 @@ describe("a pack without environment", () => {
 // (task 482193cb).
 it("a cold load on a requested tab the pack lacks falls back to the remembered tab, and keeps it remembered", async () => {
   window.localStorage.setItem("isomux-integrations-tab", "variables");
-  const settled = memberWith(allBut("pager"));
+  const settled = memberWith(allBut("voice"));
   const session = {
     ...settled,
     hasReceivedInitialState: false,
     users: new Map(),
   } as typeof settled;
   const before = { ...session, sessionContext: null } as typeof settled;
-  const view = await open(before, { request: { tab: "pager" } });
+  const view = await open(before, { request: { tab: "voice" } });
   for (const state of [session, settled])
     await act(async () => {
       view.rerender(page(state));
     });
-  expect(tabsShown(view)).not.toContain("pager");
+  expect(tabsShown(view)).not.toContain("voice");
   expect(selectedTab(view)).toBe("variables");
   expect(window.localStorage.getItem("isomux-integrations-tab")).toBe(
     "variables",
@@ -201,7 +201,6 @@ it("a cold load on a requested tab the pack lacks falls back to the remembered t
 describe("a pack without one area", () => {
   it.each([
     ["voice", ["voice"]],
-    ["pager", ["pager"]],
     // Browser Use and Computer Use both pair a device for the member's agents.
     ["agents", ["browser", "computer"]],
   ])("without %s hides only the tabs %p", async (area, hidden) => {
@@ -485,41 +484,6 @@ describe("a pack that gives an area at read only", () => {
       );
     },
   );
-
-  it("the Pager tab at pager read shows the saved settings in disabled fields and has no write control", async () => {
-    fake.pagers.set("stephen", {
-      webhookUrlMasked: "https://discord.com/api/webhooks/…1234",
-      discordUserId: "4242",
-      repeatMinutes: 5,
-    });
-    const writes = [
-      '[data-testid="pager-save"]',
-      '[data-testid="pager-test"]',
-      '[data-testid="pager-webhook-remove"]',
-    ];
-    const fields = [
-      '[data-testid="pager-webhook"]',
-      '[data-testid="pager-user-id"]',
-      '[data-testid="pager-repeat"]',
-    ];
-    await bothLevels("pager", "pager", (view, level) => {
-      expect(
-        present(view, ['[data-testid="pager-webhook-current"]', ...fields]),
-      ).toEqual(['[data-testid="pager-webhook-current"]', ...fields]);
-      expect(
-        view.container.querySelector<HTMLInputElement>(
-          '[data-testid="pager-user-id"]',
-        )!.value,
-      ).toBe("4242");
-      expect(
-        fields.filter(
-          (selector) =>
-            view.container.querySelector<HTMLInputElement>(selector)!.disabled,
-        ),
-      ).toEqual(level === "write" ? [] : fields);
-      expect(present(view, writes)).toEqual(level === "write" ? writes : []);
-    });
-  });
 
   it("the Browser tab at agents read lists the browsers and the update download, with no pairing, setup, unpair or reload", async () => {
     // Two out-of-date browsers: one has the new files (Reload), one needs

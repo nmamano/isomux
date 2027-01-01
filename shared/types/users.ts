@@ -29,6 +29,8 @@ export type NotifRoomsSetting = string[];
 
 export type UserRole = "owner" | "member";
 
+export type PushStart = "kept" | "raised";
+
 export interface UserRecord {
   id: string; // stable 8-char hex; the storage key in users.json
   name: string; // display case, e.g. "Nil"; case-insensitively unique
@@ -76,6 +78,11 @@ export interface UserRecord {
   // (server/web-push-delivery.ts). Independent of notifRooms, and held within
   // the shown rooms by the same clamp. Defaults to `[]`.
   pushRooms: string[];
+  // How the member's notifications began (server/push-start.ts). "raised": the
+  // first device took the rooms on their tab bar to Push, and a later room
+  // starts there too. "kept": they had a device or a room at Push before.
+  // Absent: no device yet. Only the server writes it.
+  pushStart?: PushStart;
   // Self-described member profile prompt. Auto-injected into the system
   // prompt of every agent owned by this user, so the agent has standing
   // context about who its owner is. Other agents can also look up this

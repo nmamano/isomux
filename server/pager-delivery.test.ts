@@ -153,15 +153,21 @@ afterEach(() => {
   restoreConsole();
 });
 
+const RINGS = {
+  pagesRing: true,
+  askRings: "once",
+  messageRings: "every",
+  answerRings: "every",
+} as const;
 const WITH_WEBHOOK: PagerMemberSettings = {
   repeatMinutes: PAGER_DEFAULT_REPEAT_MINUTES,
-  askRings: "once",
+  ...RINGS,
   webhookUrl: URL_,
   discordUserId: DISCORD_ID,
 };
 const NO_WEBHOOK: PagerMemberSettings = {
   repeatMinutes: 5,
-  askRings: "once",
+  ...RINGS,
 };
 
 function setup(
@@ -946,5 +952,60 @@ describe("pager delivery: a paused member", () => {
       .sort();
     expect(sent).toEqual(["closed", "fresh", "known"]);
     expect(s.store.get(known.id)!.delivery.sends).toBe(2);
+  });
+});
+
+// The member's Pages are Off (task 04db1d0c).
+describe("pager delivery: pages off", () => {
+  const pages = (s: ReturnType<typeof setup>, on: boolean) => {
+    s.state.settings = { ...s.state.settings, pagesRing: on };
+    s.svc.rescheduleMember("u1");
+  };
+
+  it("sends no page, repeat or resolved message, also after a restart; a test still goes", async () => {
+    const s = setup();
+    const known = s.raise("known", { key: "known" });
+    const closed = s.raise("closed", { key: "closed" });
+    await s.time.advance(GAP);
+    expect(s.net.calls).toHaveLength(2);
+    pages(s, false);
+    const fresh = s.raise("fresh", { key: "fresh" });
+    s.store.resolve(closed.id, "Morgan");
+    await s.time.advance(60 * MIN);
+    s.restart();
+    await s.time.advance(60 * MIN);
+    expect(s.net.calls).toHaveLength(2);
+    // Nobody tried, so it is no failure.
+    expect(s.store.get(fresh.id)!.delivery.lastFailure).toBeUndefined();
+    expect(await s.svc.sendTest("u1")).toEqual({ delivered: true });
+
+    // On again: the open pages go on. A page that was resolved meanwhile is
+    // news of the past.
+    s.net.calls.length = 0;
+    pages(s, true);
+    await s.time.advance(4 * GAP);
+    const sent = s.net.calls.map((c) =>
+      ["known", "closed", "fresh"].find((t) =>
+        JSON.stringify(c.body).includes(t),
+      ),
+    );
+    expect(sent.sort()).toEqual(["fresh", "known"]);
+    expect(s.store.get(known.id)!.delivery.sends).toBe(2);
+    // Nothing is owed for it, so it left memory for the archive.
+    expect((await s.anyPage(closed.id))!.delivery.resolvedNotice).toBe("done");
+    expect(s.store.get(closed.id)).toBeNull();
+  });
+
+  it("stops what waits in the queue", async () => {
+    const s = setup();
+    const release = s.net.hold();
+    s.raise("first", { key: "first" });
+    s.raise("second", { key: "second" });
+    await settle();
+    expect(s.net.calls).toHaveLength(1);
+    pages(s, false);
+    release();
+    await s.time.advance(60 * MIN);
+    expect(s.net.calls).toHaveLength(1);
   });
 });

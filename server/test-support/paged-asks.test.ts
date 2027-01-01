@@ -507,6 +507,8 @@ describe("a paged ask's alarm on Discord and Web Push", () => {
     const w = await world();
     const pat = await device(w, w.pat, 1);
     const nil = await device(w, w.nil, 2);
+    // The agent's answer to the reply is turn-end-push.test.ts.
+    updateUserById(w.pat.id, { pushRooms: [] });
     const made = await opened(w, {
       text: "Restart the box?",
       member: w.pat.username,

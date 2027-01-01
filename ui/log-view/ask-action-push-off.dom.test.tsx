@@ -1,7 +1,8 @@
 // A push-device-off ask's card (task e45ae707): the member's devices whose
 // name holds what the agent gave. One is picked for the member, of several
 // they pick one, and Apply sends its id. When it is this browser, the card
-// also ends the browser's own subscription, as the Pager page does.
+// also ends the browser's own subscription, as the Notifications page
+// does.
 import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -14,6 +15,7 @@ const { memberAsk, mount, seeded } =
   await import("../test-support/ask-action-fixture.tsx");
 const { pick: pickOne, pickValues } =
   await import("../test-support/ask-pick.ts");
+const { en } = await import("../../shared/i18n/en.ts");
 const { pushDeviceId, base64UrlDecode } =
   await import("../../shared/web-push.ts");
 
@@ -139,6 +141,8 @@ it("one device that matches is picked for the member: Apply asks again, then sen
   const { view, block, apply } = await card(off("iphone"));
   await waitFor(() => expect(block().textContent).toContain("Morgan's iPhone"));
   expect(block().textContent).not.toContain("iPad");
+  // The device is not this one: the name of this device's switch is wrong here.
+  expect(block().textContent).not.toContain(en["push.settings.switch"]);
   await runTwice(apply);
   expect(posts).toEqual(sent("dev-phone") as never);
   await act(() => new Promise<void>((r) => setTimeout(r, 20)));

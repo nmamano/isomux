@@ -74,7 +74,7 @@ const LINKS: Partial<Record<CopyRow["kind"], string>> = {
   "telegram-bot": "/integrations/messages",
   whatsapp: "/integrations/messages",
   gmail: "/integrations/messages",
-  "pager-webhook": "/integrations/pager",
+  "pager-webhook": "/settings/notifications",
   "api-token": "/integrations/api-tokens",
   browser: "/integrations/browser",
   computer: "/integrations/computer",

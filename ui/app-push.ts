@@ -125,7 +125,13 @@ async function look(
   if (signedOut()) return off;
   let { devices } = data;
   const listed = devices.find((d) => d.id === id);
-  if (listed && "secretHash" in device && isNewAddress(device, listed)) {
+  if (
+    listed &&
+    ("secretHash" in device
+      ? isNewAddress(device, listed)
+      : // An entry from before the office knew what holds it.
+        listed.kind === undefined)
+  ) {
     try {
       const saved = await save(path, device);
       devices = devices.map((d) => (d === listed ? saved : d));
@@ -207,7 +213,11 @@ function save(path: string, here: Here): Promise<PushDevice> {
   return apiFetch<PushDevice>(
     "POST",
     "secretHash" in here ? "/api/me/push-phone" : path,
-    { ...here, label: getDevice() ?? here.label },
+    {
+      ...here,
+      label: getDevice() ?? here.label,
+      ...("secretHash" in here ? {} : { kind: "app" }),
+    },
   );
 }
 

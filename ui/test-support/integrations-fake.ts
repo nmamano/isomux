@@ -322,7 +322,10 @@ export class IntegrationsFake {
               webhookUrlMasked: null,
               discordUserId: null,
               repeatMinutes: 5,
+              pagesRing: true,
               askRings: "once",
+              messageRings: "every",
+              answerRings: "every",
             }),
         ...store.get(who),
       };

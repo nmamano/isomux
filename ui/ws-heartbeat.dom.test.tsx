@@ -100,6 +100,48 @@ it("opens the office socket with the summary task board flag", () => {
   });
 });
 
+// Task 04db1d0c: the office knows by it if the member is at this page
+// (server/presence.ts).
+it("a ping says how long ago the last input was, and a hidden page's says nothing", () => {
+  const saved = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  let hidden = false;
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => (hidden ? "hidden" : "visible"),
+  });
+  try {
+    withFakeSocket((sockets) => {
+      ws.connect(() => {});
+      const s = sockets[0];
+      open(s);
+      const ago = () =>
+        s.sent
+          .map((d) => JSON.parse(d) as { type: string; inputAgoMs?: number })
+          .filter((d) => d.type === "ping")
+          .at(-1)?.inputAgoMs;
+      const next = () => {
+        jest.advanceTimersByTime(25_000);
+        s.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+      };
+      jest.advanceTimersByTime(5_000);
+      window.dispatchEvent(new Event("keydown"));
+      jest.advanceTimersByTime(20_000);
+      expect(ago()).toBe(20_000);
+      s.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+      next();
+      expect(ago()).toBe(45_000);
+      hidden = true;
+      next();
+      expect(pings(s)).toBe(3);
+      expect(ago()).toBeUndefined();
+    });
+  } finally {
+    if (saved) Object.defineProperty(document, "visibilityState", saved);
+    else
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+  }
+});
+
 it("a frame that arrives during the pong grace keeps the socket", () => {
   withFakeSocket((sockets) => {
     ws.connect(() => {});

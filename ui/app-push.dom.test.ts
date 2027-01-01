@@ -139,6 +139,38 @@ describe("a new address of the phone", () => {
   });
 });
 
+// Task 04db1d0c: the list tells our app from a browser. An entry from before
+// that does not say it, and the app's page is the one that knows.
+describe("an entry of this phone that does not say what it is", () => {
+  it("is saved once more as the app's, with no press, and then left alone", async () => {
+    phone.address = "a";
+    await office.has("a");
+    await office.has("laptop");
+    for (const device of office.lists.ana) delete device.kind;
+    expect(await lookId()).toBe(await idOf("a"));
+    expect(writes()).toEqual(["POST"]);
+    expect(office.saved[0]?.kind).toBe("app");
+    // The laptop's entry is not this page's to change.
+    expect(office.lists.ana.map(({ kind }) => kind).sort()).toEqual([
+      "app",
+      undefined,
+    ] as never);
+    await lookId();
+    expect(writes()).toEqual(["POST"]);
+  });
+
+  it("stays on when that save fails, and the next look tries again", async () => {
+    phone.address = "a";
+    await office.has("a");
+    delete office.lists.ana[0].kind;
+    office.down = "POST";
+    expect(await lookId()).toBe(await idOf("a"));
+    office.down = null;
+    expect(await lookId()).toBe(await idOf("a"));
+    expect(office.lists.ana).toMatchObject([{ kind: "app" }]);
+  });
+});
+
 describe("a phone that is in no list of the member", () => {
   // The office's answer to the save got lost, or the page closed before it.
   it("shows as on when the office has it, and its next address goes in by itself", async () => {

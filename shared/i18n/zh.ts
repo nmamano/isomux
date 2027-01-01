@@ -530,6 +530,7 @@ export const zh: Catalog = {
   "settings.sidebar.updates": "更新",
   "settings.sidebar.move": "迁移办公室",
   "settings.sidebar.enterprise": "企业",
+  "settings.part.notifications": "通知",
   "settings.part.signIn": "登录",
   "settings.part.agents": "智能体",
   "settings.part.general": "常规",
@@ -4691,7 +4692,7 @@ export const zh: Catalog = {
   "officeMove.report.leftBehind.computer":
     "请在“集成 → 电脑使用”中重新配对每台电脑。如果伴侣程序仍在运行，请先在它的菜单中选择 Unpair this computer。",
   "officeMove.report.leftBehind.push":
-    "请在每台设备上的“集成 → 呼叫”中重新打开通知。",
+    "请在每台设备上的“设置 → 你 → 通知”中重新打开通知。",
   "officeMove.report.leftBehind.mail":
     "这个办公室还不能发送邮件：请在“设置 → 办公室 → 邮件”中设置。",
   "officeMove.report.leftBehind.sshKeys":
@@ -5908,13 +5909,42 @@ export const zh: Catalog = {
     "这是演示，消息并未实际发送给 Claude。要正式使用 Isomux，请按照 [isomux.com](https://isomux.com) 上的设置说明操作。",
   "demo.receptionistReply":
     "欢迎来到大厅。在真实办公室中，我会回答有关 Isomux 和此办公室的问题。这是演示，没有向模型发送任何内容。",
-  "settings.sidebar.pager": "呼叫",
-  "pager.settings.intro":
-    "智能体需要你时会呼叫你。呼叫显示在你的收件箱中，并发送到下面的位置。",
-  "pager.settings.introTheirs":
-    "给 {member} 的呼叫显示在 {member} 的收件箱中，并发送到下面的位置。",
-  "pager.settings.thisDevice": "此设备",
-  "pager.settings.discord": "Discord",
+  "notifications.devices": "设备",
+  "notifications.whatRings": "什么会响铃",
+  "notifications.whatRingsTheirs": "什么会在 {member} 的设备上响铃",
+  "notifications.off": "关闭",
+  "notifications.once": "只在你离开时响第一次",
+  "notifications.onceTheirs": "只在对方离开时响第一次",
+  "notifications.pages": "呼叫",
+  "notifications.pagesHint": "智能体或办公室现在需要你。",
+  "notifications.pagesHintTheirs": "智能体或办公室现在需要对方。",
+  "notifications.repeatEvery": "每 {count} 分钟重复",
+  "notifications.repeatHourly": "每小时重复",
+  "notifications.repeatEveryHours": "每 {count} 小时重复",
+  "notifications.repeatNever": "不重复",
+  "notifications.discord": "也发送到 Discord",
+  "notifications.discordSetUp": "设置",
+  "notifications.discordChange": "更改",
+  "notifications.asks": "收件箱请示",
+  "notifications.asksHint":
+    "智能体向你请示或等待你的许可。如果你没有看到，2 分钟后响铃。",
+  "notifications.asksHintTheirs":
+    "智能体向对方请示或等待对方的许可。如果对方没有看到，2 分钟后响铃。",
+  "notifications.asksEvery": "每个请示",
+  "notifications.asksUrgent": "仅 P0 请示和许可询问",
+  "notifications.asksThen":
+    "之后保持静音，直到你打开收件箱，最长 4 小时。P0 请示始终会响。",
+  "notifications.asksThenTheirs":
+    "之后保持静音，直到对方打开收件箱，最长 4 小时。P0 请示始终会响。",
+  "notifications.messages": "成员的消息",
+  "notifications.messagesHint": "一对一聊天。",
+  "notifications.messagesEvery": "每条消息",
+  "notifications.messagesThen": "之后保持静音，直到你打开该聊天，最长 4 小时。",
+  "notifications.answers": "智能体的回复",
+  "notifications.answersHint": "针对你自己的消息。你使用该聊天时保持静音。",
+  "notifications.answersEvery": "每条回复",
+  "notifications.answersThen": "之后保持静音，直到你打开 Isomux，最长 4 小时。",
+  "notifications.answersRooms": "每个开关就是该房间在“房间”中的推送级别。",
   "pager.settings.webhook": "Webhook URL",
   "pager.settings.webhookHint":
     "在 Discord 中：频道设置 → 整合 → Webhooks → 新 Webhook → 复制 Webhook URL。",
@@ -5925,21 +5955,11 @@ export const zh: Catalog = {
     "呼叫会提及你，让 Discord 通知你。在 Discord 中：用户设置 → 高级 → 开发者模式，然后右键点击你的名字（手机上长按）→ 复制用户 ID。",
   "pager.settings.userIdHintTheirs":
     "呼叫会提及 {member}，让 Discord 通知 {member}。在 Discord 中：用户设置 → 高级 → 开发者模式，然后右键点击 {member} 的名字（手机上长按）→ 复制用户 ID。",
-  "pager.settings.askRings": "新请示",
-  "pager.settings.askRingsOnce": "只响一次",
-  "pager.settings.askRingsEvery": "每个请示都响",
-  "pager.settings.askRingsHint":
-    "只响一次：响过一次后，在打开收件箱之前新请示保持静音，最长 4 小时。P0 请示始终会响。",
-  "pager.settings.repeat": "重复发送未处理的呼叫",
-  "pager.settings.repeatNever": "从不",
-  "pager.settings.repeatEvery": "每 {count} 分钟",
   "pager.settings.phoneHint":
     "在手机上，为此服务器保持 Discord 通知开启，至少开启 @提及 通知。",
-  "pager.settings.repeatEveryHours.other": "每 {count} 小时",
-  "pager.settings.repeatEveryHours.one": "每 {count} 小时",
   "pager.settings.webhookSaved": "已保存",
   "pager.settings.saved": "已保存。",
-  "pager.settings.loadFailed": "无法加载呼叫设置。",
+  "pager.settings.loadFailed": "无法加载通知设置。",
   "pager.settings.test": "发送测试呼叫",
   "pager.settings.testSent": "测试呼叫已发送。",
   "pager.settings.testFailed": "测试呼叫未发送：{reason}。",
@@ -5990,7 +6010,7 @@ export const zh: Catalog = {
   "push.turnEnd.title": "{agent} 已完成",
   "push.permission.title": "{agent} 正在等待你的许可",
   "push.ask.more": "还有 {count} 个",
-  "push.settings.switch": "通知",
+  "push.settings.switch": "此设备上的通知",
   "push.settings.test": "发送测试通知",
   "push.settings.testSent": "测试通知已发送。",
   "push.settings.testFailed": "测试通知未发送：{reason}。",
@@ -6004,8 +6024,12 @@ export const zh: Catalog = {
   "push.settings.refused":
     "Google 拒绝了本应用的通知。请改用此手机上的 Chrome。",
   "push.settings.failed": "无法更改此设备上的通知。",
-  "push.settings.otherDevices": "其他设备（{count}）",
-  "push.settings.remove": "移除",
+  "push.settings.thisDevice": "此设备",
+  "push.settings.inApp": "{device}（应用）",
+  "push.settings.inBrowser": "{device}（浏览器）",
+  "push.settings.turnOff": "关闭",
+  "push.settings.twice": "如果它就是这部手机，每条通知会响两次。",
+  "push.settings.addDevice": "要添加设备，请在该设备上打开此页面。",
   "push.settings.unnamed": "未命名设备",
   "push.failure.gone": "订阅已过期",
   "push.failure.rejected": "推送服务拒绝了它",

@@ -16,14 +16,17 @@ import type { IntegrationsTab } from "../../shared/office-links.ts";
 import { Data } from "../components/Data.tsx";
 import { hintText } from "./kit.tsx";
 
-// The kind of change each tab shows.
-const TAB_KIND: Partial<Record<IntegrationsTab, IntegrationChangeKind>> = {
+// Where the list shows: an Integrations tab, or your Notifications.
+type ChangesPlace = IntegrationsTab | "notifications";
+
+// The kind of change each place shows.
+const TAB_KIND: Partial<Record<ChangesPlace, IntegrationChangeKind>> = {
   providers: "provider",
   mcp: "mcp",
   secrets: "secret",
   variables: "variable",
   voice: "voice",
-  pager: "pager",
+  notifications: "pager",
 };
 
 // The viewer's list, read once for the page. Null until it arrives, and when
@@ -54,7 +57,7 @@ const PROVIDER_LABEL: Record<string, string> = {
 
 // The changes a tab lists.
 export function changesOnTab(
-  tab: IntegrationsTab,
+  tab: ChangesPlace,
   items: IntegrationChange[] | null,
 ): IntegrationChange[] {
   const kind = TAB_KIND[tab];
@@ -65,7 +68,7 @@ export function ChangedForYou({
   tab,
   items,
 }: {
-  tab: IntegrationsTab;
+  tab: ChangesPlace;
   items: IntegrationChange[] | null;
 }) {
   const { t, rich, language } = useI18n();

@@ -20,7 +20,9 @@ import {
 import { useAppState } from "./store.tsx";
 import { isFullUserView } from "./user-merge.ts";
 import { apiFetch } from "./api.ts";
+import { INPUT_EVENTS } from "./member-input.ts";
 import { resetBetweenTestFiles } from "./test-file-resets.ts";
+import { SEEN_ACTIVE_MS } from "../shared/member-input.ts";
 import {
   INBOX_SEEN_MAX,
   type InboxSeenReq,
@@ -29,7 +31,7 @@ import {
 // The Asks tab marks what it shows only this long after the last input, after
 // the page became visible, or after the tab opened. An Inbox left open on an
 // empty desk marks nothing, so the member's phone still rings.
-export const SEEN_ACTIVE_MS = 5 * 60_000;
+export { SEEN_ACTIVE_MS };
 
 const NO_KEYS: readonly string[] = [];
 const NONE: ReadonlySet<string> = new Set();
@@ -132,15 +134,6 @@ export function markInboxSeen(
     );
   });
 }
-
-// Any of these says that the member is at the page.
-const INPUT_EVENTS = [
-  "pointerdown",
-  "pointermove",
-  "keydown",
-  "wheel",
-  "touchstart",
-] as const;
 
 /**
  * Whether the member is at the page now (SEEN_ACTIVE_MS). `active` false

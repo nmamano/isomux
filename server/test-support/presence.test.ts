@@ -23,7 +23,7 @@ import {
 import type { PresenceInfo } from "../../shared/types.ts";
 import { getUserByName } from "../users.ts";
 import { sweepStaleGhosts } from "../isomux-office.ts";
-import { PRESENCE_STALE_MS } from "../presence.ts";
+import { PRESENCE_STALE_MS, atOffice, inChat } from "../presence.ts";
 
 let server: TestServer | null = null;
 
@@ -668,5 +668,47 @@ describe("presence - a page that stopped sending leaves the floor (task f8129cd7
     const back = lists()[beforeSweep + 1];
     expect(presenceEntry(back, aCid)?.currentRoomId).toBe(r1);
     expect(presenceEntry(back, bCid)).toBeUndefined();
+  });
+});
+
+// Task 04db1d0c: when a member last did something, whom they write to and whom
+// they call is theirs alone.
+describe("presence - what a member does on the page", () => {
+  it("is used by the office and told to nobody", async () => {
+    server = await startTestServer();
+    const [room] = makeRoomsBeforeOwner(server, ["R2"]);
+    const owner = await server.seedOwner("Morgan");
+    const member = await server.seedMember("Mia");
+    await setAccess(server, owner.rawSessionId, member.username, [room]);
+    const mine = await connectSettled(server, owner.rawSessionId);
+    const theirs = await connectSettled(server, member.rawSessionId);
+    const id = getUserByName("Morgan")!.id;
+    const peer = getUserByName("Mia")!.id;
+    mine.send({
+      type: "presence_update",
+      currentRoomId: room,
+      focusedAgentId: null,
+      viewMode: "office",
+      inputAgoMs: 1234,
+      chatMemberId: peer,
+      callAgentId: "agent-on-the-phone",
+    });
+    for (const sock of [mine, theirs]) {
+      const list = await waitForMessageWhere(
+        sock,
+        (m) =>
+          m.type === "presence_list" &&
+          presenceEntry(m, connectionIdOf(mine))?.currentRoomId === room,
+      );
+      expect(
+        Object.keys(presenceEntry(list, connectionIdOf(mine))!).filter((key) =>
+          /input|chat|call/i.test(key),
+        ),
+      ).toEqual([]);
+    }
+    const now = Date.now();
+    expect(atOffice(id, now)).toBe(true);
+    expect(inChat(id, { memberId: peer }, now)).toBe(true);
+    expect(inChat(id, { agentId: "agent-on-the-phone" }, now)).toBe(true);
   });
 });

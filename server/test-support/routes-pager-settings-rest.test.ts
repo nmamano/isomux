@@ -127,7 +127,10 @@ describe("pager settings REST: access", () => {
       webhookUrlMasked: null,
       discordUserId: null,
       repeatMinutes: 5,
+      pagesRing: true,
       askRings: "once",
+      messageRings: "every",
+      answerRings: "every",
     });
     const saved = await api(srv, settingsPath, {
       method: "PATCH",
@@ -264,7 +267,10 @@ describe("pager settings REST: an owner sets a member's", () => {
       webhookUrlMasked: null,
       discordUserId: null,
       repeatMinutes: 5,
+      pagesRing: true,
       askRings: "once",
+      messageRings: "every",
+      answerRings: "every",
     });
 
     // Test sends to the member's webhook with the member's mention.

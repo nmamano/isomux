@@ -50,7 +50,7 @@ import { StoragePane } from "./StoragePane.tsx";
 import { UsagePane } from "./UsagePane.tsx";
 import { RoomPane } from "./RoomPane.tsx";
 import { createRoom } from "../office/create-room.ts";
-import { useCreatesRooms } from "../hooks/useCan.ts";
+import { useCan, useCreatesRooms } from "../hooks/useCan.ts";
 import { RecordingPane } from "./RecordingPane.tsx";
 import { UpdatePane } from "./UpdatePane.tsx";
 import { ExternalAccessPane } from "./ExternalAccessPane.tsx";
@@ -107,7 +107,7 @@ import {
 // "recording" and "newDevice" are in the You group. The connections panes are
 // on their own page, Integrations; the office bar, the phone menu and the i
 // key open it, never Settings (Nil, 2026-10-14: two ways in read as two
-// places). Pager and API tokens followed them there (task db800fd8).
+// places). API tokens followed them there (task db800fd8).
 export type SettingsSection =
   | "signIn"
   | "address"
@@ -292,6 +292,7 @@ export function UserSettingsView({
   const { t } = i18n;
   const isOwner = sessionContext?.role === "owner";
   const createsRooms = useCreatesRooms();
+  const readsPager = useCan("pager", "read");
   const dispatch = useDispatch();
   useRemovedMembersSeed(isOwner);
   const enterpriseAvailable = useEnterpriseAvailable(isOwner);
@@ -441,6 +442,10 @@ export function UserSettingsView({
     }
     leaveEdit(() => show(next));
   }
+  // The door beside a room's level. Absent without the page's own right.
+  const openNotifications = readsPager
+    ? () => select({ kind: "self", part: "notifications" })
+    : undefined;
   // A sidebar row: open its selection, or run New room.
   function pick(target: SidebarTarget) {
     if (target.kind === "newRoom") newRoom();
@@ -608,6 +613,7 @@ export function UserSettingsView({
             isMe: true,
             creating: false,
             targetIsOwner: isOwner,
+            readsPager,
           }).map((id) => ({ id, label: memberPartLabel(t, id) })),
         )
       : [];
@@ -1156,6 +1162,7 @@ export function UserSettingsView({
         part={selection.part}
         onPart={selectPart}
         closeRef={detailCloseRef}
+        onNotifications={openNotifications}
         onDeleted={() => setSelection(null)}
       >
         {(view) =>
@@ -1367,6 +1374,7 @@ export function UserSettingsView({
         part={selection.part ?? "general"}
         onPart={selectPart}
         closeRef={detailCloseRef}
+        onNotifications={openNotifications}
         onClose={() => setSelection(null)}
         onRenamed={onRenamedFor(selfEditable)}
         onDeleted={onDeletedFor(selfEditable)}

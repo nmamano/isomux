@@ -94,6 +94,15 @@ async function office() {
       rawSessionId: bearer ? undefined : morgan.rawSessionId,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+  const everyAnswer = async (m: { username: string; rawSessionId: string }) => {
+    const r = await srv.http(`/api/users/${m.username}/pager-settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      rawSessionId: m.rawSessionId,
+      body: JSON.stringify({ answerRings: "every" }),
+    });
+    expect(r.status).toBe(200);
+  };
   const added = await http(
     `/api/users/${morgan.username}/push-devices`,
     "POST",
@@ -103,6 +112,8 @@ async function office() {
     },
   );
   expect(added.status).toBe(200);
+  // The first device sets the answers to "once" (server/push-start.ts).
+  await everyAnswer(morgan);
   const saved = await http("/api/me/view/push-rooms", "PUT", {
     pushRooms: [roomA],
   });
@@ -121,7 +132,18 @@ async function office() {
         pushed.length > before && stateOf(bot.id) === "waiting_for_response",
     );
   };
-  return { srv, bot, spawn, http, pushed, stateOf, memberTurn, roomA };
+  return {
+    srv,
+    morgan,
+    bot,
+    spawn,
+    http,
+    pushed,
+    stateOf,
+    memberTurn,
+    roomA,
+    everyAnswer,
+  };
 }
 
 describe("turn-end push", () => {
@@ -186,7 +208,8 @@ describe("turn-end push", () => {
   });
 
   it("a member's turn pushes to that member only, not to another member who sees and pushes the room", async () => {
-    const { srv, bot, pushed, stateOf, memberTurn, roomA } = await office();
+    const { srv, bot, pushed, stateOf, memberTurn, roomA, everyAnswer } =
+      await office();
     const mia = await srv.seedMember("Mia");
     const miaId = getUserByName("Mia")!.id;
     updateUserById(miaId, { allowedRooms: [roomA] });
@@ -211,6 +234,7 @@ describe("turn-end push", () => {
         .status,
     ).toBe(204);
     expect(getUserByName("Mia")!.pushRooms).toContain(roomA);
+    await everyAnswer(mia);
 
     // Morgan's turn: Morgan's phone only.
     await memberTurn("hello");
@@ -227,5 +251,65 @@ describe("turn-end push", () => {
     );
     await memberTurn("again");
     expect(pushed).toEqual([ENDPOINT, miaEndpoint, ENDPOINT]);
+  });
+
+  // Task 04db1d0c: the page says where the member is, the setting decides.
+  it('is silent for the member who uses that chat, and with "only the first" for one who was not back since', async () => {
+    const { srv, morgan, bot, http, pushed, memberTurn, roomA, everyAnswer } =
+      await office();
+    const silentTurn = async () => {
+      const sent = () => srv.fakeBackend.sessionForAgent(bot.id)!.sent.length;
+      const turns = sent();
+      const r = await http(`/api/agents/${bot.id}/messages`, "POST", {
+        text: "quiet?",
+      });
+      expect(r.status).toBeLessThan(300);
+      await waitUntil(
+        () =>
+          sent() > turns &&
+          srv.agentManager.getAgent(bot.id)?.state === "waiting_for_response",
+      );
+    };
+    await memberTurn("the first");
+    const page = await srv.connectWs(morgan.rawSessionId);
+    await page.waitFor("presence_list");
+    // The pong says that the server read the frames before it.
+    const say = async (...frames: object[]) => {
+      const pongs = () =>
+        (page.messages as { type: string }[]).filter((m) => m.type === "pong")
+          .length;
+      const before = pongs();
+      for (const frame of frames) page.send(frame as never);
+      await waitUntil(() => pongs() > before);
+    };
+    const inChat = {
+      type: "presence_update",
+      currentRoomId: roomA,
+      focusedAgentId: bot.id,
+      viewMode: "log",
+    };
+    const ping = { type: "ping" };
+    await say({ ...inChat, inputAgoMs: 0 }, ping);
+    await silentTurn();
+    // The laptop is left open, and the chat stays in view.
+    await say({ ...inChat, inputAgoMs: 6 * 60_000 }, ping);
+    await memberTurn("the second");
+    // The member is back, and a ping alone says it.
+    await say({ ...ping, inputAgoMs: 0 });
+    await silentTurn();
+    // Put away. Only the first rings from now on.
+    await say({ ...inChat, currentRoomId: null, focusedAgentId: null }, ping);
+    const once = await http(
+      `/api/users/${morgan.username}/pager-settings`,
+      "PATCH",
+      { answerRings: "once" },
+    );
+    expect(once.status).toBe(200);
+    await memberTurn("the third");
+    await silentTurn();
+    // The fence for a push that should not happen.
+    await everyAnswer(morgan);
+    await memberTurn("the fourth");
+    expect(pushed).toHaveLength(4);
   });
 });

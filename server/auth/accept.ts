@@ -190,12 +190,17 @@ function commitBootstrapOwnerUser(chosenName: string): {
   // write fails we log catastrophic and let the original error propagate.
   const prevRole = existing.role;
   const prevAllowedRooms = [...existing.allowedRooms];
+  // The promotion can take rooms to Push (server/push-start.ts).
+  const prevNotifRooms = [...existing.notifRooms];
+  const prevPushRooms = [...existing.pushRooms];
   const userId = existing.id;
   const restorePriorState = () => {
     try {
       const rr = updateUserById(userId, {
         role: prevRole,
         allowedRooms: prevAllowedRooms,
+        notifRooms: prevNotifRooms,
+        pushRooms: prevPushRooms,
       });
       if (!rr.ok) {
         console.error(

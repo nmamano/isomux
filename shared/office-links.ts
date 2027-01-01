@@ -34,9 +34,8 @@ export const INTEGRATIONS_TABS = [
   "computer",
   // Owners only: a room's GitHub issue link (task 7ac5ba2e).
   "github",
-  // The viewer's own: where their pages go, and their personal API tokens.
-  // They moved here from Settings (task db800fd8).
-  "pager",
+  // The viewer's own personal API tokens. They moved here from Settings (task
+  // db800fd8).
   "api-tokens",
   // The viewer's own messaging apps, their chats and the message log.
   "messages",
@@ -55,6 +54,8 @@ export const SETTINGS_SECTIONS = {
   mail: "mail",
   storage: "storage",
   enterprise: "enterprise",
+  // The viewer's own (task 04db1d0c).
+  notifications: "notifications",
 } as const;
 export type LinkedSettingsSection =
   (typeof SETTINGS_SECTIONS)[keyof typeof SETTINGS_SECTIONS];
@@ -114,6 +115,12 @@ const LINKS: ReadonlyArray<{ path: string; link: PageLink }> = [
     path: `${pathForPage("settings")}/${segment}`,
     link: { page: "settings" as const, settingsSection },
   })),
+  // The Pager tab until task 04db1d0c: stored asks and older agents still send
+  // it.
+  {
+    path: "/integrations/pager",
+    link: { page: "settings", settingsSection: "notifications" },
+  },
 ];
 
 /** Every office page path an ask's `link` accepts. */

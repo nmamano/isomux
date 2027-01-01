@@ -35,6 +35,7 @@ beforeEach(() => {
     if (path.startsWith("/api/memory"))
       return { text: "", version: "0", size: 0, cap: 4000 };
     if (path === "/api/removed-members") return { members: [] };
+    if (path.endsWith("/push-devices")) return { publicKey: "", devices: [] };
     if (path.endsWith("/instructions"))
       return { instructions: "", version: "1" };
     return {};
@@ -400,6 +401,7 @@ it("no Pinned section on the owner's own page or in the New member form", async 
     access: false,
     signIn: false,
     rooms: false,
+    notifications: false,
     // Task 12c796b2: an owner's own OS user part.
     osUser: false,
   });

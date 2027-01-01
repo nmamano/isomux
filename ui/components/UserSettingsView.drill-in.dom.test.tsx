@@ -62,6 +62,7 @@ describe("a member, drilled in from Members", () => {
         "access",
         "signIn",
         "rooms",
+        "notifications",
         "osUser",
       ],
       current: ["general"],
