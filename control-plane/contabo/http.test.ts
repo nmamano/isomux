@@ -1,7 +1,7 @@
 // The transport keeps the provider's error body in its reason, redacted and
 // bounded (task 2db7c3f5), and still classifies the status as before.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ContaboHttp } from "./http.ts";
 import { TokenProvider, type FetchLike } from "./auth.ts";
 
@@ -121,4 +121,38 @@ describe("the provider's error body stays in the reason", () => {
     expect(err?.message).toContain("upstream exploded");
     expect(err?.message).not.toContain(TOKEN);
   });
+});
+
+// An order signs in first, inside its lease. A sign-in with no limit would use
+// the lease up, and the order after it could not record what it did.
+test("a sign-in that gets no answer ends by itself, well inside an order's 60 s", async () => {
+  const limits: number[] = [];
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  const spy = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    limits.push(ms);
+    return real(5);
+  });
+  try {
+    const tokens = new TokenProvider(
+      { clientId: "c", clientSecret: "s", apiUser: "u", apiPassword: "p" },
+      (_url, init) =>
+        new Promise((_resolve, reject) =>
+          init.signal?.addEventListener("abort", () =>
+            reject(new Error("aborted")),
+          ),
+        ),
+    );
+    const answer = await Promise.race([
+      tokens.token().then(
+        () => "signed in",
+        () => "ended",
+      ),
+      Bun.sleep(1_000).then(() => "still waiting"),
+    ]);
+    expect(answer).toBe("ended");
+    expect(limits).toHaveLength(1);
+    expect(limits[0]).toBeLessThanOrEqual(15_000);
+  } finally {
+    spy.mockRestore();
+  }
 });

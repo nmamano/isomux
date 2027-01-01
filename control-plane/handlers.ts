@@ -13,7 +13,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CREATE_ARMED_PHASE } from "./create-latch.ts";
-import type { CreateCoordinator } from "./create-coordinator.ts";
+import { CreateNotSent, type CreateCoordinator } from "./create-coordinator.ts";
+import { stopSignupsIn } from "./signup-gate-admin.ts";
 import {
   CLEANUP_REMOTE_PATH,
   CLEANUP_UNIT_NAME,
@@ -1497,6 +1498,21 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
           req,
           ctx.fence,
           async (settled, op) => {
+            if (settled.outcome !== "created") {
+              // The provider may have no room for the next order either, and
+              // an unclear answer can be that too. First in this callback: the
+              // gate row is locked before the audit sequence.
+              await stopSignupsIn(ctx.store, {
+                by: "control-plane",
+                reason:
+                  `order ${req.intentId} for ${op.instance_id} ` +
+                  (settled.outcome === "rejected"
+                    ? "was refused"
+                    : "got an unclear answer") +
+                  `: ${settled.reason}`,
+                instanceId: op.instance_id,
+              });
+            }
             if (settled.outcome === "rejected") {
               // In the settle's transaction: the op is terminal from here, so a
               // crash before the tick's finish would leave no other raise. The
@@ -1538,6 +1554,11 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
           reason: `create ambiguous: ${outcome.reason}`,
         };
       } catch (err) {
+        if (err instanceof CreateNotSent)
+          return {
+            kind: "retry",
+            reason: `the order was not sent: ${err.message}`,
+          };
         // The paid call may have started, or the latch may have refused before
         // it started. Ambiguous preserves the safe backoff. With no armed
         // evidence or intent, a later attempt can re-arm after access heals.

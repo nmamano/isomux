@@ -34,6 +34,7 @@ import type {
   ProviderAdapter,
   RecyclableProvider,
   ReinstallRequest,
+  SignInProvider,
   SshPublicKey,
 } from "../provider.ts";
 import { KEY_ALGORITHM_FIELD, KEY_BLOB_FIELD } from "../key-lines.ts";
@@ -238,7 +239,9 @@ function userDataField(
   return userData === undefined ? {} : { userData };
 }
 
-export class ContaboAdapter implements ProviderAdapter, RecyclableProvider {
+export class ContaboAdapter
+  implements ProviderAdapter, RecyclableProvider, SignInProvider
+{
   private readonly http: ContaboHttp;
   private readonly imageId: string;
   private readonly periodMonths: number;
@@ -249,6 +252,10 @@ export class ContaboAdapter implements ProviderAdapter, RecyclableProvider {
     this.imageId = opts.imageId;
     this.periodMonths = opts.periodMonths ?? 1;
     this.loginUser = opts.loginUser;
+  }
+
+  signIn(): Promise<void> {
+    return this.http.signIn();
   }
 
   async create(req: CreateRequest): Promise<CreateOutcome> {

@@ -9,6 +9,7 @@
 //   run       the tick loop as its own process
 //   tick      one pass
 //   ops       the operation rows; attention  the open reasons
+//   signups   stop or start new sign-ups, or show which it is
 //   status    one tick against the current generation
 //   revoke    revoke, prove, destroy - for the held case and after a failure
 //   expiry-test  the ruling-9 verification, both variants
@@ -122,6 +123,12 @@ import {
   sweepCustomerKeyWarnings,
 } from "./customer-key.ts";
 import { setOperator } from "./operator-admin.ts";
+import {
+  endOpenCheckouts,
+  startSignups,
+  stopSignupsIn,
+} from "./signup-gate-admin.ts";
+import { signupGate, type SignupGate } from "./signup-gate.ts";
 import { readAndRefreshMarker } from "./state-marker.ts";
 import { Store } from "./store.ts";
 import { PROVISIONER_POOL } from "./roles.ts";
@@ -301,7 +308,7 @@ async function closeOpenStores(): Promise<void> {
 
 /**
  * The same, for the commands that run in the deployed provisioner container:
- * the tick loop, and the operator's `attention` and `ops`.
+ * the tick loop, and the operator's `attention`, `ops` and `signups`.
  *
  * `Store.open` runs the schema statements, and the deployed machine holds a
  * role that is granted rows rather than the schema - measured 2026-08-11, an
@@ -1406,6 +1413,57 @@ async function cmdAttention(args: Map<string, string>): Promise<void> {
   }
 }
 
+/** Stop or start new sign-ups, or show which it is (README.md, "The sign-up
+ * stop"). */
+async function cmdSignups(args: Map<string, string>): Promise<void> {
+  const stop = args.has("stop");
+  const start = args.has("start");
+  const endCheckouts = args.has("end-checkouts");
+  if (stop && start) die("pass --stop or --start, not both");
+  if (endCheckouts && !stop) die("--end-checkouts needs --stop");
+  const change = {
+    by: args.has("by") ? required(args, "by") : "operator",
+    reason: args.has("reason") ? required(args, "reason") : "no reason given",
+  };
+  const { store } = await openStoreForRuntime();
+  if (!stop && !start) return reporter.line(gateLine(await signupGate(store)));
+
+  const { changed, gate } = stop
+    ? await store.tx(() => stopSignupsIn(store, change))
+    : await startSignups(store, change);
+  reporter.line((changed ? "" : "nothing changed: ") + gateLine(gate));
+  if (!endCheckouts) return;
+
+  // After the stop has committed, so no new payment page can open behind this.
+  const mode = resolveStripeMode(process.env);
+  const client = new StripeClient({
+    key: stripeKeyFromEnv(mode, process.env),
+    mode,
+  });
+  const { ended, paid, unknown } = await endOpenCheckouts(
+    store,
+    client,
+    new LiveStripeReader(client, mode),
+  );
+  reporter.line(
+    `payment pages: ${ended.length} ended, ${paid.length} already paid, ` +
+      `${unknown.length} may still be open`,
+  );
+  for (const name of ended) reporter.line(`ended: ${name}`);
+  for (const name of paid) reporter.line(`already paid: ${name}`);
+  for (const { officeName, reason } of unknown)
+    reporter.problem(`may still be open: ${officeName}: ${reason}`);
+  if (unknown.length > 0) process.exitCode = 1;
+}
+
+function gateLine(gate: SignupGate): string {
+  const since =
+    gate.changedAt === null
+      ? ""
+      : ` (since ${new Date(gate.changedAt).toISOString()}, by ${gate.changedBy}: ${gate.reason})`;
+  return `new sign-ups are ${gate.state}${since}`;
+}
+
 function privilegeArgvFor(loginUser: string): string[] {
   return loginUser === "root" ? [] : ["sudo", "-n"];
 }
@@ -1662,6 +1720,8 @@ async function main(): Promise<void> {
       return cmdOperator(args);
     case "attention":
       return cmdAttention(args);
+    case "signups":
+      return cmdSignups(args);
     case "enterprise-negotiated":
       return cmdEnterpriseNegotiated(args);
     case "enterprise-release":
@@ -1679,7 +1739,7 @@ async function main(): Promise<void> {
       if (migration) return cmdMigrate(migration);
       reporter.line(
         "usage: bun control-plane/cli.ts <list|recycle|connect|resume|provision|run|tick|ops|" +
-          "attention|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|mail-relay-revoke|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
+          "attention|signups|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|mail-relay-revoke|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
           `${OWNER_MIGRATIONS.map((m) => m.command).join("|")}> [--flags]`,
       );
       process.exit(2);

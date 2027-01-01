@@ -365,6 +365,12 @@ export const WEB_GRANTS: readonly TableGrant[] = [
     verbs: ["select"],
     because: "the ops floor lists the enterprise invoices held for an operator",
   },
+  {
+    table: "signup_gate",
+    verbs: ["select"],
+    because:
+      "a sign-up is refused while an operator or a refused order stopped them",
+  },
 ];
 
 /**
@@ -531,6 +537,14 @@ export const PROVISIONER_GRANTS: readonly TableGrant[] = [
     verbs: ["select", "insert", "update"],
     because:
       "the invoice pass claims each due period with its amount and records each step in Stripe",
+  },
+  {
+    table: "signup_gate",
+    verbs: ["select"],
+    updateColumns: ["state", "changed_at", "changed_by", "reason"],
+    because:
+      "an order without a server stops new sign-ups, and the operator's command stops and " +
+      "starts them; no insert or delete, so the one row is always there",
   },
 ];
 

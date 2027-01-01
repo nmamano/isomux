@@ -208,6 +208,9 @@ describe("only one file reaches the store", () => {
       // writer (operator-admin stays forbidden below), and ops already reaches
       // it, so the graph gains nothing.
       "../../operator",
+      // The sign-up stop's READER. Its writer, signup-gate-admin, stays
+      // forbidden below.
+      "../../signup-gate",
       // The critical-issue status pages: the customer's link, the operator and
       // the write key are each checked inside the incidents service.
       "../../incidents",
@@ -277,6 +280,7 @@ describe("the privileged half of the control plane is unreachable", () => {
     "deprovision",
     "resume",
     "operator-admin",
+    "signup-gate-admin",
   ];
 
   test("no app file imports the driver, the provider or the webhook path", async () => {

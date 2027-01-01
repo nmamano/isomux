@@ -7,8 +7,10 @@
 // when Stripe says that page is over. So a visitor never pays the old price for
 // a dropped office, and never loses an office they paid for.
 //
-// The last part is an unpaid office whose promotional code stops working
-// (task b736939a), which "Continue signup" meets too.
+// The later parts are an unpaid office whose promotional code stops working
+// (task b736939a), which "Continue signup" meets too, and what a stop of new
+// sign-ups does to a visitor (task 272f3cd3; the stop itself is in
+// signup-gate.test.ts).
 
 import {
   afterAll,
@@ -19,7 +21,12 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { WEB_GRANTS } from "./roles.ts";
+import { PROVISIONER_GRANTS, WEB_GRANTS } from "./roles.ts";
+import {
+  endOpenCheckouts,
+  startSignups,
+  stopSignupsIn,
+} from "./signup-gate-admin.ts";
 import {
   accountForDevSignIn,
   advanceExpiredOrdinaryCheckout,
@@ -31,11 +38,14 @@ import {
 } from "./signup.ts";
 import { Store } from "./store.ts";
 import { insertSubscription } from "./stripe/billing-store.ts";
+import { StripeClient } from "./stripe/client.ts";
+import { LiveStripeReader } from "./stripe/reader.ts";
 import {
   dropLeastPrivilegedRoles,
   leastPrivilegedDsn,
 } from "./testing/least-privilege.ts";
 import {
+  openRuntimeTestStoreOn,
   openTestStoreOn,
   PG_TEST_HOOK_TIMEOUT_MS,
   releaseTestStores,
@@ -276,6 +286,36 @@ async function unrecordedOffice(couponId?: string): Promise<ReservationRow> {
   return row();
 }
 
+/** The row a webhook writes once the office is paid. */
+async function subscribe(held: ReservationRow): Promise<void> {
+  await owner.tx(() =>
+    insertSubscription(owner, {
+      id: `sub-${held.instance_id}`,
+      account_id: held.account_id,
+      instance_id: held.instance_id,
+      stripe_customer_id: "cus_1",
+      status: "active",
+      current_period_end: null,
+      cancel_at_period_end: 0,
+      ended_at: null,
+      canceled_at: null,
+      cancellation_reason: null,
+      discount_percent_off: null,
+      discount_coupon_id: null,
+      discount_ends_at: null,
+      ever_full_discount: 0,
+      latest_invoice_id: null,
+      payment_failures: 0,
+      exhaustion_observed_at: null,
+      coupon_grace_until: null,
+      episode_id: null,
+      episode_state: "none",
+      last_event_id: null,
+      last_event_created: null,
+    }),
+  );
+}
+
 const drop = (language: "en" | "es" = "en") =>
   dropUnpaidOffice(language, mine, "acme");
 
@@ -309,32 +349,7 @@ describe("an office that was paid is kept", () => {
 
   test("the subscription is linked: Stripe is not asked", async () => {
     const before = await unpaidOffice();
-    await owner.tx(() =>
-      insertSubscription(owner, {
-        id: "sub-1",
-        account_id: mine,
-        instance_id: before.instance_id,
-        stripe_customer_id: "cus_1",
-        status: "active",
-        current_period_end: null,
-        cancel_at_period_end: 0,
-        ended_at: null,
-        canceled_at: null,
-        cancellation_reason: null,
-        discount_percent_off: null,
-        discount_coupon_id: null,
-        discount_ends_at: null,
-        ever_full_discount: 0,
-        latest_invoice_id: null,
-        payment_failures: 0,
-        exhaustion_observed_at: null,
-        coupon_grace_until: null,
-        episode_id: null,
-        episode_state: "none",
-        last_event_id: null,
-        last_event_created: null,
-      }),
-    );
+    await subscribe(before);
 
     expect(await drop()).toEqual({ kind: "paid" });
     expect(await row()).toEqual(before);
@@ -741,6 +756,257 @@ describe("the promotional code of an unpaid office stops working", () => {
       expect(result).toEqual(SET_UP_AGAIN);
       expect(taken).toMatchObject({ account_id: taker });
       expect(await row()).toEqual(taken!);
+    });
+  });
+});
+
+describe("new sign-ups are stopped", () => {
+  const es = translatorFor("es").t;
+  /** The sign-up form words the code. "Continue signup" has no form: the page
+   * shows the reason as it is, so that one is in the reader's language. */
+  const STOPPED = { ok: false, code: "office_limit" } as const;
+  const STOPPED_ES = { ...STOPPED, reason: es("refusals.signupOfficeLimit") };
+  const stop = () =>
+    owner.tx(() => stopSignupsIn(owner, { by: "sre", reason: "full" }));
+  const start = () => startSignups(owner, { by: "sre", reason: "room" });
+  const signUp = (officeName = "acme", accountId = mine) =>
+    signUpOffice({ language: "es", accountId, officeName, plan: "office" });
+  const goOn = () => continueSignup("es", mine, "acme");
+  const posts = () => stripe.calls.filter((call) => call.startsWith("POST"));
+
+  test("a new office is refused and leaves nothing, and Stripe makes nothing", async () => {
+    await stop();
+    expect(await signUp()).toMatchObject(STOPPED);
+    expect(await reservationByName(owner, "acme")).toBeNull();
+    expect(posts()).toEqual([]);
+
+    await start();
+    expect(await signUp()).toMatchObject({ ok: true });
+  });
+
+  // To "finish your unpaid office first" would send the reader to a payment
+  // that is stopped too.
+  test("an account with an unpaid office gets the same answer for another name", async () => {
+    const before = await unpaidOffice();
+    expect(await signUp("other")).toMatchObject({ code: "unpaid_office" });
+    await stop();
+    expect(await signUp("other")).toMatchObject(STOPPED);
+    expect(await reservationByName(owner, "other")).toBeNull();
+    expect(await row()).toEqual(before);
+  });
+
+  test.each<[string, () => Promise<ReservationRow>]>([
+    ["has its payment page open", () => unpaidOffice()],
+    [
+      "has a payment page that Stripe ended",
+      async () => {
+        const held = await unpaidOffice();
+        stripe.sessions.get("cs_1")!.status = "expired";
+        return held;
+      },
+    ],
+    ["has no recorded payment page", () => unrecordedOffice()],
+  ])(
+    "an unpaid office that %s gets no way to pay, and can go on after the start",
+    async (_name, arrange) => {
+      const before = await arrange();
+      await stop();
+      expect(await goOn()).toEqual(STOPPED_ES);
+      expect(await signUp()).toMatchObject(STOPPED);
+      expect(await row()).toEqual(before);
+      expect(posts()).toEqual([]);
+
+      await start();
+      expect(await goOn()).toMatchObject({ ok: true });
+      expect((await row()).id).toBe(before.id);
+    },
+  );
+
+  test("a page that was paid still leads to the office", async () => {
+    await unpaidOffice();
+    stripe.sessions.get("cs_1")!.status = "complete";
+    await stop();
+    const office = {
+      ok: true,
+      checkoutUrl: "https://cloud.example.test/office/acme",
+    };
+    expect(await goOn()).toMatchObject(office);
+    expect(await signUp()).toMatchObject(office);
+  });
+
+  test("the stop lands while Stripe makes the page: the page is recorded, and nobody gets it", async () => {
+    stripe.during = async (call) => {
+      if (call !== `POST ${SESSIONS}`) return;
+      stripe.during = null;
+      await stop();
+    };
+    expect(await signUp()).toMatchObject(STOPPED);
+    expect(stripe.open()).toEqual(["cs_1"]);
+    // Recorded, so --end-checkouts, the poll and a later Continue find it.
+    expect(await row()).toMatchObject({
+      checkout_state: "pending",
+      checkout_session_id: "cs_1",
+    });
+    await start();
+    expect(await goOn()).toMatchObject({
+      ok: true,
+      checkoutUrl: "https://checkout.stripe.test/cs_1",
+    });
+  });
+
+  // A read before the record would miss this stop, and --end-checkouts, which
+  // lists recorded pages, would miss the page.
+  test("the stop lands while the page waits to be recorded: nobody gets it", async () => {
+    const other = await openTestStoreOn(owner.url);
+    const held = Promise.withResolvers<number>();
+    const go = Promise.withResolvers<void>();
+    let holding: Promise<void> | undefined;
+    stripe.during = async (call) => {
+      if (call !== `POST ${SESSIONS}`) return;
+      stripe.during = null;
+      holding = other.tx(async () => {
+        const self = await other.sqlGet<{ pid: number }>(
+          "select pg_backend_pid() as pid from name_reservations where name='acme' for update",
+        );
+        held.resolve(self!.pid);
+        await go.promise;
+      });
+      holding.catch(held.reject);
+      await held.promise;
+    };
+    let answered = false;
+    const signing = signUp().finally(() => (answered = true));
+    const pid = await held.promise;
+    const waits = async () =>
+      (await owner.sqlGet(
+        "select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))",
+        [pid],
+      )) !== null;
+    while (!answered && !(await waits())) await Bun.sleep(10);
+    expect(answered).toBe(false);
+    await stop();
+    go.resolve();
+    await holding;
+
+    expect(await signing).toMatchObject(STOPPED);
+    expect(await row()).toMatchObject({
+      checkout_state: "pending",
+      checkout_session_id: "cs_1",
+    });
+  });
+
+  test.each([
+    ["recorded", () => unpaidOffice()],
+    ["not recorded", () => unrecordedOffice()],
+  ])(
+    "an office can still be dropped with its payment page %s, and its name goes to nobody until the start",
+    async (_name, arrange) => {
+      await arrange();
+      await stop();
+      expect(await drop()).toEqual({ kind: "form" });
+      expect(stripe.open()).toEqual([]);
+
+      const over = await row();
+      const other = (await accountForDevSignIn(owner, "you@example.com")).id;
+      expect(await signUp("acme", other)).toMatchObject(STOPPED);
+      expect(await row()).toEqual(over);
+      await start();
+      expect(await signUp("acme", other)).toMatchObject({ ok: true });
+      expect(await row()).toMatchObject({ account_id: other });
+    },
+  );
+
+  describe("the operator ends the open payment pages", () => {
+    /** As the provisioner's role, which the command runs as. */
+    async function endAll() {
+      const store = TARGET_IS_LOCAL
+        ? await openRuntimeTestStoreOn(
+            await leastPrivilegedDsn({
+              dsn: owner.url,
+              grants: PROVISIONER_GRANTS,
+            }),
+          )
+        : owner;
+      const client = new StripeClient({
+        key: ENV.STRIPE_TEST_SECRET_KEY,
+        mode: "test",
+      });
+      return endOpenCheckouts(
+        store,
+        client,
+        new LiveStripeReader(client, "test"),
+      );
+    }
+    async function officeOf(name: string): Promise<ReservationRow> {
+      const account = await accountForDevSignIn(owner, `${name}@example.com`);
+      expect(await signUp(name, account.id)).toMatchObject({ ok: true });
+      return row(name);
+    }
+
+    test("an open page ends and its name is free; a paid one and an office with a subscription stay", async () => {
+      const open = await officeOf("open");
+      const paid = await officeOf("paid");
+      stripe.sessions.get(paid.checkout_session_id!)!.status = "complete";
+      const linked = await officeOf("linked");
+      await subscribe(linked);
+      await stop();
+
+      expect(await endAll()).toEqual({
+        ended: ["open"],
+        paid: ["paid"],
+        unknown: [],
+      });
+      expect(stripe.sessions.get(open.checkout_session_id!)!.status).toBe(
+        "expired",
+      );
+      expect(await row("open")).toMatchObject({ checkout_state: "expired" });
+      expect(await row("paid")).toEqual(paid);
+      expect(await row("linked")).toEqual(linked);
+      expect(stripe.open()).toEqual([linked.checkout_session_id!]);
+
+      expect(await endAll()).toEqual({
+        ended: [],
+        paid: ["paid"],
+        unknown: [],
+      });
+    });
+
+    test("without proof that a page is closed, it is reported and nothing changes", async () => {
+      const before = [await officeOf("one"), await officeOf("two")];
+      await stop();
+      stripe.expire = "forbidden";
+      const result = await endAll();
+      expect(result).toMatchObject({ ended: [], paid: [] });
+      expect(result.unknown.map((u) => u.officeName).sort()).toEqual([
+        "one",
+        "two",
+      ]);
+      for (const { reason } of result.unknown)
+        expect(reason).toContain("this key may not end a session");
+      expect([await row("one"), await row("two")]).toEqual(before);
+    });
+
+    test("a page whose end cannot be saved is reported, and the other pages still end", async () => {
+      await officeOf("one");
+      await officeOf("two");
+      await stop();
+      await owner.sqlRun(
+        "create function refuse_one() returns trigger language plpgsql as " +
+          "$$ begin raise exception 'not now'; end $$",
+      );
+      await owner.sqlRun(
+        "create trigger refuse_one before update on name_reservations " +
+          "for each row when (new.name = 'one') execute function refuse_one()",
+      );
+      expect(await endAll()).toMatchObject({
+        ended: ["two"],
+        paid: [],
+        unknown: [{ officeName: "one" }],
+      });
+      expect(stripe.open()).toEqual([]);
+
+      await owner.sqlRun("drop trigger refuse_one on name_reservations");
+      expect(await endAll()).toMatchObject({ ended: ["one"], unknown: [] });
     });
   });
 });

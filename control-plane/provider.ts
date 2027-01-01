@@ -92,6 +92,15 @@ export interface ProviderAdapter {
 }
 
 /**
+ * For a provider that needs a sign-in before a call. CreateCoordinator calls
+ * it before it arms an order, so a failed sign-in cannot become the final
+ * answer to an order that was never sent.
+ */
+export interface SignInProvider {
+  signIn(): Promise<void>;
+}
+
+/**
  * Capabilities that exist on one provider and are not part of the portable
  * contract. Recycling a box between test cycles is the only slice-1 user: the
  * product model never requires a provider to be able to wipe and rebuild an

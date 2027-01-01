@@ -21,6 +21,7 @@ import {
   REINSTATEMENT_REFUSAL_WORDS,
   type PreparedReinstatement,
 } from "./reinstatement.ts";
+import { stopSignupsIn } from "./signup-gate-admin.ts";
 import { reinstateOffice } from "./web/lib/services.server.ts";
 import { translatorFor } from "./web/lib/i18n/translate.ts";
 import { es as spanishCatalog } from "./web/lib/i18n/es.ts";
@@ -1015,6 +1016,16 @@ describe("the office page's reinstate request", () => {
     expect(line).toContain("LAUNCH 50");
     expect(line).toContain("no such coupon");
     expect(line).toContain(`instance=${f.instanceId}`);
+  });
+
+  test("a stop of new sign-ups does not hold it back: the payment page is made", async () => {
+    const f = await fixture();
+    await f.store.tx(() =>
+      stopSignupsIn(f.store, { by: "sre", reason: "full" }),
+    );
+    const calls = await facadeOver(f, { status: "open" });
+    await reinstate(f);
+    expect(calls).toContain("POST /v1/checkout/sessions");
   });
 
   test("a payment Stripe already completed is still being reconciled, in the reader's language", async () => {

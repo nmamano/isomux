@@ -141,6 +141,7 @@ const PRE_MIGRATION = [
     "drop column item_price_currency, drop column plan_mismatch_since, " +
     "drop column stripe_refresh_at",
   "drop table enterprise_accounts, enterprise_offices",
+  "drop table signup_gate",
 ];
 
 suite("migrate-all", () => {

@@ -33,6 +33,7 @@ import { INCIDENTS_DDL } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL } from "./enterprise-ddl.ts";
 import { MAIL_RELAY_DDL } from "./mail-relay-ddl.ts";
 import { APP_ACCESS_DDL } from "./app-access-ddl.ts";
+import { SIGNUP_GATE_DDL } from "./signup-gate-ddl.ts";
 import { SUBSCRIPTION_PLAN_PRICE_DDL } from "./subscription-plan-price-ddl.ts";
 import type { SqlArgs } from "./store.ts";
 import {
@@ -77,12 +78,18 @@ export const EXPECTED_TABLES = PRODUCT_TABLES;
  * The tables a bootstrap EXPECTS to have rows, because the open writes them.
  *
  * `sequences` carries the audit seed, `schema_meta` the schema's own
- * bookkeeping and `incident_keys` its one empty key row. None is user data,
+ * bookkeeping, `incident_keys` its one empty key row and `signup_gate` its one
+ * row that says sign-ups are open. None is user data,
  * and counting them as such would make zero-user-data false on every correct
  * bootstrap - which is the quietest way to make a boolean stop meaning
  * anything.
  */
-const SEEDED = new Set(["sequences", "schema_meta", "incident_keys"]);
+const SEEDED = new Set([
+  "sequences",
+  "schema_meta",
+  "incident_keys",
+  "signup_gate",
+]);
 
 export type BootstrapResult = {
   schemaReady: boolean;
@@ -494,6 +501,20 @@ export async function migrateAppAccessTables(
   }
 }
 
+/** Owner-role migration for the sign-up stop (signup-gate.ts, task 272f3cd3):
+ * its table and its one row. */
+export async function migrateSignupGateTable(
+  dsn: string,
+  options: MigrationOptions = {},
+): Promise<void> {
+  const pool = await openPool(dsn, options);
+  try {
+    await inTransaction(pool, dsn, [SIGNUP_GATE_DDL]);
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
 /**
  * Every owner-role migration, as its CLI command, in the order it shipped and
  * the order `migrate-all` runs them. deploy.sh runs `migrate-all` with the new
@@ -581,6 +602,11 @@ export const OWNER_MIGRATIONS: readonly {
     command: "migrate-app-access",
     run: migrateAppAccessTables,
     ready: "app access tables",
+  },
+  {
+    command: "migrate-signup-gate",
+    run: migrateSignupGateTable,
+    ready: "sign-up stop table",
   },
 ];
 

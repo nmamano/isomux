@@ -48,6 +48,11 @@ export class ContaboHttp {
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
+  /** Get the token that the next request uses. Throws when that fails. */
+  async signIn(): Promise<void> {
+    await this.tokens.token();
+  }
+
   async request(
     method: string,
     path: string,

@@ -118,6 +118,7 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
       "stripeCustomersForAccount",
       "validateSignup",
     ],
+    "signup-gate": ["signupGate"],
     store: ["Store"],
     "stripe/billing-store": ["getAccount", "subscriptionForInstance"],
     "stripe/checkout": [

@@ -59,6 +59,9 @@ export function credentialsFromEnv(
  * mid-flight on a slow call. */
 const EXPIRY_SLACK_S = 30;
 
+/** An order signs in inside its 60 s lease, and the order itself may take 30 s. */
+const SIGN_IN_TIMEOUT_MS = 10_000;
+
 export class TokenProvider {
   private cached: { token: string; expiresAtMs: number } | null = null;
 
@@ -83,6 +86,7 @@ export class TokenProvider {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
+      signal: AbortSignal.timeout(SIGN_IN_TIMEOUT_MS),
     });
     if (!res.ok) {
       // Deliberately status-only. See the file header.

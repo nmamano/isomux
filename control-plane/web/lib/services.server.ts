@@ -278,6 +278,8 @@ async function openReservedCheckout(args: {
   language: SupportedLanguageCode;
   reservation: ReservationRow;
   account: AccountRow;
+  /** Open the page also while sign-ups are stopped, to end it at once. */
+  ignoreSignupStop?: boolean;
 }): Promise<SignupResult> {
   const language = args.language;
   const context: CustomerFailureContext = {
@@ -303,14 +305,25 @@ async function openReservedCheckout(args: {
       openCheckout,
       verifyFullDiscount,
     },
+    { signupGate },
   ] = await Promise.all([
     import("../../signup"),
     import("../../plans"),
     import("../../stripe/client"),
     import("../../stripe/reader"),
     import("../../stripe/checkout"),
+    import("../../signup-gate"),
   ]);
   let reservation = args.reservation;
+  const stopped = async (
+    store: import("../../store").Store,
+  ): Promise<boolean> =>
+    !args.ignoreSignupStop && (await signupGate(store)).state === "stopped";
+  const stoppedRefusal = (): SignupResult => ({
+    ok: false,
+    code: "office_limit",
+    reason: translatorFor(language).t("refusals.signupOfficeLimit"),
+  });
   const plan = planById(args.reservation.plan);
   if (!plan)
     return {
@@ -433,6 +446,16 @@ async function openReservedCheckout(args: {
     };
   };
 
+  // A recorded page is read first: it may be paid already.
+  if (
+    !(
+      reservation.checkout_state === "pending" &&
+      reservation.checkout_session_id
+    ) &&
+    (await withStore(stopped))
+  )
+    return stoppedRefusal();
+
   if (reservation.checkout_state === "expired") {
     const refused = await couponRefusal();
     if (refused) return refused;
@@ -456,6 +479,14 @@ async function openReservedCheckout(args: {
         reason: translatorFor(language).t("errors.checkoutSessionUnavailable"),
       };
     }
+    if (existing.kind === "ok" && existing.object.status === "complete") {
+      return {
+        ok: true,
+        checkoutUrl: `${origin}/office/${reservation.name}`,
+        instanceId: reservation.instance_id,
+      };
+    }
+    if (await withStore(stopped)) return stoppedRefusal();
     if (existing.kind === "absent" || existing.object.status === "expired") {
       const refused = await couponRefusal(reservation.checkout_session_id);
       if (refused) return refused;
@@ -467,22 +498,13 @@ async function openReservedCheckout(args: {
           ),
         };
       }
-    } else if (
-      existing.kind === "ok" &&
-      existing.object.status === "complete"
-    ) {
-      return {
-        ok: true,
-        checkoutUrl: `${origin}/office/${reservation.name}`,
-        instanceId: reservation.instance_id,
-      };
-    } else if (existing.kind === "ok" && existing.object.url) {
+    } else if (existing.object.url) {
       return {
         ok: true,
         checkoutUrl: existing.object.url,
         instanceId: reservation.instance_id,
       };
-    } else if (existing.kind === "ok") {
+    } else {
       return {
         ok: false,
         reason: customerFailure(
@@ -551,18 +573,27 @@ async function openReservedCheckout(args: {
   // (Seen live 2026-08-24: session created, this write threw, customer saw a
   // raw 500.)
   let recorded: boolean;
+  let stoppedMeanwhile = false;
   try {
     recorded = await withStore(async (store) => {
       if (
-        await recordOrdinaryCheckoutSession(store, reservation, opened.session)
+        !(await recordOrdinaryCheckoutSession(
+          store,
+          reservation,
+          opened.session,
+        ))
       ) {
-        return true;
+        const current = await reservationByName(store, reservation.name);
+        if (
+          current?.checkout_state !== "pending" ||
+          current.checkout_session_id !== opened.session.id
+        )
+          return false;
       }
-      const current = await reservationByName(store, reservation.name);
-      return (
-        current?.checkout_state === "pending" &&
-        current.checkout_session_id === opened.session.id
-      );
+      // After the record, never before it: a stop that this read misses comes
+      // later than the record, so endOpenCheckouts finds the page.
+      stoppedMeanwhile = await stopped(store);
+      return true;
     });
   } catch {
     recorded = false;
@@ -573,6 +604,7 @@ async function openReservedCheckout(args: {
       reason: translatorFor(language).t("errors.checkoutSessionUnsaved"),
     };
   }
+  if (stoppedMeanwhile) return stoppedRefusal();
   return {
     ok: true,
     checkoutUrl: opened.session.url,
@@ -701,6 +733,7 @@ export async function dropUnpaidOffice(
         language,
         reservation: seen.reservation,
         account,
+        ignoreSignupStop: true,
       });
       if (!opened.ok) return { kind: "refused", reason: opened.reason };
       seen = await look(id);

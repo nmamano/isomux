@@ -82,6 +82,7 @@ bun control-plane/cli.ts run [--bind ADDR] [--deployment ID]  # the tick loop, a
 bun control-plane/cli.ts tick                    # one pass
 bun control-plane/cli.ts ops     [--run <runId>] # the operation rows
 bun control-plane/cli.ts attention [--ack <instanceId>] [--resolve <instanceId>] [--resend-payment-notice <instanceId>] [--by <name>]
+bun control-plane/cli.ts signups [--stop [--end-checkouts] | --start] [--reason <text>] [--by <name>]  # "The sign-up stop"
 bun control-plane/cli.ts mail-relay-revoke --instance <instanceId> [--by <name>]  # stop an office's mail relay key
 bun control-plane/cli.ts status  --run <runId>
 bun control-plane/cli.ts expiry-test --run <runId> --variant boundary|powered-off [--seconds N]
@@ -2992,6 +2993,47 @@ predicate) shows no Continue button, but a link to the signup form with its name
 filled in, and, as for every ended office, no Progress or Plan card. The web holds no DELETE: a
 takeover is an UPDATE of the locked row.
 
+### The sign-up stop
+
+One row (`signup_gate`) says whether new offices can sign up. While it says
+`stopped`, the signup form and "Continue signup" answer that we cannot accept
+new offices, and nobody gets a payment page. A page that was already paid still
+leads to its office. Existing offices do not read the row: renewals, plan
+changes, reinstatement and the orders of offices already paid go on.
+
+Two things stop sign-ups:
+
+- **An order that got no server.** Contabo refused it, or its answer is unclear
+  (a 5xx, a 408, a lost connection, no instance id). The stop commits with the
+  order's outcome and names the order, the instance and Contabo's answer. A
+  failed sign-in to Contabo is no order: nothing was sent, and the order is
+  tried again.
+- **An operator**, on the host:
+
+```
+docker exec isomux-hosted-provisioner-1 bun control-plane/cli.ts signups
+docker exec isomux-hosted-provisioner-1 bun control-plane/cli.ts signups --stop --reason "<why>" --by <name>
+docker exec isomux-hosted-provisioner-1 bun control-plane/cli.ts signups --start --reason "<why>" --by <name>
+```
+
+Only an operator starts them again. A second stop changes nothing, so the time
+and the reason stay those of the first; `audit_events` has every change
+(`stop_signups`, `start_signups`).
+
+A payment page that is already open can be paid until it expires.
+`--stop --end-checkouts` ends each one at Stripe, and it works on a stop that
+is already on. An ended page frees the office's name once sign-ups start
+again. A page without proof that it is closed is listed, and the exit code is 1:
+run the command again. The automatic stop ends no pages.
+
+No stop follows when the provisioner dies between Contabo's answer and its
+record, or loses the operation's lease before it. The operation's deadline
+raises attention then.
+
+A missing row is an error, never "open": sign-ups and refused orders then fail
+until the row is back. `migrate-signup-gate` seeds it, and no runtime role may
+insert or delete it.
+
 ### Progress, and what the browser is not told
 
 `progress.ts` projects rows into steps. The ladder is DERIVED by walking
@@ -3922,7 +3964,8 @@ includes read, as documented on 2026-08-20. The web key also needs Customer
 portal write for the enterprise Billing card (a portal configuration and its
 sessions). The provisioner has a broader call
 graph: it reads subscriptions and invoices
-during reconciliation, and runs dunning and suspension. For the enterprise
+during reconciliation, and runs dunning and suspension. `signups
+--end-checkouts` needs Checkout Sessions write. For the enterprise
 invoices it needs Customers write and Invoices write, which also covers invoice
 items (Stripe, 2026-11-07). Separate values keep a
 public web deployment from inheriting that broader reach. Code cannot detect a

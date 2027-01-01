@@ -23,6 +23,7 @@ import type {
   CreateRequest,
   FindResult,
   ProviderAdapter,
+  SignInProvider,
 } from "./provider.ts";
 import type { Fence, OperationRow, Store } from "./store.ts";
 import { auditOutcomeOf } from "./tick.ts";
@@ -37,9 +38,12 @@ export type SettleCreate = (
   op: OperationRow,
 ) => Promise<void> | void;
 
+/** The order was not sent and nothing is latched, so a retry is safe. */
+export class CreateNotSent extends Error {}
+
 export class CreateCoordinator {
   constructor(
-    private readonly adapter: ProviderAdapter,
+    private readonly adapter: ProviderAdapter & Partial<SignInProvider>,
     private readonly latch: CreateLatch,
     private readonly store: Store,
   ) {}
@@ -62,6 +66,16 @@ export class CreateCoordinator {
       plan: req.plan,
       region: req.region,
     };
+    // Before the latch: a failed sign-in after it would be the final answer to
+    // an order that was never sent. A token that expires between here and the
+    // order still ends that way.
+    try {
+      await this.adapter.signIn?.();
+    } catch (err) {
+      throw new CreateNotSent(
+        `could not sign in to the provider: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     const { permit, armed } = await this.latch.armOnce(arm, fence);
     permit.consume();
     if (!(permit instanceof CreatePermit) || !permit.spent) {

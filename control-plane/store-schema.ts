@@ -3,6 +3,7 @@ import { INCIDENTS_DDL, INCIDENT_TABLES } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL, ENTERPRISE_TABLES } from "./enterprise-ddl.ts";
 import { MAIL_RELAY_DDL, MAIL_RELAY_TABLES } from "./mail-relay-ddl.ts";
 import { APP_ACCESS_DDL, APP_ACCESS_TABLES } from "./app-access-ddl.ts";
+import { SIGNUP_GATE_DDL, SIGNUP_GATE_TABLES } from "./signup-gate-ddl.ts";
 import { SUBSCRIPTION_PLAN_PRICE_DDL } from "./subscription-plan-price-ddl.ts";
 
 /**
@@ -39,6 +40,7 @@ export const PRODUCT_TABLES = [
   ...ENTERPRISE_TABLES,
   ...MAIL_RELAY_TABLES,
   ...APP_ACCESS_TABLES,
+  ...SIGNUP_GATE_TABLES,
 ] as const;
 
 /**
@@ -395,6 +397,7 @@ ${INCIDENTS_DDL}
 ${ENTERPRISE_DDL}
 ${MAIL_RELAY_DDL}
 ${APP_ACCESS_DDL}
+${SIGNUP_GATE_DDL}
 ${SUBSCRIPTION_PLAN_PRICE_DDL}`;
 
 /**

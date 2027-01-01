@@ -322,6 +322,21 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
     verb: "update",
     via: "enterprise-invoices.ts invoiceEnterprises: the Stripe invoice id, finalized, sent, held",
   },
+  {
+    table: "signup_gate",
+    verb: "select",
+    via:
+      "handlers.ts createInstanceHandler -> signup-gate-admin.ts stopSignupsIn " +
+      "(the locking read, and the update's returning)",
+  },
+  {
+    table: "signup_gate",
+    verb: "update",
+    columns: ["state", "changed_at", "changed_by", "reason"],
+    via:
+      "handlers.ts createInstanceHandler -> signup-gate-admin.ts stopSignupsIn, in the " +
+      "settle of a refused or unclear order",
+  },
 ];
 
 /**
@@ -784,5 +799,12 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     table: "enterprise_invoices",
     verb: "select",
     via: "ops:opsFloor -> enterprise-invoices:heldEnterpriseInvoices",
+  },
+  {
+    table: "signup_gate",
+    verb: "select",
+    via:
+      "signUpOffice -> signup:reserveOffice; signUpOffice and continueSignup -> " +
+      "openReservedCheckout -> signup-gate:signupGate",
   },
 ];

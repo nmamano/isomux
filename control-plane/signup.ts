@@ -40,6 +40,7 @@ import { validateOfficeName, type OfficeNameCode } from "./office-name.ts";
 import { ACCESS_WINDOW_MS } from "./access-window-policy.ts";
 import { planById, type Plan } from "./plans.ts";
 import type { Refusal } from "./refusal.ts";
+import { signupGate } from "./signup-gate.ts";
 export { ACCESS_WINDOW_MS } from "./access-window-policy.ts";
 export {
   ENTRY_PLAN,
@@ -936,6 +937,10 @@ export async function reserveOffice(
         return { ok: true, reservation: row, account, reused: true };
       }
     }
+
+    // Before the unpaid-office answer below: that one sends the reader to a
+    // payment that is stopped too. Thrown, so the row written above rolls back.
+    if ((await signupGate(store)).state === "stopped") throw NEW_OFFICE_LIMIT;
 
     await store.sqlRun("select pg_advisory_xact_lock($1)", [
       NEW_OFFICE_ADMISSION_LOCK,

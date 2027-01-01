@@ -108,7 +108,9 @@ describe("the grants are bounded by what the call graph needs", () => {
     expect(reservations).not.toContain("insert");
     expect(reservations).not.toContain("update");
     expect(
-      keysOf(PROVISIONER_GRANTS).filter((key) => key.includes("(")),
+      keysOf(PROVISIONER_GRANTS).filter((key) =>
+        key.startsWith("name_reservations("),
+      ),
     ).toEqual(POLL_COLUMN_KEYS);
   });
 
