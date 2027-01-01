@@ -152,6 +152,7 @@ import { citationBlock, insertCite } from "./cite.ts";
 import { AskCitePill } from "./AskCitePill.tsx";
 import { citeModeHere } from "./cite-mode.ts";
 import { useSelectionCite } from "./useSelectionCite.ts";
+import { useCan } from "../hooks/useCan.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
 import { filledSecondaryBtn } from "../components/dialog-styles.ts";
 import { NoticeCloseButton } from "../components/NoticeCloseButton.tsx";
@@ -786,10 +787,12 @@ function ReplyAskCard({
   // Cite pill (AskCitePill). It puts the selection into the agent's chat
   // draft, not the reply field, as Discuss in chat does: a member cites a
   // part they still have questions about (Nil, 2026-11-14; task d9a347a6).
-  // Off where the chat has no Cite (citeMode).
+  // Off where the chat has no Cite (citeMode), and for a member who may not
+  // write to agents.
   const citeMode = useMemo(() => citeModeHere(), []);
+  const canWrite = useCan("agents", "write");
   const citeEnabled =
-    citeMode !== null && !noAgent && !rewriting && !held && !busy;
+    citeMode !== null && canWrite && !noAgent && !rewriting && !held && !busy;
   const { cite, clearCite } = useSelectionCite(promptRef, citeEnabled);
   function handleCite(text: string) {
     const { draft: next, caret } = insertCite(

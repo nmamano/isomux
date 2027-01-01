@@ -9,6 +9,7 @@
 
 import { useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
+import { useCan } from "../hooks/useCan.ts";
 import type { CSSProperties } from "react";
 import type { AskMemberWire } from "../../shared/types.ts";
 import { askExcerpt } from "./ask-about.ts";
@@ -28,11 +29,13 @@ export function AskAboutButton({
 }) {
   const { t } = useI18n();
   const dispatch = useDispatch();
+  // Without it the draft is not shown and never sent.
+  const canWrite = useCan("agents", "write");
   return (
     <button
       type="button"
       data-ask-about=""
-      disabled={disabled}
+      disabled={disabled || !canWrite}
       onClick={() => {
         dispatch({
           type: "append_ask_to_draft",

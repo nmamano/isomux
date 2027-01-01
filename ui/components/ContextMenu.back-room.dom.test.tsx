@@ -6,7 +6,9 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { ContextMenu } = await import("./ContextMenu.tsx");
-const { onLanguage } = await import("../test-support/language-fixture.tsx");
+const { asMember, onLanguage, selfUserRecord } =
+  await import("../test-support/language-fixture.tsx");
+const { MEMBER_PACK_PRESETS } = await import("../../shared/pack-fit.ts");
 const { setApiShim } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { DEFAULT_AGENT_CAPABILITIES } = await import("../../shared/types.ts");
@@ -145,4 +147,82 @@ it("Kill Agent asks first: the first click keeps the menu and sends nothing; the
     view.unmount();
     setApiShim(null);
   }
+});
+
+// Task 2389f055: a new conversation and a resume need agents at write, as the
+// chat's own End does.
+it("a new conversation and a resume are off for a member who may not write to agents", async () => {
+  const posts: string[] = [];
+  const sessions = ["s1", "s2"].map((sessionId, i) => ({
+    sessionId,
+    lastModified: i + 1,
+    topic: `Topic ${sessionId}`,
+  }));
+  setApiShim(async (method, path) => {
+    if (method === "POST") posts.push(path);
+    return path.includes("/sessions")
+      ? { sessions, currentSessionId: "s2" }
+      : {};
+  });
+  const { t } = translatorFor("en");
+  const seen: Record<string, unknown> = {};
+  for (const level of ["workWithAgents", "readOnly"] as const) {
+    const user = {
+      ...selfUserRecord("en"),
+      role: "member" as const,
+      pack: MEMBER_PACK_PRESETS[level],
+    };
+    const view = render(
+      onLanguage(
+        "en",
+        <ContextMenu
+          x={0}
+          y={0}
+          agent={agent}
+          onClose={() => {}}
+          onEdit={() => {}}
+        />,
+        {
+          ...asMember().state,
+          users: new Map([[user.name.toLowerCase(), user]]),
+          rooms: [room],
+          agents: [agent],
+          sessionsList: new Map([
+            [agent.id, { sessions, currentSessionId: "s2" }],
+          ]) as never,
+          hasReceivedInitialState: true,
+        },
+      ),
+    );
+    await act(async () => {});
+    const buttons = [...view.container.querySelectorAll("button")];
+    const fresh = buttons.filter(
+      (b) => b.textContent === t("contextMenu.newConversation"),
+    );
+    const past = buttons.filter((b) => b.textContent?.includes("Topic s1"));
+    const engines = buttons.filter((b) =>
+      ["Codex", "OpenCode"].some((engine) =>
+        b.textContent?.startsWith(
+          t("contextMenu.newEngineConversation", { engine }),
+        ),
+      ),
+    );
+    seen[level] = [fresh, engines, past].map((rows) =>
+      rows.map((b) => b.disabled),
+    );
+    for (const b of [...fresh, ...past])
+      await act(async () => fireEvent.click(b));
+    seen[`${level} posts`] = posts.splice(0);
+    view.unmount();
+  }
+  setApiShim(null);
+  expect(seen).toEqual({
+    workWithAgents: [[false], [false, false], [false]],
+    "workWithAgents posts": [
+      "/api/agents/a1/new-conversation",
+      "/api/agents/a1/resume",
+    ],
+    readOnly: [[true], [true, true], [true]],
+    "readOnly posts": [],
+  });
 });

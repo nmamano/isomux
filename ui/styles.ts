@@ -73,10 +73,13 @@ ${emitThemesCss()}
   select option, select optgroup { background: var(--bg-base); color: var(--text-primary); }
   /* The browser default is a fixed grey; the floor text colour holds 4.5:1 in every theme. */
   ::placeholder { color: var(--text-hint); opacity: 1; }
+  /* A composer that is off: its buttons are icons and small tools, which
+     disabledLook alone leaves close to their normal look. */
+  [data-composer-off] button:disabled, [data-composer-off] [data-composer-prompt] { opacity: 0.5; }
   /* On the narrowest phones the call button leaves the composer's hint less
-     than a word of room. */
+     than a word of room. A field that is off keeps its line: it says why. */
   @media (max-width: 359px) {
-    [data-chat-input-row]:has([data-call-start]) textarea::placeholder {
+    [data-chat-input-row]:has([data-call-start]) textarea:enabled::placeholder {
       color: transparent;
     }
   }

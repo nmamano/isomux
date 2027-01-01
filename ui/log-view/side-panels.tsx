@@ -291,9 +291,9 @@ type SidePanelsProps = {
   agentId: string;
   features: PanelFeatures;
   panels: ReturnType<typeof useSidePanels>;
-  // Both add a block of text to the chat's draft.
+  // Both add a block of text to the chat's draft. No onCite: no Cite pill.
   onSendToChat: (text: string) => void;
-  onCite: (block: string) => void;
+  onCite?: (block: string) => void;
 };
 
 export function DesktopSidePanels({
@@ -471,10 +471,13 @@ export function PhoneSidePanels({
             onPathOpened={handleEditorPathOpened}
             // Full-screen overlay over the composer: close it, as the
             // terminal does, so the inserted cite is visible.
-            onCite={(block) => {
-              onCite(block);
-              setEditorOpen(false);
-            }}
+            onCite={
+              onCite &&
+              ((block) => {
+                onCite(block);
+                setEditorOpen(false);
+              })
+            }
             mobile
           />
         </div>

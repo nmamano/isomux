@@ -18,6 +18,7 @@ const { setApiShim } = await import("./api.ts");
 const { translatorFor } = await import("../shared/i18n/translate.ts");
 const { selfUserRecord, stateWithSelfUser } =
   await import("./test-support/language-fixture.tsx");
+const { MEMBER_PACK_PRESETS } = await import("../shared/pack-fit.ts");
 const {
   FakeRecorder,
   draftOf,
@@ -416,6 +417,58 @@ it("Ctrl+Space dictates only while the panel is open; closing it stops the mic a
 
   fireEvent.keyDown(window, { code: "Space", key: " ", ctrlKey: true });
   expect(Recognition.instances).toHaveLength(1);
+  view.unmount();
+});
+
+// Task 2389f055: the level can change while the member speaks.
+it("the mic stops when the member may no longer write to agents, Ctrl+Space then does nothing, and the words are kept", async () => {
+  sessionStorage.clear();
+  browserRecognizer();
+  const page = (level: "readOnly" | "workWithAgents") => {
+    const member = {
+      ...selfUserRecord(null),
+      voiceInput: "browser" as const,
+      role: "member" as const,
+      pack: MEMBER_PACK_PRESETS[level],
+    };
+    const seeded = stateWithSelfUser(null, {
+      agents: [agent],
+      users: new Map([[member.name.toLowerCase(), member]]),
+    });
+    return createElement(
+      StateCtx.Provider,
+      {
+        value: {
+          ...seeded,
+          sessionContext: { ...seeded.sessionContext!, role: "member" },
+        },
+      },
+      createElement(WidgetChat, {
+        boot,
+        agent,
+        logs: [],
+        connected: true,
+        open: true,
+        onRecheck() {},
+      }),
+    );
+  };
+  const view = render(page("workWithAgents"));
+  fireEvent.keyDown(window, { code: "Space", key: " ", ctrlKey: true });
+  const recognition = lastRecognition();
+  expect(recognition.startCalls).toBe(1);
+  recognition.result("kept", false);
+
+  view.rerender(page("readOnly"));
+  expect(recognition.stopCalls).toBe(1);
+  recognition.result("kept words", true);
+  act(() => recognition.onend?.());
+  fireEvent.keyDown(window, { code: "Space", key: " ", ctrlKey: true });
+  expect(Recognition.instances).toHaveLength(1);
+  expect(draftOf(view.container)).toBe("");
+
+  view.rerender(page("workWithAgents"));
+  expect(draftOf(view.container)).toBe("kept words");
   view.unmount();
 });
 

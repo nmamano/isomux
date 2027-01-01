@@ -100,6 +100,8 @@ export function CallButton({
   const { t } = useI18n();
   const call = useActiveCall();
   const access = useCallAccess(isWorkingState(agent.state));
+  // What the member says goes to the agent as a message.
+  const canWrite = canUse(useSelfUser(), "agents", "write");
   const openLink = useContext(OfficeLinkOpener);
   const running = call !== null && call.view.phase !== "ended";
   // One call at a time. The bar has this one's buttons.
@@ -112,6 +114,7 @@ export function CallButton({
       type="button"
       data-call-start=""
       data-call-setup={setup ? "" : undefined}
+      disabled={!canWrite}
       onClick={() => {
         if (setup)
           openLink?.({ page: "integrations", tab: "voice", voiceRow: "calls" });

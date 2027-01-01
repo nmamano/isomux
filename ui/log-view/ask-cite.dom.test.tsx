@@ -21,6 +21,8 @@ const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AskCard } = await import("./AskCard.tsx");
 const { citationBlock, insertCite } = await import("./cite.ts");
+const { MEMBER_PACK_PRESETS } = await import("../../shared/pack-fit.ts");
+const { selfUserRecord } = await import("../test-support/language-fixture.tsx");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 type AppState = import("../store.tsx").AppState;
 
@@ -94,8 +96,13 @@ afterEach(() => {
 
 // The store as of the last commit.
 const latest: { state: AppState | null } = { state: null };
+let send: ReturnType<typeof useDispatch> = () => {};
 function Probe() {
   const state = useAppState();
+  const dispatch = useDispatch();
+  useEffect(() => {
+    send = dispatch;
+  }, [dispatch]);
   useEffect(() => {
     latest.state = state;
   });
@@ -390,4 +397,34 @@ it("hides the pill when a scroller around the card scrolls", async () => {
   await waitFor(() => expect(pills(view).length).toBe(0));
   // The selection is still there: only the pill went.
   expect(window.getSelection()?.isCollapsed).toBe(false);
+});
+
+// Task 2389f055: the chat draft of a member who may not write to agents is not
+// shown and never sent.
+it("offers no Cite to a member who may not write to agents", async () => {
+  const { view } = await mount([ASK]);
+  const signIn = (level: "workWithAgents" | "readOnly") =>
+    act(async () =>
+      send({
+        type: "user_self_updated",
+        user: {
+          ...selfUserRecord(null),
+          name: "alice",
+          role: "member",
+          pack: MEMBER_PACK_PRESETS[level],
+        },
+      }),
+    );
+  await signIn("workWithAgents");
+  await selectInPrompt(view, ASK.id, "First point here.");
+  await signIn("readOnly");
+  await waitFor(() => expect(pills(view).length).toBe(0));
+  const prompt = card(view, ASK.id).querySelector("[data-ask-prompt]")!;
+  const node = textNodeOf(prompt, "Second point");
+  await select(node, 0, node, 5);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(window.getSelection()!.toString().length).toBe(5);
+  expect(pills(view).length).toBe(0);
 });

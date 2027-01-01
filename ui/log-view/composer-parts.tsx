@@ -251,8 +251,10 @@ export function StagedAttachments({
 // mounted, so the hint keeps its state while none of them shows.
 export function ComposerMic({
   voice,
+  disabled,
 }: {
   voice: ReturnType<typeof useComposerVoice>;
+  disabled: boolean;
 }) {
   const i18n = useI18n();
   const { recorded, listening, micShown, micNeedsHttps, setUp } = voice;
@@ -261,6 +263,7 @@ export function ComposerMic({
     <button
       type="button"
       data-mic-setup={setUp ? "" : undefined}
+      disabled={disabled}
       // Toggle: click to start dictation, click again to stop.
       onClick={setUp ?? voice.toggle}
       aria-busy={recorded.state === "transcribing" || undefined}
@@ -279,7 +282,7 @@ export function ComposerMic({
         background: listening ? "rgba(255,50,50,0.15)" : secondaryFill,
         color: listening ? "var(--red-text)" : "var(--text-muted)",
         cursor: recorded.state === "transcribing" ? "progress" : "pointer",
-        opacity: recorded.state === "transcribing" ? 0.6 : 1,
+        opacity: disabled ? 0.5 : recorded.state === "transcribing" ? 0.6 : 1,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -309,6 +312,7 @@ export function ComposerMic({
       }}
     >
       <button
+        disabled={disabled}
         onClick={() => setShowMicHint((v) => !v)}
         style={{
           width: 36,
@@ -329,7 +333,7 @@ export function ComposerMic({
       >
         <MicIcon />
       </button>
-      {showMicHint && (
+      {showMicHint && !disabled && (
         <div
           style={{
             position: "absolute",

@@ -126,6 +126,7 @@ export function useChatNavActions({
   rest,
   chatWhole,
   copy,
+  canWrite,
   runSlashCommand,
   focusComposer,
   showAvatar,
@@ -140,6 +141,8 @@ export function useChatNavActions({
   rest: ReturnType<typeof useLoadRest>;
   chatWhole: boolean;
   copy: ReturnType<typeof useChatCopy>;
+  // Whether the member may write to agents: End is a command to the agent.
+  canWrite: boolean;
   runSlashCommand: (command: string) => boolean;
   focusComposer: () => void;
   showAvatar: boolean;
@@ -249,7 +252,7 @@ export function useChatNavActions({
       onClick: () => {
         if (runSlashCommand("/clear") && !touchPrimary) focusComposer();
       },
-      disabled: logs.length === 0,
+      disabled: logs.length === 0 || !canWrite,
     },
     // Agent settings open from a click on the shown avatar (Nil, 2026-11-11).
     {

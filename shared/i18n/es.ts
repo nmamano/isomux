@@ -4255,6 +4255,8 @@ Cosas que puedes hacer por él:
   "logView.composer.queueShort": "Escribe para poner en cola...",
   "logView.composer.queueLong":
     "Escribe para poner en cola - se envía cuando acabe el turno actual · {modifier}Enter para enviarlo ahora",
+  "logView.composer.readOnly": "Puedes leer este chat, pero no escribir en él.",
+  "logView.composer.readOnlyShort": "Solo lectura",
   "logView.composer.editing": "Editando el mensaje de arriba...",
   "logView.composer.queue": "Poner el mensaje en cola",
   "logView.cite.label": "Citar",

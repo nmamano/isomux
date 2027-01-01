@@ -7,6 +7,7 @@ import type {
 } from "../../shared/types.ts";
 import { apiFetch } from "../api.ts";
 import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
+import { useCan } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import type { AppState } from "../store.tsx";
 import { ChatSignInCard } from "./ChatSignInCard.tsx";
@@ -67,6 +68,7 @@ export function TurnFollowUps({
   providerAccounts: ProviderAccountWire[];
   onEditAgent: (section?: AgentSettingsSection) => void;
 }) {
+  const canWrite = useCan("agents", "write");
   const isOwner =
     agent.userId !== null && sessionContext?.userId === agent.userId;
   const providerLogin = entry.metadata?.providerLogin;
@@ -95,12 +97,16 @@ export function TurnFollowUps({
                 provider={providerLogin}
                 accounts={providerAccounts}
                 canChangeOffice={canChangeOffice}
-                onStartNewConversation={async () => {
-                  await apiFetch(
-                    "POST",
-                    `/api/agents/${agent.id}/new-conversation`,
-                  );
-                }}
+                onStartNewConversation={
+                  canWrite
+                    ? async () => {
+                        await apiFetch(
+                          "POST",
+                          `/api/agents/${agent.id}/new-conversation`,
+                        );
+                      }
+                    : undefined
+                }
               />
             ) : (
               <ChatSignInCard

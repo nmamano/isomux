@@ -24,6 +24,7 @@ import {
   roomSlotCount,
 } from "../../shared/desks.ts";
 import { ownDisabledLook } from "./dialog-styles.ts";
+import { useCan } from "../hooks/useCan.ts";
 
 interface ContextMenuProps {
   x: number;
@@ -54,6 +55,9 @@ export function ContextMenu({
   // Engines in which a fresh conversation can start without changing the
   // current one. Switching engine always starts a new conversation.
   const alternateEngines = alternateEngineOptions(agent.agentType);
+  // A new conversation and a resume are commands to the agent, as the chat's
+  // End is.
+  const canWrite = useCan("agents", "write");
   const room = rooms.find((r) => r.id === agent.roomId);
   // The first free front desk of the agent's room, for "Move to front".
   const takenDesks = new Set(
@@ -249,6 +253,7 @@ export function ContextMenu({
       {features.sessions && (
         <MenuItem
           label={t("contextMenu.newConversation")}
+          disabled={!canWrite}
           onClick={() => handleAction("new_conversation")}
         />
       )}
@@ -267,7 +272,7 @@ export function ContextMenu({
                   ? `${label} (${t("dialogs.agent.engineNeedsLinux")})`
                   : label
               }
-              disabled={unavailable}
+              disabled={unavailable || !canWrite}
               onClick={() =>
                 handleAction("new_conversation", undefined, option.agentType)
               }
@@ -323,7 +328,7 @@ export function ContextMenu({
                 key={s.sessionId}
                 label={displayLabel}
                 small
-                disabled={isCurrent}
+                disabled={isCurrent || !canWrite}
                 dimmed={s.branched}
                 onClick={() =>
                   !isCurrent && handleAction("resume", s.sessionId)

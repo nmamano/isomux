@@ -17,12 +17,13 @@ const { createElement, useReducer } = await import("react");
 const { LogView } = await import("./LogView.tsx");
 const { StateCtx, DispatchCtx, reducer } = await import("../store.tsx");
 const { LanguageProvider } = await import("../i18n.tsx");
-const { stateWithSelfUser } =
+const { asMember, selfUserRecord, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { _resetOutboxForTests } = await import("./outbox.ts");
 const { askExcerpt } = await import("./ask-about.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { MEMBER_PACK_PRESETS } = await import("../../shared/pack-fit.ts");
 const { t } = translatorFor("en");
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type AskEntry = import("../../shared/types.ts").AskEntry;
@@ -116,7 +117,7 @@ const askCalls = () => calls.filter((c) => c.path.includes("/asks"));
 const messagePosts = () =>
   calls.filter((c) => c.method === "POST" && c.path.endsWith("/messages"));
 
-function mount(draft: string) {
+function mount(draft: string, over: Partial<AppState> = {}) {
   const seeded: AppState = stateWithSelfUser(null, {
     agents: [AGENT],
     rooms: [
@@ -127,6 +128,7 @@ function mount(draft: string) {
     hasReceivedInitialState: true,
     connected: true,
     isMobile: false,
+    ...over,
   });
   const latest: { state: AppState } = { state: seeded };
   function Harness() {
@@ -253,6 +255,32 @@ it("has the button on a secret request too, quoting its own question", async () 
   expectAppended(view.container, SECRET_ASK, "");
   expect(askCalls()).toEqual([]);
   expect(view.container.querySelector('[data-ask="ask00002"]')).not.toBeNull();
+  view.unmount();
+});
+
+// Task 2389f055: the text would go into a draft that the member cannot see or
+// send. The answer to the ask itself stays on: the level gives asks at write.
+it("is off for a member who may not write to agents, and the answer stays on", () => {
+  const readOnly = {
+    ...selfUserRecord(null),
+    role: "member" as const,
+    pack: MEMBER_PACK_PRESETS.readOnly,
+  };
+  const { view, latest } = mount("", {
+    ...asMember().state,
+    users: new Map([[readOnly.name.toLowerCase(), readOnly]]),
+  });
+  expect(
+    ["ask00001", "ask00002", "ask00003"].map(
+      (id) => aboutButton(view.container, id).disabled,
+    ),
+  ).toEqual([true, true, true]);
+  click(aboutButton(view.container, "ask00001"));
+  expect(latest.state.drafts.size).toBe(0);
+  const reply = view.container.querySelector<HTMLTextAreaElement>(
+    '[data-ask="ask00001"] [data-ask-reply-input]',
+  )!;
+  expect(reply.disabled).toBe(false);
   view.unmount();
 });
 

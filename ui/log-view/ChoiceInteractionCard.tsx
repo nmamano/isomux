@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AgentChoiceInteraction } from "../../shared/types.ts";
 import { apiFetch } from "../api.ts";
+import { useCan } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import { choiceCardText } from "../../shared/i18n/log-message.ts";
 
@@ -10,6 +11,7 @@ export function ChoiceInteractionCard({
   interaction: AgentChoiceInteraction;
 }) {
   const i18n = useI18n();
+  const canWrite = useCan("agents", "write");
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const text = choiceCardText(i18n, interaction);
@@ -57,7 +59,7 @@ export function ChoiceInteractionCard({
           <button
             key={choice.value}
             type="button"
-            disabled={submitting !== null}
+            disabled={submitting !== null || !canWrite}
             aria-current={choice.current ? "true" : undefined}
             onClick={() => void choose(choice.value)}
             style={{
@@ -89,7 +91,8 @@ export function ChoiceInteractionCard({
                 <span
                   style={{
                     display: "block",
-                    color: "var(--text-secondary)",
+                    // A choice that is off is dim as a whole.
+                    color: canWrite ? "var(--text-secondary)" : "inherit",
                     fontSize: 12,
                     marginTop: 2,
                   }}
@@ -101,7 +104,7 @@ export function ChoiceInteractionCard({
             {choice.current && (
               <span
                 style={{
-                  color: "var(--accent-text)",
+                  color: canWrite ? "var(--accent-text)" : "inherit",
                   fontSize: 11,
                   flexShrink: 0,
                 }}
@@ -112,15 +115,18 @@ export function ChoiceInteractionCard({
           </button>
         ))}
       </div>
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          fontSize: 12,
-          marginTop: 10,
-        }}
-      >
-        {text.instruction}
-      </div>
+      {/* How to reply, for a member who can. */}
+      {canWrite && (
+        <div
+          style={{
+            color: "var(--text-secondary)",
+            fontSize: 12,
+            marginTop: 10,
+          }}
+        >
+          {text.instruction}
+        </div>
+      )}
       {error && (
         <div
           role="alert"

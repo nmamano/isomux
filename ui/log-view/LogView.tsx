@@ -212,6 +212,9 @@ export function LogView({
   const canFiles = useCan("files", "read");
   const canChats = useCan("logs", "read");
   const canTasks = useCan("tasks", "read");
+  // Without it the server refuses every send, so the composer is off and the
+  // chat's controls that write to the agent are off or not drawn.
+  const canWrite = useCan("agents", "write");
   const features = useMemo(
     () => ({
       ...officeFeatures,
@@ -221,9 +224,12 @@ export function LogView({
     [officeFeatures, hasPack, canFiles],
   );
   const device = getDevice();
-  const input = drafts.get(agent.id) ?? "";
-  const inputRef = useRef(input);
-  inputRef.current = input;
+  const savedDraft = drafts.get(agent.id) ?? "";
+  // What the composer shows: a draft that cannot be sent stays hidden.
+  const input = canWrite ? savedDraft : "";
+  // The draft itself: what is added to it never replaces a hidden one.
+  const inputRef = useRef(savedDraft);
+  inputRef.current = savedDraft;
   function setInput(text: string) {
     text = voice.reconcileEdit(text);
     dispatch({ type: "set_draft", agentId: agent.id, text });
@@ -261,13 +267,23 @@ export function LogView({
     }) => boolean
   >(() => false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const stagedAttachments = draftAttachments.get(agent.id) ?? NO_ATTACHMENTS;
+  const stagedAttachments =
+    (canWrite && draftAttachments.get(agent.id)) || NO_ATTACHMENTS;
   const hasUploading = stagedAttachments.some((a) => a.uploading);
   const validAttachments = stagedAttachments.filter((a) => !a.error);
   const [draggingOver, setDraggingOver] = useState(false);
   const [editingLogEntryId, setEditingLogEntryId] = useState<string | null>(
     null,
   );
+  // The member's level changed while the chat is open.
+  const [couldWrite, setCouldWrite] = useState(canWrite);
+  if (couldWrite !== canWrite) {
+    setCouldWrite(canWrite);
+    if (!canWrite) {
+      setSkillsOpen(false);
+      setEditingLogEntryId(null);
+    }
+  }
   const [sendError, setSendError] = useState(false);
   // The browser refused to save the last attempt, so it was not sent.
   const [saveError, setSaveError] = useState(false);
@@ -411,6 +427,14 @@ export function LogView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The text shown changes as a whole with the level, and the height with it.
+  const fittedFor = useRef(canWrite);
+  useLayoutEffect(() => {
+    if (fittedFor.current === canWrite) return;
+    fittedFor.current = canWrite;
+    if (textareaRef.current) fitComposer(textareaRef.current, isMobile);
+  }, [canWrite, isMobile]);
+
   // An ask card's "Discuss in chat" put the ask at the end of the draft and
   // asks for focus with the caret after it. React runs this effect inside the click,
   // and a phone opens the keyboard only for a focus in the tap itself, so no
@@ -429,6 +453,7 @@ export function LogView({
   const sessionRead = sessionReads.get(agent.id);
   // While a past conversation is open for reading, the composer is read only.
   const reading = sessionRead !== undefined;
+  const composing = canWrite && !reading;
 
   // Cite-from-selection: when the member highlights text in the chat log, show
   // a floating "Cite" pill that inserts the selection into the draft as a
@@ -442,7 +467,7 @@ export function LogView({
   // invalidation.
   const chatCiteMode = useMemo(() => citeModeHere(), []);
   // A read covers the live chat, and the pill of a selection still in it.
-  const citeEnabled = chatCiteMode !== null && !editingLogEntryId && !reading;
+  const citeEnabled = chatCiteMode !== null && !editingLogEntryId && composing;
   const { cite, clearCite } = useSelectionCite(scrollRef, citeEnabled);
 
   function handleScroll() {
@@ -574,6 +599,7 @@ export function LogView({
   // clears the composer does so only then.
   const runSlashCommand = useCallback(
     (command: string): boolean => {
+      if (!canWrite) return false;
       if (!connected) {
         setSendError(true);
         return false;
@@ -589,7 +615,7 @@ export function LogView({
       setAutoScroll(true);
       return true;
     },
-    [agent.id, connected, device, setAutoScroll],
+    [agent.id, canWrite, connected, device, setAutoScroll],
   );
 
   const navActions = useChatNavActions({
@@ -599,6 +625,7 @@ export function LogView({
     rest,
     chatWhole,
     copy,
+    canWrite,
     runSlashCommand,
     focusComposer: () => textareaRef.current?.focus({ preventScroll: true }),
     showAvatar,
@@ -626,10 +653,11 @@ export function LogView({
         el.scrollTop = el.scrollHeight;
       }
     },
-    // Nothing is said into a read of a past conversation.
-    pushToTalk: !reading,
+    // Nothing is said into a read of a past conversation, nor into a composer
+    // that is off.
+    pushToTalk: composing,
   });
-  // Opening a read stops the mic; its words stay on the draft.
+  // Either one stops the mic; its words stay on the draft.
   const voiceStopRef = useRef(voice.stop);
   useLayoutEffect(() => {
     voiceStopRef.current = voice.stop;
@@ -638,12 +666,12 @@ export function LogView({
   // it shows again.
   const focusAfterReadRef = useRef(false);
   useEffect(() => {
-    if (reading) voiceStopRef.current();
+    if (!composing) voiceStopRef.current();
     else if (focusAfterReadRef.current) {
       focusAfterReadRef.current = false;
       textareaRef.current?.focus({ preventScroll: true });
     }
-  }, [reading]);
+  }, [composing]);
   const backFromReadComposer = useCallback(() => {
     focusAfterReadRef.current = !touchPrimary;
     closeRead();
@@ -665,21 +693,21 @@ export function LogView({
   }
 
   function handleDragOver(e: React.DragEvent) {
-    // Prevented during a read too, so the browser does not open the file.
+    // Prevented in every case, so the browser does not open the file.
     e.preventDefault();
-    e.dataTransfer.dropEffect = reading ? "none" : "copy";
+    e.dataTransfer.dropEffect = composing ? "copy" : "none";
   }
 
   function handleDragEnter(e: React.DragEvent) {
     e.preventDefault();
-    if (reading) return;
+    if (!composing) return;
     dragCounterRef.current++;
     if (dragCounterRef.current === 1) setDraggingOver(true);
   }
 
   function handleDragLeave(e: React.DragEvent) {
     e.preventDefault();
-    if (reading) return;
+    if (!composing) return;
     dragCounterRef.current--;
     if (dragCounterRef.current === 0) setDraggingOver(false);
   }
@@ -688,8 +716,9 @@ export function LogView({
     e.preventDefault();
     dragCounterRef.current = 0;
     setDraggingOver(false);
-    // A file dropped on a read of a past conversation is not staged.
-    if (!reading && e.dataTransfer.files.length > 0) {
+    // A file dropped on a read of a past conversation, or on a composer that
+    // is off, is not staged.
+    if (composing && e.dataTransfer.files.length > 0) {
       handleFileSelect(e.dataTransfer.files);
     }
   }
@@ -865,7 +894,8 @@ export function LogView({
     const text = (opts?.text ?? input).trim();
     // A read of a past conversation sends nothing, not even a spoken "send"
     // whose words arrive after the mic stopped: they stay on the draft.
-    if (reading || hasUploading || editingLogEntryId) return false;
+    // Nor does a composer that is off.
+    if (!composing || hasUploading || editingLogEntryId) return false;
     if (!text && validAttachments.length === 0) {
       // Ctrl/Cmd+Enter with an empty composer still means "deliver the queue
       // now" - hit the same endpoint as the Send-now button instead of
@@ -1129,7 +1159,9 @@ export function LogView({
                 >
                   {!canChats ? (
                     i18n.t("logView.noChats")
-                  ) : connected ? (
+                  ) : !connected ? (
+                    i18n.t("common.loading")
+                  ) : canWrite ? (
                     <>
                       {i18n.t("logView.emptyStart")}{" "}
                       <button
@@ -1149,9 +1181,7 @@ export function LogView({
                       </button>
                       .
                     </>
-                  ) : (
-                    i18n.t("common.loading")
-                  )}
+                  ) : null}
                 </div>
               )}
               <PreviousConversationContext.Provider value={previousLink}>
@@ -1163,6 +1193,7 @@ export function LogView({
                   getUserMessageRef={getUserMsgRefCb}
                   entryProps={(entry) => ({
                     canEdit:
+                      canWrite &&
                       entry.kind === "user_message" &&
                       agent.state === "waiting_for_response" &&
                       !editingLogEntryId &&
@@ -1171,9 +1202,10 @@ export function LogView({
                     onStartEdit: setEditingLogEntryId,
                     onCancelEdit: handleCancelEdit,
                     onSubmitEdit: handleSubmitEdit,
-                    onRestoreFailedEdit: agent.capabilities.edit
-                      ? restoreFailedEdit
-                      : undefined,
+                    onRestoreFailedEdit:
+                      canWrite && agent.capabilities.edit
+                        ? restoreFailedEdit
+                        : undefined,
                     onOpenInEditor: features.editor ? openInEditor : undefined,
                     onCopyToTerminal: features.terminal
                       ? copyToTerminal
@@ -1198,7 +1230,9 @@ export function LogView({
                   activity={{
                     state: agent.state,
                     stateChangedAt: stateChangedAt.get(agent.id),
-                    onAbort: () => sendAbortDebounced(agent.id),
+                    onAbort: canWrite
+                      ? () => sendAbortDebounced(agent.id)
+                      : undefined,
                   }}
                   afterEntry={(entry) => (
                     <TurnFollowUps
@@ -1341,6 +1375,7 @@ export function LogView({
                   agentId={agent.id}
                   isMobile={isMobile}
                   onEdit={editFailedAttempt}
+                  readOnly={!canWrite}
                 />
                 <StagedAttachments
                   attachments={stagedAttachments}
@@ -1363,6 +1398,7 @@ export function LogView({
               )}
               <div
                 data-chat-input-row=""
+                data-composer-off={canWrite ? undefined : ""}
                 style={{
                   display: "flex",
                   alignItems: "flex-start",
@@ -1371,6 +1407,7 @@ export function LogView({
                 }}
               >
                 <button
+                  disabled={!canWrite}
                   onClick={() => fileInputRef.current?.click()}
                   style={composerToolBtn}
                   title={i18n.t("logView.attachFiles")}
@@ -1403,6 +1440,7 @@ export function LogView({
                     // button grows to fit it (minWidth, not width).
                     <button
                       data-skills-toggle
+                      disabled={!canWrite}
                       onClick={() => setSkillsOpen((o) => !o)}
                       style={{
                         ...composerToolBtn,
@@ -1425,8 +1463,12 @@ export function LogView({
                     </button>
                   )}
                 <span
+                  data-composer-prompt=""
                   style={{
-                    color: isBusy ? "var(--text-ghost)" : "var(--green-text)",
+                    color:
+                      isBusy || !canWrite
+                        ? "var(--text-ghost)"
+                        : "var(--green-text)",
                     fontWeight: 600,
                     lineHeight: "20px",
                     position: "relative",
@@ -1439,6 +1481,12 @@ export function LogView({
                   <textarea
                     ref={textareaRef}
                     value={input}
+                    disabled={!canWrite}
+                    aria-label={
+                      canWrite
+                        ? undefined
+                        : i18n.t("logView.composer.typePhone")
+                    }
                     onPaste={handlePaste}
                     onChange={(e) => {
                       if (
@@ -1488,21 +1536,30 @@ export function LogView({
                       }
                     }}
                     placeholder={
-                      editingLogEntryId
-                        ? i18n.t("logView.composer.editing")
-                        : isBusy
-                          ? isMobile
-                            ? i18n.t("logView.composer.queueShort")
-                            : i18n.t("logView.composer.queueLong", {
-                                modifier: (navigator.platform || "").includes(
-                                  "Mac",
-                                )
-                                  ? "⌘"
-                                  : "Ctrl+",
-                              })
-                          : isMobile
-                            ? i18n.t("logView.composer.typePhone")
-                            : i18n.t("logView.composer.type")
+                      !canWrite
+                        ? // With no chats either, the chat's own line says so.
+                          !canChats
+                          ? ""
+                          : i18n.t(
+                              isMobile
+                                ? "logView.composer.readOnlyShort"
+                                : "logView.composer.readOnly",
+                            )
+                        : editingLogEntryId
+                          ? i18n.t("logView.composer.editing")
+                          : isBusy
+                            ? isMobile
+                              ? i18n.t("logView.composer.queueShort")
+                              : i18n.t("logView.composer.queueLong", {
+                                  modifier: (navigator.platform || "").includes(
+                                    "Mac",
+                                  )
+                                    ? "⌘"
+                                    : "Ctrl+",
+                                })
+                            : isMobile
+                              ? i18n.t("logView.composer.typePhone")
+                              : i18n.t("logView.composer.type")
                     }
                     autoFocus={!touchPrimary}
                     rows={1}
@@ -1518,6 +1575,9 @@ export function LogView({
                       fontFamily: "var(--font-ui)",
                       fontSize: isMobile ? COMPOSER_MOBILE_FONT_SIZE : 13,
                       caretColor: "var(--green)",
+                      cursor: canWrite ? undefined : "not-allowed",
+                      // Safari fades a disabled field, and the line in it.
+                      opacity: 1,
                       resize: "none",
                       padding: "0 0 4px",
                       lineHeight: "20px",
@@ -1537,9 +1597,10 @@ export function LogView({
                     }
                   />
                 )}
-                <ComposerMic voice={voice} />
+                <ComposerMic voice={voice} disabled={!canWrite} />
                 {isMobile &&
                   (isBusy &&
+                  canWrite &&
                   chatVisibleQueue(agent.queue).length === 0 &&
                   !input.trim() &&
                   validAttachments.length === 0 ? (
@@ -1623,7 +1684,7 @@ export function LogView({
           features={features}
           panels={panels}
           onSendToChat={handleTerminalSendToChat}
-          onCite={insertBlockIntoDraft}
+          onCite={canWrite ? insertBlockIntoDraft : undefined}
         />
       </div>
       <PhoneSidePanels
@@ -1631,7 +1692,7 @@ export function LogView({
         features={features}
         panels={panels}
         onSendToChat={handleTerminalSendToChat}
-        onCite={insertBlockIntoDraft}
+        onCite={canWrite ? insertBlockIntoDraft : undefined}
       />
       {cite && scrollRef.current && (
         <CiteSelectionButton

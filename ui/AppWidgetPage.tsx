@@ -131,6 +131,8 @@ export const CHAT_PANEL_CSS = `
 .app-widget-compose { padding:12px; border-top:1px solid var(--border); }
 .app-widget-compose textarea { display:block; resize:vertical; min-height:64px; max-height:150px; width:100%; font:inherit; font-size:16px; line-height:1.4; border:1px solid var(--border); border-radius:8px; padding:10px; color:var(--text-primary); background:var(--bg-base); }
 .app-widget-compose textarea:focus-visible { outline:2px solid var(--accent); outline-offset:-1px; }
+/* As disabledFieldLook (dialog-styles.ts). Safari fades a disabled field. */
+.app-widget-compose textarea:disabled { background:transparent; border:1px dashed var(--border-medium); cursor:not-allowed; opacity:1; resize:none; }
 .app-widget-actions { display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center; margin-top:8px; }
 .app-widget-attach { display:flex; gap:10px; align-items:center; min-width:0; }
 .app-widget-send { margin-left:auto; display:flex; gap:10px; align-items:center; }
@@ -1206,6 +1208,9 @@ export function WidgetChat({
   const logRef = useRef<HTMLDivElement>(null);
   const rest = useLoadRest(logRef, agent.id, logs);
   const canChats = useCan("logs", "read");
+  // Without it the server refuses every send: the box and its buttons are off,
+  // and the draft stays, not shown.
+  const canWrite = useCan("agents", "write");
   const wasOpen = useRef(false);
   const scrollToEnd = () => end.current?.scrollIntoView?.({ block: "end" });
   // On a touch screen, focus would raise the keyboard over the app at each
@@ -1269,7 +1274,7 @@ export function WidgetChat({
     }));
   };
   const selectImages = (files: File[]) => {
-    if (sending) return;
+    if (sending || !canWrite) return;
     if (attachmentsDraft) {
       attachmentsDraft.add(files);
       setDraft((current) => ({
@@ -1342,37 +1347,39 @@ export function WidgetChat({
     name: string;
     src?: string;
     status?: string;
-  }[] = attachmentsDraft
-    ? attachmentsDraft.items.map((item) => ({
-        id: item.id,
-        name: item.originalName,
-        ...(!item.uploading &&
-          !item.error &&
-          item.mediaType.startsWith("image/") && {
-            src: fileSrc(agent.id, item.filename),
-          }),
-        ...((item.uploading || item.error) && {
-          status: item.uploading
-            ? t("logView.attachUploading")
-            : item.error?.kind === "key"
-              ? t(item.error.key)
-              : t("membersChat.uploadFailed"),
-        }),
-      }))
-    : draft.images.map((image) => ({
-        id: image.id,
-        name: image.name,
-        ...(image.attachment
-          ? { src: fileSrc(agent.id, image.attachment.filename) }
-          : {
-              status:
-                image.error === "size"
-                  ? t("logView.attachTooLarge")
-                  : image.error
-                    ? t("membersChat.uploadFailed")
-                    : t("logView.attachUploading"),
+  }[] = !canWrite
+    ? []
+    : attachmentsDraft
+      ? attachmentsDraft.items.map((item) => ({
+          id: item.id,
+          name: item.originalName,
+          ...(!item.uploading &&
+            !item.error &&
+            item.mediaType.startsWith("image/") && {
+              src: fileSrc(agent.id, item.filename),
             }),
-      }));
+          ...((item.uploading || item.error) && {
+            status: item.uploading
+              ? t("logView.attachUploading")
+              : item.error?.kind === "key"
+                ? t(item.error.key)
+                : t("membersChat.uploadFailed"),
+          }),
+        }))
+      : draft.images.map((image) => ({
+          id: image.id,
+          name: image.name,
+          ...(image.attachment
+            ? { src: fileSrc(agent.id, image.attachment.filename) }
+            : {
+                status:
+                  image.error === "size"
+                    ? t("logView.attachTooLarge")
+                    : image.error
+                      ? t("membersChat.uploadFailed")
+                      : t("logView.attachUploading"),
+              }),
+        }));
   const pendingImages = attachmentsDraft
     ? attachmentsDraft.items.some((item) => item.uploading)
     : draft.images.some((image) => !image.attachment);
@@ -1394,6 +1401,7 @@ export function WidgetChat({
     keepListening?: boolean;
     sendNow?: boolean;
   }) => {
+    if (!canWrite) return false;
     const sentText = opts?.text ?? text;
     if (draft.key !== key || pendingImages || sendingRef.current) return false;
     if (!sentText.trim() && attachments.length === 0) {
@@ -1476,17 +1484,18 @@ export function WidgetChat({
       const ta = textarea.current;
       if (ta) ta.scrollTop = ta.scrollHeight;
     },
-    pushToTalk: open,
+    pushToTalk: open && canWrite,
   });
-  // A closed panel stops the mic. Stop, not discard: the last words still
-  // reach the draft, which the app page keeps for the session.
+  // A closed panel stops the mic, and so does a box that goes off. Stop, not
+  // discard: the last words still reach the draft, which the app page keeps for
+  // the session.
   const stopVoice = useRef(voice.stop);
   useLayoutEffect(() => {
     stopVoice.current = voice.stop;
   });
   useEffect(() => {
-    if (!open) stopVoice.current();
-  }, [open]);
+    if (!open || !canWrite) stopVoice.current();
+  }, [open, canWrite]);
   return (
     <div
       className="app-widget-chat-content"
@@ -1620,6 +1629,7 @@ export function WidgetChat({
             <button
               type="button"
               title={t("logView.queue.flushHint")}
+              disabled={!canWrite}
               onClick={() => sendQueueNow(agent.id)}
             >
               {t("logView.queue.flushNow")}
@@ -1661,8 +1671,16 @@ export function WidgetChat({
         <textarea
           ref={textarea}
           aria-label={t("logView.composer.typeShort")}
-          placeholder={t("logView.composer.typeShort")}
-          value={text}
+          placeholder={
+            canWrite
+              ? t("logView.composer.typeShort")
+              : // With no chats either, the chat's own line says so.
+                canChats
+                ? t("logView.composer.readOnly")
+                : ""
+          }
+          value={canWrite ? text : ""}
+          disabled={!canWrite}
           onChange={(event) => {
             update(voice.reconcileEdit(event.target.value));
           }}
@@ -1684,7 +1702,7 @@ export function WidgetChat({
           <div className="app-widget-attach">
             <button
               type="button"
-              disabled={sending}
+              disabled={sending || !canWrite}
               onClick={() => fileInput.current?.click()}
             >
               {t("appWidget.attach")}
@@ -1693,6 +1711,7 @@ export function WidgetChat({
               <button
                 type="button"
                 className="app-widget-mic"
+                disabled={!canWrite}
                 data-mic-setup={voice.setUp ? "" : undefined}
                 aria-pressed={voice.setUp ? undefined : voice.listening}
                 aria-busy={voice.transcribing || undefined}
@@ -1729,6 +1748,7 @@ export function WidgetChat({
             <button
               type="submit"
               disabled={
+                !canWrite ||
                 !connected ||
                 sending ||
                 pendingImages ||
@@ -1739,15 +1759,17 @@ export function WidgetChat({
             </button>
           </div>
         </div>
-        <p className="app-widget-hint">
-          {t(
-            screenshotHint(
-              navigator.platform,
-              navigator.userAgent,
-              navigator.maxTouchPoints,
-            ),
-          )}
-        </p>
+        {canWrite && (
+          <p className="app-widget-hint">
+            {t(
+              screenshotHint(
+                navigator.platform,
+                navigator.userAgent,
+                navigator.maxTouchPoints,
+              ),
+            )}
+          </p>
+        )}
       </form>
     </div>
   );

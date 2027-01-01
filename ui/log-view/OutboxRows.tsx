@@ -22,10 +22,13 @@ export function OutboxRows({
   agentId,
   isMobile,
   onEdit,
+  readOnly = false,
 }: {
   agentId: string;
   isMobile?: boolean;
   onEdit: (id: string) => void;
+  // The member may not write here now: a row can only be discarded.
+  readOnly?: boolean;
 }) {
   const i18n = useI18n();
   const attempts = useOutbox(agentId);
@@ -150,6 +153,7 @@ export function OutboxRows({
                 )}
                 <button
                   data-outbox-action="resend"
+                  disabled={readOnly}
                   style={button()}
                   onClick={() => resendAttempt(attempt.id)}
                 >
@@ -157,6 +161,7 @@ export function OutboxRows({
                 </button>
                 <button
                   data-outbox-action="edit"
+                  disabled={readOnly}
                   style={button()}
                   onClick={() => onEdit(attempt.id)}
                 >
