@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { extensionCatalogs } from "../scripts/build-browser-extension.ts";
+import { checkPageSyntax } from "../scripts/page-syntax.ts";
 import { CATALOGS, translatorFor } from "../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../shared/languages.ts";
 
@@ -155,6 +156,8 @@ for (const code of LANGUAGES) {
       .join("")}</resources>\n`,
   );
 }
+
+checkPageSyntax(DIST);
 
 function xml(text: string): string {
   return text

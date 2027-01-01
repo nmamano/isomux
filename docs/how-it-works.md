@@ -1,6 +1,6 @@
 # How it works
 
-Isomux is one server process. It runs on a machine you control, and everyone uses it from a browser.
+Isomux is one server process. It runs on a machine you control, and everyone uses it from a browser. The oldest browsers that work are Safari 17.4 (also on an iPhone), Chrome 111 and Firefox 115.
 
 ![Isomux system design: members' devices talk to the Bun service over WebSocket and a REST API; inside the service, an agent lifecycle and event loop run agents through a shared backend abstraction connected to the Claude Agent SDK and Codex App Server; state persists to the local file system (~/.isomux)](/architecture.png)
 

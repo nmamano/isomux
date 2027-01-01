@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import { addModulePreloads } from "../server/ui-build.ts";
 import { isHashedChunk } from "../site-host/server.ts";
+import { checkPageSyntax } from "./page-syntax.ts";
 
 // site/demo by default; scripts/loading-check.mjs builds into its own /tmp dir.
 const OUT_DIR = process.argv[2] ?? "site/demo";
@@ -69,3 +70,5 @@ copyFileSync(
 cpSync("node_modules/katex/dist/fonts", `${OUT_DIR}/katex/fonts`, {
   recursive: true,
 });
+
+checkPageSyntax(OUT_DIR);
