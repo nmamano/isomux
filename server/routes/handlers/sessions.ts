@@ -33,7 +33,10 @@ import {
 } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import type { SessionWire } from "../../../shared/types.ts";
-import type { MemberSessionWire } from "../../../shared/contract-shapes.ts";
+import type {
+  MemberSessionWire,
+  SignOutReq,
+} from "../../../shared/contract-shapes.ts";
 
 // Revoke/logout outcome: ok, or a status-mapped failure the seam already shaped
 // per the non-leak policy (owner: honest 404/409; member: uniform 403; lockout:
@@ -57,6 +60,9 @@ export interface SessionsDeps {
   // End the caller's OWN session. callerSessionIdHash is undefined for a bearer
   // caller → fail closed (403). On ok the core op fans out + closes the socket.
   logout(callerSessionIdHash: string | undefined): Promise<RevokeOutcome>;
+  // Takes these devices out of the member's list of push devices. Ids that are
+  // not in it are skipped. Never throws: the session is over already.
+  forgetDevices(userId: string, ids: readonly string[]): void;
 }
 
 export function sessionsHandlers(
@@ -74,8 +80,21 @@ export function sessionsHandlers(
     },
 
     "sessions.logout": async (ctx) => {
+      const { pushDevices = [] } = (ctx.body ?? {}) as Partial<SignOutReq>;
+      if (
+        !Array.isArray(pushDevices) ||
+        !pushDevices.every((id) => typeof id === "string")
+      )
+        return fail(
+          422,
+          "invalid_request",
+          "pushDevices must be a list of device ids",
+        );
       const r = await deps.logout(ctx.callerSessionIdHash);
-      return r.ok ? noContent() : fail(r.status, r.code, r.message);
+      if (!r.ok) return fail(r.status, r.code, r.message);
+      const { userId } = ctx.identity;
+      if (userId) deps.forgetDevices(userId, pushDevices);
+      return noContent();
     },
   };
 }

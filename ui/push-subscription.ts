@@ -1,14 +1,22 @@
 // This browser's Web Push subscription for the pager
 // (ui/components/PushDevicesBlock.tsx, server/web-push-*.ts).
 
-import { apiFetch } from "./api.ts";
+import { ApiError, apiFetch } from "./api.ts";
 import { shellTakesNow } from "./app-channel.ts";
-import { removeAppDevice, turnOffAppPush, type AppMember } from "./app-push.ts";
+import {
+  startAppSignOut,
+  turnOffAppPush,
+  type AppMember,
+  type AppSignOut,
+} from "./app-push.ts";
+import type { SignOutReq } from "../shared/contract-shapes.ts";
 import { isIsomuxApp } from "../shared/in-app-view.ts";
 import { base64UrlDecode, pushDeviceId } from "../shared/web-push.ts";
 
-// The longest a sign-out waits for this device to be forgotten.
+// The longest a sign-out waits to find this device, and to turn it off.
 export const FORGET_DEVICE_TIMEOUT_MS = 3000;
+// The longest it waits for the office.
+const SIGN_OUT_TIMEOUT_MS = 10_000;
 
 export type PushSupport = "ok" | "ios-install" | "unsupported";
 
@@ -129,34 +137,95 @@ export async function unsubscribeIfDevice(
   }
 }
 
-// Sign-out: remove this browser or phone from the member's devices and
-// unsubscribe it, so the lock screen stops showing their pages. Best effort: it
-// never throws, and it gives up after FORGET_DEVICE_TIMEOUT_MS.
-export async function forgetThisDevice(member: AppMember): Promise<void> {
+// How a sign-out ended. isOffHere: it failed, and this device's notifications,
+// which were on, are off now.
+export type SignOutEnd =
+  { ok: true } | { ok: false; error: unknown; isOffHere: boolean };
+
+// Ends this session, and with it the member's notifications on this device. One
+// request does both at the office, so a refusal changes nothing. With no clear
+// answer the session may be over: this device then turns them off itself, or
+// its lock screen could still show a message for the member. Never throws.
+export async function signOutHere(
+  member: AppMember | null,
+): Promise<SignOutEnd> {
   const inApp = shellTakesNow("notifications");
-  const work = (async () => {
-    if (inApp) return removeAppDevice(member);
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
-      return;
+  const app = inApp && member ? startAppSignOut(member) : null;
+  try {
+    const ids = app
+      ? await appIds(app)
+      : inApp
+        ? []
+        : ((await inTime(browserIds())) ?? []);
+    const turnOff = async () => {
+      if (!inApp) return (await inTime(unsubscribeHere())) ?? false;
+      // Any key deletes the registration.
+      turnOffAppPush("");
+      return true;
+    };
+    try {
+      await apiFetch<void>(
+        "DELETE",
+        "/api/sessions/current",
+        ids.length > 0
+          ? ({ pushDevices: ids } satisfies SignOutReq)
+          : undefined,
+        { signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS) },
+      );
+    } catch (error) {
+      if (isRefusal(error)) return { ok: false, error, isOffHere: false };
+      const isOff = await turnOff();
+      const isOver = error instanceof ApiError && error.status === 401;
+      return {
+        ok: false,
+        error,
+        isOffHere: isOff && !isOver && ids.length > 0,
+      };
     }
-    const reg = await navigator.serviceWorker.getRegistration();
-    const sub = await reg?.pushManager?.getSubscription();
-    if (!sub) return;
-    const id = await pushDeviceId(sub.endpoint);
-    await apiFetch<void>(
-      "DELETE",
-      `/api/users/${encodeURIComponent(member.username)}/push-devices/${id}`,
-    ).catch(() => {});
-    await sub.unsubscribe();
-  })().catch(() => {});
+    await turnOff();
+    return { ok: true };
+  } finally {
+    app?.end();
+  }
+}
+
+// The office itself said no, so the session goes on. The page of a proxy before
+// it says nothing about the session.
+const isRefusal = (error: unknown) =>
+  error instanceof ApiError &&
+  error.status !== 401 &&
+  (error.locked || error.detail !== undefined);
+
+async function appIds(app: AppSignOut): Promise<string[]> {
+  await inTime(app.found);
+  app.giveUp();
+  return [...app.ids];
+}
+
+async function subscriptionHere(): Promise<PushSubscription | null> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator))
+    return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager?.getSubscription()) ?? null;
+}
+
+async function browserIds(): Promise<string[]> {
+  const sub = await subscriptionHere();
+  return sub ? [await pushDeviceId(sub.endpoint)] : [];
+}
+
+const unsubscribeHere = async () =>
+  (await (await subscriptionHere())?.unsubscribe()) ?? false;
+
+// Null when it fails or takes longer than FORGET_DEVICE_TIMEOUT_MS.
+async function inTime<T>(work: Promise<T>): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    work,
-    new Promise<void>((done) => {
-      timer = setTimeout(done, FORGET_DEVICE_TIMEOUT_MS);
-    }),
-  ]);
-  clearTimeout(timer);
-  // Any key deletes the registration.
-  if (inApp) turnOffAppPush("");
+  const late = new Promise<null>((done) => {
+    timer = setTimeout(() => done(null), FORGET_DEVICE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([work.catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

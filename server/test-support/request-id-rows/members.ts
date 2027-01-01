@@ -141,6 +141,19 @@ export const MEMBER_ROWS: Record<string, RequestRow> = {
     reopen: true,
   },
   "sessions.logout": {
+    theirs: {
+      "pushDevices[]": {
+        status: 204,
+        why: "looked up in Bob's own list, and skipped when it is not there",
+      },
+    },
+    own: {
+      session: {
+        status: 401,
+        why: "the request before it, with Carol's id, ended Bob's session",
+      },
+    },
+    body: async (b) => ({ pushDevices: [await b.make("pushDevice")] }),
     reopen: true,
   },
 };

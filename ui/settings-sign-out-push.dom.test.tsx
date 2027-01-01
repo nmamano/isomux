@@ -1,55 +1,75 @@
-// Sign-out forgets this device for the pager's pushes (Lead ruling, b1054).
+// Sign out and this device's notifications (Lead ruling, b1054; task a55087ee).
 //
-// Pins: with notifications on in this browser, Sign out removes this device
-// from the member's list and unsubscribes it, both before the session ends,
-// so the lock screen stops showing the member's pages; with no
-// subscription, Sign out only ends the session; a device removal that fails
-// still lets the sign-out go; in our phone app the same, with the app in the
-// browser's place (more: app-push.dom.test.ts).
+// Pins: with notifications on in this browser, Sign out names this device in
+// the request that ends the session, and unsubscribes it after the answer, so
+// the lock screen stops showing the member's pages; a sign-out that the office
+// refuses changes nothing; one with no answer may have ended the session, so it
+// unsubscribes and the page says so; in our phone app the same, with the app in
+// the browser's place (more: app-push.dom.test.ts).
 
-import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  spyOn,
+} from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
+import type { SignOutAnswer } from "./test-support/app-push.ts";
 
 setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { UserSettingsView } = await import("./components/UserSettingsView.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
-const { setApiShim } = await import("./api.ts");
+const { NoConnectionError, setApiShim } = await import("./api.ts");
+const { errorText } = await import("./error-text.ts");
 const { createElement } = await import("react");
 const { pushDeviceId } = await import("../shared/web-push.ts");
+const { translatorFor } = await import("../shared/i18n/translate.ts");
 const { settingsReportsApi } =
   await import("./test-support/settings-reports-fixture.ts");
 const { appShell } = await import("./test-support/app-shell.ts");
+const { ANA, signOutError } = await import("./test-support/app-push.ts");
 const { openAppChannel } = await import("./app-channel.ts");
+const { signOutHere } = await import("./push-subscription.ts");
 
+const { t } = translatorFor("en");
 const ENDPOINT = "https://web.push.apple.com/this-phone";
 const DEVICE_ID = await pushDeviceId(ENDPOINT);
 const SESSION = "DELETE /api/sessions/current";
-const DEVICE = `DELETE /api/users/Tester/push-devices/${DEVICE_ID}`;
+const NAMED = [SESSION, { pushDevices: [DEVICE_ID] }];
 
-const events: string[] = [];
-let failDevice = false;
+// Each DELETE with its body, and what the browser or the app was told.
+const events: unknown[] = [];
+let answer: SignOutAnswer = "ok";
 let hasSub = true;
+let isStuck = false;
 
-setApiShim(async (method, path, body) => {
+const shim: Parameters<typeof setApiShim>[0] = async (method, path, body) => {
   if (method === "DELETE") {
-    events.push(`${method} ${path}`);
-    if (failDevice && path.includes("/push-devices/")) {
-      throw new Error("unavailable");
-    }
+    events.push([`${method} ${path}`, body]);
+    const error = signOutError(answer);
+    if (error) throw error;
     return undefined;
   }
   if (path === "/api/users/Tester/push-devices")
     return { publicKey: "office-key", devices: [] };
   return settingsReportsApi(method, path, body);
-});
+};
 afterAll(() => setApiShim(null));
+afterEach(() => {
+  delete window.isomuxApp;
+});
 
 beforeEach(() => {
+  setApiShim(shim);
   events.length = 0;
-  failDevice = false;
+  answer = "ok";
   hasSub = true;
+  isStuck = false;
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
     value: {
@@ -61,6 +81,7 @@ beforeEach(() => {
                   endpoint: ENDPOINT,
                   unsubscribe: async () => {
                     events.push("unsubscribe");
+                    if (isStuck) throw new Error("stuck");
                     return true;
                   },
                 }
@@ -71,7 +92,11 @@ beforeEach(() => {
   });
 });
 
-async function signOut() {
+/** Presses Sign out with this answer of the office. Whether the page says why
+ * it failed, and that the notifications are off now. */
+async function signOut(how: SignOutAnswer = "ok") {
+  answer = how;
+  events.length = 0;
   const view = render(
     onLanguage(
       null,
@@ -83,7 +108,7 @@ async function signOut() {
   );
   const button = view
     .getAllByRole("button")
-    .find((el) => el.textContent?.trim() === "Sign out");
+    .find((el) => el.textContent?.trim() === t("common.signOut"));
   expect(button).toBeDefined();
   // Sign out asks first (task c6589760): the first click only arms it.
   await act(async () => {
@@ -92,29 +117,99 @@ async function signOut() {
   expect(events).toEqual([]);
   await act(async () => {
     fireEvent.click(button!);
+    await new Promise((done) => setTimeout(done, 5));
   });
+  const text = view.container.textContent!;
+  const error = signOutError(how);
   view.unmount();
+  return {
+    why: error !== null && text.includes(errorText(t, error)),
+    off: text.includes(t("settings.signOutNotificationsOff")),
+  };
 }
 
 describe("sign out and this device's pushes", () => {
-  it("removes and unsubscribes this device before the session ends", async () => {
-    await signOut();
-    expect(events).toEqual([DEVICE, "unsubscribe", SESSION]);
+  it("names this device in the request that ends the session, and then unsubscribes it", async () => {
+    expect(await signOut()).toEqual({ why: false, off: false });
+    expect(events).toEqual([NAMED, "unsubscribe"]);
   });
 
   it("only ends the session when this browser has no subscription", async () => {
     hasSub = false;
-    await signOut();
-    expect(events).toEqual([SESSION]);
+    for (const how of ["ok", "unsent"] as const) {
+      const said = await signOut(how);
+      expect([how, said]).toEqual([how, { why: how !== "ok", off: false }]);
+      expect([how, events]).toEqual([how, [[SESSION, undefined]]]);
+    }
   });
 
-  it("still signs out when the device removal fails", async () => {
-    failDevice = true;
-    await signOut();
-    expect(events).toEqual([DEVICE, "unsubscribe", SESSION]);
+  it("changes nothing when the office refuses", async () => {
+    for (const how of ["refused", "locked"] as const) {
+      const said = await signOut(how);
+      expect([how, said]).toEqual([how, { why: true, off: false }]);
+      expect([how, events]).toEqual([how, [NAMED]]);
+    }
   });
 
-  it("removes a phone with our app before the session ends, and tells the app", async () => {
+  it("unsubscribes when the session is over or may be, and says so when the member may still be in", async () => {
+    for (const [how, off] of [
+      ["over", false],
+      ["lost", true],
+      ["proxy", true],
+    ] as const) {
+      const said = await signOut(how);
+      expect([how, said]).toEqual([how, { why: true, off }]);
+      expect([how, events]).toEqual([how, [NAMED, "unsubscribe"]]);
+    }
+  });
+
+  it("does not say that the notifications are off when the browser cannot unsubscribe", async () => {
+    isStuck = true;
+    expect(await signOutHere(ANA)).toEqual({ ok: true });
+    expect(events).toEqual([NAMED, "unsubscribe"]);
+    expect(await signOut("lost")).toEqual({ why: true, off: false });
+    expect(events).toEqual([NAMED, "unsubscribe"]);
+  });
+
+  // A dead network can hold a request for minutes, and the device rings on.
+  it("gives up on an office that does not answer, and unsubscribes", async () => {
+    setApiShim(null);
+    const limit = new AbortController();
+    const limits: number[] = [];
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms);
+      return limit.signal;
+    });
+    const fetched = spyOn(globalThis, "fetch").mockImplementation(
+      ((path: string, init: RequestInit) =>
+        new Promise((_, reject) => {
+          events.push([
+            `${init.method} ${path}`,
+            JSON.parse(init.body as string),
+          ]);
+          init.signal?.addEventListener("abort", () =>
+            reject(init.signal!.reason as Error),
+          );
+        })) as unknown as typeof fetch,
+    );
+    try {
+      const out = signOutHere(ANA);
+      await new Promise((done) => setTimeout(done, 5));
+      expect(events).toEqual([NAMED]);
+      expect(limits).toHaveLength(1);
+      expect(limits[0]).toBeLessThanOrEqual(15_000);
+      limit.abort(new DOMException("too long", "TimeoutError"));
+      const end = await out;
+      expect(end).toMatchObject({ ok: false, isOffHere: true });
+      expect(!end.ok && end.error instanceof NoConnectionError).toBe(true);
+      expect(events).toEqual([NAMED, "unsubscribe"]);
+    } finally {
+      fetched.mockRestore();
+      timeout.mockRestore();
+    }
+  });
+
+  it("names a phone with our app, and tells the app after the answer", async () => {
     const shell = appShell(["notifications"], ({ type, want }) => {
       if (type !== "notifications") return;
       if (want === "off") events.push("app off");
@@ -127,11 +222,7 @@ describe("sign out and this device's pushes", () => {
         });
     });
     openAppChannel();
-    try {
-      await signOut();
-      expect(events).toEqual([DEVICE, "app off", SESSION]);
-    } finally {
-      delete window.isomuxApp;
-    }
+    await signOut();
+    expect(events).toEqual([NAMED, "app off"]);
   });
 });

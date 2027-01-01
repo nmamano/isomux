@@ -6,7 +6,8 @@
 // only reads pager changes none; no agent token and no other member does; no response carries
 // an endpoint; the keys and devices live in a 0600 file; a page an agent
 // raises reaches the member's device with no Discord set up; deleting the
-// member removes their devices.
+// member removes their devices; a sign-out removes the devices that it names,
+// and a refused one removes nothing.
 //
 // Seam: startTestServer() with stub pagerFetch and webPushFetch. Zero LLM,
 // no push service.
@@ -484,6 +485,96 @@ describe("push devices REST: an iPhone with our app", () => {
         server = null;
       }
     }
+  });
+});
+
+// Task a55087ee: the page cannot remove its device after the session, and a
+// sign-out that the office refuses must not cost the device its notifications.
+describe("push devices REST: a sign-out that names its devices", () => {
+  const CURRENT = "/api/sessions/current";
+  async function withDevices() {
+    const o = await office();
+    const add = async (who: typeof o.mia, name: string) =>
+      (
+        (
+          await api(o.srv, `/api/users/${who.username}/push-devices`, {
+            method: "POST",
+            rawSessionId: who.rawSessionId,
+            body: { ...SUBSCRIBE, endpoint: `${ENDPOINT}-${name}` },
+          })
+        ).body as PushDevice
+      ).id;
+    const idOf = (name: string) => getUserByName(name)!.id;
+    return {
+      ...o,
+      here: await add(o.mia, "here"),
+      laptop: await add(o.mia, "laptop"),
+      morgans: await add(o.morgan, "morgan"),
+      listOf: (name: string) =>
+        webPushStore.list(idOf(name)).map(({ id }) => id),
+      signOut: (who: typeof o.mia, body?: unknown) =>
+        api(o.srv, CURRENT, {
+          method: "DELETE",
+          rawSessionId: who.rawSessionId,
+          body,
+        }),
+    };
+  }
+
+  it("removes those of the member and no other, and a refused one removes nothing", async () => {
+    const o = await withDevices();
+    // Morgan is the last owner with a session.
+    const refused = await o.signOut(o.morgan, { pushDevices: [o.morgans] });
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { error: { code: "would_strand_office" } },
+    });
+    expect(o.listOf("Morgan")).toEqual([o.morgans]);
+
+    const ids = ["0123456789abcdef", o.morgans, o.here];
+    expect((await o.signOut(o.mia, { pushDevices: ids })).status).toBe(204);
+    expect(o.listOf("Mia")).toEqual([o.laptop]);
+    expect(o.listOf("Morgan")).toEqual([o.morgans]);
+  });
+
+  it("with a list of another shape is refused, and the member stays signed in", async () => {
+    const o = await withDevices();
+    for (const pushDevices of [o.here, [o.here, 1], { 0: o.here }, null]) {
+      const { status } = await o.signOut(o.mia, { pushDevices });
+      expect([pushDevices, status]).toEqual([pushDevices, 422]);
+    }
+    const path = `/api/users/${o.mia.username}/push-devices`;
+    const listed = await api(o.srv, path, {
+      rawSessionId: o.mia.rawSessionId,
+    });
+    expect((listed.body as PushDevicesRes).devices.map(({ id }) => id)).toEqual(
+      [o.here, o.laptop],
+    );
+  });
+
+  it("still ends the session when the devices cannot be written, and logs no address", async () => {
+    const o = await withDevices();
+    const logged: unknown[][] = [];
+    const log = spyOn(console, "error").mockImplementation((...args) => {
+      logged.push(args);
+    });
+    const remove = spyOn(webPushStore, "remove").mockImplementation(() => {
+      throw new Error(`cannot write ${ENDPOINT}`);
+    });
+    let status: number;
+    try {
+      ({ status } = await o.signOut(o.mia, { pushDevices: [o.here] }));
+      expect(remove).toHaveBeenCalledTimes(1);
+    } finally {
+      remove.mockRestore();
+      log.mockRestore();
+    }
+    expect(status).toBe(204);
+    expect((await o.signOut(o.mia)).status).toBe(401);
+    expect(logged.length).toBeGreaterThan(0);
+    expect(logged.map((args) => Bun.inspect(args)).join()).not.toContain(
+      ENDPOINT,
+    );
   });
 });
 

@@ -79,7 +79,7 @@ function writeNote(note: Note | null): void {
 let last: Promise<unknown> = Promise.resolve();
 // The look that has not started yet: who asks meanwhile gets the same.
 let waiting: { userId: string; look: Promise<PushHere> } | null = null;
-// Counts the sign-outs. Work of before one takes no new step.
+// Counts the sign-outs that started. Work of before one takes no new step.
 let signOuts = 0;
 
 function inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -89,7 +89,9 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 }
 
 // Whether this phone gets the member's notifications. When the phone has a new
-// address, it also changes the old one for it.
+// address, it also changes the old one for it. A look that a sign-out cuts
+// short starts again behind it: it then says how the phone is after a refusal,
+// and fails when the session is over.
 export function lookAtAppPush(member: AppMember): Promise<PushHere> {
   if (waiting?.userId === member.userId) return waiting.look;
   const started = signOuts;
@@ -98,31 +100,35 @@ export function lookAtAppPush(member: AppMember): Promise<PushHere> {
     look: inTurn(() => {
       if (waiting === mine) waiting = null;
       return look(member, () => started !== signOuts);
-    }),
+    }).then((here) => here ?? lookAtAppPush(member)),
   };
   waiting = mine;
   return mine.look;
 }
 
+// Null: a sign-out cut it short.
 async function look(
   member: AppMember,
-  signedOut: () => boolean,
-): Promise<PushHere> {
+  isCut: () => boolean,
+): Promise<PushHere | null> {
+  if (isCut()) return null;
   const path = pathOf(member);
   const data = await apiFetch<PushDevicesRes>("GET", path);
   const off: PushHere = { data, id: null, blocked: false };
+  if (isCut()) return null;
   // The app forgets its registration when it hears another key.
-  if (!data.publicKey || signedOut()) return off;
+  if (!data.publicKey) return off;
   const answer = await askNotifications(
     "state",
     data.publicKey,
     STATE_TIMEOUT_MS,
   );
+  if (isCut()) return null;
   const blocked = answer?.state === "denied";
   const device = answer && hereOf(answer);
   if (!device) return { ...off, blocked };
   const id = await idOf(device);
-  if (signedOut()) return off;
+  if (isCut()) return null;
   let { devices } = data;
   const listed = devices.find((d) => d.id === id);
   if (
@@ -139,7 +145,7 @@ async function look(
       // The next look tries again, and the phone still asks by itself.
       return { data, id: blocked ? null : id, blocked };
     }
-    if (signedOut()) return off;
+    if (isCut()) return null;
   }
   if (!listed) {
     const note = readNote();
@@ -156,7 +162,7 @@ async function look(
       // The note stays, so the next look tries again.
       return { ...off, blocked };
     }
-    if (signedOut()) return off;
+    if (isCut()) return null;
   }
   devices = await settle(member, id, devices, addressOf(device));
   return {
@@ -257,27 +263,64 @@ export function turnOffAppPush(publicKey: string): void {
   tellNotifications("off", publicKey);
 }
 
-// Sign-out: takes this phone out of the member's list. The caller limits the
-// time, and calls turnOffAppPush after it in any case.
-export function removeAppDevice(member: AppMember): Promise<void> {
+export interface AppSignOut {
+  // This phone in the member's list. It can hold an old address too: a new one
+  // that did not reach the office leaves it there.
+  ids: ReadonlySet<string>;
+  // Settles when `ids` is complete, or at giveUp().
+  found: Promise<void>;
+  giveUp(): void;
+  // The office answered, or never will.
+  end(): void;
+}
+
+// A sign-out starts: finds this phone in the member's list. Looks and presses
+// from now on wait for end(), or they could save an address that the sign-out
+// does not name.
+export function startAppSignOut(member: AppMember): AppSignOut {
   signOuts++;
   // What runs now ends without its answer.
   dropQuestion();
-  return inTurn(async () => {
-    const path = pathOf(member);
-    const { publicKey } = await apiFetch<PushDevicesRes>("GET", path);
-    if (!publicKey) return;
-    const answer = await askNotifications("state", publicKey, STATE_TIMEOUT_MS);
-    const ids = new Set<string>();
-    const here = answer && hereOf(answer);
-    if (here) ids.add(await idOf(here));
-    // A new address that did not reach the office leaves the old one there.
+  const ids = new Set<string>();
+  const addNoted = () => {
     const note = readNote();
     if (note?.userId === member.userId) ids.add(note.id);
-    await Promise.all(
-      [...ids].map((id) => removeDevice(path, id).catch(() => {})),
-    );
+  };
+  addNoted();
+  let isGivenUp = false;
+  let setFound = () => {};
+  const found = new Promise<void>((done) => (setFound = done));
+  let end = () => {};
+  const ended = new Promise<void>((done) => (end = done));
+
+  const find = async () => {
+    // The work before this one can have changed it.
+    addNoted();
+    const { publicKey } = await apiFetch<PushDevicesRes>("GET", pathOf(member));
+    if (!publicKey || isGivenUp) return;
+    const answer = await askNotifications("state", publicKey, STATE_TIMEOUT_MS);
+    const here = answer && hereOf(answer);
+    if (here) ids.add(await idOf(here));
+  };
+  void inTurn(async () => {
+    if (!isGivenUp)
+      void find()
+        .catch(() => {})
+        .then(setFound);
+    await found;
+    await ended;
   });
+
+  return {
+    ids,
+    found,
+    giveUp() {
+      isGivenUp = true;
+      dropQuestion();
+      setFound();
+    },
+    end,
+  };
 }
 
 // Looks now and at each hello of the app, which it says again when the phone

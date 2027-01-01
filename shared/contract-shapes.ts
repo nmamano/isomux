@@ -1632,6 +1632,12 @@ export interface SkillSaveReq {
   content: string;
   expectedRev: number;
 }
+// DELETE /api/sessions/current. The office removes these devices of the caller
+// when it ends the session, and keeps them when it refuses.
+export interface SignOutReq {
+  pushDevices?: string[];
+}
+
 export interface SkillDeleteReq {
   path: string;
   expectedRev: number;

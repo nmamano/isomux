@@ -516,6 +516,7 @@ function setAt(body: Json, [part, ...rest]: string[], value: string): void {
 export class Reads {
   // The headers a handler may read: none holds an id.
   static readonly HEADERS = new Set([
+    "accept",
     "authorization",
     "connection",
     "content-length",

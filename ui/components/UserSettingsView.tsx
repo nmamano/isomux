@@ -19,7 +19,7 @@
 import { AuditPane } from "./AuditList.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
-import { apiFetch, ApiError } from "../api.ts";
+import { ApiError } from "../api.ts";
 import { errorText } from "../error-text.ts";
 import {
   setUsername as saveLocalUsername,
@@ -69,7 +69,7 @@ import { useAccessListsSeed } from "./access-shared.tsx";
 import { isConfirmArmed, useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { forgetThisDevice } from "../push-subscription.ts";
+import { signOutHere } from "../push-subscription.ts";
 import {
   getSettingsGroupsOpen,
   setSettingsGroupOpen,
@@ -502,11 +502,11 @@ export function UserSettingsView({
     leaveEdit(() => setSelection(null));
   }
 
-  // Holds the server's lockout-prevention reason if Sign out is refused.
-  // Shown inline near the button until dismissed.
-  const [logoutBlockedReason, setLogoutBlockedReason] = useState<string | null>(
-    null,
-  );
+  // Why the last Sign out failed, shown near the button.
+  const [signOutFailure, setSignOutFailure] = useState<{
+    reason: string;
+    isOffHere: boolean;
+  } | null>(null);
   // This device needs a new invite to sign in again: Sign out asks first.
   const signOutStep = useConfirmStep();
 
@@ -743,17 +743,16 @@ export function UserSettingsView({
       : [];
 
   async function signOut() {
-    setLogoutBlockedReason(null);
-    // First, while the session still works: this device stops getting the
-    // member's pages.
-    if (sessionContext) await forgetThisDevice(sessionContext);
-    // DELETE /api/sessions/current revokes this session; the server core then
-    // fans out session_expired and closes the socket, so the page reload lands
-    // us on the login wall. Every failure shows, or the member believes that
-    // they are out.
-    apiFetch("DELETE", "/api/sessions/current").catch((err) => {
-      setLogoutBlockedReason(errorText(t, err));
-    });
+    setSignOutFailure(null);
+    // The server core fans out session_expired and closes the socket, so the
+    // page reload lands us on the login wall. Every failure shows, or the
+    // member believes that they are out.
+    const end = await signOutHere(sessionContext);
+    if (!end.ok)
+      setSignOutFailure({
+        reason: errorText(t, end.error),
+        isOffHere: end.isOffHere,
+      });
   }
 
   // The header props of a group that opens and closes; none for the rest.
@@ -1053,7 +1052,7 @@ export function UserSettingsView({
                 signOutStep.armed ? "common.confirmQuestion" : "common.signOut",
               )}
             </button>
-            {logoutBlockedReason && (
+            {signOutFailure && (
               <p
                 style={{
                   margin: "8px 0 0",
@@ -1065,7 +1064,13 @@ export function UserSettingsView({
                   color: "var(--red-text)",
                 }}
               >
-                {logoutBlockedReason}
+                {signOutFailure.reason}
+                {signOutFailure.isOffHere && (
+                  <>
+                    <br />
+                    {t("settings.signOutNotificationsOff")}
+                  </>
+                )}
               </p>
             )}
           </div>

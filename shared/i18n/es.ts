@@ -550,6 +550,8 @@ Cosas que puedes hacer por él:
   "settings.profilesNote":
     "Los perfiles de miembro se guardan en el servidor. Tus notificaciones y credenciales te siguen entre dispositivos.",
   "settings.signOutHint": "Cierra la sesión de este dispositivo",
+  "settings.signOutNotificationsOff":
+    "Las notificaciones en este dispositivo ahora están desactivadas.",
   "settings.you": "(tú)",
   "settings.sidebar.office": "Oficina",
   "settings.sidebar.access": "Acceso",

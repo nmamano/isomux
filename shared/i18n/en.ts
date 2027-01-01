@@ -556,6 +556,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.profilesNote":
     "Member profiles are stored on the server. Your notifications and credentials follow you across devices.",
   "settings.signOutHint": "End this device's session",
+  "settings.signOutNotificationsOff":
+    "Notifications on this device are off now.",
   "settings.you": "(you)",
   "settings.sidebar.office": "Office",
   "settings.sidebar.access": "Access",

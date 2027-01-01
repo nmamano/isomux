@@ -21,7 +21,7 @@ const { ANA, BO, OFFICE_KEY, appPush, idOf } =
 const { openAppChannel } = await import("./app-channel.ts");
 const { keepAppPush, lookAtAppPush, turnOnAppPush } =
   await import("./app-push.ts");
-const { FORGET_DEVICE_TIMEOUT_MS, forgetThisDevice } =
+const { FORGET_DEVICE_TIMEOUT_MS, signOutHere } =
   await import("./push-subscription.ts");
 const { setApiShim } = await import("./api.ts");
 const { runTestFileResets } = await import("./test-file-resets.ts");
@@ -304,59 +304,145 @@ it("a look without an answer ends and changes nothing, and the next one has its 
 });
 
 describe("a sign-out", () => {
-  it("takes the phone out of the list, with a new address the old one too, and then tells the app", async () => {
+  const FAILED = { ok: false as const, error: expect.any(Error) };
+  const named = () =>
+    office.signOuts.map((body) => body && [...(body.pushDevices ?? [])].sort());
+
+  it("names the phone, with a new address the old one too, and then tells the app", async () => {
     await isOn("a");
     await office.has("laptop");
     phone.address = "b";
-    const go = await heldBack("DELETE");
-    const out = forgetThisDevice(ANA);
+    const go = await heldBack("SIGN OUT");
+    const out = signOutHere(ANA);
     await settled();
-    expect(writes().sort()).toEqual(
-      [`DELETE ${await idOf("a")}`, `DELETE ${await idOf("b")}`].sort(),
-    );
+    expect(writes()).toEqual(["SIGN OUT"]);
     expect(phone.address).toBe("b");
     go();
-    await out;
+    expect(await out).toEqual({ ok: true });
+    expect(named()).toEqual([[await idOf("a"), await idOf("b")].sort()]);
     expect(office.ids()).toEqual([await idOf("laptop")]);
     expect(phone.address).toBeNull();
     // The next sign-in on this phone starts with no phone.
+    office.isSignedIn = true;
     phone.address = "c";
     expect(await lookId()).toBeNull();
     expect(office.saved).toEqual([]);
   });
 
-  it("leaves nothing of the phone in the list, also when a swap or a press is on its way there", async () => {
-    for (const work of [
-      () => lookAtAppPush(ANA),
-      () => turnOnAppPush(ANA, list()),
-    ]) {
+  it("that the office refuses leaves the phone on, and its next address still goes in by itself", async () => {
+    for (const answer of ["refused", "locked"] as const) {
       start();
       await isOn("a");
+      office.signOut = answer;
+      expect(await signOutHere(ANA)).toEqual({ ...FAILED, isOffHere: false });
+      expect(named()).toEqual([[await idOf("a")]]);
+      expect([phone.address, office.ids()]).toEqual(["a", [await idOf("a")]]);
+      expect(await lookId()).toBe(await idOf("a"));
       phone.address = "b";
-      const go = await heldBack("POST");
-      const working = work();
-      await settled();
-      expect(writes()).toEqual(["POST"]);
-      const out = forgetThisDevice(ANA);
-      await settled();
-      go();
-      await Promise.all([working, out]);
-      expect(office.ids()).toEqual([]);
-      expect(phone.address).toBeNull();
+      expect(await lookId()).toBe(await idOf("b"));
+      expect([answer, office.ids()]).toEqual([answer, [await idOf("b")]]);
     }
   });
 
-  it("lets a look that has not asked the app yet end there", async () => {
-    await isOn("a");
-    phone.address = "b";
-    const go = await heldBack("GET");
-    const look = lookAtAppPush(ANA);
-    await settled();
-    const out = forgetThisDevice(ANA);
-    go();
-    await Promise.all([look, out]);
-    expect(phone.wants).toEqual(["state", "off"]);
-    expect(office.saved).toEqual([]);
+  it("turns the phone off when the session is over or may be, and says so when the member may still be in", async () => {
+    for (const [answer, isOffHere] of [
+      ["over", false],
+      ["lost", true],
+      ["unsent", true],
+      ["proxy", true],
+    ] as const) {
+      start();
+      await isOn("a");
+      office.signOut = answer;
+      const end = await signOutHere(ANA);
+      expect([answer, end]).toEqual([answer, { ...FAILED, isOffHere }]);
+      expect([answer, phone.address]).toEqual([answer, null]);
+    }
+  });
+
+  it("names nothing for a phone that is off, and it stays off without a word", async () => {
+    for (const answer of ["ok", "refused", "unsent"] as const) {
+      start();
+      office.signOut = answer;
+      expect([answer, await signOutHere(ANA)]).toEqual([
+        answer,
+        answer === "ok" ? { ok: true } : { ...FAILED, isOffHere: false },
+      ]);
+      expect(office.signOuts).toEqual([undefined]);
+      expect([phone.address, phone.asked, office.saved]).toEqual([null, 0, []]);
+    }
+  });
+
+  it("leaves one address of the phone or none, also when a swap or a press is on its way there", async () => {
+    for (const work of ["swap", "press"])
+      for (const answer of ["ok", "refused"] as const) {
+        start();
+        await isOn("a");
+        phone.address = "b";
+        office.signOut = answer;
+        const go = await heldBack("POST");
+        const working =
+          work === "swap" ? lookAtAppPush(ANA) : turnOnAppPush(ANA, list());
+        await settled();
+        expect(writes()).toEqual(["POST"]);
+        const out = signOutHere(ANA);
+        await settled();
+        expect(writes()).toEqual(["POST"]);
+        go();
+        await Promise.allSettled([working, out]);
+        if (answer === "refused")
+          expect([work, await lookId()]).toEqual([work, await idOf("b")]);
+        expect([work, answer, office.ids()]).toEqual([
+          work,
+          answer,
+          answer === "ok" ? [] : [await idOf("b")],
+        ]);
+        expect(phone).toMatchObject({ address: answer === "ok" ? null : "b" });
+      }
+  });
+
+  // The Notifications page shows what the look says.
+  it("cuts a look short, and after a refusal that look still says how the phone is", async () => {
+    for (const answer of ["ok", "refused"] as const) {
+      start();
+      await isOn("a");
+      office.signOut = answer;
+      const go = await heldBack("GET");
+      const look = lookId().catch(() => "signed out");
+      await settled();
+      const out = signOutHere(ANA);
+      go();
+      expect([answer, await look]).toEqual([
+        answer,
+        answer === "ok" ? "signed out" : await idOf("a"),
+      ]);
+      await out;
+      expect(phone.wants).toEqual(
+        answer === "ok" ? ["state", "off"] : ["state", "state"],
+      );
+    }
+  });
+
+  // Else the office saves an address that the sign-out did not name.
+  it("holds back a look and a press until the office has answered", async () => {
+    for (const answer of ["ok", "refused"] as const) {
+      start();
+      await isOn("a");
+      office.signOut = answer;
+      const go = await heldBack("SIGN OUT");
+      const out = signOutHere(ANA);
+      await settled();
+      phone.address = "b";
+      const later = [lookAtAppPush(ANA), turnOnAppPush(ANA, list())];
+      await settled();
+      expect([writes(), phone.wants]).toEqual([["SIGN OUT"], ["state"]]);
+      go();
+      await Promise.allSettled([out, ...later]);
+      expect([answer, office.ids()]).toEqual([
+        answer,
+        answer === "ok" ? [] : [await idOf("b")],
+      ]);
+    }
   });
 
   it("ends a press that still waits for the person, and saves nothing after it", async () => {
@@ -364,7 +450,7 @@ describe("a sign-out", () => {
     const press = turnOnAppPush(ANA, list());
     await settled();
     phone.answers = true;
-    await forgetThisDevice(ANA);
+    await signOutHere(ANA);
     // The person says yes now.
     shell.say({
       type: "notifications",
@@ -380,23 +466,48 @@ describe("a sign-out", () => {
     expect(phone.wants).toEqual(["on", "state", "off"]);
   });
 
-  it("tells the app in 3 seconds, also when neither the app nor the office answers", async () => {
-    for (const silent of ["app", "office"]) {
-      jest.useFakeTimers();
-      start();
-      phone.address = "a";
-      await office.has("a");
-      if (silent === "app") phone.answers = false;
-      else office.slow = { call: "GET", until: new Promise(() => {}) };
-      const ends: string[] = [];
-      const now = () => ({ silent, ends, address: phone.address });
-      void forgetThisDevice(ANA).then(() => ends.push(silent));
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-      expect(now()).toEqual({ silent, ends: [], address: "a" });
-      jest.advanceTimersByTime(FORGET_DEVICE_TIMEOUT_MS);
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-      expect(now()).toEqual({ silent, ends: [silent], address: null });
-      jest.useRealTimers();
-    }
+  it("goes out after 3 seconds with the phone as the page knows it, also when the app or the list does not answer", async () => {
+    const turns = async () => {
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+    };
+    for (const silent of ["app", "office", "a look before it"])
+      for (const answer of ["ok", "refused"] as const) {
+        start();
+        await isOn("a");
+        const id = await idOf("a");
+        jest.useFakeTimers();
+        office.signOut = answer;
+        if (silent === "app") phone.answers = false;
+        const listComes = silent === "app" ? () => {} : await heldBack("GET");
+        const look =
+          silent === "a look before it" ? lookId().catch(() => null) : null;
+        await turns();
+        let end: unknown = "none yet";
+        void signOutHere(ANA).then((e) => (end = e));
+        await turns();
+        expect([silent, answer, named()]).toEqual([silent, answer, []]);
+        jest.advanceTimersByTime(FORGET_DEVICE_TIMEOUT_MS);
+        await turns();
+        expect([silent, answer, named()]).toEqual([silent, answer, [[id]]]);
+        expect(end).toMatchObject({ ok: answer === "ok" });
+        expect(phone.address).toBe(answer === "ok" ? null : "a");
+        jest.useRealTimers();
+        if (look) listComes();
+        // What gave no answer holds nothing after it.
+        if (answer === "refused") {
+          phone.answers = true;
+          office.slow = null;
+          const seen: unknown[] = [];
+          void (look ?? lookId()).then((found) => seen.push(found));
+          await settled();
+          expect([silent, seen]).toEqual([silent, [id]]);
+          // A list that comes late asks the app nothing: it would end the
+          // question of a later look.
+          const asked = phone.wants.length;
+          listComes();
+          await settled();
+          expect([silent, phone.wants.length]).toEqual([silent, asked]);
+        }
+      }
   });
 });

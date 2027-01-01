@@ -50,6 +50,7 @@ import type {
   MemberOsUserWire,
   UserAdminWire,
   RemovedMemberListRes,
+  SignOutReq,
   MemberRestoreReq,
   MemberRestoreRes,
 } from "../../../shared/contract-shapes.ts";
@@ -751,7 +752,7 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     emits: ["session_revoked", "sessions_active_list", "session_expired"],
     preconditions: ["sessionOwnerOrSelf"],
   }),
-  defineRoute<void, NoContent>({
+  defineRoute<SignOutReq | void, NoContent>({
     opId: "sessions.logout",
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",

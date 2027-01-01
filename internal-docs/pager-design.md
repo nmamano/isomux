@@ -150,7 +150,7 @@ device where the member turned on notifications, encrypted for the device
 (RFC 8291) and signed with the office's VAPID key (`web-push.json`, made on
 first use). Every page goes, whatever the member's room notification settings
 (PM ruling, 2026-10-16), unless the member turned pages off. What else rings: `internal-docs/notifications-design.md`. Repeat timers are in memory, so a restart between a
-resolve and its push loses that "Resolved" push. Sign-out removes the device.
+resolve and its push loses that "Resolved" push. Sign-out removes the device, in the request that ends the session.
 Code: `server/web-push-*.ts`, `ui/sw.js`, `ui/components/PushDevicesBlock.tsx`.
 
 Failure: a failed send records its class on the page's send record. The next

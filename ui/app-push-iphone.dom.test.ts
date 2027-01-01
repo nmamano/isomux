@@ -5,14 +5,15 @@
 
 import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
+import type { SignOutReq } from "../shared/contract-shapes.ts";
 
 setUpDomTestFile();
 
-const { ANA } = await import("./test-support/app-push.ts");
+const { ANA, signOutError } = await import("./test-support/app-push.ts");
 const { appShell } = await import("./test-support/app-shell.ts");
 const { openAppChannel } = await import("./app-channel.ts");
 const { lookAtAppPush, turnOnAppPush } = await import("./app-push.ts");
-const { forgetThisDevice } = await import("./push-subscription.ts");
+const { signOutHere } = await import("./push-subscription.ts");
 const { ApiError, setApiShim } = await import("./api.ts");
 const { runTestFileResets } = await import("./test-file-resets.ts");
 const { pushDeviceId } = await import("../shared/web-push.ts");
@@ -25,13 +26,14 @@ let phone: { secretHash: string; address?: string } | null;
 let row: { id: string; address?: string } | null;
 let calls: string[];
 let isDown: boolean;
+let isRefused: boolean;
 
 beforeEach(() => {
   runTestFileResets();
   localStorage.clear();
   phone = row = null;
   calls = [];
-  isDown = false;
+  isDown = isRefused = false;
   const shell = appShell(["notifications"], ({ type, want }) => {
     if (type !== "notifications") return;
     if (want === "off") phone = null;
@@ -58,8 +60,10 @@ beforeEach(() => {
       row = { id: await pushDeviceId(secretHash), address };
       return listed();
     }
-    if (method === "DELETE" && path === `${LIST}/${row?.id}`) {
-      row = null;
+    if (method === "DELETE" && path === "/api/sessions/current") {
+      if (isRefused) throw signOutError("refused")!;
+      const { pushDevices = [] } = (body ?? {}) as SignOutReq;
+      if (row && pushDevices.includes(row.id)) row = null;
       return undefined;
     }
     throw new ApiError(404, "not_found", path);
@@ -76,14 +80,19 @@ const press = () => turnOnAppPush(ANA, { publicKey: "key", devices: [] });
 const lookId = async () => (await lookAtAppPush(ANA)).id;
 const saves = () => calls.splice(0).filter((call) => call === `POST ${SAVE}`);
 
-it("a press saves the phone by its secret's hash, and a sign-out takes it out", async () => {
+it("a press saves the phone by its secret's hash, and a sign-out takes it out unless the office refuses", async () => {
   expect(await press()).toBe("on");
   expect(row).toEqual({ id: await pushDeviceId("hash"), address: "a" });
   expect(await lookId()).toBe(row!.id);
   expect(calls).toEqual([`POST ${SAVE}`]);
   // The page lost its own note.
   localStorage.clear();
-  await forgetThisDevice(ANA);
+  isRefused = true;
+  expect(await signOutHere(ANA)).toMatchObject({ ok: false, isOffHere: false });
+  expect(await lookId()).toBe(row!.id);
+  isRefused = false;
+  localStorage.clear();
+  expect(await signOutHere(ANA)).toEqual({ ok: true });
   expect([row, phone]).toEqual([null, null]);
 });
 

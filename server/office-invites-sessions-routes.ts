@@ -2,6 +2,7 @@
 // browser sessions (list, revoke, logout). Moved out of buildExecutorDeps in
 // server/isomux-office.ts, which registers them and keeps their
 // inviteOwnerOrSelf and sessionOwnerOrSelf preconditions.
+import { webPushStore } from "./office-managers.ts";
 import {
   buildPublicOrigin,
   extendInvite,
@@ -345,6 +346,16 @@ export function createSessionsRoutes(
       // Member post-precondition not_found/ambiguous (TOCTOU): uniform 403,
       // same envelope as the precondition - never reveal which case occurred.
       return { ok: false, status: 403, code: "forbidden" };
+    },
+    forgetDevices: (userId, ids) => {
+      for (const id of ids) {
+        try {
+          webPushStore.remove(userId, id);
+        } catch {
+          // The error may quote an endpoint.
+          console.error("[web-push] a sign-out could not remove its device");
+        }
+      }
     },
     logout: async (callerSessionIdHash) => {
       // Fail closed: a bearer (non-cookie) caller has no current browser

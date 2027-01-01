@@ -517,6 +517,7 @@ export const zh: Catalog = {
   "settings.profilesNote":
     "成员的个人资料存储在服务器上。通知和凭据会在设备间同步。",
   "settings.signOutHint": "结束此设备的会话",
+  "settings.signOutNotificationsOff": "此设备上的通知现已关闭。",
   "settings.you": "（你）",
   "settings.sidebar.office": "办公室",
   "settings.sidebar.access": "访问权限",

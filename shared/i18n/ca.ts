@@ -548,8 +548,10 @@ Coses que pots fer per ell:
 
   "settings.selectHint": "Tria una opció de la llista",
   "settings.profilesNote":
-    "Els perfils d'membre es desen al servidor. Les teves notificacions i credencials et segueixen entre dispositius.",
+    "Els perfils de membre es desen al servidor. Les teves notificacions i credencials et segueixen entre dispositius.",
   "settings.signOutHint": "Tanca la sessió d'aquest dispositiu",
+  "settings.signOutNotificationsOff":
+    "Les notificacions en aquest dispositiu ara estan desactivades.",
   "settings.you": "(tu)",
   "settings.sidebar.office": "Oficina",
   "settings.sidebar.access": "Accés",

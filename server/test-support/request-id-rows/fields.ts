@@ -345,6 +345,7 @@ export const FIELDS: Record<string, FieldClass> = {
   "pager.list before": item("resolvedPage"),
   "pager.appResolve id": item("appPage"),
   "keys[]": item("ask"),
+  "pushDevices[]": item("pushDevice"),
   "inboxDismissed[]": item("ask"),
   "rule.targetId": item("agent"),
   scopeId: item("agent"),
