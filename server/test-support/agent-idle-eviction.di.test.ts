@@ -16,6 +16,7 @@ import { OfficeState } from "../../shared/office-state.ts";
 import type { ReportedBackgroundTask, RoomWire } from "../../shared/types.ts";
 import { STATE_ROOT } from "../config.ts";
 import { createAgentManager } from "../agent-manager.ts";
+import { english } from "../i18n.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import {
   clearTestManagedOfficeEnv,
@@ -79,18 +80,15 @@ const SHUTDOWN_TRANSCRIPT =
   }) +
   "\n";
 
-// Phrases the wake-up message is built from. Kept as constants so a reworded
-// message fails these tests loudly instead of silently passing a stale check.
-const WAKE_RESTART = "Resumed your session after the server restarted.";
-const WAKE_STREAM_END =
-  "Resumed your session after the backend ended unexpectedly.";
-const WAKE_PARTIAL =
-  "Any command that was in flight may have partially run; verify its effects before retrying.";
+// The lines the wake-up message is built from, read from the English catalog.
+const WAKE_RESTART = english.t("systemEntries.wake.afterRestart");
+const WAKE_STREAM_END = english.t("systemEntries.wake.afterBackendEnded");
+const WAKE_PARTIAL = english.t("systemEntries.wake.inFlightWarning");
 // The rejection clause appears ONLY when the transcript proves the shutdown
 // (Nil 2026-08-05: do not explain a rejection that may not be there), so
 // unproven wakes must carry no rejection wording at all.
 const WAKE_REJECTION_TALK = "rejected";
-const WAKE_CATEGORICAL = "is from the shutdown, not a human";
+const WAKE_CATEGORICAL = english.t("systemEntries.wake.shutdownRejection");
 // The built-in envelope block runAgentTurn wraps the note in on its way to the
 // backend (agent-turn.ts). Its presence in a sent prompt is what proves the
 // AGENT was told, not just the isomux log.

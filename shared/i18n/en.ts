@@ -5832,7 +5832,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.wake.afterBackendEnded":
     "Resumed your session after the backend ended unexpectedly.",
   "systemEntries.wake.inFlightWarning":
-    "Any command that was in flight may have partially run; verify its effects before retrying.",
+    "A command that was running may have run only in part. Check what it did before you run it again.",
   "systemEntries.wake.shutdownRejection":
     "The 'user rejected' result just above is from the shutdown, not a human.",
   "systemEntries.wake.resumedBeforeFlush":

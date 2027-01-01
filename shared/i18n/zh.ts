@@ -5354,7 +5354,7 @@ export const zh: Catalog = {
   "systemEntries.wake.afterRestart": "服务器重启后，已继续会话。",
   "systemEntries.wake.afterBackendEnded": "后端意外结束后，已继续会话。",
   "systemEntries.wake.inFlightWarning":
-    "当时正在执行的命令可能已部分运行；重试前请核实其影响。",
+    "当时正在运行的命令可能只运行了一部分。再次运行前，请检查它做了什么。",
   "systemEntries.wake.shutdownRejection":
     "上方的「user rejected」结果由关闭流程产生，并非来自人类。",
   "systemEntries.wake.resumedBeforeFlush": "已在发送队列消息之前继续原会话。",

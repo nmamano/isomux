@@ -6009,7 +6009,7 @@ Coses que pots fer per ell:
   "systemEntries.wake.afterBackendEnded":
     "S'ha reprès la teva sessió després que el backend acabés de manera inesperada.",
   "systemEntries.wake.inFlightWarning":
-    "Pot ser que alguna ordre en curs s'executés a mitges; comprova'n els efectes abans de tornar-ho a provar.",
+    "Pot ser que una ordre que s'estava executant només s'hagi executat en part. Comprova què ha fet abans de tornar-la a executar.",
   "systemEntries.wake.shutdownRejection":
     "El resultat \"user rejected\" d'aquí sobre ve de l'aturada, no d'una persona.",
   "systemEntries.wake.resumedBeforeFlush":

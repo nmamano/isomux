@@ -6005,7 +6005,7 @@ Cosas que puedes hacer por él:
   "systemEntries.wake.afterBackendEnded":
     "Se retomó tu sesión después de que el backend terminara de forma inesperada.",
   "systemEntries.wake.inFlightWarning":
-    "Puede que algún comando en curso se ejecutara a medias; comprueba sus efectos antes de reintentar.",
+    "Puede que un comando que se estaba ejecutando solo se haya ejecutado en parte. Comprueba qué hizo antes de volver a ejecutarlo.",
   "systemEntries.wake.shutdownRejection":
     'El resultado "user rejected" de aquí arriba viene del apagado, no de una persona.',
   "systemEntries.wake.resumedBeforeFlush":
