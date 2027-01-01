@@ -13,10 +13,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { STATE_ROOT } from "../config.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, noteUserTimeZone } from "../users.ts";
 import { formatZonedTime } from "../../shared/time-zone.ts";
-import { blockAtomicFileReplacement } from "./temp-state.ts";
+import { blockAtomicFileReplacement, removeStateDir } from "./temp-state.ts";
 import { join } from "path";
 import type { AgentInfo, Cronjob, Schedule } from "../../shared/types.ts";
 
@@ -36,8 +37,15 @@ afterAll(() => {
 
 let server: TestServer | null = null;
 afterEach(async () => {
-  await server?.stop();
-  server = null;
+  try {
+    await server?.stop();
+  } finally {
+    server = null;
+    // The users file outlives the test on disk, and the next file in this
+    // process would read its zoned owner. Not deleteUserById: one case turns
+    // the file into a directory, so a save would throw.
+    removeStateDir(join(STATE_ROOT, "users.json"));
+  }
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
