@@ -203,7 +203,10 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
       }
       // The release asked for or a later one runs.
       case "office-update": {
-        const running = deps.runs?.updateStatus().current.release;
+        const current = deps.runs?.updateStatus().current;
+        const running =
+          current &&
+          (current.release ?? ("base" in current ? current.base : null));
         return !!running && compareCalver(running, step.tag) >= 0;
       }
       // At the create: nothing to take. Then: an apply that covers the step

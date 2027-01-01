@@ -150,6 +150,7 @@ import {
   checkForReleaseNow,
   startUpdateChecker,
   getUpdateStatus,
+  refreshOwnChanges,
   onUpdateChange,
 } from "./update-checker.ts";
 import {
@@ -6563,6 +6564,7 @@ function buildExecutorDeps(
           status: getUpdateStatus(),
         };
       },
+      refreshOwnChanges,
       triggerUpdate: (tag) => triggerUpdate(tag),
       checkForRelease,
     }),

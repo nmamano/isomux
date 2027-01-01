@@ -79,14 +79,16 @@ export type RichPartsFor<K extends MessageKey> = [
 
 /** Like RichPartsFor, for richN(): `{count}` is supplied by richN itself. */
 export type RichPluralPartsFor<K extends PluralKey> = [
-  Exclude<Placeholders<EnglishText<`${K}.other` & MessageKey>>, "count">,
+  | Exclude<Placeholders<EnglishText<`${K}.other` & MessageKey>>, "count">
+  | Tags<EnglishText<`${K}.other` & MessageKey>>,
 ] extends [never]
   ? []
   : [
       Record<
         Exclude<Placeholders<EnglishText<`${K}.other` & MessageKey>>, "count">,
         ReactNode
-      >,
+      > &
+        Record<Tags<EnglishText<`${K}.other` & MessageKey>>, Wrap>,
     ];
 
 export interface UiTranslator extends Translator {

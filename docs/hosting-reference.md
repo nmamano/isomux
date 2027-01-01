@@ -109,11 +109,15 @@ macOS and Windows get neither half - both mechanisms are Linux-specific.
 
 When the office stops answering for 200 ms or more, its log gets a line that starts with `[event-loop]`. The line names what started in that moment (requests, turns, schedules) and what was still running.
 
+## Your own code changes
+
+If you change the office's code, check it before you restart. In the checkout, `bun build --target=bun server/isomux-office.ts --outdir=/tmp/isomux-check` finds syntax errors, missing files and missing exports. An update replaces your commits and keeps them in a branch; it stops when a changed file is not committed.
+
 ## Locking the office down
 
 When the office is down or under attack, the rescue command on the office's machine checks it, locks it, rolls it back and writes a report for support. It needs no running office, and only `agent` uses a model. On an install made by the installer (a VPS or an AWS container), run it as root: `sudo isomux-rescue <command>`. Otherwise run it as the user that runs Isomux, in the checkout: `bun run rescue <command>`.
 
-- `status` shows the service, the ready check, the lock, the version, free disk, the last backup and the last log lines. It exits 0 when the office serves, 1 when it is down and 2 when it is locked.
+- `status` shows the service, the ready check, the lock, the version with your own code changes, free disk, the last backup and the last log lines. When the office is down, it also shows the error that ended its last start. It exits 0 when the office serves, 1 when it is down and 2 when it is locked.
 - `lockdown --reason "<why>"` locks the office. It revokes every sign-in, API token, invite, browser extension pairing and computer pairing, ends every agent, and stops schedules, webhooks, apps and messaging bridges. The office then shows only a locked page; updates still install. Add `--stop` to keep the office stopped instead, also after a reboot.
 - `unlock` removes the lock and starts the office. Owners then sign in again with the [owner sign-in recovery](access-and-invites.md). An office that [moved](#moving-an-office-to-another-machine) still shows only that it moved.
 - `restart` restarts the office and waits until it answers.

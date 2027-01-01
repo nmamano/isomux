@@ -9,6 +9,7 @@ import {
 import { CopyButton } from "./CopyButton.tsx";
 import { Data } from "./Data.tsx";
 import { UpdateOutcomeNotes } from "./UpdateOverlay.tsx";
+import { OwnChangesNote, ownBase, ownCount } from "./OwnChanges.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 import { Btn } from "../integrations/kit.tsx";
 import { ApiError, apiFetch } from "../api.ts";
@@ -79,6 +80,10 @@ const imageCommit = (s: ReleaseStatus): string | null =>
 // cannot drift apart. Commit mode names an untagged box by its short commit,
 // as an untagged image does.
 function runningLine(s: UpdateStatusWire): string {
+  if (s.ownChanges) {
+    const n = ownCount(s.ownChanges);
+    return `- You are on ${ownBase(s, s.ownChanges)} with ${n} change${n === 1 ? "" : "s"} of your own`;
+  }
   const running =
     s.mode === "commit"
       ? (s.current.release ?? `commit ${s.current.sha.slice(0, 7)}`)
@@ -209,6 +214,21 @@ const quietButtonStyle: React.CSSProperties = {
 
 // The <code> wrap of the catalog's rich entries (ruling 16).
 const inCode = (chunk: ReactNode) => <code style={code}>{chunk}</code>;
+
+// "You are on v2026.12.30 with 10 changes of your own". Null with none.
+function RunningOwn({ status }: { status: UpdateStatusWire }) {
+  const { richN } = useI18n();
+  const own = status.ownChanges;
+  if (!own) return null;
+  return (
+    <span data-own-changes-count={ownCount(own)}>
+      {richN("settings.update.runningOwn", ownCount(own), {
+        version: ownBase(status, own),
+        code: inCode,
+      })}
+    </span>
+  );
+}
 
 // Commit-mode body: the source-checkout notice (running version, latest
 // release, main drift - copy composed in shared/update-notice.ts) with manual
@@ -379,10 +399,14 @@ function ReleaseBody({
       )}
       <ul style={{ ...textStyle, margin: "16px 0 0", paddingLeft: 20 }}>
         <li>
-          {rich("settings.update.runningOn", {
-            version: running ?? t("settings.update.unknownVersion"),
-            code: inCode,
-          })}
+          {status.ownChanges ? (
+            <RunningOwn status={status} />
+          ) : (
+            rich("settings.update.runningOn", {
+              version: running ?? t("settings.update.unknownVersion"),
+              code: inCode,
+            })
+          )}
         </li>
         {latest && (
           <li style={{ marginTop: 4 }}>
@@ -440,6 +464,13 @@ function ReleaseBody({
         </p>
       )}
 
+      {(phase === "confirm" || phase === "starting") && status.ownChanges && (
+        <OwnChangesNote
+          own={status.ownChanges}
+          style={{ ...textStyle, margin: "16px 0 0" }}
+          code={inCode}
+        />
+      )}
       {(phase === "confirm" || phase === "starting") && (
         <p style={{ ...textStyle, margin: "16px 0 0" }}>
           {t("settings.update.restartWarning")}
@@ -492,6 +523,7 @@ function ReleaseBody({
           <button
             onClick={() => {
               setPhase("confirm");
+              // The server also reads the own changes again for this.
               loadBusy();
             }}
             style={buttonStyle}
@@ -897,6 +929,11 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
             {!unchecked && (
               <p style={{ ...textStyle, margin: "16px 0 0" }}>
                 {t("settings.update.upToDate")}
+              </p>
+            )}
+            {updateInfo?.ownChanges && (
+              <p style={{ ...textStyle, margin: "16px 0 0" }}>
+                <RunningOwn status={updateInfo} />
               </p>
             )}
             {restart === "office" && <RestartDue />}

@@ -13,6 +13,7 @@ FILES = {
     "LICENSE", "package.json", "bun.lock", "api/chat.ts", "api/_rate-limit.ts", "api/_daily-budget.ts", "site/screenshot.png",
     "scripts/build.sh", "scripts/build-browser-extension.ts", "scripts/extension-zip.ts",
     "scripts/publish-ui-dist.ts", "scripts/stamp-ui-build.ts", "scripts/rescue.ts", "scripts/rescue-agent.md",
+    "scripts/start-error.ts",
     "deploy/render/Dockerfile", "deploy/render/Dockerfile.dockerignore", "deploy/isomux-member-user.sh",
 }
 

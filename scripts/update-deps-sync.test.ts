@@ -93,6 +93,7 @@ ISOMUX_INSTALL_DEPS_MODE_VERSION=1
   printf 'ISOMUX_DEPS_ONLY=%s\\n' "\${ISOMUX_DEPS_ONLY:-unset}"
   printf 'DRY_RUN=%s\\n' "\${DRY_RUN:-unset}"
   printf 'INSTALL_CALLBACK_URL=%s\\n' "\${INSTALL_CALLBACK_URL:-unset}"
+  printf 'ISOMUX_KEPT_BRANCH=[%s]\\n' "\${ISOMUX_KEPT_BRANCH-unset}"
 } > "${runLogPath()}"
 ${opts.warning ? `echo 'ISOMUX_UPDATE_WARNING=${opts.warning}'` : ""}
 ${opts.fails ? 'echo "deps broken" >&2; exit 1' : "exit 0"}
@@ -108,6 +109,8 @@ function syncDeps(opts: {
   serviceKind?: string;
   withApt?: boolean;
   hostileEnv?: boolean;
+  /** The branch in which this update kept the commits it replaces. */
+  keptBranch?: string;
 }): { code: number; out: string; ran: string | null } {
   const runLog = runLogPath();
   rmSync(runLog, { force: true });
@@ -125,6 +128,7 @@ eval "$(sed -n '/^sync_system_deps()/,/^}/p' "$UPDATE_SH")"
 eval "$(sed -n '/^add_deps_warning()/,/^}/p' "$UPDATE_SH")"
 log() { echo "LOG: $*"; }
 DEPS_WARNING=""
+KEPT_BRANCH="${opts.keptBranch ?? ""}"
 sync_system_deps "${commit}"
 echo "rc=$?"
 echo "DEPS_WARNING=$DEPS_WARNING"
@@ -181,6 +185,19 @@ describe("update.sh system-dependency sync", () => {
     expect(r.ran).toContain("ISOMUX_DEPS_ONLY=1");
     expect(r.ran).toContain("DRY_RUN=unset");
     expect(r.ran).toContain("INSTALL_CALLBACK_URL=unset");
+  });
+
+  // Set in each case: an installer that finds it unset runs under an updater
+  // that keeps nothing itself.
+  it("tells the installer the branch that holds the replaced commits, or that there is none", () => {
+    const repo = buildTrustRepo("trust-kept", fakeInstaller());
+    const keptBranch = "before-update-0123abc";
+    expect(syncDeps({ trustRepo: repo, keptBranch }).ran).toContain(
+      `ISOMUX_KEPT_BRANCH=[${keptBranch}]`,
+    );
+    expect(syncDeps({ trustRepo: repo }).ran).toContain(
+      "ISOMUX_KEPT_BRANCH=[]",
+    );
   });
 
   it("preserves a dependency failure through output capture", () => {

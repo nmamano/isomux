@@ -698,6 +698,15 @@ describe("an office-update step", () => {
         : { kind: "image", guide: "container" },
   });
 
+  const withOwnCommits = (base: string, latest: string): Status => {
+    const s = release(base, latest);
+    if (s.mode !== "release") throw new Error("no release status");
+    return {
+      ...s,
+      current: { release: null, version: `${base}-2-gabc1234`, base },
+    };
+  };
+
   function updateSteps(initial: Status) {
     const root = mkdtempSync(join(tmpdir(), "isomux-step-asks-"));
     roots.push(root);
@@ -794,6 +803,8 @@ describe("an office-update step", () => {
       [release("v2026.11.2", "v2026.11.2"), "409 step_done"],
       // Ahead of the latest: a build cut since the check.
       [release("v2026.11.3", "v2026.11.2"), "409 step_done"],
+      // Own commits on the latest: no tag at the commit, the release under it.
+      [withOwnCommits("v2026.11.2", "v2026.11.2"), "409 step_done"],
     ] as const) {
       u.box.status = status;
       expect([code, answer(await u.check({ kind: "office-update" }))]).toEqual([
@@ -812,6 +823,10 @@ describe("an office-update step", () => {
       routes: [{ body: { tag: "v2026.11.2" } }],
     });
     // The update failed and rolled back: the same release runs.
+    await u.steps.reconcile();
+    expect(openIds(u)).toEqual([entry.id]);
+    // Own commits on the old release do not close it either.
+    u.box.status = withOwnCommits("v2026.10.1", "v2026.11.9");
     await u.steps.reconcile();
     expect(openIds(u)).toEqual([entry.id]);
     u.box.status = release("v2026.11.9", "v2026.11.9");

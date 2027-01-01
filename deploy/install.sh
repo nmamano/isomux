@@ -2870,7 +2870,10 @@ cmd_status() {
   else
     local -a extra
     mapfile -t extra < <(release_args)
-    as_service status --no-journal "${extra[@]}" || code=$?
+    # The service user cannot read the journal: status finds the start error in
+    # what root hands it.
+    { journalctl -u "$SERVICE_NAME" -n 1000 -o json --no-pager 2>/dev/null || true; } |
+      as_service status --no-journal --journal-stdin "${extra[@]}" || code=$?
   fi
   echo
   echo "Last 50 log lines:"
@@ -6940,13 +6943,58 @@ drop_torn_git() {
   done < <("$@" find "$dir/refs/tags" -type f)
 }
 
+# An owner may change the code of the office. Before a checkout replaces it, a
+# commit that is in no release stays in a branch, or it would be only in git's
+# reflog. Prints the branch; nothing when a release holds HEAD or, with
+# a ref prefix as $1, a ref below it does. Fails when git could not make the branch.
+# The same branch name as in scripts/update.sh, whose keep_replaced_commits
+# does this for an update.
+keep_replaced_code() {
+  local head branch
+  head=$(as_service_user git -C "$INSTALL_DIR" rev-parse -q --verify 'HEAD^{commit}') || return 1
+  branch=before-update-${head:0:7}
+  if as_service_user git -C "$INSTALL_DIR" tag --contains "$head" |
+    grep -E '^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$' >/dev/null; then
+    return 0
+  fi
+  [[ -z ${1:-} || -z $(as_service_user git -C "$INSTALL_DIR" for-each-ref --contains "$head" "$1") ]] || return 0
+  # One that is there already can hold later commits of the owner.
+  as_service_user git -C "$INSTALL_DIR" merge-base --is-ancestor "$head" "refs/heads/$branch" 2>/dev/null ||
+    as_service_user git -C "$INSTALL_DIR" update-ref "refs/heads/$branch" "$head" "" || return 1
+  printf '%s\n' "$branch"
+}
+
+# The dependency sync's part: the updater names the branch that it made in
+# ISOMUX_KEPT_BRANCH, empty for none. An updater from before that sets nothing
+# and keeps nothing, so the branch is made here, before its checkout.
+note_kept_branch() {
+  local branch
+  if [[ -z ${ISOMUX_KEPT_BRANCH+set} ]]; then
+    branch=$(keep_replaced_code) || {
+      log "warning: git could not keep the code that this update replaces in a branch before-update-..."
+      log "ISOMUX_UPDATE_WARNING=the code that this update replaced is in no branch; git reflog in $INSTALL_DIR shows its commit"
+      return 0
+    }
+  else
+    branch=$ISOMUX_KEPT_BRANCH
+  fi
+  [[ -n $branch ]] || return 0
+  if [[ ! $branch =~ ^before-update-[0-9a-f]{7}$ ]]; then
+    log "warning: ignoring ISOMUX_KEPT_BRANCH, which names no branch of the updater"
+    return 0
+  fi
+  outcome_note "The update replaced commits that are in no release. The branch $branch in $INSTALL_DIR keeps them."
+}
+
 fetch_isomux() {
   step fetch-isomux
   resolve_default_ref
+  local existing=""
   if [[ ! -d $INSTALL_DIR/.git ]]; then
     run install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTALL_DIR"
     run_as_service_user git clone "$ISOMUX_REPO" "$INSTALL_DIR"
   else
+    existing=1
     # Keep origin in sync with ISOMUX_REPO so changing the parameter takes
     # effect on re-runs too. Pruning drops refs/tags that only existed on a
     # previously configured repo, so the ref fallbacks below can't resolve
@@ -6960,6 +7008,12 @@ fetch_isomux() {
   if [[ -n $DRY_RUN ]]; then
     log "DRY-RUN: would check out $ISOMUX_REF (detached)"
     return 0
+  fi
+  if [[ -n $existing ]]; then
+    local kept
+    kept=$(keep_replaced_code refs/remotes/origin) ||
+      die "$INSTALL_DIR holds commits that are in no release, and git could not keep them in a branch before-update-... Its code was not changed"
+    [[ -z $kept ]] || log "$INSTALL_DIR held commits that are in no release. The branch $kept keeps them"
   fi
   # Resolve the ref strictly against freshly fetched origin data: remote
   # branch, then the (pruned) tag namespace, then a direct fetch of the ref
@@ -9946,7 +10000,10 @@ cmd_status() {
   else
     local -a extra
     mapfile -t extra < <(release_args)
-    as_service status --no-journal "${extra[@]}" || code=$?
+    # The service user cannot read the journal: status finds the start error in
+    # what root hands it.
+    { journalctl -u "$SERVICE_NAME" -n 1000 -o json --no-pager 2>/dev/null || true; } |
+      as_service status --no-journal --journal-stdin "${extra[@]}" || code=$?
   fi
   echo
   echo "Last 50 log lines:"
@@ -11445,6 +11502,7 @@ deps_only() {
     die "no $SERVICE_USER account on this box; it does not look like an Isomux install"
   # Before any change. As a plain command: an exit in it ends the installer.
   hand_over_old_updater
+  note_kept_branch
   # Before install_packages: its apt run is what starts needrestart.
   if ! (set -Ee; configure_needrestart); then
     log "warning: could not write $NEEDRESTART_CONF; a package upgrade can restart the office"

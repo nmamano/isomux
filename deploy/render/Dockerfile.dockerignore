@@ -19,6 +19,7 @@
 !scripts/build-browser-extension.ts
 !scripts/extension-zip.ts
 !scripts/rescue.ts
+!scripts/start-error.ts
 !scripts/rescue-agent.md
 !deploy/container/**
 !deploy/isomux-member-user.sh

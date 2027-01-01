@@ -1468,6 +1468,7 @@ describe("loadRescueConfig", () => {
       baseUrl: "http://127.0.0.1:4000",
       rootMarkerDir: "/etc/isomux",
       statusDir: "/var/lib/isomux-update",
+      repoUrl: "https://github.com/nmamano/isomux.git",
     });
   });
 
@@ -1509,6 +1510,7 @@ describe("loadRescueConfig", () => {
       baseUrl: "http://127.0.0.1:4000",
       rootMarkerDir: "/etc/isomux",
       statusDir: null,
+      repoUrl: null,
     });
     expect(loadRescueConfig({}, none, "/home/ann").stateRoot).toBe(
       "/home/ann/.isomux",
@@ -1831,6 +1833,141 @@ describe("status --release", () => {
       0,
     );
     expect(bad.out.log.some((l) => l.includes("forged"))).toBe(false);
+  });
+});
+
+// Why the office does not start (scripts/start-error.ts, whose own test has
+// the forms of the journal), and the owner's own changes to the code.
+describe("status of an office whose code was changed", () => {
+  const FAULT = "error: Unexpected end of file";
+  const PLACE = "/srv/office/server/app.ts:185:2";
+  const start = (says: string[], exit: string | null) => {
+    const system = { _PID: "1", INVOCATION_ID: "a".repeat(32) };
+    return [
+      { ...system, MESSAGE_ID: "39f53479d3a045ac8e11786248231fbf" },
+      ...says.map((MESSAGE) => ({
+        MESSAGE,
+        _PID: "77",
+        _SYSTEMD_INVOCATION_ID: "a".repeat(32),
+      })),
+      ...(exit === null
+        ? []
+        : [
+            {
+              ...system,
+              MESSAGE_ID: "98e322203f7a4ed290d09fe03c09fe15",
+              EXIT_CODE: "exited",
+              EXIT_STATUS: exit,
+            },
+          ]),
+    ]
+      .map((l, i) =>
+        JSON.stringify({
+          MESSAGE: "systemd line",
+          __REALTIME_TIMESTAMP: String((+NOW + i) * 1000),
+          ...l,
+        }),
+      )
+      .join("\n");
+  };
+  const broken = [FAULT, `    at ${PLACE}`, "", "Bun v1.5.0 (Linux x64)"];
+  // The lines that status prints for a journal that root pipes in.
+  async function said(active: boolean, journal: string): Promise<string[]> {
+    const b = bed({ active });
+    b.host.readStdin = async () => journal;
+    const code = await b.run(["status", "--no-journal", "--journal-stdin"]);
+    expect(code).toBe(active ? 0 : 1);
+    return b.out.log;
+  }
+
+  test("an office that is down names the error of its newest start and the place", async () => {
+    const out = (await said(false, start(broken, "1"))).join("\n");
+    expect(out).toContain(FAULT);
+    expect(out).toContain(PLACE);
+  });
+
+  test("an office that is down with no clear error says one line about it; with no journal, none", async () => {
+    const none = await said(false, "");
+    const unclear = await said(false, start(["Error: only logged"], "1"));
+    expect(unclear.join("\n")).not.toContain("only logged");
+    expect(unclear.filter((l) => l.trim()).length).toBe(
+      none.filter((l) => l.trim()).length + 1,
+    );
+  });
+
+  test("an office that runs and does not answer yet: one line says so", async () => {
+    const lines = async (journal: string) => {
+      const b = bed({ active: true, readyz: () => null });
+      b.host.readStdin = async () => journal;
+      expect(await b.run(["status", "--no-journal", "--journal-stdin"])).toBe(
+        1,
+      );
+      return b.out.log;
+    };
+    const none = await lines("");
+    const starting = await lines(start(["Isomux starts"], null));
+    expect(starting.slice(0, none.length)).toEqual(none);
+    expect(starting).toHaveLength(none.length + 1);
+  });
+
+  // A power cut ends a start with no line about it.
+  test("an office that is stopped is not said to be starting", async () => {
+    expect(await said(false, start(["Isomux starts"], null))).toEqual(
+      await said(false, ""),
+    );
+  });
+
+  test("an install of a user's own service reads the journal itself, and shows the error above the log", async () => {
+    const show = async (active: boolean) => {
+      const b = bed({ active });
+      b.host.journal = (_lines, format) =>
+        format === "json"
+          ? start(broken, active ? null : "1")
+          : "journal line\n";
+      await b.run(["status"]);
+      return b.out.log.join("\n");
+    };
+    const down = await show(false);
+    expect(down).toContain(PLACE);
+    expect(down.indexOf(FAULT)).toBeGreaterThan(-1);
+    expect(down.indexOf(FAULT)).toBeLessThan(down.indexOf("journal line"));
+    const up = await show(true);
+    expect(up).toContain("journal line");
+    expect(up).not.toContain(FAULT);
+  });
+
+  test("an office that answers says nothing about its start", async () => {
+    expect(await said(true, start(broken, null))).toEqual(await said(true, ""));
+  });
+
+  test("the version line tells the own commits and the open files", async () => {
+    const b = bed();
+    const repo = join(dir, "checkout");
+    const git = (...args: string[]) => {
+      const r = Bun.spawnSync(
+        ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", ...args],
+        { cwd: repo },
+      );
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    };
+    mkdirSync(repo);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "release");
+    git("tag", "v2026.9.8");
+    b.host.checkoutDir = repo;
+    const version = async () => {
+      b.out.log.length = 0;
+      await b.run(["status", "--no-journal", "--release", "v2026.9.8"]);
+      return b.out.log.filter((l) => l.startsWith("Version"));
+    };
+    const clean = await version();
+    expect(clean).toHaveLength(1);
+    for (let i = 0; i < 11; i++)
+      git("commit", "-q", "--allow-empty", "-m", `own ${i}`);
+    for (let i = 0; i < 14; i++) writeFileSync(join(repo, `new-${i}`), "");
+    const [line] = await version();
+    expect(line).toContain("v2026.9.8");
+    expect(line).toMatch(/\b11\b.*\b14\b/);
   });
 });
 

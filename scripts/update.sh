@@ -44,7 +44,8 @@
 #   update replaced, for `isomux-rescue rollback`: a release this box ran.
 #
 # SEQUENCE and per-phase recovery (the design doc has the rationale):
-#   fetch/validate     -> nothing to undo
+#   fetch/validate     -> nothing to undo. The last step before "deps" keeps
+#                         replaced commits in a branch (keep_replaced_commits)
 #   deps: Bun          -> point $BUN back at the old Bun (see sync_bun); every
 #                         later failure below does the same before it
 #                         rebuilds the old code
@@ -129,6 +130,9 @@ JOURNAL_STARTED=""
 JOURNAL_PREV=""
 JOURNAL_TARGET=""
 JOURNAL_TARGET_COMMIT=""
+# The branch that holds the commits this update replaces, when they are in no
+# release (keep_replaced_commits).
+KEPT_BRANCH=""
 # Set in --resume, and in every recovery (begin_recovery).
 RESUMING=""
 RECOVERING=""
@@ -524,6 +528,8 @@ sync_system_deps() {
     return 0
   fi
   log "installing $TARGET_TAG's system dependencies"
+  # ISOMUX_KEPT_BRANCH goes also when it is empty: an installer that finds it
+  # unset runs under an updater that keeps no commits, and does it itself.
   # Fixed environment, deliberately: this script's contract is that
   # configuration comes from the root-of-trust conf and nothing else, and the
   # installer reads env vars that would quietly change what it does - an
@@ -534,7 +540,8 @@ sync_system_deps() {
   local output warning
   output=$(mktemp /tmp/isomux-deps-output.XXXXXXXXXX)
   env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    HOME=/root ISOMUX_DEPS_ONLY=1 /bin/bash "$installer" >"$output" 2>&1 || rc=$?
+    HOME=/root ISOMUX_DEPS_ONLY=1 ISOMUX_KEPT_BRANCH="$KEPT_BRANCH" \
+    /bin/bash "$installer" >"$output" 2>&1 || rc=$?
   grep -v 'ISOMUX_UPDATE_WARNING=' "$output" || true
   while IFS= read -r warning; do
     warning=${warning#*ISOMUX_UPDATE_WARNING=}
@@ -1454,7 +1461,7 @@ git_validate() {
       if ((count <= 5)); then shown+="${shown:+, }${line:3}"; fi
     done <<<"$changes"
     if ((count > 5)); then shown+=" and $((count - 5)) more"; fi
-    die "checkout is dirty: $REPO_DIR (changed: $shown) - refusing to update over local changes; commit, stash or remove them, then update again"
+    die "checkout is dirty: $REPO_DIR has changes that are not committed ($shown). Commit them, then update again: the update replaces your commits and keeps them in a branch"
   fi
   settle_small_state "$changes"
   [[ -n $JOURNALED ]] || OLD_COMMIT=$(as_repo_user git -C "$REPO_DIR" rev-parse HEAD)
@@ -1462,6 +1469,52 @@ git_validate() {
   [[ -z $JOURNALED ]] || log "an earlier update did not finish; it started from $OLD_DESC"
 
  }
+
+# Whether the branch of OLD_COMMIT is there and holds it, also below later
+# commits of the owner.
+kept_branch_holds() {
+  repo_git merge-base --is-ancestor "$OLD_COMMIT" "refs/heads/$(kept_branch_name)" 2>/dev/null
+}
+
+# The same name as in deploy/install.sh and server/own-changes.ts.
+kept_branch_name() { printf 'before-update-%s' "${OLD_COMMIT:0:7}"; }
+
+# An owner may change the code of the office. The update replaces it, so the
+# commits that are in neither the target nor a release stay in a branch. No
+# branch, no update: made without one, they would be only in git's reflog. Only
+# CalVer tags count as releases, and no remote does: the owner can push to one.
+keep_replaced_commits() {
+  local branch count words
+  branch=$(kept_branch_name)
+  count=$({
+    printf '%s\n^%s\n' "$OLD_COMMIT" "$target_commit"
+    repo_git for-each-ref --format='%(refname:lstrip=2)' refs/tags |
+      { grep -E "$CALVER_RE" || true; } | sed 's#^#^refs/tags/#'
+  } | repo_git rev-list --count --stdin 2>/dev/null) || count=""
+  [[ $count != 0 ]] || return 0
+  if ! kept_branch_holds; then
+    if ! repo_git rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1; then
+      # With no branch, only a run that was cut can have left it.
+      as_repo_user rm -f "$REPO_DIR/.git/refs/heads/$branch.lock" || true
+    fi
+    # The empty old value: never move a branch that is there.
+    repo_git update-ref "refs/heads/$branch" "$OLD_COMMIT" "" ||
+      die "the update to $TARGET_TAG replaces commits that are in no release, and git could not keep them in the branch $branch. Nothing was changed. If you have a branch with that name, rename it, then update again"
+  fi
+  KEPT_BRANCH=$branch
+  case $count in
+    "") words="the code of $OLD_DESC" ;;
+    1) words="1 commit that is in no release" ;;
+    *) words="$count commits that are in no release" ;;
+  esac
+  log "this update replaces $words. The branch $branch keeps them"
+}
+
+# The final message of an update that landed.
+updated_message() {
+  printf 'updated %s -> %s' "$OLD_DESC" "$TARGET_TAG"
+  [[ -z $KEPT_BRANCH ]] || printf '. The commits it replaced are in the branch %s' "$KEPT_BRANCH"
+}
 
 git_prepare() {
   git_release_gate
@@ -1688,6 +1741,7 @@ git_prepare() {
       die "$TARGET_TAG is older than the current $OLD_DESC; pass --allow-downgrade to do this anyway"
     log "downgrading $OLD_DESC -> $TARGET_TAG (--allow-downgrade)"
   fi
+  keep_replaced_commits
 
   # Bun first, so a dependency failure after it can point $BUN back. It
   # publishes as the deps phase: a running office knows no other name for it.
@@ -1794,7 +1848,7 @@ git_finalize() {
   record_deps_synced "$target_commit"
   # On the disk before the journal goes: after that, no resume corrects a
   # record that still says "running", and the server shows it as failed.
-  write_status ok "updated $OLD_DESC -> $TARGET_TAG" || true
+  write_status ok "$(updated_message)" || true
   sync "$STATUS_DIR/status.json" "$PROGRESS_FILE" 2>/dev/null || true
   settle_update
   prune_replaced_state
@@ -2470,11 +2524,11 @@ main() {
   trap - ERR
   "${DEPLOYMENT_KIND}_finalize"
   if [[ -n $DEPS_WARNING ]]; then
-    write_status ok "updated $OLD_DESC -> $TARGET_TAG; warning: $DEPS_WARNING"
+    write_status ok "$(updated_message); warning: $DEPS_WARNING"
   else
-    write_status ok "updated $OLD_DESC -> $TARGET_TAG"
+    write_status ok "$(updated_message)"
   fi
-  log "updated $OLD_DESC -> $TARGET_TAG"
+  log "$(updated_message)"
 }
 
 main "$@"

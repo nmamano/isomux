@@ -11,6 +11,9 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 \* scripts/update.sh main and git_prepare: the phases of an update that moves
 \* the checkout, in order (enter_phase / phase calls).
 PHASES == <<"validate", "fetch", "deps", "checkout", "install", "build", "stop", "start", "readiness", "finalize">>
+\* git_prepare on that path: the commits it replaces get their branch in this
+\* function, before this phase (the first one that changes something).
+KEEP_BEFORE == <<"keep_replaced_commits", "deps">>
 \* git_prepare's already-on-target arm: its phases, in order.
 REPAIR_PHASES == <<"deps", "restart", "readiness", "finalize">>
 \* update.sh on_error: the phases whose failure runs a recovery, and the
@@ -81,7 +84,7 @@ CONSTANTS
     InitShapes,       \* the boxes a run can start on (see Init)
     OldUpdater,       \* the first run is an updater from before the resume
     SyncDeps,         \* a system-kind box: the update syncs dependencies
-    HasResume, HasGate, SyncWhole, WriteBack, RepairJournal,
+    HasResume, HasGate, SyncWhole, WriteBack, RepairJournal, KeepBranch,
                       \* the fixes a mutant turns off (check.sh)
     MaxRuns,          \* updater runs in all (the first and the retries)
     MaxFaults,        \* steps that fail (the ERR path)
@@ -91,7 +94,7 @@ CONSTANTS
 
 ASSUME NewGood \in BOOLEAN /\ NewPinsNewBun \in BOOLEAN
 ASSUME OldRunsOnNewBun \in BOOLEAN /\ StateBackCompat \in BOOLEAN /\ Claimed \in BOOLEAN
-ASSUME {OldUpdater, SyncDeps, HasResume, HasGate, SyncWhole, WriteBack, RepairJournal} \subseteq BOOLEAN
+ASSUME {OldUpdater, SyncDeps, HasResume, HasGate, SyncWhole, WriteBack, RepairJournal, KeepBranch} \subseteq BOOLEAN
 ASSUME InitShapes \subseteq {"fresh", "untagged", "unsynced", "down", "downUnsynced"}
 ASSUME \A n \in {MaxRuns, MaxFaults, MaxKills, MaxTerms, MaxReboots} : n \in Nat
 
@@ -177,7 +180,10 @@ VARIABLES
     \* a whole release when the run began.
     lostWork, wasWhole,
     \* The office started after the journal's last write (release_in_use).
-    since
+    since,
+    \* A branch holds the old commit (keep_replaced_commits). The model takes
+    \* the worst case: the old commit is the owner's own, in no release.
+    kept
 
 disk == <<checkout, tag, nm, ui, bun, bunDir, dirty>>
 office == <<svcOn, loaded, svcReady, stateV, copy, mark>>
@@ -192,7 +198,7 @@ proc2 == <<arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, noop, p
            rbKind, failPhase, iSnap, iMasked, iMsgs, sig>>
 hist == <<runs, faults, kills, terms, reboots, lastEnd, runClean, newFailed,
           restoredFor, init0, lostWork, wasWhole>>
-vars == <<disk, office, records, env, notes, fw, proxy, proc, hist, since>>
+vars == <<disk, office, records, env, notes, fw, proxy, proc, hist, since, kept>>
 
 \* A snapshot, the journal: a set with one record, or {} for none.
 Snap(set) == CHOOSE x \in set : TRUE
@@ -203,9 +209,9 @@ ActionNotes == {"restored"}
 \* write_update_outcome with this sync's messages m: the notes an earlier
 \* sync kept for the same target stay (F7).
 OutcomeWrite(m) ==
-    LET kept == (IF outcome.target = "New" THEN outcome.kept ELSE {})
+    LET stay == (IF outcome.target = "New" THEN outcome.kept ELSE {})
                 \cup (m \cap ActionNotes)
-    IN [target |-> "New", msgs |-> kept \cup m, kept |-> kept]
+    IN [target |-> "New", msgs |-> stay \cup m, kept |-> stay]
 
 NoWorld == [code |-> "none", nm |-> "none", bun |-> "none"]
 DiskWorld == [code |-> checkout, nm |-> nm, bun |-> bun]
@@ -237,7 +243,7 @@ HandlerPcs == RollbackPcs \cup RepairErrorPcs
 \* The phase update.sh is in at each pc (enter_phase), for on_error.
 PhaseOf(p) ==
     CASE p \in {"validate", "settle", "rs_claim", "rs_go"} -> "validate"
-      [] p \in {"fetch", "tagref"} -> "fetch"
+      [] p \in {"fetch", "tagref", "keep"} -> "fetch"
       [] p \in {"journal", "bun", "r_bun"} \cup InstallerPcs -> "deps"
       [] p \in {"mixed", "checkout1", "checkout2"} -> "checkout"
       [] p \in {"install1", "install2"} -> "install"
@@ -253,7 +259,7 @@ PhaseOf(p) ==
 \* refresh (mktemp, the write, install) is guarded too, and its failure
 \* leaves the installed updater as it was. restore_caddy_state, the outcome write and the backfill are
 \* guarded or best effort.
-FaultPcs == {"fetch", "bun", "mixed", "whole", "landed", "rb_back", "rb_restored", "rs_claim", "i_apt", "i_fw", "i_rest", "checkout1", "checkout2",
+FaultPcs == {"fetch", "keep", "bun", "mixed", "whole", "landed", "rb_back", "rb_restored", "rs_claim", "i_apt", "i_fw", "i_rest", "checkout1", "checkout2",
              "install1", "install2", "build1", "build2", "stop", "st_state", "st_whole", "start",
              "ready", "fin_refresh", "r_fin_refresh", "r_bun", "r_stop", "r_start", "r_ready",
              "rb_stop", "rb_keep", "rb_state", "rb_checkout", "rb_install", "rb_build",
@@ -408,7 +414,7 @@ Init ==
       /\ bun = Pin(r) /\ bunDir = {Pin(r)} /\ dirty = {}
       /\ armed = FALSE /\ oldRun = FALSE /\ startJob = FALSE
       /\ svcOn = (shape \notin {"down", "downUnsynced"}) /\ svcReady = svcOn
-      /\ copy = "none" /\ mark = FALSE /\ lostWork = FALSE /\ wasWhole = FALSE /\ since = FALSE
+      /\ copy = "none" /\ mark = FALSE /\ lostWork = FALSE /\ wasWhole = FALSE /\ since = FALSE /\ kept = FALSE
       /\ loaded = IF svcOn THEN [code |-> r, nm |-> r, bun |-> Pin(r)] ELSE NoWorld
       /\ stateV = r
       /\ instRel = "Old" /\ prevRel = "none"
@@ -544,12 +550,20 @@ TagRef ==
                        /\ noop' = "none"
                        /\ UNCHANGED <<status, lastEnd>>
           ELSE /\ arm' = "move" /\ needDeps' = SyncDeps /\ needBun' = nb /\ noop' = "none"
-               /\ pc' = "journal"
+               /\ pc' = "keep"
                /\ UNCHANGED <<status, lastEnd>>
     /\ UNCHANGED <<checkout, nm, ui, bun, bunDir, dirty, office, records, outcome, shownNote,
                    fw, env, proxy, oldCommit, oldBun, inherited, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms, reboots,
                    runClean, newFailed, restoredFor, init0, lostWork, wasWhole>>
+
+\* On the moving path, the old commit gets a branch before anything changes
+\* (Next writes kept). A failure is a plain die with nothing to undo. An old
+\* updater has no such step.
+\* code: scripts/update.sh keep_replaced_commits
+Keep ==
+    /\ pc = "keep" /\ pc' = "journal"
+    /\ UNCHANGED <<disk, office, records, env, notes, fw, proxy, proc2, hist>>
 
 \* arm_resume, then record where the update came from, before the first
 \* change (F1). The journal of an earlier run keeps its commit and Bun; when
@@ -1148,7 +1162,7 @@ BootStart ==
 Rest == Quiet /\ UNCHANGED vars
 
 Step ==
-    \/ StartRun \/ Validate \/ SettleCopy \/ Fetch \/ TagRef \/ Journal \/ SyncBun
+    \/ StartRun \/ Validate \/ SettleCopy \/ Fetch \/ TagRef \/ Keep \/ Journal \/ SyncBun
     \/ ISnap \/ IMask \/ IApt \/ IUnmask \/ IRestore \/ IBackfill \/ IFw \/ IRest \/ IOut
     \/ Mark \/ Checkout \/ Install \/ Build \/ Stop \/ FinishRestore \/ Start \/ Ready
     \/ Finalize \/ Done \/ RepairFinalize \/ DepsFail \/ Rollback \/ RepairError
@@ -1163,6 +1177,9 @@ Next ==
                 ELSE IF journal' # journal \/ ~svcOn' THEN FALSE
                 ELSE IF ~svcOn \/ (pc = "rs_go" /\ (JPhase = "whole" \/ (JPhase = "restored" /\ ~svcReady))) THEN TRUE
                 ELSE since
+    \* The ref is synced (core.fsync), so no power loss takes it back.
+    /\ kept' = (kept \/ (pc = "keep" /\ pc' = "journal" /\ KeepBranch
+                          /\ ~oldRun /\ oldCommit = "Old"))
 
 Spec == Init /\ [][Next]_vars
 
@@ -1181,6 +1198,12 @@ NoHalfState ==
     Settled =>
         /\ \E r \in Releases : DiskIs(r)
         /\ svcOn => loaded = DiskWorld
+
+\* The checkout leaves the commit that the owner made only when a branch holds
+\* it, so no update can lose it. An old updater makes no branch; the target's
+\* installer tries to (note_kept_branch), and a failure there is a warning.
+OldCommitKept ==
+    (init0.shape = "fresh" /\ ~OldUpdater /\ checkout # "Old") => kept
 
 \* The office answers. A status that says it is down is no excuse; only an
 \* office that was down before the update's first change may stay down.
@@ -1280,7 +1303,8 @@ TypeOK ==
     /\ nm \in {"Old", "New", "Dirty"} /\ ui \in Releases \cup {"Torn"}
     /\ bun \in {"OldBun", "NewBun"} /\ bunDir \subseteq {"OldBun", "NewBun"}
     /\ svcOn \in BOOLEAN /\ svcReady \in BOOLEAN /\ stateV \in Releases
-    /\ pc \in {"idle", "validate", "fetch", "tagref", "journal", "bun", "r_bun",
+    /\ kept \in BOOLEAN
+    /\ pc \in {"idle", "validate", "fetch", "tagref", "keep", "journal", "bun", "r_bun",
                "checkout1", "checkout2", "install1", "install2", "build1", "build2",
                "stop", "st_state", "st_whole", "settle", "start", "ready", "r_stop", "r_start", "r_ready", "d_bun",
                "fin_deps", "fin_inst", "fin_prev", "fin_prune", "fin_refresh",

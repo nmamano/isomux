@@ -90,6 +90,7 @@ import { prospectiveRealPath, resolveBackupDir } from "../server/backup.ts";
 import { unitPrefixFor } from "../server/office-units.ts";
 import { exportOffice } from "../server/office-export.ts";
 import { buildIncidentReport } from "../server/office-report.ts";
+import { readOwnChanges } from "../server/own-changes.ts";
 import { CALVER_RELEASE_RE } from "../server/version.ts";
 import {
   endLeftovers,
@@ -97,6 +98,12 @@ import {
   readProcesses,
   type ProcessInfo,
 } from "../server/office-leftovers.ts";
+import type { OwnChanges } from "../shared/types.ts";
+import {
+  newestStart,
+  type StartError,
+  type StartReport,
+} from "./start-error.ts";
 
 export { findLeftovers, type ProcessInfo };
 
@@ -214,6 +221,8 @@ const agentClosing = (folder: string) =>
 const STOP_TIMEOUT_MS = 60_000;
 const READY_TIMEOUT_MS = 90_000;
 const REPORT_JOURNAL_LINES = 200;
+// Enough to hold a whole start, also of a crash loop.
+const START_JOURNAL_LINES = 1000;
 
 export interface RescueConfig {
   stateRoot: string;
@@ -229,6 +238,8 @@ export interface RescueConfig {
   rootMarkerDir: string;
   /** The updater's status dir (installed-release, outcome), when known. */
   statusDir: string | null;
+  /** REPO_URL: where the updates come from. */
+  repoUrl?: string | null;
 }
 
 // KEY=VALUE lines, never sourced: a value is text, whatever it holds.
@@ -272,13 +283,15 @@ export function loadRescueConfig(
     baseUrl: get("BASE_URL") ?? "http://127.0.0.1:4000",
     rootMarkerDir: env.ISOMUX_RESCUE_ROOT_MARKER_DIR || ROOT_MARKER_DIR,
     statusDir: get("STATUS_DIR"),
+    repoUrl: get("REPO_URL"),
   };
 }
 
 /** What rescue does to the host. Tests pass a fake. */
 export interface RescueHost {
   systemctl(args: string[]): { code: number; stdout: string };
-  journal(lines: number): string;
+  /** The unit's last log lines; "json": one JSON object per line. */
+  journal(lines: number, format?: "json"): string;
   readyz(baseUrl: string): Promise<{ status: number; body: string } | null>;
   processes(): ProcessInfo[];
   kill(pid: number, signal: "SIGTERM" | "SIGKILL"): void;
@@ -314,6 +327,43 @@ export interface RescueHost {
 export interface RescueOutput {
   log(line: string): void;
   err(line: string): void;
+}
+
+// " with 11 own commits and 14 files not committed"
+function ownChangesText({ commits, files }: OwnChanges): string {
+  const parts = [
+    ...(commits ? [`${commits} own commit${commits === 1 ? "" : "s"}`] : []),
+    ...(files ? [`${files} file${files === 1 ? "" : "s"} not committed`] : []),
+  ];
+  return ` with ${parts.join(" and ")}`;
+}
+
+// What status says about the newest start of an office that is down.
+function startLines(start: StartReport): [string, string][] {
+  const when = (at: number) => new Date(at).toISOString();
+  const text = ({ at, error, where }: StartError) =>
+    `${error}${where ? ` (${where})` : ""}, ${when(at)}`;
+  switch (start.kind) {
+    case "failed":
+      return [
+        [
+          "Start error",
+          start.cause
+            ? text(start.cause)
+            : `not clear from the log; the last start failed at ${when(start.at)}`,
+        ],
+      ];
+    case "running":
+      return [
+        ["Start", "running now, but the office does not answer yet"],
+        ...(start.before
+          ? [["Start before", text(start.before)] as [string, string]]
+          : []),
+      ];
+    case "stopped":
+    case "none":
+      return [];
+  }
 }
 
 /** Whether this process runs inside the office unit's own cgroup, where
@@ -717,7 +767,14 @@ class Rescue {
         : statusDir
           ? readText(join(statusDir, "installed-release"))
           : null;
-    say("Version", version ?? "unknown");
+    const own = await readOwnChanges(
+      this.host.checkoutDir,
+      this.config.repoUrl ?? null,
+    );
+    say(
+      "Version",
+      (version ?? own?.release ?? "unknown") + (own ? ownChangesText(own) : ""),
+    );
     const outcome = readText("/var/lib/isomux-update-public/outcome.json");
     if (outcome) say("Last update", outcome.replace(/\s+/g, " "));
     const free = this.host.diskFree(stateRoot);
@@ -737,6 +794,19 @@ class Rescue {
           : [];
       say("Left running", left.length ? left.join(" ") : "none");
     }
+    const down = unit !== "active" || ready?.status !== 200;
+    if (args.journalStdin || !args.noJournal) {
+      const text = args.journalStdin
+        ? await this.host.readStdin()
+        : down
+          ? this.host.journal(START_JOURNAL_LINES, "json")
+          : "";
+      const start = newestStart(text);
+      // A power cut ends a start with no line about it.
+      const cut = start.kind === "running" && unit !== "active";
+      if (down && !cut)
+        for (const [label, value] of startLines(start)) say(label, value);
+    }
     if (!args.noJournal) {
       out.log("");
       out.log("Last 50 log lines:");
@@ -744,8 +814,7 @@ class Rescue {
         out.log(line);
     }
     if (lock.locked || lockedBody) return 2;
-    if (unit !== "active" || ready?.status !== 200) return 1;
-    return 0;
+    return down ? 1 : 0;
   }
 
   /** Writes the export to dir, or to the default dir next to the state
@@ -906,7 +975,8 @@ class Rescue {
     }
     const status: string[] = [];
     await this.status(
-      { ...args, noJournal: true },
+      // The report reads stdin itself, and holds the log.
+      { ...args, noJournal: true, journalStdin: false },
       { log: (line) => status.push(line), err: (line) => status.push(line) },
     );
     const journal = args.journalStdin
@@ -1088,7 +1158,7 @@ function productionHost(config: RescueConfig): RescueHost {
   };
   return {
     systemctl: (args) => run(["systemctl", ...args]),
-    journal: (lines) =>
+    journal: (lines, format) =>
       run([
         "journalctl",
         ...(config.serviceKind === "user" ? ["--user"] : []),
@@ -1097,6 +1167,7 @@ function productionHost(config: RescueConfig): RescueHost {
         "-n",
         String(lines),
         "--no-pager",
+        ...(format ? ["-o", format] : []),
       ]).stdout,
     readyz: async (baseUrl) => {
       try {

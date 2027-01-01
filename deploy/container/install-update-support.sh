@@ -816,7 +816,10 @@ cmd_status() {
   else
     local -a extra
     mapfile -t extra < <(release_args)
-    as_service status --no-journal "${extra[@]}" || code=$?
+    # The service user cannot read the journal: status finds the start error in
+    # what root hands it.
+    { journalctl -u "$SERVICE_NAME" -n 1000 -o json --no-pager 2>/dev/null || true; } |
+      as_service status --no-journal --journal-stdin "${extra[@]}" || code=$?
   fi
   echo
   echo "Last 50 log lines:"

@@ -305,6 +305,19 @@ or a commit and was never updated has no record and no release tag in
    `installed-release` or the installed updater does not name the target (a
    crash or a failed refresh in finalize), the run writes them with no
    restart. Only an answering office with current records is a true no-op.
+
+   Commits that are in neither the target nor a CalVer release are the
+   owner's work, and the checkout would leave them only in git's reflog. So
+   after every refusal and before its first change, the updater puts the
+   branch `before-update-<7>` at the old commit (`keep_replaced_commits`), and
+   stops when it cannot. It never moves a branch that is there. It names the
+   branch in its log and its final status, and in `ISOMUX_KEPT_BRANCH` to the
+   target's deps mode, which adds it to the office's update notes. An updater
+   from before this sets no such variable: then deps mode makes the branch,
+   and a failure only warns. A later full installer run does the same before
+   its checkout (`keep_replaced_code`) and stops when it cannot. The office
+   counts the owner's changes by a narrower rule (`server/own-changes.ts`): a
+   commit of the upstream repository is not theirs.
 2b. Then, still before the checkout, install the system dependencies the
    target needs by
    running THAT release's `deploy/install.sh` with `ISOMUX_DEPS_ONLY=1`

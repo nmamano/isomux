@@ -863,6 +863,20 @@ export const zh: Catalog = {
   "settings.update.stepRefresh": "服务器重启后，请刷新浏览器。",
   "settings.update.runningOn": "当前使用的版本是 <code>{version}</code>",
   "settings.update.unknownVersion": "未知版本",
+  "settings.update.runningOwn.one":
+    "当前使用的版本是 <code>{version}</code>，另有 {count} 处你自己的改动",
+  "settings.update.runningOwn.other":
+    "当前使用的版本是 <code>{version}</code>，另有 {count} 处你自己的改动",
+  "settings.update.ownVersion.one": "{version}，另有 {count} 处你自己的改动",
+  "settings.update.ownVersion.other": "{version}，另有 {count} 处你自己的改动",
+  "settings.update.ownReplaced.one":
+    "更新会替换你对代码的 {count} 处改动。改动会保留在分支 <code>{branch}</code> 中。",
+  "settings.update.ownReplaced.other":
+    "更新会替换你对代码的 {count} 处改动。改动会保留在分支 <code>{branch}</code> 中。",
+  "settings.update.ownOpenFiles.one":
+    "{count} 个改动的文件尚未提交，更新会因此停止。请先提交。",
+  "settings.update.ownOpenFiles.other":
+    "{count} 个改动的文件尚未提交，更新会因此停止。请先提交。",
   "settings.update.latestRelease": "最新版本：<code>{tag}</code>{published}",
   "settings.update.releaseNotes": "版本说明",
   "settings.update.restartWarning": "更新会重启服务器，中断所有智能体。",

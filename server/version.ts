@@ -54,6 +54,18 @@ function git(root: string, args: string): string | null {
 // release - release consumers treat non-null as "pinned to the channel".
 export const CALVER_RELEASE_RE = /^v\d{4}\.\d{1,2}\.\d{1,2}(\.\d+)?$/;
 
+// The newest CalVer release in git's list of tags (version-numeric sort).
+export function newestRelease(tags: string | null): string | null {
+  return (
+    tags
+      ?.split("\n")
+      .map((t) => t.trim())
+      .filter((t) => CALVER_RELEASE_RE.test(t))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+      .at(-1) ?? null
+  );
+}
+
 // Container builds export this record from the selected committed revision.
 // Invalid or absent metadata never invents a version.
 function imageVersion(root: string): VersionInfo {
@@ -121,13 +133,7 @@ export function resolveVersion(
   // describe may return the non-CalVer tag and hide the release. Normally
   // exactly one CalVer tag matches; version-numeric sort makes the freak
   // multi-release-tag case deterministic (highest wins).
-  const release =
-    git(root, "tag --points-at HEAD")
-      ?.split("\n")
-      .map((t) => t.trim())
-      .filter((t) => CALVER_RELEASE_RE.test(t))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-      .at(-1) ?? null;
+  const release = newestRelease(git(root, "tag --points-at HEAD"));
   return {
     info: {
       version: git(root, "describe --tags --always --dirty --match 'v*'"),
@@ -146,14 +152,7 @@ export function resolveVersion(
 // the reachable release. Same numeric sort as the points-at resolution
 // above. Exported for tests.
 export function resolveReachableRelease(root: string): string | null {
-  return (
-    git(root, "tag --merged HEAD --list 'v*'")
-      ?.split("\n")
-      .map((t) => t.trim())
-      .filter((t) => CALVER_RELEASE_RE.test(t))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-      .at(-1) ?? null
-  );
+  return newestRelease(git(root, "tag --merged HEAD --list 'v*'"));
 }
 
 // The version never changes within a process lifetime (an update always

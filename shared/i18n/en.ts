@@ -943,6 +943,21 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Refresh the browser after the server restarts.",
   "settings.update.runningOn": "You are on <code>{version}</code>",
   "settings.update.unknownVersion": "an unknown version",
+  "settings.update.runningOwn.one":
+    "You are on <code>{version}</code> with {count} change of your own",
+  "settings.update.runningOwn.other":
+    "You are on <code>{version}</code> with {count} changes of your own",
+  "settings.update.ownVersion.one": "{version} with {count} change of your own",
+  "settings.update.ownVersion.other":
+    "{version} with {count} changes of your own",
+  "settings.update.ownReplaced.one":
+    "The update replaces your {count} change to the code. It stays in the branch <code>{branch}</code>.",
+  "settings.update.ownReplaced.other":
+    "The update replaces your {count} changes to the code. They stay in the branch <code>{branch}</code>.",
+  "settings.update.ownOpenFiles.one":
+    "{count} changed file is not committed, so the update will stop. Commit it first.",
+  "settings.update.ownOpenFiles.other":
+    "{count} changed files are not committed, so the update will stop. Commit them first.",
   "settings.update.latestRelease":
     "Latest release: <code>{tag}</code>{published}",
   "settings.update.releaseNotes": "release notes",

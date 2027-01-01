@@ -17,17 +17,22 @@ import { ok, fail, type RouteHandler } from "../executor.ts";
 import type { UpdateStatusWire } from "../../../shared/types.ts";
 import type { ReleaseCheckNow } from "../../release-check.ts";
 
+interface UpdateInfo {
+  managed: boolean;
+  serviceKind: "system" | "user" | null;
+  // OFFICE-WIDE mid-turn agent count for the confirm dialog, computed
+  // server-side: the client's own agent store is projected to the viewer's
+  // visible rooms, so a room-restricted owner would undercount what the
+  // restart actually interrupts. A bare aggregate is safe for the owner.
+  busyAgents: number;
+  status: UpdateStatusWire;
+}
+
 export interface UpdateDeps {
-  getUpdateInfo(): {
-    managed: boolean;
-    serviceKind: "system" | "user" | null;
-    // OFFICE-WIDE mid-turn agent count for the confirm dialog, computed
-    // server-side: the client's own agent store is projected to the viewer's
-    // visible rooms, so a room-restricted owner would undercount what the
-    // restart actually interrupts. A bare aggregate is safe for the owner.
-    busyAgents: number;
-    status: UpdateStatusWire;
-  };
+  getUpdateInfo(): UpdateInfo;
+  // Before updateInfo answers: the owner may have made a commit since the last
+  // read (server/own-changes.ts).
+  refreshOwnChanges?(): Promise<void>;
   triggerUpdate(
     tag: string,
   ): Promise<
@@ -39,7 +44,10 @@ export interface UpdateDeps {
 
 export function updateHandlers(deps: UpdateDeps): Record<string, RouteHandler> {
   return {
-    "office.updateInfo": () => ok(deps.getUpdateInfo()),
+    "office.updateInfo": async () => {
+      await deps.refreshOwnChanges?.();
+      return ok(deps.getUpdateInfo());
+    },
 
     // An owner or an owner's agent. The messages are for agents: the page
     // words each code itself.

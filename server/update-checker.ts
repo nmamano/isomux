@@ -47,6 +47,7 @@
 import { noteLoopActivity } from "./event-loop-stall.ts";
 import { realpathSync } from "fs";
 import type {
+  OwnChanges,
   UpdateApply,
   UpdateOutcomeWire,
   UpdateProgressWire,
@@ -60,6 +61,7 @@ import {
   PROJECT_ROOT,
   type VersionSource,
 } from "./version.ts";
+import { readOwnChanges } from "./own-changes.ts";
 import { readUpdateConf, type UpdateConfRead } from "./update-conf.ts";
 import {
   progressPathFor,
@@ -116,6 +118,11 @@ let restartDue = false;
 
 // Whether Ubuntu asks for a restart of the whole server (Hosted only).
 let serverRestartDue = false;
+
+// The owner's own changes to the code (server/own-changes.ts), and how to read
+// them again; null where the office runs from no checkout.
+let ownChanges: OwnChanges | null = null;
+let readOwn: (() => Promise<OwnChanges | null>) | null = null;
 
 // What the compare API said about base...main. "unknown" is a 404: the base
 // ref doesn't exist on GitHub - for a HEAD-sha base that means local-only
@@ -235,6 +242,8 @@ async function checkCommit(
   );
 }
 
+type ReleaseCurrent = Extract<UpdateStatusWire, { mode: "release" }>["current"];
+
 export interface LatestRelease {
   tag: string;
   publishedAt: string | null;
@@ -342,20 +351,21 @@ export function computeSecurityFloor(
   return wire(security);
 }
 
-// The release-mode decision, pure for tests. `current.release` null means the
-// box is not pinned to a release tag (e.g. bootstrapped from main before the
-// first release existed): once a release exists, that box should be offered
-// the hop onto the channel, so any release counts as available.
+// The release-mode decision, pure for tests. An office that is not at a release
+// (own commits, or an install from main) compares with `base`, the newest
+// release under its commit. With neither (bootstrapped from main before the
+// first release existed), any release counts as available: the hop onto the
+// channel.
 export function computeReleaseStatus(
-  current: { release: string | null; version: string | null },
+  current: ReleaseCurrent,
   latest: LatestRelease | null,
   security: LatestRelease | null = null,
   apply: UpdateApply = HOST_APPLY,
 ): UpdateStatusWire {
+  const running = current.release ?? current.base;
   const updateAvailable =
     latest !== null &&
-    (current.release === null ||
-      compareCalver(latest.tag, current.release) > 0);
+    (running === undefined || compareCalver(latest.tag, running) > 0);
   return {
     mode: "release",
     updateAvailable,
@@ -391,13 +401,29 @@ async function checkRelease(
   apply: UpdateApply,
   fetchImpl: ReleaseFetch,
 ): Promise<UpdateStatusWire | null> {
-  const v = getVersionInfo();
-  const channel = await fetchReleaseChannel(ownerRepo, v.release, fetchImpl);
-  return releaseStatusAfterScan(
-    { release: v.release, version: v.version },
-    channel,
-    apply,
+  return hostStatusAfterScan(ownerRepo, currentRelease(), apply, fetchImpl);
+}
+
+// What a release-mode office runs.
+function currentRelease(): ReleaseCurrent {
+  const { release, version } = getVersionInfo();
+  const base = release === null ? getReachableRelease() : null;
+  return { release, version, ...(base === null ? {} : { base }) };
+}
+
+// The check against the release that `current` runs. Exported for tests.
+export async function hostStatusAfterScan(
+  ownerRepo: string,
+  current: ReleaseCurrent,
+  apply: UpdateApply,
+  fetchImpl: ReleaseFetch,
+): Promise<UpdateStatusWire | null> {
+  const channel = await fetchReleaseChannel(
+    ownerRepo,
+    current.release ?? current.base ?? null,
+    fetchImpl,
   );
+  return releaseStatusAfterScan(current, channel, apply);
 }
 
 // The two remote sources are one atomic observation. Null from either means
@@ -405,7 +431,7 @@ async function checkRelease(
 // status whole. Exported so the fail-closed no-publish choice is testable
 // without reaching the module's process-global broadcaster.
 export function releaseStatusAfterScan(
-  current: { release: string | null; version: string | null },
+  current: ReleaseCurrent,
   channel: {
     latest: LatestRelease | null;
     security: LatestRelease | null;
@@ -628,18 +654,20 @@ function setUpdateProgress(next: UpdateProgressWire | null) {
 }
 
 // The wire status: the latest release check plus the latest progress and the
-// outcome note (release mode), and the restart-due flags (both modes). Pure for
-// tests; a release check carries none of them.
+// outcome note (release mode), and the restart-due flags and the own changes
+// (both modes). Pure for tests; a release check carries none of them.
 export function withProgress(
   s: UpdateStatusWire,
   p: UpdateProgressWire | null,
   o: UpdateOutcomeWire | null = null,
   due = false,
   serverDue = false,
+  own: OwnChanges | null = null,
 ): UpdateStatusWire {
   const flags = {
     restartDue: due,
     ...(serverDue ? { serverRestartDue: true as const } : {}),
+    ...(own ? { ownChanges: own } : {}),
   };
   if (s.mode !== "release") return { ...s, ...flags };
   return o
@@ -669,7 +697,26 @@ export function setServerRestartDue(due: boolean): void {
 }
 
 export function getUpdateStatus(): UpdateStatusWire {
-  return withProgress(status, progress, outcome, restartDue, serverRestartDue);
+  return withProgress(
+    status,
+    progress,
+    outcome,
+    restartDue,
+    serverRestartDue,
+    ownChanges,
+  );
+}
+
+// Reads the own changes again and publishes a difference. GET
+// /api/office/update waits for it, so the confirm step of an update sees a
+// commit made a moment ago.
+export async function refreshOwnChanges(): Promise<void> {
+  if (!readOwn) return;
+  const next = await readOwn();
+  const before = getUpdateStatus();
+  ownChanges = next;
+  const after = getUpdateStatus();
+  if (statusChanged(before, after) && onChange) onChange(after);
 }
 
 // deploy/install.sh write_update_outcome: {target, at, messages}, written in
@@ -815,7 +862,13 @@ export function startUpdateChecker({
     noteLoopActivity("timer", "restart-due");
     setRestartDue(readRestartDue());
     readServerDue();
+    void refreshOwnChanges();
   }, CHECK_INTERVAL);
+  if (getVersionSource() === "git") {
+    const upstream =
+      conf.state === "parsed" ? (conf.values.REPO_URL ?? null) : null;
+    readOwn = () => readOwnChanges(PROJECT_ROOT, upstream);
+  }
   const v = getVersionInfo();
   const { commit } = v;
   // Null: nothing to ask GitHub about, so release checks are off.
@@ -839,11 +892,11 @@ export function startUpdateChecker({
   } else if (mode.kind === "host" && conf.state !== "absent") {
     // Mode keys on PRESENCE, not parse success: a managed box with a damaged
     // conf stays in (quiet) release mode rather than nagging about main drift.
-    status = computeReleaseStatus(
-      { release: v.release, version: v.version },
-      null,
-    );
-    outcome = readUpdateOutcome(v.release);
+    const current = currentRelease();
+    status = computeReleaseStatus(current, null);
+    // The release under own commits: an owner who put them on the new release
+    // still reads the note of its update.
+    outcome = readUpdateOutcome(current.release ?? current.base ?? null);
     // Progress does not depend on the release check: start it first.
     progressWatcher = new UpdateProgressWatcher(
       progressPathFor(conf),
@@ -874,6 +927,7 @@ export function startUpdateChecker({
   // Ubuntu's file outlives an office restart, so this read does not wait. It
   // publishes, so it comes after the status has this office's mode.
   readServerDue();
+  void refreshOwnChanges();
   if (!run) return;
   const gate = new ReleaseChecks(run, publish);
   checks = gate;

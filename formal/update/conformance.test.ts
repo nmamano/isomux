@@ -167,6 +167,7 @@ describe("Update.tla conformance block", () => {
     expect(sorted(DEFS.keys())).toEqual(
       sorted([
         "PHASES",
+        "KEEP_BEFORE",
         "REPAIR_PHASES",
         "ON_ERROR_ARMS",
         "REPAIR_ERROR_ARMS",
@@ -211,6 +212,18 @@ describe("Update.tla conformance block", () => {
       ...phaseCalls(main.slice(call)),
     ];
     expect(order).toEqual(seqOf("PHASES"));
+  });
+
+  // After the already-on-target arm's exit, so only an update that moves the
+  // checkout runs it.
+  it("KEEP_BEFORE is where git_prepare keeps the commits it replaces", () => {
+    const [keep, phase] = seqOf("KEEP_BEFORE");
+    const prepare = body(UPDATE, "git_prepare");
+    const moving = prepare.slice(prepare.lastIndexOf("exit 0"));
+    const at = moving.search(new RegExp(`^\\s*${escape(keep!)}\\s*$`, "m"));
+    expect(at).toBeGreaterThan(0);
+    expect(phaseCalls(moving.slice(0, at))).toEqual([]);
+    expect(phaseCalls(moving.slice(at))[0]).toBe(phase!);
   });
 
   // The arm enters deps once for the Bun switch and once for the system

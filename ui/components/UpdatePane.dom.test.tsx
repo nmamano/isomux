@@ -65,6 +65,7 @@ function fixture(
     view,
     actions,
     posts,
+    show: (next: Status) => view.rerender(tree(next)),
     failPost: () => {
       post = async () => {
         throw new ApiError(500, "update_failed", "polkit denied");
@@ -159,6 +160,111 @@ describe("update trigger", () => {
       "settings.update.upToDateTitle",
     ] as const)
       expect(view.queryByRole("heading", { name: t(title) })).toBeNull();
+  });
+});
+
+// The owner's own changes to the code (task c2cd1f7f). The version line says
+// how many there are; the confirm step says what the update does with them.
+describe("own changes to the code", () => {
+  const branch = "before-update-0123abc";
+  const withOwn = (
+    commits: number,
+    files: number,
+    over: Partial<typeof oldStatus> = {},
+  ): Status => ({
+    ...oldStatus,
+    current: {
+      release: null,
+      version: "v2026.9.1-137-gabc1234",
+      base: "v2026.9.1",
+    },
+    ownChanges: {
+      commits,
+      files,
+      release: "v2026.9.1",
+      branch: files > 0 || commits === 0 ? null : branch,
+    },
+    ...over,
+  });
+  const count = (view: ReturnType<typeof render>) =>
+    view.container
+      .querySelector<HTMLElement>("[data-own-changes-count]")
+      ?.getAttribute("data-own-changes-count") ?? null;
+  const said = (view: ReturnType<typeof render>) =>
+    view.container.querySelector<HTMLElement>("[data-own-changes]");
+  const updateNow = (view: ReturnType<typeof render>, busy?: number) =>
+    view.getByRole("button", {
+      name:
+        busy === undefined
+          ? t("settings.update.updateNow")
+          : t("settings.update.updateNowBusy", { count: busy }),
+    }) as HTMLButtonElement;
+
+  it("own commits: the confirm step names their branch, and one more click updates", async () => {
+    const f = fixture(withOwn(137, 0));
+    await act(async () => {});
+    expect(count(f.view)).toBe("137");
+    // The number of the raw version is not repeated beside it.
+    expect(f.view.container.textContent).not.toContain("gabc1234");
+    expect(said(f.view)).toBeNull();
+    await act(async () => {
+      fireEvent.click(updateNow(f.view));
+    });
+    expect(said(f.view)?.dataset.ownChanges).toBe("replaced");
+    expect(said(f.view)?.textContent).toContain(branch);
+    expect(said(f.view)?.textContent).toContain("137");
+    await act(async () => {
+      fireEvent.click(updateNow(f.view, 0));
+    });
+    expect(f.posts).toEqual([{ tag: "v2026.9.8" }]);
+  });
+
+  it("open files: the confirm step says so and names no branch, and the button still works", async () => {
+    const f = fixture(withOwn(2, 135));
+    await act(async () => {});
+    expect(count(f.view)).toBe("137");
+    await act(async () => {
+      fireEvent.click(updateNow(f.view));
+    });
+    expect(said(f.view)?.dataset.ownChanges).toBe("open-files");
+    expect(said(f.view)?.textContent).toContain("135");
+    expect(said(f.view)?.textContent).not.toContain("before-update");
+    expect(updateNow(f.view, 0).disabled).toBe(false);
+  });
+
+  it("the confirm step follows a commit made since the page opened", async () => {
+    const f = fixture(withOwn(0, 1));
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.click(updateNow(f.view));
+    });
+    expect(said(f.view)?.dataset.ownChanges).toBe("open-files");
+    f.show(withOwn(1, 0));
+    expect(said(f.view)?.dataset.ownChanges).toBe("replaced");
+    f.show(oldStatus);
+    expect(said(f.view)).toBeNull();
+  });
+
+  it("none: neither line, in both steps", async () => {
+    const f = fixture();
+    await act(async () => {});
+    expect(count(f.view)).toBeNull();
+    await act(async () => {
+      fireEvent.click(updateNow(f.view));
+    });
+    // The confirm step is open.
+    expect(updateNow(f.view, 0).disabled).toBe(false);
+    expect(said(f.view)).toBeNull();
+  });
+
+  it("an office that is up to date says it too, on the page and in the copy", async () => {
+    const latest = { tag: "v2026.9.1", publishedAt: null, url: null };
+    const { view } = fixture(
+      withOwn(137, 0, { updateAvailable: false, latest }),
+    );
+    await act(async () => {});
+    expect(count(view)).toBe("137");
+    expect(await expectQuiet(view)).toContain("137");
   });
 });
 

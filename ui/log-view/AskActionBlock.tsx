@@ -358,8 +358,8 @@ export function AskActionBlock({
   // The path whose read last ended, answered or failed.
   const [readEnded, setReadEnded] = useState<string | null>(null);
   // Counts up to read again: after a refused Apply of a browser-access,
-  // push-device-off or sign-in step, and while the browser of a browser-access
-  // step has not told its setting.
+  // push-device-off or sign-in step, at the confirm of an office update, and
+  // while the browser of a browser-access step has not told its setting.
   const [reads, setReads] = useState(0);
   // A refused Apply of a browser-access or sign-in step: the values shown may
   // be old, so Apply waits for the next read.
@@ -620,6 +620,9 @@ export function AskActionBlock({
   // dry run, with the step's policy), else the confirm state.
   async function firstClick() {
     if (step.kind !== "storage-prune") {
+      // The owner may have committed since the card read: the server reads the
+      // own changes to the code again for this.
+      if (step.kind === "office-update") setReads((n) => n + 1);
       setPhase("confirming");
       return;
     }

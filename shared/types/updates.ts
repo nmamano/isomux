@@ -26,6 +26,9 @@ export type UpdateStatusWire =
       // Hosted only: Ubuntu asks for a restart of the whole server
       // (readServerRestartDue). Present only while it is due.
       serverRestartDue?: true;
+      // The owner's own changes to the code (server/own-changes.ts). Absent:
+      // none, or not known.
+      ownChanges?: OwnChanges;
       // When the last completed release check ended, epoch ms. Absent: none
       // completed since the office started.
       checkedAt?: number;
@@ -52,11 +55,17 @@ export type UpdateStatusWire =
       // As in commit mode.
       restartDue?: boolean;
       serverRestartDue?: true;
+      ownChanges?: OwnChanges;
       checkedAt?: number;
       checksOff?: true;
       // What this box runs: the exact release tag when pinned to one, else
-      // null with `version` (git describe) as the display fallback.
-      current: { release: string | null; version: string | null };
+      // null with `version` (git describe) as the display fallback. `base`:
+      // the newest release under the running commit when it is not at one.
+      current: {
+        release: string | null;
+        version: string | null;
+        base?: string;
+      };
       // The repo's latest release; null when none exist yet (pre-first-release
       // boxes stay quiet).
       latest: {
@@ -89,6 +98,22 @@ export type UpdateStatusWire =
       // with messages and only for the running release.
       outcome?: UpdateOutcomeWire;
     };
+
+// Changes to the office's code that come from no release and not from the
+// repository it was installed from.
+export interface OwnChanges {
+  commits: number;
+  // Changed files that are not committed, untracked ones included. An update
+  // stops on them.
+  files: number;
+  // The release that the own commits sit directly on; null when upstream
+  // commits are in between.
+  release: string | null;
+  // The branch in which an update keeps the commits (scripts/update.sh); null
+  // with no own commits, and with open files, whose commit gives it another
+  // name.
+  branch: string | null;
+}
 
 export interface UpdateOutcomeWire {
   target: string;

@@ -952,6 +952,20 @@ Cosas que puedes hacer por él:
     "Recarga el navegador después de que se reinicie el servidor.",
   "settings.update.runningOn": "Estás en <code>{version}</code>",
   "settings.update.unknownVersion": "una versión desconocida",
+  "settings.update.runningOwn.one":
+    "Estás en <code>{version}</code> con {count} cambio propio",
+  "settings.update.runningOwn.other":
+    "Estás en <code>{version}</code> con {count} cambios propios",
+  "settings.update.ownVersion.one": "{version} con {count} cambio propio",
+  "settings.update.ownVersion.other": "{version} con {count} cambios propios",
+  "settings.update.ownReplaced.one":
+    "La actualización sustituye {count} cambio tuyo en el código. Se queda en la rama <code>{branch}</code>.",
+  "settings.update.ownReplaced.other":
+    "La actualización sustituye tus {count} cambios en el código. Se quedan en la rama <code>{branch}</code>.",
+  "settings.update.ownOpenFiles.one":
+    "{count} archivo modificado no está en un commit, así que la actualización se detendrá. Haz antes un commit.",
+  "settings.update.ownOpenFiles.other":
+    "{count} archivos modificados no están en un commit, así que la actualización se detendrá. Haz antes un commit.",
   "settings.update.latestRelease":
     "Última versión: <code>{tag}</code>{published}",
   "settings.update.releaseNotes": "notas de la versión",

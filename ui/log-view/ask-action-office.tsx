@@ -9,6 +9,11 @@ import type {
 import { categoryLabel, sizeText } from "../components/StoragePane.tsx";
 import { nameValues } from "../components/Data.tsx";
 import { AppPublicWarning } from "../components/AppPublicWarning.tsx";
+import {
+  OwnChangesNote,
+  ownBase,
+  ownCount,
+} from "../components/OwnChanges.tsx";
 import { LoadingDots } from "../components/LoadingDots.tsx";
 import type { AppWire } from "../../shared/types.ts";
 import { formatNumber } from "../../shared/i18n/number.ts";
@@ -333,9 +338,18 @@ export function officeUpdateView(
   const latest = updateInfo?.latest?.tag === s.tag ? updateInfo.latest : null;
   const notes = latest?.url;
   const started = phase === "ran";
+  const own = updateInfo?.ownChanges;
+  const runningLabel =
+    updateInfo && own
+      ? tn("settings.update.ownVersion", ownCount(own), {
+          version: ownBase(updateInfo, own),
+        })
+      : running;
   return {
     name: "Isomux",
-    ...(running ? { current: { value: running, label: running } } : {}),
+    ...(running && runningLabel
+      ? { current: { value: running, label: runningLabel } }
+      : {}),
     loading: !updateInfo,
     requested: { value: s.tag, label: s.tag },
     lines: [
@@ -351,6 +365,14 @@ export function officeUpdateView(
         >
           {t("settings.update.securityLine")}
         </div>
+      ),
+      own && !started && (
+        <OwnChangesNote
+          key="own"
+          own={own}
+          style={{ fontSize: small }}
+          code={(chunk) => <code>{chunk}</code>}
+        />
       ),
       <div key="restart" style={{ fontSize: small }}>
         {t("settings.update.restartWarning")}

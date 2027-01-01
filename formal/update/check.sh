@@ -73,7 +73,7 @@ tlc() {
 }
 
 # Every invariant the model must hold.
-ALL="TypeOK NoHalfState OfficeUp ResumeLands StateReadable StateWhole RestoreHeld NoWorkLost FailedStartRestoresOld StatusTruthful LandedIsSaid FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
+ALL="TypeOK NoHalfState OldCommitKept OfficeUp ResumeLands StateReadable StateWhole RestoreHeld NoWorkLost FailedStartRestoresOld StatusTruthful LandedIsSaid FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
 
 # The same for Container.tla.
 CONTAINER_ALL="OfficeUp OneRelease StartsWhole OldImageStays PreviousKnown LandedIsSaid"
@@ -151,6 +151,7 @@ m-no-gate MCGood NoHalfState violated HasGate=FALSE MaxRuns=1
 m-no-sync MCGood NoHalfState violated SyncWhole=FALSE MaxRuns=1
 m-back-not-written MCBad NoHalfState violated WriteBack=FALSE MaxRuns=1
 m-repair-no-journal MCGood OfficeUp violated RepairJournal=FALSE MaxRuns=1
+m-no-keep MCGood OldCommitKept violated KeepBranch=FALSE MaxRuns=1
 old-state MCGood ALL holds StateBackCompat=FALSE
 old-state-bad MCBad ALL holds StateBackCompat=FALSE
 w-state-restored MCBad W_StateRestored violated StateBackCompat=FALSE

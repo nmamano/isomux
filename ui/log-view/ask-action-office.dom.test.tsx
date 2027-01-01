@@ -641,6 +641,56 @@ it("an office-update card shows the release now and the one asked for; after the
   view.unmount();
 });
 
+// Task c2cd1f7f: the update page's sentence, where the member decides. The
+// first Apply click asks the office again: a commit can be newer than the card.
+it("an office-update card says what the update does with own changes, and asks for them again at the confirm", async () => {
+  let reads = 0;
+  read = (path) => {
+    if (path !== "/api/office/update") return undefined;
+    reads++;
+    return { managed: true, serviceKind: "user", busyAgents: 0 };
+  };
+  const { view, block, apply } = await mount([
+    memberAsk("upd00009", { kind: "office-update", tag: "v2026.11.2" }),
+  ]);
+  const branch = "before-update-0123abc";
+  const show = (ownChanges?: Record<string, unknown>) =>
+    act(async () => {
+      seeded({
+        type: "update_status",
+        mode: "release",
+        updateAvailable: true,
+        current: {
+          release: null,
+          version: "v2026.10.1-3-gabc1234",
+          base: "v2026.10.1",
+        },
+        latest: { tag: "v2026.11.2", publishedAt: null, url: null },
+        securityUpdate: null,
+        apply: { kind: "host" },
+        ...(ownChanges ? { ownChanges } : {}),
+      } as never);
+    });
+  const said = () =>
+    block("upd00009")!.querySelector<HTMLElement>("[data-own-changes]");
+  await show({ commits: 0, files: 1, release: "v2026.10.1", branch: null });
+  expect(said()?.dataset.ownChanges).toBe("open-files");
+  await show({ commits: 3, files: 0, release: "v2026.10.1", branch });
+  expect(said()?.dataset.ownChanges).toBe("replaced");
+  expect(said()?.textContent).toContain(branch);
+  const before = reads;
+  await act(async () => {
+    fireEvent.click(apply("upd00009")!);
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  expect(isConfirm(apply("upd00009"))).toBe(true);
+  expect(posts).toEqual([]);
+  expect(reads).toBe(before + 1);
+  await show();
+  expect(said()).toBeNull();
+  view.unmount();
+});
+
 // Task 8891d32a: the member decides here, so the card says it too. A card for
 // another tag than the latest says nothing: the status does not cover it.
 it("an office-update card says that the latest release is a security update, and only then", async () => {

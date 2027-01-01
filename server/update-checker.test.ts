@@ -33,6 +33,7 @@ import {
   pickCompareBase,
   pickRelease,
   pickReleasePage,
+  hostStatusAfterScan,
   releaseStatusAfterScan,
   setRestartDue,
   statusChanged,
@@ -276,6 +277,39 @@ describe("computeReleaseStatus", () => {
       computeReleaseStatus(offChannel, rel("v2026.7.19")).updateAvailable,
     ).toBe(true);
     expect(computeReleaseStatus(offChannel, null).updateAvailable).toBe(false);
+  });
+
+  // An office with own commits on a release (task c2cd1f7f): no tag at its
+  // commit, and the release under it is `base`.
+  it("own commits on a release: offers only what is newer than that release, and misses only its security releases", async () => {
+    const listed = [
+      { tag_name: "v2026.8.4" },
+      { tag_name: "v2026.8.3", body: "isomux-severity: security" },
+      { tag_name: "v2026.8.2", body: "isomux-severity: security" },
+      { tag_name: "v2026.8.1" },
+    ];
+    const fetchImpl = async (input: string | URL | Request) =>
+      Response.json(
+        String(input).includes("/releases/latest") ? listed[0] : listed,
+      );
+    const offers: Record<string, unknown> = {};
+    for (const base of ["v2026.8.4", "v2026.8.3", "v2026.8.2", "v2026.8.1"]) {
+      const s = await hostStatusAfterScan(
+        "o/r",
+        { release: null, version: `${base}-2-gabc1234`, base },
+        { kind: "host" },
+        fetchImpl as never,
+      );
+      if (s?.mode !== "release") throw new Error("no release status");
+      expect(s.current.base).toBe(base);
+      offers[base] = [s.updateAvailable, s.securityUpdate?.tag ?? null];
+    }
+    expect(offers).toEqual({
+      "v2026.8.4": [false, null],
+      "v2026.8.3": [true, null],
+      "v2026.8.2": [true, "v2026.8.3"],
+      "v2026.8.1": [true, "v2026.8.3"],
+    });
   });
 
   it("carries the security target apart from the latest, and the apply action (host by default)", () => {

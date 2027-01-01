@@ -952,6 +952,20 @@ Coses que pots fer per ell:
     "Recarrega el navegador després que es reiniciï el servidor.",
   "settings.update.runningOn": "Ets a <code>{version}</code>",
   "settings.update.unknownVersion": "una versió desconeguda",
+  "settings.update.runningOwn.one":
+    "Ets a <code>{version}</code> amb {count} canvi propi",
+  "settings.update.runningOwn.other":
+    "Ets a <code>{version}</code> amb {count} canvis propis",
+  "settings.update.ownVersion.one": "{version} amb {count} canvi propi",
+  "settings.update.ownVersion.other": "{version} amb {count} canvis propis",
+  "settings.update.ownReplaced.one":
+    "L'actualització substitueix {count} canvi teu al codi. Es queda a la branca <code>{branch}</code>.",
+  "settings.update.ownReplaced.other":
+    "L'actualització substitueix els teus {count} canvis al codi. Es queden a la branca <code>{branch}</code>.",
+  "settings.update.ownOpenFiles.one":
+    "{count} fitxer modificat no és en cap commit, així que l'actualització s'aturarà. Fes abans un commit.",
+  "settings.update.ownOpenFiles.other":
+    "{count} fitxers modificats no són en cap commit, així que l'actualització s'aturarà. Fes abans un commit.",
   "settings.update.latestRelease":
     "Última versió: <code>{tag}</code>{published}",
   "settings.update.releaseNotes": "notes de la versió",

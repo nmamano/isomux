@@ -415,6 +415,69 @@ test("lockdown as root: both markers, the stop, the audit, this office's leftove
   expect(status.code).toBe(2);
 });
 
+// Only root can read the unit's journal, so the wrapper hands it to the step
+// that finds the start error, and that error comes before the log lines.
+test("status of an office that is down shows its newest start's error above the log; one that answers shows only the log", async () => {
+  const r = rig();
+  const id = "a".repeat(32);
+  const fault = "error: Unexpected end of file";
+  const lines = [
+    { MESSAGE_ID: "39f53479d3a045ac8e11786248231fbf", INVOCATION_ID: id },
+    ...[fault, "    at /srv/app.ts:185:2", "", "Bun v1.5.0 (Linux x64)"].map(
+      (MESSAGE) => ({ MESSAGE, _PID: "77", _SYSTEMD_INVOCATION_ID: id }),
+    ),
+    {
+      MESSAGE_ID: "98e322203f7a4ed290d09fe03c09fe15",
+      INVOCATION_ID: id,
+      EXIT_CODE: "exited",
+      EXIT_STATUS: "1",
+    },
+  ].map((l, i) =>
+    JSON.stringify({
+      MESSAGE: "systemd line",
+      _PID: "1",
+      __REALTIME_TIMESTAMP: String(1_798_700_000_000_000 + i),
+      ...l,
+    }),
+  );
+  writeFileSync(join(dir, "journal.json"), lines.join("\n") + "\n");
+  stub(
+    join(dir, "bin"),
+    "journalctl",
+    `[[ " $* " == *" json "* || " $* " == *"=json "* ]] && exec cat ${join(dir, "journal.json")}
+echo "journal line"`,
+  );
+  // The step asks /readyz itself, not through the curl stub.
+  const ready = Bun.serve({ port: 0, fetch: () => new Response("ok\n") });
+  let up: { code: number; out: string };
+  try {
+    writeFileSync(
+      r.conf,
+      readFileSync(r.conf, "utf8").replace(
+        /^BASE_URL=.*$/m,
+        `BASE_URL=http://127.0.0.1:${ready.port}`,
+      ),
+    );
+    up = await r.run(["status"]);
+  } finally {
+    await ready.stop(true);
+  }
+  expect(up.code).toBe(0);
+  expect(up.out).toContain("journal line");
+  expect(up.out).not.toContain(fault);
+
+  writeFileSync(r.unitFile, "inactive enabled\n");
+  const down = await r.run(["status"]);
+  expect(down.code).toBe(1);
+  expect(down.out).toContain(fault);
+  expect(down.out).toContain("/srv/app.ts:185:2");
+  expect(down.out.indexOf(fault)).toBeLessThan(
+    down.out.indexOf("journal line"),
+  );
+  // The lines themselves, not their JSON.
+  expect(down.out).not.toContain("_SYSTEMD_INVOCATION_ID");
+});
+
 // A lock with --stop starts no locked office: the wrapper runs the lock's
 // effects as the service user, and the app units live in that user's
 // manager, which systemctl --user reaches through XDG_RUNTIME_DIR alone

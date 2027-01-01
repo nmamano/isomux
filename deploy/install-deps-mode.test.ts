@@ -285,6 +285,8 @@ for f in ${FORBIDDEN.join(" ")}; do eval "$f() { echo FORBIDDEN:$f; }"; done
 die() { echo "DIE: $*"; case "$*" in *[Cc]addy*) exit 1 ;; esac; }
 # Its own test: install-hand-over.test.ts.
 hand_over_old_updater() { :; }
+# Its own test: install-kept-code.test.ts.
+note_kept_branch() { :; }
 install_packages() { echo "install_packages"; ${apt}; ${opts.packagesFail ? "report_failure; exit 1" : "true"}; }
 configure_oom_protection() { echo "configure_oom_protection $*"; echo "configure_oom_protection $*" >> "$STUB_LOG"; :; }
 outcome_add() { echo "OUTCOME: $*"; }
