@@ -229,6 +229,7 @@ What stays open:
 - On the office sign-in, their agents can read the office's current Claude and Codex access tokens, with the office's claude.ai connectors.
 - A service of the office's user on the loopback address without its own sign-in is open to them, and they can see the process lists of other users.
 - A hard link or an open file that they got while they could still reach an office file is not checked.
+- A program that they detached from a terminal or a command before the change can still run as the office's user, with its access.
 - An owner can give them an account that can become root. Then none of this section holds.
 - Members who share one OS user can read each other's sign-ins, variables, secrets and agent tokens, so they can act as each other's agents. A member on an owner's OS user can act as that owner.
 - A public app of an office owner with their own OS user runs as that user, in the sandbox of section 4.6. Members who share the user can change the process that builds the sandbox.
