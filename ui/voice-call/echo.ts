@@ -15,13 +15,21 @@ export function wordsOf(text: string): string[] {
   );
 }
 
+// The browser's echo cancelling needs a moment after the voice starts, and the
+// mic then loses the start of a word: "es" of "Yes" (task fa2ece93). More than
+// half of the word must be there: a member's "no" ends "Bueno" too.
+function isEndOf(part: string, word: string): boolean {
+  return part !== word && part.length * 2 > word.length && word.endsWith(part);
+}
+
+// The first word of `a` can be the end of a word of `b`.
 function longestRun(a: readonly string[], b: readonly string[]): number {
   let best = 0;
   let above = new Array<number>(b.length + 1).fill(0);
-  for (const word of a) {
+  for (const [i, word] of a.entries()) {
     const row = new Array<number>(b.length + 1).fill(0);
     for (let j = 0; j < b.length; j++) {
-      if (word !== b[j]) continue;
+      if (word !== b[j] && !(i === 0 && isEndOf(word, b[j]))) continue;
       row[j + 1] = above[j] + 1;
       best = Math.max(best, row[j + 1]);
     }
@@ -39,7 +47,21 @@ export function repeatsVoice(
 ): boolean {
   const words = wordsOf(heard);
   if (words.length === 0) return false;
-  return spoken.some(
-    (text) => longestRun(words, wordsOf(text)) >= words.length * REPEATED_SHARE,
+  return spoken.some((text) => {
+    const said = wordsOf(text);
+    // A single word is compared whole: see endsWordOf for the rest.
+    if (words.length === 1) return said.includes(words[0]);
+    return longestRun(words, said) >= words.length * REPEATED_SHARE;
+  });
+}
+
+// True when the transcript is one word, and a word of `spoken` ends with it.
+// A real "no" over "uno" or "sí" over "así" is taken for one, so the caller
+// gives only what sounded just then, and only at the start of a reading.
+export function endsWordOf(heard: string, spoken: string): boolean {
+  const words = wordsOf(heard);
+  return (
+    words.length === 1 &&
+    wordsOf(spoken).some((word) => isEndOf(words[0], word))
   );
 }

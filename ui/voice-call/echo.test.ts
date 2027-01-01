@@ -40,6 +40,16 @@ it("lets the member's own words through", () => {
   expect(repeatsVoice("the milk", [])).toBe(false);
 });
 
+// The mic can lose the start of the first word, and of no other.
+it("takes the end of a word for it only at the start", () => {
+  const spoken = ["Yes, I hear you."];
+  expect(repeatsVoice("es, I hear", spoken)).toBe(true);
+  expect(repeatsVoice("s, I hear", spoken)).toBe(false);
+  expect(repeatsVoice("I ear you", spoken)).toBe(false);
+  // Alone it can be the member's "no" over a "piano".
+  expect(repeatsVoice("es", spoken)).toBe(false);
+});
+
 // Chinese and Japanese put no spaces between words; Catalan has accents.
 it("works in every language", () => {
   const rows: [string, string, boolean][] = [

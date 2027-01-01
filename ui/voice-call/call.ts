@@ -17,7 +17,7 @@ import {
 } from "../../shared/voice.ts";
 import type { MicProblem } from "../mic-permission.ts";
 import type { VoiceFailureKind } from "../voice-errors.ts";
-import { repeatsVoice, wordsOf } from "./echo.ts";
+import { endsWordOf, repeatsVoice, wordsOf } from "./echo.ts";
 import type { MicSound, MicState } from "./mic-meter.ts";
 import { turnMeter } from "./turn-numbers.ts";
 import { TONE_MS } from "./wait-tone.ts";
@@ -252,6 +252,9 @@ const ECHO_TAIL_WORDS = 3;
 // many characters around it: a "yes" or "stop" can stand elsewhere in an answer.
 const ECHO_BEFORE_CHARS = 80;
 const ECHO_AFTER_CHARS = 40;
+// A turn that begins this soon after the first sound of a reading can hold the
+// end of one of its words.
+export const ECHO_START_MS = 1_500;
 // A shorter gap does not end a run of sound: speech has them between words.
 const RUN_GAP_MS = 200;
 // Nor does this one end the sound over a reading.
@@ -339,6 +342,9 @@ interface MemberTurn {
   taken: string;
   // It began while the microphone could hear the tone.
   inTone: boolean;
+  // What had sounded of the reading when it began, in the first ECHO_START_MS
+  // of it. Null at any other time.
+  justSounded: string | null;
 }
 
 // Whether the session hears the member. replacing: it does not, and a new one
@@ -1386,6 +1392,7 @@ export class VoiceCall {
       late: null,
       taken: "",
       inTone: now < this.toneInMic.until,
+      justSounded: this.justSounded(now),
     };
     this.memberTurn = turn;
     this.deps.note({ name: "turn" });
@@ -1434,11 +1441,30 @@ export class VoiceCall {
     this.hushTone();
   }
 
-  private isEcho(words: string, { began, place: at }: MemberTurn): boolean {
+  private justSounded(now: number): string | null {
+    const { telling } = this;
+    const at = telling?.reading?.position() ?? 0;
+    if (
+      !telling ||
+      telling.soundedAt === null ||
+      now - telling.soundedAt > ECHO_START_MS ||
+      at === 0
+    )
+      return null;
+    // The word at the place counts whole.
+    const rest = /^[\p{L}\p{M}\p{N}]*/u.exec(telling.text.slice(at))![0];
+    return telling.text.slice(0, at) + rest;
+  }
+
+  private isEcho(
+    words: string,
+    { began, place: at, justSounded }: MemberTurn,
+  ): boolean {
     if (!at) return false;
     const after = began - this.voiceAt;
     const tail = wordsOf(words).length >= ECHO_TAIL_WORDS ? ECHO_TAIL_MS : 0;
     if (after > tail) return false;
+    if (justSounded !== null && endsWordOf(words, justSounded)) return true;
     const place = this.place();
     const end = place?.text === at.text ? place.at : at.at;
     return repeatsVoice(words, [

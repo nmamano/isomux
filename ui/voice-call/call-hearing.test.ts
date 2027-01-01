@@ -15,6 +15,7 @@ import {
 } from "../test-support/voice-call-desk.ts";
 import {
   ECHO_HOLDS,
+  ECHO_START_MS,
   HOLD_AFTER_MS,
   HOLD_MAX_MS,
   JOIN_WAIT_MS,
@@ -480,6 +481,59 @@ describe("sound over a reading, with no sign that the session hears it", () => {
     await d.plays(4, 300);
     await d.sound(HOLD_AFTER_MS + 300);
     expect(held(d)).toBe(true);
+  });
+});
+
+// The browser's echo cancelling needs a moment after the voice starts: on a real
+// call the mic gave "es" of the voice's "Yes" (task fa2ece93). A member's own
+// short word at that time must still stop the voice.
+describe("one short turn over the start of an answer", () => {
+  // The turn begins when the voice has sounded for `ms` and is at `at`.
+  const over = async (
+    answer: string,
+    at: number,
+    ms: number,
+    heard: string,
+  ) => {
+    const d = await started();
+    await d.turn(null, text(answer));
+    await d.run(JOIN_WAIT_MS);
+    await d.plays(at, ms);
+    await d.speak(heard);
+    await d.run(SENT_MS);
+    const { stopped, paused } = d.readings[0];
+    return { sent: d.texts(), stopped, paused };
+  };
+  const YES = "Yes, I hear you. Lock the phone now and keep talking to me.";
+
+  it.each([
+    ["in its first second", 8, 600],
+    ["while that word still sounds", 1, 200],
+    ["at the end of that time", 20, ECHO_START_MS - 200],
+  ])("is the end of the voice's word, %s", async (_, at, ms) => {
+    expect(await over(YES, at, ms, "es")).toEqual({
+      sent: [],
+      stopped: false,
+      paused: false,
+    });
+  });
+
+  it.each([
+    ["the end of a word, but later", YES, 20, ECHO_START_MS + 200, "es"],
+    ["the end of a word that comes later", `Okay. ${YES}`, 4, 600, "es"],
+    ["the start of a word", "Now I lock the phone.", 6, 600, "No"],
+    ["the end of a word, and more", "Uno, dos, tres.", 4, 600, "No, wait"],
+    ["no part of a word", "Nothing new so far.", 8, 600, "Stop"],
+    // Spanish: "no" is the end of a word that starts many answers.
+    ["less than half of a word", "Bueno, lo miro ahora.", 6, 600, "No"],
+    ["one letter", YES, 8, 600, "s"],
+    // A word of one character: "yes" over "Good, ...".
+    ["one character", "좋네, 바로 할게요.", 3, 600, "네"],
+  ])("is the member's: %s", async (_, answer, at, ms, heard) => {
+    expect(await over(answer, at, ms, heard)).toMatchObject({
+      sent: [heard],
+      stopped: true,
+    });
   });
 });
 
