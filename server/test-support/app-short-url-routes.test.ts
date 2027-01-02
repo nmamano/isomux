@@ -454,6 +454,10 @@ describe("an app address that opens no app", () => {
     const paths = [
       ...OFFICE_LINK_PATHS,
       "/agents/agent-1",
+      // A 1:1 message's notification opens the first (task d521c86b).
+      "/chats/member-1",
+      "/chats/rooms/room-1",
+      "/chats/members",
       "/users",
       "/?pager=abc",
     ];
