@@ -2100,19 +2100,6 @@ export const zh: Catalog = {
   "integrations.gmail.route.taken": "这些邮件已在列表中。",
   "integrations.gmail.route.full": "列表已满：最多 {max} 项。",
   "integrations.gmail.route.missing": "{name} 未保存。请重试。",
-  "integrations.gmail.passTo": "可以把邮件转交给",
-  "integrations.gmail.passTo.add": "添加智能体",
-  "integrations.gmail.passTo.hint":
-    "由该智能体选择转交哪些邮件，它不能修改邮件。",
-  "integrations.gmail.passTo.outOfRooms":
-    "智能体不在你的房间中。请办公室所有者把它移到你的房间或授予你访问权限",
-  "integrations.gmail.passTo.readersOnlyYou":
-    "只有你可以打开这些智能体的聊天并在其中读取邮件。",
-  "integrations.gmail.passTo.readers":
-    "这些成员也可以打开这些智能体的聊天并在其中读取邮件：{names}",
-  "integrations.gmail.passTo.shellWarning":
-    "有 shell 的智能体：{agents}。恶意邮件可能使 {agent} 把它收到的任何邮件转交给它们，并要求它们运行命令。",
-  "integrations.gmail.passesTo": "可转交给 {agents}",
   "integrations.gmail.passedBy": "由 {agent} 转交",
   "integrations.gmail.disconnect.goes":
     "断开连接会删除密钥、此列表、日志中的 Gmail 行以及等待中的邮件。",

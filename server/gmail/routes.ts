@@ -7,23 +7,19 @@ import { isPolicyFailure } from "../policy/schedules.ts";
 import { routeAgentProblem } from "../policy/senders.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import {
-  GMAIL_PASS_TO_MAX,
   GMAIL_ROUTE_NAME_MAX,
   GMAIL_ROUTES_MAX,
   GMAIL_TABS,
   gmailMatchKey,
   normaliseGmailSender,
-  type GmailAgentProblem,
   type GmailLabel,
   type GmailMatch,
   type GmailRoute,
   type GmailRouteCreateReq,
-  type GmailRouteListed,
   type GmailRouteProblem,
   type GmailRouteUpdateReq,
 } from "../../shared/gmail.ts";
 import { normaliseWhatsAppRouteName } from "../../shared/whatsapp.ts";
-import type { GmailPassToAgent } from "./block.ts";
 import {
   listGmailMembers,
   readGmailRoutes,
@@ -49,7 +45,7 @@ export type GmailRouteResult =
   | { ok: false; status: 400 | 404 | 409 | 500; error: string };
 
 export interface GmailRoutes {
-  list(userId: string): GmailRouteListed[];
+  list(userId: string): GmailRoute[];
   // As stored, with no check of the agents.
   rows(userId: string): GmailRoute[];
   // 409 for a match that another route has, and for a member with no mailbox.
@@ -71,13 +67,6 @@ export interface GmailRoutes {
     userId: string,
     route: GmailRoute,
   ): GmailRouteProblem | null | PolicyFailure;
-  // Why this listed agent gets no email now.
-  passToProblem(
-    userId: string,
-    agentId: string,
-  ): GmailAgentProblem | null | PolicyFailure;
-  // The agents of the route's list that can get an email now.
-  passToNow(userId: string, route: GmailRoute): GmailPassToAgent[];
   checkAgent(agentId: string): void;
   checkMember(userId: string): void;
   checkAll(): void;
@@ -87,7 +76,7 @@ export interface GmailRoutes {
   labelsNow(userId: string, labels: readonly GmailLabel[] | null): void;
 }
 
-export const AGENT_PROBLEM_TEXT: Record<GmailAgentProblem, string> = {
+const PROBLEM_TEXT: Record<Exclude<GmailRouteProblem, "label_gone">, string> = {
   agent_gone: "that agent does not exist",
   agent_not_yours: "that agent belongs to another member",
   agent_chat_only: "that agent is limited to Chat",
@@ -165,54 +154,9 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
     if (isPolicyFailure(problem))
       return { ok: false, status: 500, error: problem.failure };
     if (problem)
-      return { ok: false, status: 400, error: AGENT_PROBLEM_TEXT[problem] };
+      return { ok: false, status: 400, error: PROBLEM_TEXT[problem] };
     save();
     return { ok: true, route };
-  }
-
-  // The list as it is stored: undefined for an empty one. An agent that is
-  // listed already stays, also with a problem, so that it stops no other
-  // change.
-  function passToOf(
-    userId: string,
-    value: unknown,
-    agentId: string,
-    listed: readonly string[] = [],
-  ):
-    { ok: true; passTo?: string[] } | Extract<GmailRouteResult, { ok: false }> {
-    const bad = (error: string) => ({ ok: false, status: 400, error }) as const;
-    if (value === undefined || value === null) return { ok: true };
-    if (
-      !Array.isArray(value) ||
-      !value.every((id): id is string => typeof id === "string") ||
-      value.length > GMAIL_PASS_TO_MAX ||
-      new Set(value).size < value.length
-    )
-      return bad(
-        `passTo must be a list of at most ${GMAIL_PASS_TO_MAX} agent ids, each one once`,
-      );
-    if (value.includes(agentId))
-      return bad("passTo cannot name the route's own agent");
-    for (const id of value) {
-      if (listed.includes(id)) continue;
-      const problem = agentProblem(userId, id);
-      if (isPolicyFailure(problem))
-        return { ok: false, status: 500, error: problem.failure };
-      if (problem) return bad(`passTo: ${AGENT_PROBLEM_TEXT[problem]}`);
-    }
-    return { ok: true, ...(value.length > 0 ? { passTo: value } : {}) };
-  }
-
-  // The listed agents that get no email now. None while the boot restores the
-  // agents, and for a check that failed.
-  function passToProblems(userId: string, route: GmailRoute) {
-    if (deps.agentsRestored?.() === false) return {};
-    return Object.fromEntries(
-      (route.passTo ?? []).flatMap((id) => {
-        const problem = agentProblem(userId, id);
-        return problem && !isPolicyFailure(problem) ? [[id, problem]] : [];
-      }),
-    );
   }
 
   const badName = {
@@ -230,12 +174,7 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
   const routes: GmailRoutes = {
     list(userId) {
       routes.checkMember(userId);
-      return rows(userId).map((route) => {
-        const problems = passToProblems(userId, route);
-        return Object.keys(problems).length > 0
-          ? { ...route, passToProblems: problems }
-          : route;
-      });
+      return rows(userId);
     },
 
     rows,
@@ -258,15 +197,12 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
           status: 409,
           error: `at most ${GMAIL_ROUTES_MAX} routes`,
         };
-      const list = passToOf(userId, req.passTo, req.agentId);
-      if (!list.ok) return list;
       const route: GmailRoute = {
         id: deps.newId(),
         name,
         agentId: req.agentId,
         match,
         createdAt: deps.now(),
-        ...(list.passTo ? { passTo: list.passTo } : {}),
       };
       return put(userId, route, existing, () =>
         save(userId, [...existing, route]),
@@ -289,15 +225,6 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
         if (!match) return badMatch;
         next.match = match;
       }
-      const list = passToOf(
-        userId,
-        req.passTo === undefined ? current.passTo : req.passTo,
-        next.agentId,
-        current.passTo,
-      );
-      if (!list.ok) return list;
-      if (list.passTo) next.passTo = list.passTo;
-      else delete next.passTo;
       // An update that passes the check makes the route live again, but the
       // same label is still gone.
       if (
@@ -359,17 +286,6 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
         save(userId, all);
       }
       return problem;
-    },
-
-    passToProblem: agentProblem,
-
-    passToNow(userId, route) {
-      return (route.passTo ?? []).flatMap((agentId) => {
-        const name = deps.agent(agentId)?.name;
-        return name !== undefined && agentProblem(userId, agentId) === null
-          ? [{ agentId, name }]
-          : [];
-      });
     },
 
     checkAgent(agentId) {

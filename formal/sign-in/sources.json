@@ -204,13 +204,13 @@
     {
       "path": "server/gmail/supervisor.ts",
       "symbols": {
-        "createGmailSupervisor": "f02a128e412aad2699b483d25f3365ba261248f8b25605380bf0952e4a542ee7"
+        "createGmailSupervisor": "451197fb374cbb07cf26225c755cf96c32747e415601a6fd1669b4d3be193c51"
       }
     },
     {
       "path": "server/gmail/pass-on.ts",
       "symbols": {
-        "createGmailPassOn": "6921d5a5d2a09738783b35a03f533dea4c7f64f6470c779a55e9ffc1fb849d5d"
+        "createGmailPassOn": "22580df8d34692d42985ef2186f113005fdcdd42d99e46c9f1305d28a01df5d3"
       }
     },
     {

@@ -105,7 +105,6 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
   "gmailRoutes.create": {
     theirs: {
       agentId: { status: 400, why: "the agent of another member" },
-      "passTo[]": { status: 400, why: "the agent of another member" },
     },
 
     // The route that is there already comes with a mailbox.
@@ -115,19 +114,16 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
         name: "walk",
         agentId: await b.make("agent"),
         match: { kind: "sender", value: `${fresh("walk")}.example` },
-        passTo: [await b.make("agent")],
       };
     },
   },
   "gmailRoutes.update": {
     theirs: {
       agentId: { status: 400, why: "the agent of another member" },
-      "passTo[]": { status: 400, why: "the agent of another member" },
     },
 
     body: async (b) => ({
       agentId: await b.make("agent"),
-      passTo: [await b.make("agent")],
     }),
   },
   "discordRoutes.create": {

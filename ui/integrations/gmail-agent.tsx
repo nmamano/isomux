@@ -229,19 +229,6 @@ export function AgentField({
   );
 }
 
-// The names of the other members who can open one of these rooms.
-export function othersWhoRead(
-  setup: GmailSetup | null,
-  roomIds: readonly string[],
-  users: ReturnType<typeof useAppState>["users"],
-  selfId: string | undefined,
-): string[] {
-  const readers = new Set(roomIds.flatMap((id) => setup?.rooms[id] ?? []));
-  return [...users.values()]
-    .filter((u) => u.id !== selfId && readers.has(u.id))
-    .map((u) => u.name);
-}
-
 // Under the picker: where the new agent starts, who reads the emails in the
 // agent's chat, and the warning for an agent with a shell.
 export function AgentNotes({
@@ -280,12 +267,9 @@ export function AgentNotes({
   const roomId =
     pick.kind === "new" ? pick.roomId : (agent?.roomId ?? made?.roomId);
   const readers = roomId === undefined ? undefined : setup?.rooms[roomId];
-  const others = othersWhoRead(
-    setup,
-    roomId === undefined ? [] : [roomId],
-    users,
-    sessionContext?.userId,
-  );
+  const others = [...users.values()]
+    .filter((u) => u.id !== sessionContext?.userId && readers?.includes(u.id))
+    .map((u) => u.name);
   return (
     <>
       {pick.kind === "new" && (

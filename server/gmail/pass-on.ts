@@ -1,13 +1,9 @@
-// The agent of a Gmail route passes an email on to an agent that the member
-// listed on the route (GmailRoute.passTo). The agent names the email and the
-// other agent and adds no words: an email could tell it what to write. The
-// server reads the email at Google again, as Isomux stores no email's text.
+// The agent of a Gmail route passes an email on to an agent that it may write
+// to first. It names the email and the other agent and adds no words: an email
+// could tell it what to write. The server reads the email at Google again, as
+// Isomux stores no email's text.
 
-import {
-  GMAIL_APP,
-  type GmailAgentProblem,
-  type GmailRoute,
-} from "../../shared/gmail.ts";
+import { GMAIL_APP, type GmailRoute } from "../../shared/gmail.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import type {
   FoundMessage,
@@ -22,11 +18,11 @@ import type {
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { buildGmailBlocks } from "./block.ts";
-import { AGENT_PROBLEM_TEXT, type GmailRoutes } from "./routes.ts";
+import type { GmailRoutes } from "./routes.ts";
 import { GMAIL_PLACE, type GmailSupervisor } from "./supervisor.ts";
 
 export interface GmailPassOnDeps {
-  routes: Pick<GmailRoutes, "rowMember" | "rows" | "check" | "passToProblem">;
+  routes: Pick<GmailRoutes, "rowMember" | "rows" | "check">;
   email: GmailSupervisor["email"];
   log: Pick<MessageLog, "find">;
   // Queues the block to the agent; false when the agent refused it.
@@ -38,6 +34,8 @@ export interface GmailPassOnDeps {
   ): boolean;
   memberName(userId: string): string;
   agentName(agentId: string): string;
+  // Whether the agent may write to the other one first (mayWriteFirst).
+  mayPassTo(fromAgentId: string, toAgentId: string): boolean | PolicyFailure;
 }
 
 // A pass-on that may go out now.
@@ -88,17 +86,16 @@ export function createGmailPassOn(deps: GmailPassOnDeps): MessagingAppPassOn {
     const { messageId, agentId: to } = body;
     if (typeof messageId !== "string" || typeof to !== "string")
       return no(400, "invalid_field", "messageId and agentId are required");
-    if (!route.passTo?.includes(to))
+    if (to === agentId)
+      return no(400, "invalid_field", "agentId must be another agent");
+    const allowed = deps.mayPassTo(agentId, to);
+    if (isPolicyFailure(allowed)) return unchecked(allowed);
+    if (!allowed)
       return no(
         403,
-        "messaging_pass_on_not_listed",
-        "the member did not list this agent on the route",
+        "messaging_pass_on_agent",
+        "there is no such agent, or you may not write to it first",
       );
-    const problem: GmailAgentProblem | null | PolicyFailure =
-      routes.passToProblem(userId, to);
-    if (isPolicyFailure(problem)) return unchecked(problem);
-    if (problem)
-      return no(409, "messaging_pass_on_agent", AGENT_PROBLEM_TEXT[problem]);
     // Only an email that the route gave this agent: no other one of the
     // mailbox, and none that another agent passed to it.
     const first = log.find(userId, GMAIL_APP, GMAIL_PLACE, messageId);

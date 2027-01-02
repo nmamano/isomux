@@ -30,11 +30,7 @@ import type {
 } from "../messaging/message-log.ts";
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
-import {
-  buildGmailBlocks,
-  cleanEmailText,
-  type GmailPassToAgent,
-} from "./block.ts";
+import { buildGmailBlocks, cleanEmailText } from "./block.ts";
 import {
   GMAIL_SCOPE,
   GOOGLE_AUTH_URL,
@@ -106,7 +102,6 @@ export interface GmailSupervisorDeps {
       route: GmailRoute,
     ): GmailRouteProblem | null | PolicyFailure;
     labelsNow(userId: string, labels: readonly GmailLabel[] | null): void;
-    passToNow(userId: string, route: GmailRoute): GmailPassToAgent[];
   };
   log?(userId: string): InboundLog<GmailRoute> & GapLog<GmailRoute>;
   // Queues one block to the route's agent; false when the agent refused it.
@@ -659,10 +654,7 @@ export function createGmailSupervisor(
         emails,
         reservedChars:
           formatMessagingSenderPrefix(GMAIL_APP, route.name).length + 1,
-        passTo: {
-          routeId,
-          agents: deps.routes.passToNow(userId, route),
-        },
+        routeId,
       });
       for (const block of blocks) {
         assertLive(c);

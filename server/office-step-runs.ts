@@ -131,7 +131,7 @@ export function createInProcessDispatch(executorDeps: () => ExecutorDeps) {
 }
 
 // The agent as its token has it now, or null when it has none.
-function agentIdentityNow(agentId: string): Identity | null {
+export function agentIdentityNow(agentId: string): Identity | null {
   const raw = getAgentTokenRaw(agentId);
   const identity = raw ? resolveToken(raw) : null;
   return identity ? withMemberPack(identity, getUserById) : null;

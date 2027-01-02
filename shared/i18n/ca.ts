@@ -2353,19 +2353,6 @@ Coses que pots fer per ell:
   "integrations.gmail.route.full": "La llista és plena: {max} com a màxim.",
   "integrations.gmail.route.missing":
     "{name} no s'ha desat. Torna-ho a provar.",
-  "integrations.gmail.passTo": "Pot passar correus a",
-  "integrations.gmail.passTo.add": "Afegeix un agent",
-  "integrations.gmail.passTo.hint":
-    "L'agent tria quins correus passa, i no els pot canviar.",
-  "integrations.gmail.passTo.outOfRooms":
-    "Agent fora de les teves sales. Demana a un propietari de l'oficina que el mogui a una de les teves sales o que et doni accés",
-  "integrations.gmail.passTo.readersOnlyYou":
-    "Només tu pots obrir els xats d'aquests agents i llegir-hi els correus.",
-  "integrations.gmail.passTo.readers":
-    "Aquests membres també poden obrir els xats d'aquests agents i llegir-hi els correus: {names}",
-  "integrations.gmail.passTo.shellWarning":
-    "Agents amb shell: {agents}. Un correu maliciós pot fer que {agent} els passi qualsevol correu que hagi rebut, i demanar-los que executin ordres.",
-  "integrations.gmail.passesTo": "els pot passar a {agents}",
   "integrations.gmail.passedBy": "passat per {agent}",
   "integrations.gmail.disconnect.goes":
     "Desconnectar elimina la clau, aquesta llista, les files de Gmail del registre i els correus en espera.",

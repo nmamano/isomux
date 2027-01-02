@@ -271,7 +271,6 @@ export const FIELDS: Record<string, FieldClass> = {
   // Ids and names of items.
   agentId: item("agent"),
   "target.agentId": item("agent"),
-  "passTo[]": item("agent"),
   targetAgentId: item("agent"),
   messageTargetAgentId: item("agent"),
   createdByAgentId: item("agent"),

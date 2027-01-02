@@ -26,6 +26,7 @@ const LOOSE = "1300000000000000004";
 const NOTHING: MessageLogSummary = {
   lastAt: {},
   waiting: {},
+  passedTo: [],
   lost: { refused: 0, unreadable: 0 },
 };
 
@@ -333,8 +334,8 @@ describe("the member's message sources", () => {
     ]);
   });
 
-  // Task 1afcdfba, part 3: an email that was passed on waits for them.
-  it("an agent that a Gmail route lists, only while a message waits for it, and once when a route of its own names it too", () => {
+  // An email that another agent passed on waits for an agent with no route.
+  it("an agent that a passed email waits for, once when a route names it too; not one that has other messages and no route", () => {
     const { h, read } = harness();
     h.gmail = {
       connectedAt: 1,
@@ -342,25 +343,24 @@ describe("the member's message sources", () => {
       status: { state: "connected" },
       others: 0,
     };
-    const route = (id: string, agentId: string, passTo?: string[]) => ({
-      id,
-      name: id,
+    h.gmRoutes = ["mail", "both"].map((agentId) => ({
+      id: `g_${agentId}`,
+      name: agentId,
       agentId,
-      match: { kind: "sender" as const, value: `${id}.example` },
+      match: { kind: "sender", value: `${agentId}.example` },
       createdAt: 1,
-      ...(passTo ? { passTo } : {}),
-    });
-    h.gmRoutes = [
-      route("g_1", "mail", ["idle", "waits", "both"]),
-      route("g_2", "both"),
-    ];
-    for (const id of ["idle", "waits", "both"])
+    }));
+    for (const id of ["waits", "both", "unrouted"])
       h.stuck[id] = { reason: "signed_out" };
-    h.summary = { ...NOTHING, waiting: { waits: 2 } };
+    h.summary = {
+      ...NOTHING,
+      waiting: { waits: 2, both: 1, unrouted: 4 },
+      passedTo: ["waits", "both"],
+    };
     expect(
       read().agents.sort((a, b) => a.agentId.localeCompare(b.agentId)),
     ).toEqual([
-      { agentId: "both", reason: "signed_out", waiting: 0 },
+      { agentId: "both", reason: "signed_out", waiting: 1 },
       { agentId: "waits", reason: "signed_out", waiting: 2 },
     ]);
   });

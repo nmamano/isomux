@@ -70,7 +70,6 @@ let gmailRoutes: GmailRoute[] = [
     name: "Primary",
     agentId: "demo-assistant",
     match: { kind: "tab", tab: "primary" },
-    passTo: ["demo-trips"],
     createdAt: ago(5 * DAY),
   },
   {

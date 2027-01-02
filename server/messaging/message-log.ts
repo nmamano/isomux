@@ -143,6 +143,8 @@ export interface MessageLogSummary {
   lastAt: Record<string, number>;
   // How many messages wait for each agent.
   waiting: Record<string, number>;
+  // The agents that an email passed on to them waits for.
+  passedTo: string[];
   // The rows since the time asked for.
   lost: { refused: number; unreadable: number };
 }
@@ -764,11 +766,11 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       }
       const waiting = db
         .query(
-          `SELECT agent_id, count(*) AS n
+          `SELECT agent_id, count(*) AS n, count(passed_by) AS passed
            FROM message_log INDEXED BY message_log_waiting
            WHERE result='waiting' AND member=? GROUP BY agent_id`,
         )
-        .all(userId) as { agent_id: string; n: number }[];
+        .all(userId) as { agent_id: string; n: number; passed: number }[];
       // A message that somebody took out of the queue is not lost: they saw it.
       const lost = db
         .query(
@@ -783,6 +785,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       return {
         lastAt,
         waiting: Object.fromEntries(waiting.map((w) => [w.agent_id, w.n])),
+        passedTo: waiting.filter((w) => w.passed > 0).map((w) => w.agent_id),
         lost: { refused: count("refused"), unreadable: count("unreadable") },
       };
     },

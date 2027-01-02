@@ -1,9 +1,10 @@
-// An agent passes an email of its Gmail route on to an agent that the member
-// listed (task 1afcdfba, part 3): what each refusal is for and in which order,
-// what the other agent gets, and what changes while Google is asked. The
+// An agent passes an email of its Gmail route on to an agent that it may write
+// to (tasks 1afcdfba and 2c7d0523): what each refusal is for and in which
+// order, what the other agent gets, and what changes while Google is asked. The
 // mailbox is the bench of the checks, on the real routes, the real message log
-// and the real delivery; the agents' queues are a list here. The whole office,
-// with its queue and /mcp, is in server/test-support/routes-gmail.test.ts.
+// and the real delivery; the agents' queues and the message rule are lists
+// here. The whole office, with its queue, its rule and /mcp, is in
+// server/test-support/routes-gmail.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import type { GmailMatch } from "../../shared/gmail.ts";
@@ -39,8 +40,8 @@ interface Queued {
   sender: unknown;
 }
 
-// Sam's mailbox with a route of Primary to "mail", which may pass email to
-// "trips" and "bank". Each email waits in its agent's queue until `take`.
+// Sam's mailbox with a route of Primary to "mail", which may write to "trips"
+// and "bank". Each email waits in its agent's queue until `take`.
 async function office(over: Partial<GmailPassOnDeps> = {}) {
   const bench = new GmailBench();
   const { log } = testMessageLog();
@@ -58,6 +59,9 @@ async function office(over: Partial<GmailPassOnDeps> = {}) {
   const deliver: GmailPassOnDeps["deliver"] = (userId, route, text, notes) =>
     deliverMessages("gmail", "gmail", { userId, route, text, notes });
   bench.hand = (route, text, notes) => deliver(SAM, route, text, notes);
+  // "<from> > <to>": what the message rule allows. It also allows an agent to
+  // write to itself, as the real one does.
+  const may = new Set(["mail > trips", "mail > bank"]);
   const passOn = createGmailPassOn({
     routes: bench.routes,
     email: (userId, id) => bench.supervisor.email(userId, id),
@@ -65,15 +69,11 @@ async function office(over: Partial<GmailPassOnDeps> = {}) {
     deliver,
     memberName: () => "Sam",
     agentName: (id) => `name of ${id}`,
+    mayPassTo: (from, to) => from === to || may.has(`${from} > ${to}`),
     ...over,
   });
   await bench.connect(null);
   const route = bench.route(PRIMARY, "mail");
-  const list = (passTo: string[] | null, routeId = route) => {
-    const res = bench.routes.update(SAM, routeId, { passTo });
-    if (!res.ok) throw new Error(res.error);
-  };
-  list(["trips", "bank"]);
 
   // "ok", or the status and the code of the refusal.
   const pass = async (
@@ -104,7 +104,7 @@ async function office(over: Partial<GmailPassOnDeps> = {}) {
       .filter((r) => r.messageId === id)
       .map((r) => `${r.agentId}: ${r.result}`)
       .sort();
-  return { bench, log, queue, route, list, pass, email, take, of, rows };
+  return { bench, log, queue, route, may, pass, email, take, of, rows };
 }
 type Office = Awaited<ReturnType<typeof office>>;
 
@@ -125,6 +125,7 @@ describe("gmail pass-on: what the other agent gets", () => {
     });
     const [head, data] = got.text.split("<messaging-data>");
     expect(head).toContain("name of mail");
+    expect(head).not.toContain("messaging_pass_on");
     expect(JSON.parse(data.split("\n")[1])).toMatchObject({
       messages: [
         {
@@ -173,26 +174,31 @@ describe("gmail pass-on: what the other agent gets", () => {
     expect(o.of("trips")[0].text).toContain(new Date(at).toISOString());
   });
 
-  it("is offered in each delivery of the route: the agents that can take it now, and no line without one", async () => {
+  it("is offered in each delivery of the route, with the route's id", async () => {
     const o = await office();
-    o.bench.gone.add("bank");
-    await o.email();
-    const last = () => o.of("mail").at(-1)!.text.split("<messaging-data>")[0];
-    expect(last()).toContain("messaging_pass_on");
-    expect(last()).toContain(o.route);
-    expect(last()).toContain('"trips"');
-    expect(last()).not.toContain('"bank"');
-    o.bench.gone.add("trips");
-    await o.email();
-    expect(last()).not.toContain("messaging_pass_on");
+    for (let i = 1; i <= 2; i++) {
+      await o.email();
+      expect(o.of("mail").length).toBe(i);
+      const [head] = o.of("mail").at(-1)!.text.split("<messaging-data>");
+      expect(head).toContain("messaging_pass_on");
+      expect(head).toContain(o.route);
+    }
+  });
+
+  // The member's own agents are the rule of the route's agent, not of this one.
+  it("depends on the message rule alone, whoever manages the other agent", async () => {
+    const o = await office();
+    o.bench.theirs.add("trips");
+    const mail = await o.email();
+    expect(await o.pass(mail.id, "trips")).toBe("ok");
+    expect(o.rows(mail.id)).toEqual(["mail: waiting", "trips: waiting"]);
   });
 });
 
 describe("gmail pass-on: who and what it is refused for", () => {
   it("in its order, with no call to Google and nothing delivered", async () => {
     const o = await office();
-    const shop = o.bench.route(SHOP, "mail");
-    o.list(["bank"], shop);
+    o.bench.route(SHOP, "mail");
     const mine = await o.email({ from: "eva@home.example" });
     const other = await o.email({ from: "ana@shop.example" });
     // No route takes it, so no agent got it.
@@ -210,16 +216,8 @@ describe("gmail pass-on: who and what it is refused for", () => {
       ["no such route", mine.id, "trips", "404 not_found", "mail", "g_none"],
       ["a number", 5, "trips", "400 invalid_field"],
       ["no agent", mine.id, undefined, "400 invalid_field"],
-      ["not listed", mine.id, "x", "403 messaging_pass_on_not_listed"],
-      ["the route's own", mine.id, "mail", "403 messaging_pass_on_not_listed"],
-      [
-        "on the list of another route",
-        other.id,
-        "trips",
-        "403 messaging_pass_on_not_listed",
-        "mail",
-        shop,
-      ],
+      ["not one it may write to", mine.id, "x", "403 messaging_pass_on_agent"],
+      ["itself", mine.id, "mail", "400 invalid_field"],
       ["an unknown email", "19ff", "trips", "404 messaging_email_not_found"],
       ["another route's", other.id, "trips", "404 messaging_email_not_found"],
       ["one with no agent", none.id, "trips", "404 messaging_email_not_found"],
@@ -227,19 +225,13 @@ describe("gmail pass-on: who and what it is refused for", () => {
       // The checks of the fields come after the route, and the agent's before
       // the email's.
       ["no route, bad field", 5, 5, "404 not_found", "bank"],
-      ["both unknown", "19ff", "x", "403 messaging_pass_on_not_listed"],
+      ["both unknown", "19ff", "x", "403 messaging_pass_on_agent"],
     ] as const)
       expect([name, await o.pass(messageId, agentId, as, routeId)]).toEqual([
         name,
         want,
       ]);
 
-    // An agent of another member, listed when it was the member's own, and not
-    // listed.
-    o.bench.theirs.add("trips").add("x");
-    expect(await o.pass(mine.id, "trips")).toBe("409 messaging_pass_on_agent");
-    expect(await o.pass(mine.id, "x")).toBe("403 messaging_pass_on_not_listed");
-    o.bench.theirs.clear();
     o.bench.gone.add("mail");
     expect(await o.pass(5, "trips")).toBe("409 messaging_route_dead");
     // The route stays dead when its agent is back, until the member saves it.
@@ -289,10 +281,8 @@ describe("gmail pass-on: who and what it is refused for", () => {
     expect(await o.pass(mail.id, "trips")).toBe("ok");
     o.take();
     expect(await o.pass(mail.id, "bank", "trips")).toBe("404 not_found");
-    const res = o.bench.routes.update(SAM, o.route, {
-      agentId: "trips",
-      passTo: ["bank"],
-    });
+    o.may.add("trips > bank");
+    const res = o.bench.routes.update(SAM, o.route, { agentId: "trips" });
     expect(res.ok).toBe(true);
     expect(await o.pass(mail.id, "bank", "trips")).toBe(
       "404 messaging_email_not_found",
@@ -300,22 +290,21 @@ describe("gmail pass-on: who and what it is refused for", () => {
     expect(o.of("bank").length).toBe(0);
   });
 
-  it("a policy that could not be checked is a 500 with its code, for the route and for the listed agent", async () => {
+  it("a policy that could not be checked is a 500 with its code, for the route and for the other agent", async () => {
     const failure = { failure: "policy_engine_error" } as const;
-    for (const broken of ["check", "passToProblem"] as const) {
+    for (const broken of ["route", "other agent"] as const) {
       const bench: { routes?: GmailPassOnDeps["routes"] } = {};
-      const o = await office({
-        routes: {
-          rowMember: (...a) => bench.routes!.rowMember(...a),
-          rows: (...a) => bench.routes!.rows(...a),
-          check: (...a) =>
-            broken === "check" ? failure : bench.routes!.check(...a),
-          passToProblem: (...a) =>
-            broken === "passToProblem"
-              ? failure
-              : bench.routes!.passToProblem(...a),
-        },
-      });
+      const o = await office(
+        broken === "other agent"
+          ? { mayPassTo: () => failure }
+          : {
+              routes: {
+                rowMember: (...a) => bench.routes!.rowMember(...a),
+                rows: (...a) => bench.routes!.rows(...a),
+                check: () => failure,
+              },
+            },
+      );
       bench.routes = o.bench.routes;
       const mail = await o.email();
       expect([broken, await o.pass(mail.id, "trips")]).toEqual([
@@ -439,13 +428,12 @@ describe("gmail pass-on: a change while Google is asked", () => {
     return Promise.all(answers);
   }
 
-  it("of the list, the route, the agent or the mailbox delivers nothing", async () => {
+  it("of the rule's answer, the route, its agent or the mailbox delivers nothing", async () => {
     for (const [name, change, want] of [
-      ["the list", (o) => o.list(["bank"]), "403 messaging_pass_on_not_listed"],
       [
-        "the listed agent",
-        (o) => o.bench.gone.add("trips"),
-        "409 messaging_pass_on_agent",
+        "the message rule",
+        (o) => o.may.delete("mail > trips"),
+        "403 messaging_pass_on_agent",
       ],
       [
         "the route's agent",

@@ -49,7 +49,6 @@ import type {
   GmailLabel,
   GmailRoute,
   GmailRouteCreateReq,
-  GmailRouteListed,
   GmailRouteUpdateReq,
   GmailSignInReq,
   GmailSetup,
@@ -175,8 +174,8 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
   }),
-  // The agent of a Gmail route passes an email on to an agent that the member
-  // listed on it. Only the route's agent: any other agent gets 404.
+  // The agent of a Gmail route passes an email on to an agent that it may
+  // write to first. Only the route's agent: any other agent gets 404.
   defineRoute<MessagingPassOnReq, MessagingPassOnAccepted>({
     opId: "messaging.passOn",
     audit: {
@@ -393,7 +392,7 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
-  defineRoute<void, GmailRouteListed[]>({
+  defineRoute<void, GmailRoute[]>({
     opId: "gmailRoutes.list",
     method: "GET",
     path: "/api/gmail/routes",

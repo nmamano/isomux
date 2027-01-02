@@ -59,7 +59,7 @@ The sign-in asks for `gmail.readonly` only, so Google itself refuses a send, a c
 
 **The agent.** The form offers a new agent named Mail at Office access: no shell, no files, no web. It starts in the room that the fewest members can open, the first of those in the member's order, and never in the lobby. It tells the member what needs them, in its chat or the Inbox, and drops the rest. It never does what an email asks. The member changes that in its chat. It runs on Claude, else on Codex, where the member's agents have a sign-in that works; with none, the member picks one of their agents. Once a route exists, the form for the next one starts on the newest route's agent. For an agent with a shell the form shows a warning.
 
-**Mail cannot write to a usual agent first.** An agent below Standard writes first only to agents whose access fits inside its own, so that text from strangers does not reach a shell. An email for another agent needs a sender or label route, or the member lists that agent on the route: see [Passing on](#passing-on).
+**Mail cannot write to a usual agent first.** An agent below Standard writes first only to agents whose access fits inside its own, so that text from strangers does not reach a shell. The same rule holds for an email that it passes on: see [Passing on](#passing-on). An email for such an agent needs a sender or label route.
 
 ### The check
 
@@ -77,13 +77,12 @@ The sign-in asks for `gmail.readonly` only, so Google itself refuses a send, a c
 
 ### Passing on
 
-The member lists, on a route, the agents that its agent may pass an email to, with the warning for a shell. Each delivery then names the listed agents that can take an email now. Mail names the email and the agent, and the server sends the email itself, in the same data block. Mail adds no words: an email could tell it what to write, and an agent with a shell would read that as the words of an agent.
+Mail can pass an email on to each agent that it may write to first. The message rule decides (`server/routes/may-write-first.ts`), and there is no setting of its own. Each delivery says how to pass on. Mail names the email and the agent, and the server sends the email itself, in the same data block. Mail adds no words: an email could tell it what to write, and an agent with a shell would read that as the words of an agent.
 
 - Mail can pass on only an email that this route gave it, once to each agent. An agent that got one this way cannot pass it further.
-- The server stores no email, so it reads the email at Google again (1 request), and then checks everything a second time: the list or the connection can have changed meanwhile.
-- **What an email can do with it:** choose which listed agent gets it, and make Mail pass on any other email that Mail got, a login code too. It never reaches an agent that is not listed.
+- The server stores no email, so it reads the email at Google again (1 request), and then checks everything a second time: an agent's access or the connection can have changed meanwhile.
+- **What an email can do with it:** choose which of those agents get it, and make Mail pass on any other email that Mail got, a login code too. It never reaches an agent that Mail may not write to first.
 - The block says which agent passed the email on, and that this is no request from that agent or the member. It does not say that the agent has the same manager: agents are told to trust those.
-- A listed agent that has a problem stays on the list, with the reason, and gets email again when the problem ends.
 - The log has a row of its own for the second agent, with who passed it on. One row cannot hold two outcomes, and the member must see when the second agent did not get the email. `passed_on`, the answer to Mail, means only that the email is in the other agent's queue.
 
 ## 3. After the first version
@@ -156,7 +155,7 @@ A member can also add Google's Gmail MCP server on the MCP servers tab, for any 
 0. **The test of the connection.** Done, see below.
 1. **Server.** `server/gmail/`: sign-in, the check, routes, the data block, the states and the page to the member. The delivery and the log use `server/messaging`. Docs: data retention, security audit.
 2. **Page.** The Gmail section with its count, the connect form, the log rows, the attention rows, the demo, four languages. Docs: features, how to connect.
-3. **Passing on.** The list on a route, the call, the log row, the form.
+3. **Passing on.** The call and the log row.
 4. **Drafts.**
 
 ## Part 0: results

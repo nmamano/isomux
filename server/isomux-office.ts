@@ -493,11 +493,13 @@ import { createSudoRunStore } from "./sudo-run-store.ts";
 import { createConnectionWrites } from "./connection-writes.ts";
 import { createStepAsks, type StepAsks } from "./step-asks.ts";
 import {
+  agentIdentityNow,
   authorizeMemberRoute,
   createInProcessDispatch,
   instructionsPath,
   officeStepRuns,
 } from "./office-step-runs.ts";
+import { mayWriteFirst } from "./routes/may-write-first.ts";
 import { mcpServersHandlers } from "./routes/handlers/mcp-servers.ts";
 import { createMcpOAuth, type McpOAuth } from "./mcp-oauth.ts";
 import {
@@ -7731,6 +7733,13 @@ export async function startServer(
           roomId,
         );
       },
+      mayWriteFirst: (from, to) =>
+        mayWriteFirst(from, to, {
+          identityNow: agentIdentityNow,
+          agentExists: (agentId) =>
+            agentManager.getAgent(agentId) !== undefined,
+          guardDeps: buildLiveGuardDeps,
+        }),
       isLobbyRoom,
       UI_DIST,
     }),

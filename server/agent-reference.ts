@@ -72,7 +72,7 @@ export const AGENT_REFERENCE_TOPICS = {
   "telegram-setup":
     "You set up a Telegram bot for your manager, or route its chats to agents",
   "gmail-setup":
-    "You route your manager's Gmail to agents, or pass an email on to an agent that its delivery lists",
+    "You route your manager's Gmail to agents, or pass an email on to another agent",
   "ask-links":
     "Your ask's button opens an office page or a page outside the office",
   "os-user-asks": "You need a member's own OS user turned on or off",

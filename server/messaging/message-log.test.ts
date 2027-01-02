@@ -512,7 +512,7 @@ describe("message log: what the page asks of it", () => {
   const OTHER = { ...CHAT, source: "whatsapp", agentId: "agent-b" };
   const DAY = 86_400_000;
 
-  it("the summary has the newest message of each source, what waits by agent, and what got lost since a time; no other member's rows", () => {
+  it("the summary has the newest message of each source, what waits by agent, whom a passed email waits for, and what got lost since a time; no other member's rows", () => {
     const { log } = testMessageLog();
     const at = (t: number) => ({ at: t });
     log.refused(CHAT, [note("1", at(1_000))], "queue_full");
@@ -533,17 +533,27 @@ describe("message log: what the page asks of it", () => {
     log.waiting(CHAT, [note("5", at(DAY + 2))]);
     log.handOver(CHAT, [note("6", at(DAY + 3))]);
     log.handOver(OTHER, [note("7", at(DAY + 1))]);
+    // Emails that another agent passed on: two wait, and one was taken.
+    const passed = { ...at(DAY), passedBy: "Mail" };
+    const taken = { ...CHAT, agentId: "agent-d" };
+    log.handOver({ ...CHAT, agentId: "agent-c" }, [
+      note("p1", passed),
+      note("p2", passed),
+    ]);
+    log.settle([log.handOver(taken, [note("p3", passed)])], DELIVERED);
     // A gap has the time it was found, and is no message.
     log.missed({ ...CHAT, source: "discord:9" }, "c-9", "page_limit");
     // Another member's, on the same source and agent.
     const ned = { ...CHAT, userId: "u-ned" };
     log.refused(ned, [note("8", at(9 * DAY))], "queue_full");
     log.waiting(ned, [note("9", at(9 * DAY))]);
+    log.handOver({ ...ned, agentId: "agent-e" }, [note("10", passed)]);
 
     const sources = ["telegram:555", "whatsapp", "discord:9", "telegram:none"];
     expect(log.summary(CHAT.userId, sources, DAY)).toEqual({
       lastAt: { "telegram:555": DAY + 5, whatsapp: DAY + 1 },
-      waiting: { "agent-a": 2, "agent-b": 1 },
+      waiting: { "agent-a": 2, "agent-b": 1, "agent-c": 2 },
+      passedTo: ["agent-c"],
       lost: { refused: 1, unreadable: 1 },
     });
     expect(log.summary(CHAT.userId, sources, 0).lost).toEqual({
@@ -553,6 +563,7 @@ describe("message log: what the page asks of it", () => {
     expect(log.summary("u-nobody", sources, 0)).toEqual({
       lastAt: {},
       waiting: {},
+      passedTo: [],
       lost: { refused: 0, unreadable: 0 },
     });
   });

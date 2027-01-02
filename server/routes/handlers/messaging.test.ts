@@ -251,8 +251,8 @@ describe("messaging.passOn", () => {
     const refused = {
       ok: false,
       status: 403,
-      code: "messaging_pass_on_not_listed",
-      error: "not listed",
+      code: "messaging_pass_on_agent",
+      error: "no",
     } as const;
     for (const none of [undefined, "trips", ["trips"]])
       expect(await run(refused, none)).toMatchObject({

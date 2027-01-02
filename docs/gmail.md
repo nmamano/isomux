@@ -20,9 +20,9 @@ If your office has no https address, the form asks for a Desktop key. After the 
 
 ## Pass emails on
 
-Under **Edit** of an entry you can list up to 10 agents that its agent may pass emails to. The agent chooses which emails, and Isomux sends each one unchanged. Your log shows who passed it on.
+An agent can pass an email on to any agent that it may message. It chooses which emails, and Isomux sends each one unchanged. Your log shows who passed it on.
 
-A harmful email can make the agent pass any email it got to an agent on the list, a login code too. List an agent with a shell only if you accept that.
+A harmful email can make the agent pass on any email it got, a login code too.
 
 ## Work accounts
 
@@ -30,7 +30,7 @@ A company's Google admin can refuse the key, or make Google hold back email from
 
 ## Who can read the emails
 
-Everyone who can open the agent's room can read the emails in its chat, and the same goes for an agent that gets an email passed on. The form names them. Anyone can send you email and forge the sender, so an agent with a shell is a risk.
+Everyone who can open the agent's room can read the emails in its chat. The form names them, but not those of an agent that gets an email passed on. Anyone can send you email and forge the sender, so an agent with a shell is a risk.
 
 ## Disconnect
 

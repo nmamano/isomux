@@ -140,7 +140,6 @@ export class GmailBench {
         rows: (userId) => this.routes.rows(userId),
         check: (userId, route) => this.routes.check(userId, route),
         labelsNow: (userId, labels) => this.routes.labelsNow(userId, labels),
-        passToNow: (userId, route) => this.routes.passToNow(userId, route),
       },
       log: () => ({
         waiting: () => {},

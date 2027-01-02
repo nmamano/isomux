@@ -188,6 +188,7 @@ import {
   type ScheduleMakerLimits,
 } from "./cron-agent-limits.ts";
 import type { MemberLimitCheck } from "./cron-agent-fire.ts";
+import type { PolicyFailure } from "./policy/core.ts";
 import { isPolicyFailure } from "./policy/schedules.ts";
 import type { SecretStore } from "./secret-store.ts";
 import { renderSVG } from "uqr";
@@ -317,6 +318,11 @@ export interface ManagersDeps {
   // The member reaches the agent's room as its direct message to the agent
   // would (row 2's room check): a messaging route acts with that reach.
   memberReachesAgentRoom: (userId: string, agentId: string) => boolean;
+  // The agent may write to the other one first (routes/may-write-first.ts).
+  mayWriteFirst: (
+    fromAgentId: string,
+    toAgentId: string,
+  ) => boolean | PolicyFailure;
   isLobbyRoom: (roomId: string) => boolean;
   UI_DIST: string;
 }
@@ -1731,7 +1737,6 @@ export function createManagers(
       rows: (userId) => gmailRoutes.rows(userId),
       check: (userId, route) => gmailRoutes.check(userId, route),
       labelsNow: (userId, labels) => gmailRoutes.labelsNow(userId, labels),
-      passToNow: (userId, route) => gmailRoutes.passToNow(userId, route),
     },
     log: (userId) => inboundLog(userId, GMAIL_APP),
     deliver: (userId, route, text, notes) =>
@@ -1805,6 +1810,7 @@ export function createManagers(
         deliverMessages(GMAIL_APP, GMAIL_APP, { userId, route, text, notes }),
       memberName: (userId) => getUserById(userId)?.name ?? "the member",
       agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? agentId,
+      mayPassTo: deps.mayWriteFirst,
     }),
     answered: ({ agentId, routeId, channelId, ...answer }) => {
       const userId =

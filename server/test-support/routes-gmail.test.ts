@@ -129,21 +129,21 @@ async function office(opts: { busy?: boolean } = {}) {
       ).status,
     ).toBe(200);
   const miaId = getUserByName(people.mia.username)!.id;
-  const spawn = async (name: string) => {
+  const spawn = async (name: string, roomId = room, manager = people.mia) => {
     const agent = await srv.agentManager.spawn(
       name,
       srv.workDir,
       "default",
       undefined,
       undefined,
-      room,
+      roomId,
       undefined,
       undefined,
       undefined,
-      people.mia.username,
+      manager.username,
       "claude",
       undefined,
-      miaId,
+      getUserByName(manager.username)!.id,
     );
     if (!agent) throw new Error(`spawn failed: ${name}`);
     return agent;
@@ -207,6 +207,8 @@ async function office(opts: { busy?: boolean } = {}) {
     miaName: people.mia.username,
     mail,
     helper,
+    spawn,
+    people,
     start,
     connect,
     email,
@@ -507,21 +509,18 @@ describe("gmail: an email through the office", () => {
   });
 });
 
-// Task 1afcdfba, part 3. Mail is at Office access, as the connect form makes
-// it: no shell, so /mcp is its only way.
+// Tasks 1afcdfba and 2c7d0523. Mail is at Office access, as the connect form
+// makes it: no shell, so /mcp is its only way. Helper is at Office too, so
+// Mail may write to it.
 describe("gmail: an email that Mail passes on", () => {
   async function passing(opts: { busy?: boolean } = {}) {
     const o = await office(opts);
     const route = await o.connect();
-    const listed = await call(
-      o.srv,
-      "PATCH",
-      `/api/gmail/routes/${route.id}`,
-      o.mia,
-      { passTo: [o.helper.id] },
-    );
-    expect(listed.status).toBe(200);
-    expect(listed.body).toMatchObject({ passTo: [o.helper.id] });
+    await o.srv.agentManager.setAccess(o.helper.id, grantAt("office"));
+    expect(o.srv.agentManager.getAgent(o.helper.id)?.access).toBe("office");
+    const helper = {
+      bearer: mintAgentToken(o.helper.id, o.miaId, grantAt("office")),
+    };
     const bearer = mintAgentToken(o.mail.id, o.miaId, grantAt("office"));
     const client = new Client({ name: "gmail-test", version: "0.0.0" });
     await client.connect(
@@ -546,6 +545,7 @@ describe("gmail: an email that Mail passes on", () => {
         .map((r) => [r.agentId, r.result, r.passedBy]);
     return {
       ...o,
+      asHelper: helper,
       route,
       pass,
       rows,
@@ -553,14 +553,14 @@ describe("gmail: an email that Mail passes on", () => {
     };
   }
 
-  it("reaches a usual agent as outside data, and is in the member's log and the audit log", async () => {
+  it("reaches the other agent as outside data, and is in the member's log and the audit log", async () => {
     const o = await passing();
     const sent = await o.email("delivered");
     const mine = o.srv.fakeBackend
       .sessionForAgent(o.mail.id)!
       .sent.map((m) => m.text)
       .join();
-    expect(mine).toContain(o.helper.id);
+    expect(mine).toContain("messaging_pass_on");
     expect(mine).toContain(sent.id);
 
     const done = await o.pass(sent.id);
@@ -607,13 +607,13 @@ describe("gmail: an email that Mail passes on", () => {
     expect(JSON.stringify(items)).not.toMatch(/bill|shop\.example/i);
   });
 
-  it("is Mail's alone to pass, and only to an agent that the member listed", async () => {
+  it("is Mail's alone to pass, and not to itself", async () => {
     const o = await passing();
     const sent = await o.email("delivered");
     const other = await o.pass(sent.id, o.mail.id);
     expect([other.refused, other.text]).toEqual([
       true,
-      expect.stringContaining("messaging_pass_on_not_listed"),
+      expect.stringContaining("invalid_field"),
     ]);
     const body = { messageId: sent.id, agentId: o.helper.id };
     const api = {
@@ -625,9 +625,9 @@ describe("gmail: an email that Mail passes on", () => {
         })
       ).token,
     };
-    // Helper is an agent of the same member, and privileged.
+    // Helper is an agent of the same member.
     for (const [name, who, status] of [
-      ["helper", o.privileged, 404],
+      ["helper", o.asHelper, 404],
       ["the member", o.mia, 403],
       ["an API token", api, 403],
     ] as const)
@@ -664,6 +664,86 @@ describe("gmail: an email that Mail passes on", () => {
     expect(await queue()).toBe(1);
     expect((await call(o.srv, "DELETE", "/api/gmail", o.mia)).status).toBe(204);
     expect([await queue(), await o.log()]).toEqual([0, []]);
+  });
+});
+
+// Task 2c7d0523: a pass-on goes exactly where a first message of the same agent
+// goes. Each answer is compared with that of a real send, so a change of the
+// message rule needs no change here.
+describe("gmail: whom an email may be passed on to", () => {
+  async function agents() {
+    const o = await office();
+    const route = await o.connect();
+    const { agentManager } = o.srv;
+    const desk = await o.spawn("Desk");
+    await agentManager.setAccess(desk.id, grantAt("office"));
+    // Morgan's, in a room that Mia cannot see.
+    const far = await o.spawn(
+      "Far",
+      agentManager.createRoom("Other"),
+      o.people.morgan,
+    );
+    const targets = {
+      // At Standard, with a shell.
+      helper: o.helper.id,
+      desk: desk.id,
+      far: far.id,
+      nobody: "agent-1-none",
+    };
+    const as = (access: "office" | "standard") => ({
+      bearer: mintAgentToken(o.mail.id, o.miaId, grantAt(access)),
+    });
+    const write = async (who: Who, id: string) =>
+      (
+        await call(o.srv, "POST", `/api/agents/${id}/messages`, who, {
+          text: "Hi",
+        })
+      ).status === 200;
+    // "ok", or the code of the refusal.
+    const pass = async (who: Who, messageId: string, agentId: string) => {
+      const path = `/api/messaging/routes/${route.id}/pass-on`;
+      const res = await call(o.srv, "POST", path, who, { messageId, agentId });
+      return res.status === 200 ? "ok" : `${res.status} ${errorOf(res.body)}`;
+    };
+    return { ...o, targets, as, write, pass };
+  }
+  const REFUSED = "403 messaging_pass_on_agent";
+
+  it("each agent that the route's agent may write to first, at Office and at Standard, and no unknown one", async () => {
+    const o = await agents();
+    const got: Record<string, Record<string, string>> = {};
+    for (const access of ["office", "standard"] as const) {
+      const { id } = await o.email("delivered");
+      const who = o.as(access);
+      got[access] = {};
+      for (const [name, target] of Object.entries(o.targets)) {
+        const answer = await o.pass(who, id, target);
+        got[access][name] = answer;
+        expect([access, name, answer]).toEqual([
+          access,
+          name,
+          (await o.write(who, target)) ? "ok" : REFUSED,
+        ]);
+      }
+    }
+    // Both answers came up, in each way that the rule has.
+    expect(got).toMatchObject({
+      office: { desk: "ok", far: REFUSED, nobody: REFUSED },
+      standard: { helper: "ok", desk: "ok", far: "ok", nobody: REFUSED },
+    });
+  });
+
+  it("not one that it may only reply to", async () => {
+    const o = await agents();
+    const { id } = await o.email("delivered");
+    const who = o.as("office");
+    const { far } = o.targets;
+    expect(await o.write(who, far)).toBe(false);
+    const morganId = getUserByName(o.people.morgan.username)!.id;
+    const asFar = { bearer: mintAgentToken(far, morganId, false) };
+    expect(await o.write(asFar, o.mail.id)).toBe(true);
+    await until("Mail may reply", () => o.write(who, far));
+    expect(await o.pass(who, id, far)).toBe(REFUSED);
   });
 });
 
