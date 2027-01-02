@@ -119,7 +119,7 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "a47b0d052347ef99dcc4e5830855bb5982bdc97bbb3ad9110e174a5be014836f"
+        "createAgentRestore.restoreOrReviveAgent": "56e0a31ea2fc48cbf68c60b0f65f6157ddea2344bdd2135071fafb5209cb29ac"
       }
     },
     {

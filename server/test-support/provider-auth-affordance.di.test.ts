@@ -2,8 +2,9 @@ import { claudeProjectDir } from "../cwd-utils.ts";
 import { getSessionClaudeConfigDir } from "../persistence.ts";
 import { CLAUDE_SIGNED_IN } from "./claude-credentials.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { localAgentHost, setOfficeAgentHost } from "../agent-host.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { isolateMember } from "./member-host-fixture.ts";
 import { OfficeState } from "../../shared/office-state.ts";
@@ -715,6 +716,8 @@ describe("provider auth affordances", () => {
       signedOut = true;
       await h.mgr.sendMessage(h.agentId, "/gateskill", "tester");
       await h.observe();
+      // Every agent of the process reads this folder.
+      rmSync(skillDir, { recursive: true });
       expect(h.sent()).toHaveLength(1);
       expectOneSignInNotice(h.notices());
       expect(h.errors()).toEqual([]);
@@ -1196,6 +1199,48 @@ describe("provider auth affordances", () => {
       ).toBe(true);
       expect(fake.logoutCalls).toHaveLength(1);
       expect(fake.logoutCalls[0].env?.ISOMUX_LOGOUT_PROBE).toBe("agent-env");
+    }
+  });
+
+  // On macOS Claude Code keeps the sign-in under another Keychain name with
+  // the variable set, so the command names ~/.claude as the sign-in did
+  // (task d1da64f7).
+  it("the logout command for ~/.claude unsets the variable, unless the office's variables name that folder", async () => {
+    const home = join(STATE_ROOT, "logout-home");
+    const dir = join(home, ".claude");
+    const realHome = process.env.HOME;
+    process.env.HOME = home;
+    setOfficeAgentHost({ ...localAgentHost, home: () => home });
+    try {
+      const commands: (string | undefined)[] = [];
+      for (const officeFolder of [join(home, "other-claude"), dir]) {
+        setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: officeFolder });
+        const { mgr, agentId } = await harness({
+          backendType: "claude",
+          fake: new FakeBackend({ logoutCommand: "engine out" }),
+          accounts: async () => [
+            claudeWire("office", { canBrowserLogin: false }),
+          ],
+          target: () => ({ provider: "claude", scope: "office", dir }),
+          findUser: () => ({ id: "user-a", role: "owner" }),
+        });
+        await mgr.sendMessage(agentId, "/logout", "tester");
+        const card = () =>
+          mgr
+            .getAgentLogs(agentId)
+            .find((entry) => entry.kind === "terminal-command");
+        await waitFor(() => card() !== undefined);
+        commands.push(card()?.terminal?.command);
+      }
+      expect(commands).toEqual([
+        "env -u CLAUDE_CONFIG_DIR engine out",
+        `CLAUDE_CONFIG_DIR='${dir}' engine out`,
+      ]);
+    } finally {
+      setOfficeAgentHost(localAgentHost);
+      rmSync(home, { recursive: true, force: true });
+      if (realHome === undefined) delete process.env.HOME;
+      else process.env.HOME = realHome;
     }
   });
 

@@ -37,6 +37,7 @@ import { holdBackend } from "./queue-flush.ts";
 import {
   memberOfficeFolderOwner,
   effectiveProviderDirectory,
+  withProviderFolder,
 } from "./provider-folders.ts";
 import { type EffectiveProviderAccountTarget } from "./provider-account-manager.ts";
 
@@ -609,8 +610,8 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     // The backend names the command, so it resolves the binary the same way
     // its sign-in does. Without one, the member gets no command to run.
     let baseCommand: string | undefined;
+    let env: { [key: string]: string | undefined } | undefined;
     try {
-      let env: { [key: string]: string | undefined } | undefined;
       try {
         env = buildEnvForUserId(
           managed.info.userId,
@@ -628,8 +629,16 @@ export function createAgentAuth(deps: AgentAuthDeps) {
       );
     }
     if (!baseCommand) return;
+    // The folder as the sign-in named it (withProviderFolder).
     const variable = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-    const command = `${variable}=${quoteShellWord(resolve(target.dir))} ${baseCommand}`;
+    const folder = withProviderFolder(
+      provider,
+      env ?? officeAgentHost().baseEnv(),
+      resolve(target.dir),
+    )[variable];
+    const command = folder
+      ? `${variable}=${quoteShellWord(resolve(folder))} ${baseCommand}`
+      : `env -u ${variable} ${baseCommand}`;
     addLogEntry(
       agentId,
       "system",

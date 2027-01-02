@@ -13,7 +13,7 @@ import { hostForEnv, isMemberEnv } from "./member-hosts.ts";
 // An isolated member's engine runs in their home; the office's in this
 // box's.
 function engineHome(env: object | undefined): string {
-  return isMemberEnv(env) ? hostForEnv(env).home() : homedir();
+  return hostForEnv(env).home();
 }
 
 export function claudeConfigDirOf(
@@ -101,11 +101,15 @@ export function agentUserSkillRoots(
   // then the other provider's. The own provider's effective root comes
   // from the launch env; the other provider's defaults to the member's
   // personal home when there is one, so its box root joins too.
+  // A Claude agent's env with no CLAUDE_CONFIG_DIR runs on ~/.claude, also
+  // when the office's own root is elsewhere (withProviderFolder).
   const claudeRoot =
-    env?.CLAUDE_CONFIG_DIR ||
-    (agentType !== "codex"
-      ? claudeSourceRoot
-      : (personalClaudeRoot ?? claudeSourceRoot));
+    agentType === "claude" && env
+      ? claudeConfigDirOf(env)
+      : env?.CLAUDE_CONFIG_DIR ||
+        (agentType !== "codex"
+          ? claudeSourceRoot
+          : (personalClaudeRoot ?? claudeSourceRoot));
   const claudeRoots = providerUserSkillRoots(
     "claude",
     userId,

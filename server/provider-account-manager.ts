@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import {
   memberOfficeFolder,
   effectiveProviderDirectory,
+  withProviderFolder,
 } from "./provider-folders.ts";
 import { unlinkSync } from "node:fs";
 import type { MemberProviderStatus } from "../shared/contract-shapes.ts";
@@ -567,9 +568,8 @@ export class ProviderAccountManager {
       };
     }
 
-    const officeDir = resolve(
-      officeEnv.CLAUDE_CONFIG_DIR?.trim() || resolve(homedir(), ".claude"),
-    );
+    const officeDir = effectiveProviderDirectory("claude", officeEnv);
+    const boxDir = resolve(officeAgentHost().home(), ".claude");
     if (scope === "office") {
       return {
         provider,
@@ -577,8 +577,8 @@ export class ProviderAccountManager {
         key: `claude:${officeDir}`,
         dir: officeDir,
         shared: this.users().length > 1,
-        env: { ...officeEnv, CLAUDE_CONFIG_DIR: officeDir },
-        externalCli: officeDir === resolve(homedir(), ".claude"),
+        env: withProviderFolder("claude", officeEnv, officeDir),
+        externalCli: officeDir === boxDir,
         explicitDirectory: false,
       };
     }
@@ -590,8 +590,7 @@ export class ProviderAccountManager {
     const dir = explicit
       ? this.normalizePersonal(explicit, CLAUDE_CONFIG_INVALID)
       : resolve(this.personalHome(userId, "claude"));
-    if (explicit && dir === resolve(homedir(), ".claude"))
-      throw this.collision("claude", "external");
+    if (explicit && dir === boxDir) throw this.collision("claude", "external");
     if (explicit && dir === officeDir) throw this.collision("claude", "office");
     const officeValue = this.officeFileEnv().CLAUDE_CONFIG_DIR?.trim();
     if (explicit && officeValue && resolve(officeValue) === dir)

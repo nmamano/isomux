@@ -32,6 +32,7 @@ import type {
 import { buildEnvForUserId, engineEnvOptions } from "./env-loader.ts";
 import { CONTEXT_NOTICE_BANDS } from "./agent-turn.ts";
 import { officeAgentHost } from "./agent-host.ts";
+import { withProviderFolder } from "./provider-folders.ts";
 import { usageAccountKey, usageKeyOnDirectory } from "./usage-account.ts";
 
 // An account reading goes to the other agents of the account when what they
@@ -585,9 +586,9 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
         // A legacy Claude session with no recorded root resumes on whichever
         // root holds it: no guess.
         const dir = deps.nextAccountDir(managed);
-        const name =
-          agentType === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-        key = dir ? usageAccountKey(agentType, { ...env, [name]: dir }) : null;
+        key = dir
+          ? usageAccountKey(agentType, withProviderFolder(agentType, env, dir))
+          : null;
       } else {
         key = usageAccountKey(agentType, env);
       }

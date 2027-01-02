@@ -146,9 +146,9 @@ export function createAgentSkills(deps: AgentSkillsDeps) {
       } else
         providerRoot =
           engine === "claude"
-            ? env?.CLAUDE_CONFIG_DIR ||
-              deps.providerSkillSourceRoots?.claude ||
-              claudeConfigDirOf()
+            ? env
+              ? claudeConfigDirOf(env)
+              : deps.providerSkillSourceRoots?.claude || claudeConfigDirOf()
             : env?.CODEX_HOME || ISOMUX_CODEX_HOME;
       const folder = memberSkillFolderPath(info.userId, engine, providerRoot);
       const done = built?.get(folder);

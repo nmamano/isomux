@@ -49,6 +49,7 @@ import {
   effectiveProviderDirectory,
   memberOfficeFolder,
   type OfficeLoginProvider,
+  withProviderFolder,
 } from "./provider-folders.ts";
 import { providerFallback } from "./provider-fallback.ts";
 import {
@@ -274,9 +275,8 @@ function officeEnv(
   dir: string = officeDir(provider),
 ): Record<string, string> {
   const env = buildOfficeEnv();
-  const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
   return Object.fromEntries(
-    Object.entries({ ...env, [name]: dir }).filter(
+    Object.entries(withProviderFolder(provider, env, dir)).filter(
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );

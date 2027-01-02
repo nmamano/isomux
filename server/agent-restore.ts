@@ -25,6 +25,7 @@ import {
 import { providerDisplayName } from "./agent-auth.ts";
 import type { CeilingAgent, CeilingClamp } from "./member-ceiling.ts";
 import { rmSync } from "fs";
+import { withProviderFolder } from "./provider-folders.ts";
 import { claudeConfigDirOf } from "./provider-skill-links.ts";
 import { join } from "path";
 import { officeAgentHost } from "./agent-host.ts";
@@ -330,10 +331,11 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
           );
           if (claudeSessionRootIsPinnable(userId))
             ensureSessionClaudeConfigDir(p.id, p.lastSessionId, root);
-          restoreEnv = {
-            ...(restoreEnv ?? officeAgentHost().baseEnv()),
-            CLAUDE_CONFIG_DIR: root,
-          };
+          restoreEnv = withProviderFolder(
+            "claude",
+            restoreEnv ?? officeAgentHost().baseEnv(),
+            root,
+          );
         }
         const stored = getBackend(agentType).inspectStoredSession(
           p.lastSessionId,

@@ -13,6 +13,7 @@ import {
 import {
   memberOfficeFolder,
   effectiveProviderDirectory,
+  withProviderFolder,
 } from "./provider-folders.ts";
 import { resolve } from "path";
 import { waitOn, type DeliveryAttempt } from "./delivery-attempt.ts";
@@ -251,7 +252,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       const env = base ?? officeAgentHost().baseEnv();
       const home = codexThreadHome(managed, sessionId, env);
       if (home !== effectiveProviderDirectory("codex", env))
-        base = { ...env, CODEX_HOME: home };
+        base = withProviderFolder("codex", env, home);
     }
     if (provider === "claude" && sessionId) {
       const root = resolveClaudeSessionRoot(
@@ -264,10 +265,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       );
       if (claudeSessionRootIsPinnable(managed.info.userId))
         ensureSessionClaudeConfigDir(managed.info.id, sessionId, root);
-      base = {
-        ...(base ?? officeAgentHost().baseEnv()),
-        CLAUDE_CONFIG_DIR: root,
-      };
+      base = withProviderFolder(
+        "claude",
+        base ?? officeAgentHost().baseEnv(),
+        root,
+      );
     }
     const token = getAgentTokenRaw(managed.info.id);
     if (!token) return base;
@@ -302,8 +304,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       ? officeAccountDir(provider, managed.info.userId)
       : null;
     if (!office) return base;
-    const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-    return { ...(base ?? officeAgentHost().baseEnv()), [name]: office };
+    return withProviderFolder(
+      provider,
+      base ?? officeAgentHost().baseEnv(),
+      office,
+    );
   }
 
   // The Codex home thread `sessionId` resumes from with `env`: the one the
@@ -348,8 +353,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
         ? officeAccountDir(provider, userId)
         : null;
     if (!office) return base;
-    const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-    return { ...(base ?? officeAgentHost().baseEnv()), [name]: office };
+    return withProviderFolder(
+      provider,
+      base ?? officeAgentHost().baseEnv(),
+      office,
+    );
   }
 
   // Fallback to the office sign-in (server/provider-fallback.ts). The state
@@ -1152,17 +1160,16 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     [key: string]: string | undefined;
   } {
     const provider = managed.info.agentType;
-    const env = {
-      ...(buildEnvForUserId(
+    const env =
+      buildEnvForUserId(
         managed.info.userId,
         undefined,
         engineEnvOptions(provider),
-      ) ?? officeAgentHost().baseEnv()),
-    };
+      ) ?? officeAgentHost().baseEnv();
     const folder = turnFolder(managed);
-    if (folder)
-      env[provider === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] = folder;
-    return env;
+    return folder && provider !== "opencode"
+      ? withProviderFolder(provider, env, folder)
+      : { ...env };
   }
 
   // A usage limit stopped the running turn. On the member's own sign-in,

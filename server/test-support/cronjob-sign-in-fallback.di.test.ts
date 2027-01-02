@@ -26,6 +26,7 @@ import {
   formatShortZonedTime,
   formatZonedTime,
 } from "../../shared/time-zone.ts";
+import { localAgentHost, setOfficeAgentHost } from "../agent-host.ts";
 import { STATE_ROOT } from "../config.ts";
 import type { FailureNotice } from "../cronjob-failure-notice.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
@@ -841,6 +842,55 @@ describe("a turn into an old run stays on the run's sign-in", () => {
             env?.[engine === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"],
           ).toBe(dirs[ranOn](engine));
       });
+
+  // Claude Code reads another .claude.json with the variable set, and the MCP
+  // servers of `claude mcp add` are missing (task d1da64f7).
+  it("claude: a run and a follow-up in ~/.claude have no variable, on her own environment and on the office sign-in", async () => {
+    const home = join(STATE_ROOT, "cron-default-home");
+    const before = {
+      HOME: process.env.HOME,
+      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+    };
+    process.env.HOME = home;
+    delete process.env.CLAUDE_CONFIG_DIR;
+    setOfficeAgentHost({ ...localAgentHost, home: () => home });
+    try {
+      const h = makeHarness();
+      h.office.accounts.claude = { dir: join(home, ".claude") };
+      const c = schedules(h);
+      const seen: unknown[] = [];
+      for (const own of [false, true]) {
+        // With her own sign-in, its limit puts the run on the office's.
+        personal.claude = own;
+        if (own)
+          h.office.store.start(aliceId(), "claude", {
+            until: h.office.clock.now() + 9 * HOUR,
+          });
+        const id = c.add(engineJob("claude"));
+        const run = await nextRun(c, id, "claude");
+        await finish(c, id, run);
+        expect(
+          (await c.mgr.sendRunMessage(id, run.id, "more", "Alice")).ok,
+        ).toBe(true);
+        const follow = c.sessionOf(run.id)!;
+        seen.push({
+          fallback: c.mgr.findRun(id, run.id)?.officeFallback === true,
+          run: run.account ?? "none",
+          followUp: [follow.isResume, accountOf(follow) ?? "none"],
+        });
+        await finish(c, id, { id: run.id, session: follow });
+      }
+      expect(seen).toEqual([
+        { fallback: false, run: "none", followUp: [true, "none"] },
+        { fallback: true, run: "none", followUp: [true, "none"] },
+      ]);
+    } finally {
+      setOfficeAgentHost(localAgentHost);
+      for (const [name, value] of Object.entries(before))
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    }
+  });
 
   for (const engine of ["claude", "codex"] as const) {
     it(`${engine}: a limit that stops a follow-up on the member's sign-in starts the fallback`, async () => {

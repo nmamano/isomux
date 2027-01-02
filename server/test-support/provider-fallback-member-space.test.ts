@@ -153,6 +153,9 @@ describe("an isolated member: the office sign-in in her own space", () => {
           before: effective(before.opts.env, engine),
           beforeLogin: before.opts.officeAuth,
           after: effective(after.opts.env, engine),
+          // That Claude folder is the default one of her own home: with the
+          // variable set, her MCP servers would be missing (task d1da64f7).
+          claudeVariable: after.opts.env?.CLAUDE_CONFIG_DIR,
           afterLogin: after.opts.officeAuth === AUTH,
           prepared: rec.before(h, after, engine),
           sameConversation:
@@ -167,6 +170,7 @@ describe("an isolated member: the office sign-in in her own space", () => {
           before: memberDir(engine),
           beforeLogin: undefined,
           after: folder(iso, engine),
+          claudeVariable: engine === "claude" ? undefined : memberDir("claude"),
           // Claude reads its file; only Codex logs in.
           afterLogin: engine === "codex",
           prepared: true,

@@ -46,7 +46,10 @@ import type {
 } from "./backends/types.ts";
 import { engineEnvOptions, type EnvBuildOptions } from "./env-loader.ts";
 import type { FallbackAccount } from "./provider-fallback.ts";
-import { effectiveProviderDirectory } from "./provider-folders.ts";
+import {
+  effectiveProviderDirectory,
+  withProviderFolder,
+} from "./provider-folders.ts";
 import { getUserById } from "./users.ts";
 import type { RunSlots } from "./cronjob-run-slots.ts";
 import type { CronjobManagerDeps } from "./cronjob-manager-deps.ts";
@@ -198,8 +201,11 @@ export function createRunEnvironment(ctx: {
     if (!run.officeFallback || agentType === "opencode") return env;
     const dir = deps.signInFallback?.officeDir(userId, agentType);
     if (!dir) return env;
-    const name = agentType === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-    return { ...(env ?? officeAgentHost().baseEnv()), [name]: dir };
+    return withProviderFolder(
+      agentType,
+      env ?? officeAgentHost().baseEnv(),
+      dir,
+    );
   }
 
   function resolveRunEnvironment(
@@ -265,7 +271,11 @@ export function createRunEnvironment(ctx: {
     );
     if (claudeSessionRootIsPinnable(job?.userId ?? null))
       ensureRunSessionClaudeConfigDir(run.cronjobId, run.id, sessionId, root);
-    return { ...(env ?? officeAgentHost().baseEnv()), CLAUDE_CONFIG_DIR: root };
+    return withProviderFolder(
+      "claude",
+      env ?? officeAgentHost().baseEnv(),
+      root,
+    );
   }
 
   function sessionAccessForRun(run: CronjobRun): SessionAccessOptions {

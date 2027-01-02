@@ -82,7 +82,7 @@ export function isClaudeCodeAuthenticated(env?: {
   const configured = effective.CLAUDE_CONFIG_DIR;
   const configDir = configured?.trim()
     ? configured
-    : join(homedir(), ".claude");
+    : join(hostForEnv(env).home(), ".claude");
   const file = join(configDir, ".credentials.json");
   let stats;
   try {

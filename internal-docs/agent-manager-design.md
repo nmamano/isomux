@@ -21,6 +21,9 @@ The code reads the manager for these behaviors:
   Member variables override office variables. An active personal Claude or
   Codex connection also selects that member's `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME` (`server/env-loader.ts`; `server/provider-homes.ts`).
+  A process on the default folder `~/.claude` gets no `CLAUDE_CONFIG_DIR`
+  unless an env file names that folder: with it set, Claude Code reads another
+  `.claude.json` (`withProviderFolder` in `server/provider-folders.ts`).
 - **Provider-account guidance.** Sign-in checks and sign-in-required cards read
   the manager's provider accounts. The provider card is shown only to the
   manager (`ui/log-view/turn-follow-ups.tsx`).

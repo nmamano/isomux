@@ -416,48 +416,55 @@ describe("claude auth status result", () => {
 describe.skipIf(
   process.platform !== "darwin" || process.env.ISOMUX_TEST_MAC_KEYCHAIN !== "1",
 )("Claude sign-in state from the macOS Keychain", () => {
-  it("sees a Keychain login that has no credentials file", async () => {
-    const dir = tempDir();
-    const service = `Claude Code-credentials-${new Bun.CryptoHasher("sha256")
+  const account = process.env.USER!;
+  const security = (...args: string[]) =>
+    Bun.spawnSync(["security", ...args]).exitCode;
+  const item = (service: string) => ["-a", account, "-s", service];
+  const suffixed = (dir: string) =>
+    `Claude Code-credentials-${new Bun.CryptoHasher("sha256")
       .update(dir)
       .digest("hex")
       .slice(0, 8)}`;
-    const account = process.env.USER!;
-    const secret = JSON.stringify({
-      claudeAiOauth: {
-        accessToken: "sk-ant-oat01-isomux-test",
-        refreshToken: "sk-ant-ort01-isomux-test",
-        expiresAt: 4102444800000,
-        scopes: ["user:inference", "user:profile"],
-      },
-    });
-    const add = Bun.spawnSync([
-      "security",
-      "add-generic-password",
-      "-U",
-      "-a",
-      account,
-      "-s",
-      service,
-      "-w",
-      secret,
-    ]);
-    expect(add.exitCode).toBe(0);
-    try {
-      const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
-      expect(isClaudeCodeAuthenticated(env)).toBe(false);
-      expect(await claudeSignInState(env)).toBe("signed_in");
-    } finally {
-      Bun.spawnSync([
-        "security",
-        "delete-generic-password",
-        "-a",
-        account,
-        "-s",
-        service,
-      ]);
-    }
-  }, 30_000);
+
+  // Where Claude Code keeps the sign-in: with CLAUDE_CONFIG_DIR set, an item
+  // named after that folder; with it unset, the plain item. So a sign-in and
+  // the conversations that use it must name ~/.claude the same way
+  // (withProviderFolder in server/provider-folders.ts, task d1da64f7).
+  for (const [name, service, folder] of [
+    ["with the variable set", suffixed, true],
+    ["with the variable unset", () => "Claude Code-credentials", false],
+  ] as const)
+    it(`sees a Keychain login that has no credentials file, ${name}`, async () => {
+      const dir = tempDir();
+      const env: Record<string, string | undefined> = {
+        ...process.env,
+        CLAUDE_CONFIG_DIR: dir,
+      };
+      if (!folder) delete env.CLAUDE_CONFIG_DIR;
+      // The plain item is the real sign-in of whoever uses this Mac: the
+      // test never writes over one.
+      if (security("find-generic-password", ...item(service(dir))) === 0)
+        throw new Error(`the Keychain already holds ${service(dir)}`);
+      // The enabling condition: signed out before the item is there.
+      expect((await readClaudeAuthStatus(env)).state).toBe("signed_out");
+      const secret = JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "sk-ant-oat01-isomux-test",
+          refreshToken: "sk-ant-ort01-isomux-test",
+          expiresAt: 4102444800000,
+          scopes: ["user:inference", "user:profile"],
+        },
+      });
+      expect(
+        security("add-generic-password", ...item(service(dir)), "-w", secret),
+      ).toBe(0);
+      try {
+        expect(isClaudeCodeAuthenticated(env)).toBe(false);
+        expect(await claudeSignInState(env)).toBe("signed_in");
+      } finally {
+        security("delete-generic-password", ...item(service(dir)));
+      }
+    }, 30_000);
 });
 
 // The provider a Claude refusal line names (task 2bd836d5). The cloud flags

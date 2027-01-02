@@ -31,6 +31,7 @@ import {
 import {
   memberOfficeFolderOwner,
   effectiveProviderDirectory,
+  withProviderFolder,
 } from "./provider-folders.ts";
 import {
   createAccountUsageReader,
@@ -335,10 +336,7 @@ export function officeUsageTarget(provider: ProviderAccountProvider): {
   const dir = effectiveProviderDirectory(provider, env);
   return {
     dir,
-    env:
-      provider === "claude"
-        ? { ...env, CLAUDE_CONFIG_DIR: dir }
-        : { ...env, CODEX_HOME: dir },
+    env: withProviderFolder(provider, env, dir),
   };
 }
 

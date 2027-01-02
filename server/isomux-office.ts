@@ -542,7 +542,7 @@ import {
   officeLoginSync,
   removeLegacyMemberToken,
 } from "./office-login-sync.ts";
-import { memberOfficeFolder } from "./provider-folders.ts";
+import { memberOfficeFolder, withProviderFolder } from "./provider-folders.ts";
 import { SHARE_ROOT } from "./split/roots.ts";
 import {
   createConnectionTester,
@@ -6390,9 +6390,7 @@ function buildExecutorDeps(
       buildEnvForUserId(userId, undefined, { provider }) ??
       officeAgentHost().baseEnv();
     if (!dir) return env;
-    return provider === "claude"
-      ? { ...env, CLAUDE_CONFIG_DIR: dir }
-      : { ...env, CODEX_HOME: dir };
+    return withProviderFolder(provider, env, dir);
   };
   const accountUsage = createAccountUsageService({
     reader: {
