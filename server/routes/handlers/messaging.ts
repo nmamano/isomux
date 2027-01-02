@@ -12,7 +12,10 @@ import type {
 } from "../../messaging/replies.ts";
 
 export interface MessagingDeps {
-  replies: Pick<MessagingRoutesApi, "reply" | "change" | "read" | "routes">;
+  replies: Pick<
+    MessagingRoutesApi,
+    "reply" | "change" | "read" | "routes" | "passOn"
+  >;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -72,6 +75,17 @@ export function messagingHandlers(
           ...(res.messageId ? { messageId: res.messageId } : {}),
         });
       return ok({ askId: res.askId, status: "waiting_for_member" }, 202);
+    },
+
+    "messaging.passOn": async (ctx) => {
+      const body = isObject(ctx.body) ? ctx.body : {};
+      const res = await deps.replies.passOn(
+        agentIdOf(ctx),
+        ctx.params.routeId,
+        { messageId: body.messageId, agentId: body.agentId },
+      );
+      if (!res.ok) return fail(res.status, res.code, res.error);
+      return ok({ status: "passed_on", agentName: res.agentName });
     },
 
     "messaging.edit": async (ctx) =>

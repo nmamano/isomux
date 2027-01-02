@@ -104,6 +104,9 @@ export function messageSources(
   // The connected apps, with what each one knows by itself.
   const found: { id: string; lastAt?: number; others?: number }[] = [];
   const routes: { agentId: string; dead?: unknown }[] = [];
+  // The agents that another agent may pass an email to. They are news only
+  // while a message waits for them.
+  const passedTo = new Set<string>();
 
   const whatsapp = deps.whatsapp.status(userId).state;
   if (whatsapp === "linked" || whatsapp === "dead") {
@@ -143,7 +146,10 @@ export function messageSources(
 
   const gmail = deps.gmail.status(userId);
   if (gmail) {
-    routes.push(...deps.gmail.routes(userId));
+    const rows = deps.gmail.routes(userId);
+    routes.push(...rows);
+    for (const route of rows)
+      for (const agentId of route.passTo ?? []) passedTo.add(agentId);
     found.push({ id: GMAIL_APP, lastAt: gmail.lastEmailAt });
   }
 
@@ -163,12 +169,16 @@ export function messageSources(
         ...(others === undefined ? {} : { others }),
       };
     }),
-    agents: [...agentIds].flatMap((agentId) => {
+    agents: [...agentIds.union(passedTo)].flatMap((agentId) => {
       const stuck = deps.cannotRun(agentId);
       const waiting = summary.waiting[agentId] ?? 0;
       // An error ends with the agent's next message: it counts only while
       // messages wait for one.
-      if (!stuck || (stuck.reason === "agent_error" && waiting === 0))
+      if (
+        !stuck ||
+        (waiting === 0 &&
+          (stuck.reason === "agent_error" || !agentIds.has(agentId)))
+      )
         return [];
       return [{ agentId, ...stuck, waiting }];
     }),

@@ -9,6 +9,7 @@ import type {
   DiscordGuildSeen,
   DiscordRoute,
 } from "../../shared/discord.ts";
+import type { GmailRoute, GmailStatus } from "../../shared/gmail.ts";
 import type { TelegramBot, TelegramRoute } from "../../shared/telegram.ts";
 import type { WhatsAppRoute, WhatsAppStatus } from "../../shared/whatsapp.ts";
 import type { MessageLogSummary } from "./message-log.ts";
@@ -45,6 +46,8 @@ function harness() {
     telegram: null as TelegramBot | null,
     tgRoutes: [] as TelegramRoute[],
     tgChats: [] as { chat: string; lastAt: number }[],
+    gmail: null as GmailStatus | null,
+    gmRoutes: [] as GmailRoute[],
   };
   const only = <T>(userId: string, value: T): T => {
     if (userId !== U) throw new Error(`read of ${userId}`);
@@ -87,7 +90,10 @@ function harness() {
               h.tgChats.map((c) => ({ ...c, type: "group", title: c.chat })),
             ),
         },
-        gmail: { status: () => null, routes: () => [] },
+        gmail: {
+          status: (id) => only(id, h.gmail),
+          routes: (id) => only(id, h.gmRoutes),
+        },
       },
       U,
     );
@@ -324,6 +330,38 @@ describe("the member's message sources", () => {
       { agentId: "failed-waits", reason: "agent_error", waiting: 1 },
       { agentId: "limited", reason: "usage_limit", until: NOW + 5, waiting: 3 },
       { agentId: "out", reason: "signed_out", waiting: 0 },
+    ]);
+  });
+
+  // Task 1afcdfba, part 3: an email that was passed on waits for them.
+  it("an agent that a Gmail route lists, only while a message waits for it, and once when a route of its own names it too", () => {
+    const { h, read } = harness();
+    h.gmail = {
+      connectedAt: 1,
+      keyType: "web",
+      status: { state: "connected" },
+      others: 0,
+    };
+    const route = (id: string, agentId: string, passTo?: string[]) => ({
+      id,
+      name: id,
+      agentId,
+      match: { kind: "sender" as const, value: `${id}.example` },
+      createdAt: 1,
+      ...(passTo ? { passTo } : {}),
+    });
+    h.gmRoutes = [
+      route("g_1", "mail", ["idle", "waits", "both"]),
+      route("g_2", "both"),
+    ];
+    for (const id of ["idle", "waits", "both"])
+      h.stuck[id] = { reason: "signed_out" };
+    h.summary = { ...NOTHING, waiting: { waits: 2 } };
+    expect(
+      read().agents.sort((a, b) => a.agentId.localeCompare(b.agentId)),
+    ).toEqual([
+      { agentId: "both", reason: "signed_out", waiting: 0 },
+      { agentId: "waits", reason: "signed_out", waiting: 2 },
     ]);
   });
 

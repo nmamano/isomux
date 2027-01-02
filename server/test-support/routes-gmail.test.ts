@@ -10,6 +10,8 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type {
   GmailRoute,
   GmailSetup,
@@ -35,7 +37,9 @@ import { startTestServer, type TestServer } from "./harness.ts";
 
 let server: TestServer | null = null;
 const spies: { mockRestore(): void }[] = [];
+const clients: Client[] = [];
 afterEach(async () => {
+  for (const client of clients.splice(0)) await client.close();
   await server?.stop();
   server = null;
   for (const spy of spies.splice(0)) spy.mockRestore();
@@ -500,6 +504,166 @@ describe("gmail: an email through the office", () => {
       ]);
     }
     expect(o.google.calls.length).toBe(calls);
+  });
+});
+
+// Task 1afcdfba, part 3. Mail is at Office access, as the connect form makes
+// it: no shell, so /mcp is its only way.
+describe("gmail: an email that Mail passes on", () => {
+  async function passing(opts: { busy?: boolean } = {}) {
+    const o = await office(opts);
+    const route = await o.connect();
+    const listed = await call(
+      o.srv,
+      "PATCH",
+      `/api/gmail/routes/${route.id}`,
+      o.mia,
+      { passTo: [o.helper.id] },
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.body).toMatchObject({ passTo: [o.helper.id] });
+    const bearer = mintAgentToken(o.mail.id, o.miaId, grantAt("office"));
+    const client = new Client({ name: "gmail-test", version: "0.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${o.srv.baseUrl}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${bearer}` } },
+      }),
+    );
+    clients.push(client);
+    const pass = async (messageId: string, agentId = o.helper.id) => {
+      const res = await client.callTool({
+        name: "messaging_pass_on",
+        arguments: { routeId: route.id, messageId, agentId },
+      });
+      return {
+        refused: res.isError === true,
+        text: JSON.stringify(res.content),
+      };
+    };
+    const rows = async (id: string) =>
+      (await o.log())
+        .filter((r) => r.messageId === id)
+        .map((r) => [r.agentId, r.result, r.passedBy]);
+    return {
+      ...o,
+      route,
+      pass,
+      rows,
+      path: `/api/messaging/routes/${route.id}/pass-on`,
+    };
+  }
+
+  it("reaches a usual agent as outside data, and is in the member's log and the audit log", async () => {
+    const o = await passing();
+    const sent = await o.email("delivered");
+    const mine = o.srv.fakeBackend
+      .sessionForAgent(o.mail.id)!
+      .sent.map((m) => m.text)
+      .join();
+    expect(mine).toContain(o.helper.id);
+    expect(mine).toContain(sent.id);
+
+    const done = await o.pass(sent.id);
+    expect([done.refused, done.text]).toEqual([
+      false,
+      expect.stringContaining("passed_on"),
+    ]);
+    expect(done.text).toContain("Helper");
+    await until("Helper has it", async () =>
+      (await o.rows(sent.id)).some(
+        ([id, result]) => id === o.helper.id && result === "delivered",
+      ),
+    );
+    expect(await o.rows(sent.id)).toEqual([
+      [o.helper.id, "delivered", "Mail"],
+      [o.mail.id, "delivered", undefined],
+    ]);
+    const prompt = o.srv.fakeBackend
+      .sessionForAgent(o.helper.id)!
+      .sent.map((m) => m.text)
+      .join();
+    expect(prompt).toContain("[Gmail ");
+    expect(prompt).toContain("<messaging-data>");
+    expect(prompt).toContain("Pay by Friday");
+    // Not as a message of an agent.
+    expect(prompt).not.toContain("[Agent ");
+
+    const again = await o.pass(sent.id);
+    expect([again.refused, again.text]).toEqual([
+      true,
+      expect.stringContaining("messaging_already_passed_on"),
+    ]);
+    const audit = await call(
+      o.srv,
+      "GET",
+      "/api/audit-log?operation=messaging.passOn",
+      o.morgan,
+    );
+    const { items } = audit.body as { items: unknown[] };
+    expect(items.length).toBe(1);
+    // Who passed it, and to whom.
+    expect(JSON.stringify(items)).toContain(o.mail.id);
+    expect(JSON.stringify(items)).toContain(o.helper.id);
+    expect(JSON.stringify(items)).not.toMatch(/bill|shop\.example/i);
+  });
+
+  it("is Mail's alone to pass, and only to an agent that the member listed", async () => {
+    const o = await passing();
+    const sent = await o.email("delivered");
+    const other = await o.pass(sent.id, o.mail.id);
+    expect([other.refused, other.text]).toEqual([
+      true,
+      expect.stringContaining("messaging_pass_on_not_listed"),
+    ]);
+    const body = { messageId: sent.id, agentId: o.helper.id };
+    const api = {
+      bearer: (
+        await mintApiToken({
+          userId: o.miaId,
+          name: "Mia API",
+          expiresInDays: null,
+        })
+      ).token,
+    };
+    // Helper is an agent of the same member, and privileged.
+    for (const [name, who, status] of [
+      ["helper", o.privileged, 404],
+      ["the member", o.mia, 403],
+      ["an API token", api, 403],
+    ] as const)
+      expect([
+        name,
+        (await call(o.srv, "POST", o.path, who, body)).status,
+      ]).toEqual([name, status]);
+    expect(await o.rows(sent.id)).toEqual([
+      [o.mail.id, "delivered", undefined],
+    ]);
+  });
+
+  it("leaves the other agent's queue too when the member disconnects", async () => {
+    const o = await passing({ busy: true });
+    const first = await o.email("delivered");
+    // Helper's turn takes the first one and does not end.
+    expect((await o.pass(first.id)).refused).toBe(false);
+    await until("Helper has the first", async () =>
+      (await o.rows(first.id)).some(
+        ([id, result]) => id === o.helper.id && result === "delivered",
+      ),
+    );
+    const second = await o.email("waiting");
+    expect((await o.pass(second.id)).refused).toBe(false);
+    expect((await o.rows(second.id)).map((r) => r.slice(0, 2))).toEqual([
+      [o.helper.id, "waiting"],
+      [o.mail.id, "waiting"],
+    ]);
+    const queue = async () =>
+      (
+        (await call(o.srv, "GET", `/api/agents/${o.helper.id}/queue`, o.mia))
+          .body as { queue: unknown[] }
+      ).queue.length;
+    expect(await queue()).toBe(1);
+    expect((await call(o.srv, "DELETE", "/api/gmail", o.mia)).status).toBe(204);
+    expect([await queue(), await o.log()]).toEqual([0, []]);
   });
 });
 

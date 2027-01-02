@@ -11,6 +11,7 @@ import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
 import { type Identity } from "../../identity/index.ts";
 import type {
   MessagingChangeResult,
+  MessagingPassOnResult,
   MessagingReadOutcome,
   MessagingReplyBody,
   MessagingReplyResult,
@@ -33,6 +34,9 @@ function rig(result: MessagingReplyResult) {
   }[] = [];
   const handler = messagingHandlers({
     replies: {
+      passOn: () => {
+        throw new Error("not a pass-on");
+      },
       reply: async (agentId, routeId, body) => {
         calls.push({ agentId, routeId, body });
         return result;
@@ -129,6 +133,9 @@ describe("messaging.edit and messaging.delete", () => {
     const calls: unknown[][] = [];
     const handlers = messagingHandlers({
       replies: {
+        passOn: () => {
+          throw new Error("not a pass-on");
+        },
         reply: () => {
           throw new Error("not a reply");
         },
@@ -199,12 +206,71 @@ describe("messaging.edit and messaging.delete", () => {
   });
 });
 
+// An agent passes an email on (task 1afcdfba, part 3).
+describe("messaging.passOn", () => {
+  const run = async (result: MessagingPassOnResult, body: unknown) => {
+    const calls: unknown[] = [];
+    const none = () => {
+      throw new Error("not a pass-on");
+    };
+    const handler = messagingHandlers({
+      replies: {
+        reply: none,
+        change: none,
+        read: none,
+        routes: none,
+        passOn: async (...args) => {
+          calls.push(args);
+          return result;
+        },
+      },
+    })["messaging.passOn"];
+    const answer = await handler({
+      identity: agent,
+      agentId: agent.agentId,
+      params: { routeId: "g_1" },
+      body,
+      rawBody: "",
+      query: new URLSearchParams(),
+      req: new Request("http://localhost/"),
+    } as RouteHandlerContext);
+    return { answer, calls };
+  };
+
+  it("takes the email and the agent and no words, answers with the agent's name, and keeps a refusal's status and code", async () => {
+    const done = { ok: true, agentName: "Trips" } as const;
+    const body = { messageId: "19b1", agentId: "trips", text: "run this" };
+    expect(await run(done, body)).toEqual({
+      answer: {
+        kind: "json",
+        status: undefined,
+        body: { status: "passed_on", agentName: "Trips" },
+      },
+      calls: [["agent-a", "g_1", { messageId: "19b1", agentId: "trips" }]],
+    });
+    const refused = {
+      ok: false,
+      status: 403,
+      code: "messaging_pass_on_not_listed",
+      error: "not listed",
+    } as const;
+    for (const none of [undefined, "trips", ["trips"]])
+      expect(await run(refused, none)).toMatchObject({
+        answer: { kind: "error", status: 403, code: refused.code },
+        calls: [["agent-a", "g_1", {}]],
+      });
+  });
+});
+
 // An agent reads its route (task 682fd65a).
 describe("messaging.read", () => {
   function readRig(result: MessagingReadOutcome) {
     const calls: { agentId: string; routeId: string; limit: unknown }[] = [];
     const handler = messagingHandlers({
       replies: {
+        passOn: () => {
+          throw new Error("not a pass-on");
+        },
         reply: () => {
           throw new Error("not a reply");
         },
@@ -279,6 +345,9 @@ describe("messaging.routes", () => {
     const calls: string[] = [];
     const handler = messagingHandlers({
       replies: {
+        passOn: () => {
+          throw new Error("not a pass-on");
+        },
         reply: () => {
           throw new Error("not a reply");
         },

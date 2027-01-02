@@ -255,6 +255,7 @@ import {
 } from "./gmail/supervisor.ts";
 import { createGmailRoutes, type GmailRoutes } from "./gmail/routes.ts";
 import { createGoogleApi } from "./gmail/google.ts";
+import { createGmailPassOn } from "./gmail/pass-on.ts";
 import { GMAIL_APP } from "../shared/gmail.ts";
 import { assertMemberOpen } from "./member-removal.ts";
 import { createDiscordInbound } from "./discord/inbound.ts";
@@ -1730,6 +1731,7 @@ export function createManagers(
       rows: (userId) => gmailRoutes.rows(userId),
       check: (userId, route) => gmailRoutes.check(userId, route),
       labelsNow: (userId, labels) => gmailRoutes.labelsNow(userId, labels),
+      passToNow: (userId, route) => gmailRoutes.passToNow(userId, route),
     },
     log: (userId) => inboundLog(userId, GMAIL_APP),
     deliver: (userId, route, text, notes) =>
@@ -1794,6 +1796,16 @@ export function createManagers(
       answer: (entry, input, beforeSend) =>
         telegramReplies.answer(entry, input, beforeSend),
     },
+    gmail: createGmailPassOn({
+      routes: gmailRoutes,
+      // Called at use: a test may stub the office's supervisor.
+      email: (userId, id) => gmailSupervisor.email(userId, id),
+      log: messageLog,
+      deliver: (userId, route, text, notes) =>
+        deliverMessages(GMAIL_APP, GMAIL_APP, { userId, route, text, notes }),
+      memberName: (userId) => getUserById(userId)?.name ?? "the member",
+      agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? agentId,
+    }),
     answered: ({ agentId, routeId, channelId, ...answer }) => {
       const userId =
         discordRoutes.rowMember(agentId, routeId) ??

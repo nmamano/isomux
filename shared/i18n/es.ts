@@ -2350,6 +2350,20 @@ Cosas que puedes hacer por él:
   "integrations.gmail.route.full": "La lista está llena: {max} como máximo.",
   "integrations.gmail.route.missing":
     "{name} no se guardó. Inténtalo de nuevo.",
+  "integrations.gmail.passTo": "Puede pasar correos a",
+  "integrations.gmail.passTo.add": "Añadir un agente",
+  "integrations.gmail.passTo.hint":
+    "El agente elige qué correos pasa, y no puede cambiarlos.",
+  "integrations.gmail.passTo.outOfRooms":
+    "Agente fuera de tus salas. Pide a un propietario de la oficina que lo mueva a una de tus salas o que te dé acceso",
+  "integrations.gmail.passTo.readersOnlyYou":
+    "Solo tú puedes abrir los chats de estos agentes y leer allí los correos.",
+  "integrations.gmail.passTo.readers":
+    "Estos miembros también pueden abrir los chats de estos agentes y leer allí los correos: {names}",
+  "integrations.gmail.passTo.shellWarning":
+    "Agentes con shell: {agents}. Un correo dañino puede hacer que {agent} les pase cualquier correo que haya recibido, y pedirles que ejecuten comandos.",
+  "integrations.gmail.passesTo": "puede pasarlos a {agents}",
+  "integrations.gmail.passedBy": "pasado por {agent}",
   "integrations.gmail.disconnect.goes":
     "Desconectar elimina la clave, esta lista, las filas de Gmail del registro y los correos en espera.",
   "integrations.gmail.disconnect.stays":
@@ -3922,6 +3936,7 @@ Cosas que puedes hacer por él:
   "apiCall.messaging.reply": "Responder en una app de mensajería",
   "apiCall.messaging.edit": "Editar un mensaje de una app de mensajería",
   "apiCall.messaging.delete": "Eliminar un mensaje de una app de mensajería",
+  "apiCall.messaging.passOn": "Pasar un correo a otro agente",
   "apiCall.messaging.read": "Leer un chat de una app de mensajería",
   "apiCall.messaging.routes": "Ver rutas de apps de mensajería",
   "apiCall.messaging.log": "Leer el registro de apps de mensajería",

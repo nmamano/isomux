@@ -410,7 +410,7 @@ function useOutcome(): (item: MessageLogItem) => {
 }
 
 function LogRow({ item }: { item: MessageLogItem | null }) {
-  const { t, language } = useI18n();
+  const { t, rich, language } = useI18n();
   const { agents, isMobile } = useAppState();
   const openLink = useContext(OfficeLinkOpener);
   const outcomeOf = useOutcome();
@@ -499,6 +499,14 @@ function LogRow({ item }: { item: MessageLogItem | null }) {
             {result}
           </span>
           {reason !== null && ` · ${reason}`}
+          {item.passedBy !== undefined && (
+            <span data-message-log-passed-by={item.passedBy}>
+              {" · "}
+              {rich("integrations.gmail.passedBy", {
+                agent: <span {...noTranslate()}>{item.passedBy}</span>,
+              })}
+            </span>
+          )}
         </>
       }
       go={

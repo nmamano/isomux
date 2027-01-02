@@ -282,6 +282,7 @@ export interface SaveCalls {
     name: string;
     agentId: string;
     match: GmailMatch;
+    passTo?: string[];
   }): Promise<void>;
 }
 
@@ -325,7 +326,11 @@ export async function saveGmailChoice(
     names,
   }: {
     agent: AgentPick;
-    routes: readonly { name: string; match: GmailMatch }[];
+    routes: readonly {
+      name: string;
+      match: GmailMatch;
+      passTo?: string[];
+    }[];
     // The names of the agents that the member sees.
     names: readonly string[];
   },
@@ -348,8 +353,8 @@ export async function saveGmailChoice(
       }
     }
     if (agentId !== null)
-      for (const { name, match } of routes) {
-        await calls.makeRoute({ name, agentId, match });
+      for (const route of routes) {
+        await calls.makeRoute({ ...route, agentId });
         saved++;
       }
   } catch {

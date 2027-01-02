@@ -258,8 +258,25 @@ export interface MessagingAppReplies {
 export type MessagingReadOutcome =
   ({ ok: true } & MessagingReadResult) | MessagingReplyFailure;
 
+// The fields of a pass-on, unchecked.
+export interface MessagingPassOnBody {
+  messageId?: unknown;
+  agentId?: unknown;
+}
+
+export type MessagingPassOnResult =
+  { ok: true; agentName: string } | MessagingReplyFailure;
+
+export interface MessagingAppPassOn {
+  passOn(
+    agentId: string,
+    routeId: string,
+    body: MessagingPassOnBody,
+  ): Promise<MessagingPassOnResult>;
+}
+
 export interface MessagingRoutesApi
-  extends MessagingAppReplies, MessagingAppChanges {
+  extends MessagingAppReplies, MessagingAppChanges, MessagingAppPassOn {
   // The agent's own live routes in every app, WhatsApp first.
   routes(agentId: string): MessagingRouteListed[];
   // limit is the raw query value, undefined when absent.
@@ -276,6 +293,7 @@ export interface MessagingRepliesDeps {
   };
   discord: MessagingAppReplies & MessagingAppChanges;
   telegram: MessagingAppReplies & MessagingAppChanges;
+  gmail: MessagingAppPassOn;
   // The app of the route when it is the agent's own (same member, the
   // route's agent), else null.
   routeApp(
@@ -404,6 +422,19 @@ export function createMessagingReplies(
             "a WhatsApp message cannot be edited or deleted here: it went out from the member's number, so they can change it on their phone",
         };
       return deps[app].change(agentId, routeId, change);
+    },
+
+    async passOn(agentId, routeId, body) {
+      const app = deps.routeApp(agentId, routeId);
+      if (app === null) return notFound;
+      if (app !== "gmail")
+        return {
+          ok: false,
+          status: 400,
+          code: "messaging_pass_on_unsupported",
+          error: "only an email of a Gmail route can be passed on",
+        };
+      return deps.gmail.passOn(agentId, routeId, body);
     },
 
     // A draft carries its app. Discord and Telegram answer their own; every

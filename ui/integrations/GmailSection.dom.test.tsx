@@ -768,12 +768,16 @@ describe("gmail: the mailbox", () => {
   });
 
   it("is disconnected on the second press, after it said what goes", async () => {
-    const o = fakeOffice({ gmail: mailbox(), gmRoutes: [gmRoute()] });
+    const o = fakeOffice({
+      gmail: mailbox(),
+      gmRoutes: [gmRoute({ passTo: ["sh"] })],
+    });
     const s = await show();
     await s.click('[data-message-source-manage="gmail"]');
-    expect(s.at("[data-gmail-disconnect-note]").textContent).toContain(
-      "Agent a1",
-    );
+    // The emails stay in the chats of both, also of the one that only got
+    // them from the other.
+    const note = s.at("[data-gmail-disconnect-note]").textContent;
+    for (const name of ["Agent a1", "Agent sh"]) expect(note).toContain(name);
     await s.click("[data-gmail-disconnect]");
     expect(asked(o)).toEqual([]);
     await s.click("[data-gmail-disconnect]");

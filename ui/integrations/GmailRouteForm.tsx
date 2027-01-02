@@ -16,6 +16,7 @@ import {
   type GmailLabel,
   type GmailMatch,
   type GmailRoute,
+  type GmailRouteListed,
   type GmailRouteUpdateReq,
   type GmailTab,
 } from "../../shared/gmail.ts";
@@ -35,6 +36,7 @@ import {
   useGmailSetup,
   type MadeAgent,
 } from "./gmail-agent.tsx";
+import { PassToField, usePassTo } from "./gmail-pass-to.tsx";
 import { Field, FormButtons, errorText, hintText, input } from "./kit.tsx";
 import { ConfirmButton } from "./message-parts.tsx";
 
@@ -70,7 +72,7 @@ export function GmailRouteForm({
   reload,
   onClose,
 }: {
-  editing: GmailRoute | null;
+  editing: GmailRouteListed | null;
   draft: RouteDraft | null;
   routes: GmailRoute[];
   made: MadeAgent | null;
@@ -120,6 +122,7 @@ export function GmailRouteForm({
       : (draft?.agent ?? (newest ? { kind: "agent", agentId: newest } : null)),
     made,
   );
+  const passTo = usePassTo(editing, agent.value);
 
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<SaveFailure | null>(null);
@@ -176,7 +179,15 @@ export function GmailRouteForm({
       const { agentId, missing, noModel } = await saveGmailChoice(
         {
           agent: agent.pick,
-          routes: editing ? [] : [{ name: name.trim(), match: next }],
+          routes: editing
+            ? []
+            : [
+                {
+                  name: name.trim(),
+                  match: next,
+                  ...(passTo.ids.length > 0 ? { passTo: passTo.ids } : {}),
+                },
+              ],
           names: agents.map((a) => a.name),
         },
         calls,
@@ -189,6 +200,7 @@ export function GmailRouteForm({
         name: name.trim(),
         agentId,
         match: next,
+        passTo: passTo.ids,
       };
       await apiFetch("PATCH", `/api/gmail/routes/${editing.id}`, update);
       return null;
@@ -317,6 +329,7 @@ export function GmailRouteForm({
       </Field>
       <AgentField choice={agent} answer={answer} />
       <AgentNotes choice={agent} answer={answer} />
+      <PassToField choice={passTo} agent={agent} answer={answer} />
       <FormButtons
         ready={ready}
         busy={busy}

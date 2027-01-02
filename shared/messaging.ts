@@ -66,6 +66,20 @@ export type MessagingChangeAccepted =
   | { askId: string; status: "waiting_for_member" }
   | { status: "edited" | "deleted"; messageId: string };
 
+// An agent passes an email of its Gmail route on, unchanged, to an agent that
+// the member listed on the route (POST /api/messaging/routes/:routeId/pass-on).
+export interface MessagingPassOnReq {
+  // The email's `id` in the delivery.
+  messageId: string;
+  agentId: string;
+}
+
+// passed_on: the email is in the other agent's queue.
+export interface MessagingPassOnAccepted {
+  status: "passed_on";
+  agentName: string;
+}
+
 // The change an ask waits for the member's yes on.
 export interface MessagingChangeDraft {
   // "edit" or "delete". A later release may write another kind: it loads,

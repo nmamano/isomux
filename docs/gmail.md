@@ -18,13 +18,19 @@ Then sign in with Google. Isomux reads the mailbox every 5 minutes, starting now
 
 If your office has no https address, the form asks for a Desktop key. After the sign-in, your browser stops on a page that does not open: paste its address into the form.
 
+## Pass emails on
+
+Under **Edit** of an entry you can list up to 10 agents that its agent may pass emails to. The agent chooses which emails, and Isomux sends each one unchanged. Your log shows who passed it on.
+
+A harmful email can make the agent pass any email it got to an agent on the list, a login code too. List an agent with a shell only if you accept that.
+
 ## Work accounts
 
 A company's Google admin can refuse the key, or make Google hold back email from outside the company. Ask them to allow your key.
 
 ## Who can read the emails
 
-Everyone who can open the agent's room can read the emails in its chat. The form names them. Anyone can send you email and forge the sender, so an agent with a shell is a risk.
+Everyone who can open the agent's room can read the emails in its chat, and the same goes for an agent that gets an email passed on. The form names them. Anyone can send you email and forge the sender, so an agent with a shell is a risk.
 
 ## Disconnect
 

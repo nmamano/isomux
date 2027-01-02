@@ -41,10 +41,11 @@ function harness() {
   const calls: string[] = [];
   // Routes by caller: agent-a owns d_1 (Discord), r_1 (WhatsApp) and t_1
   // (Telegram).
-  const own: Record<string, "whatsapp" | "discord" | "telegram"> = {
+  const own: Record<string, "whatsapp" | "discord" | "telegram" | "gmail"> = {
     "agent-a d_1": "discord",
     "agent-a r_1": "whatsapp",
     "agent-a t_1": "telegram",
+    "agent-a g_1": "gmail",
   };
   const replies = createMessagingReplies({
     whatsapp: {
@@ -56,6 +57,14 @@ function harness() {
     },
     discord: fakeApp("discord", calls),
     telegram: fakeApp("telegram", calls),
+    gmail: {
+      passOn: async (agentId, routeId, body) => {
+        calls.push(
+          `gmail.passOn ${agentId} ${routeId} ${JSON.stringify(body)}`,
+        );
+        return { ok: true, agentName: "Trips" };
+      },
+    },
     routeApp: (agentId, routeId) => {
       calls.push(`routeApp ${agentId} ${routeId}`);
       return own[`${agentId} ${routeId}`] ?? null;
@@ -132,6 +141,31 @@ describe("messaging replies: the dispatch", () => {
     expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual([
       `discord.change agent-a d_1 ${JSON.stringify(change)}`,
       `telegram.change agent-a t_1 ${JSON.stringify(change)}`,
+    ]);
+  });
+
+  // Task 1afcdfba, part 3.
+  it("a pass-on goes to Gmail as sent; another app has none, and a route that is not the caller's is the 404 first", async () => {
+    const { calls, replies } = harness();
+    const body = { messageId: "19b1", agentId: 5 };
+    expect(await replies.passOn("agent-a", "g_1", body)).toEqual({
+      ok: true,
+      agentName: "Trips",
+    });
+    for (const [agentId, routeId, status, code] of [
+      ["agent-a", "d_1", 400, "messaging_pass_on_unsupported"],
+      ["agent-a", "r_1", 400, "messaging_pass_on_unsupported"],
+      ["agent-a", "t_1", 400, "messaging_pass_on_unsupported"],
+      ["agent-b", "g_1", 404, "not_found"],
+      ["agent-b", "d_1", 404, "not_found"],
+    ] as const)
+      expect([
+        agentId,
+        routeId,
+        await replies.passOn(agentId, routeId, body),
+      ]).toMatchObject([agentId, routeId, { ok: false, status, code }]);
+    expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual([
+      `gmail.passOn agent-a g_1 ${JSON.stringify(body)}`,
     ]);
   });
 

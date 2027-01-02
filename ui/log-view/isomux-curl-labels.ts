@@ -326,6 +326,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/messaging/routes/*/messages", "apiCall.messaging.reply"],
   ["PATCH", "/api/messaging/routes/*/messages/*", "apiCall.messaging.edit"],
   ["DELETE", "/api/messaging/routes/*/messages/*", "apiCall.messaging.delete"],
+  ["POST", "/api/messaging/routes/*/pass-on", "apiCall.messaging.passOn"],
   ["GET", "/api/messaging/routes/*/messages", "apiCall.messaging.read"],
   ["GET", "/api/messaging/routes", "apiCall.messaging.routes"],
   ["GET", "/api/me/view", "apiCall.rooms.readOwnView"],

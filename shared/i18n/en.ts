@@ -2290,6 +2290,20 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.gmail.route.taken": "These emails are already on the list.",
   "integrations.gmail.route.full": "The list is full: {max} at most.",
   "integrations.gmail.route.missing": "{name} was not saved. Try again.",
+  "integrations.gmail.passTo": "May pass emails on to",
+  "integrations.gmail.passTo.add": "Add an agent",
+  "integrations.gmail.passTo.hint":
+    "The agent chooses which emails, and cannot change them.",
+  "integrations.gmail.passTo.outOfRooms":
+    "Agent outside your rooms. Ask an office owner to move it to one of yours or give you access",
+  "integrations.gmail.passTo.readersOnlyYou":
+    "Only you can open the chats of these agents and read the emails there.",
+  "integrations.gmail.passTo.readers":
+    "These members can also open the chats of these agents and read the emails there: {names}",
+  "integrations.gmail.passTo.shellWarning":
+    "Agents with a shell: {agents}. A harmful email can make {agent} pass them any email it got, and ask them to run commands.",
+  "integrations.gmail.passesTo": "may pass on to {agents}",
+  "integrations.gmail.passedBy": "passed on by {agent}",
   "integrations.gmail.disconnect.goes":
     "Disconnect deletes the key, this list, the Gmail rows of the log and the emails that wait.",
   "integrations.gmail.disconnect.stays":
@@ -3790,6 +3804,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.messaging.reply": "Reply in a messaging app",
   "apiCall.messaging.edit": "Edit a messaging app message",
   "apiCall.messaging.delete": "Delete a messaging app message",
+  "apiCall.messaging.passOn": "Pass an email on",
   "apiCall.messaging.read": "Read a messaging app chat",
   "apiCall.messaging.routes": "List messaging app routes",
   "apiCall.messaging.log": "Read the messaging app log",

@@ -172,6 +172,14 @@ describe("messages: the log", () => {
       gmRoutes: [gmRoute()],
       log: () => ({
         items: [
+          logItem(3, {
+            ...gmail,
+            agentId: "a2",
+            agentName: "Trips",
+            passedBy: "<b>Mail</b>",
+            result: "refused",
+            reason: "queue_full",
+          }),
           logItem(2, {
             ...gmail,
             sender: "<b>Ana</b> <ana@shop.example>",
@@ -200,6 +208,13 @@ describe("messages: the log", () => {
     expect(
       s.at('[data-message-log-row="1"] [data-message-log-sender]').textContent,
     ).toBe("bare@shop.example");
+    // Passed on by an agent: in the row of the one that got it alone.
+    expect(
+      s.values("[data-message-log-passed-by]", "data-message-log-passed-by"),
+    ).toEqual(["<b>Mail</b>"]);
+    const passed = s.at('[data-message-log-row="3"]');
+    for (const name of ["Trips", "<b>Mail</b>"])
+      expect(passed.textContent).toContain(name);
   });
 
   it("names Gmail's own limit of days for a gap", async () => {

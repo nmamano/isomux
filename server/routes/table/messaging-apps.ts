@@ -16,6 +16,8 @@ import type {
 import type {
   MessagingChangeAccepted,
   MessagingEditReq,
+  MessagingPassOnAccepted,
+  MessagingPassOnReq,
   MessagingReplyAccepted,
   MessagingReadResult,
   MessagingReplyReq,
@@ -47,6 +49,7 @@ import type {
   GmailLabel,
   GmailRoute,
   GmailRouteCreateReq,
+  GmailRouteListed,
   GmailRouteUpdateReq,
   GmailSignInReq,
   GmailSetup,
@@ -171,6 +174,20 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
+  }),
+  // The agent of a Gmail route passes an email on to an agent that the member
+  // listed on it. Only the route's agent: any other agent gets 404.
+  defineRoute<MessagingPassOnReq, MessagingPassOnAccepted>({
+    opId: "messaging.passOn",
+    audit: {
+      owner: "executor",
+      targets: selectedTargets({ body: ["agentId"] }),
+    },
+    method: "POST",
+    path: "/api/messaging/routes/:routeId/pass-on",
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
+    tokenArea: { area: "asks", level: "write" },
+    emits: ["log_entry", "agent_updated"],
   }),
   // An agent lists its own live routes, in every messaging app.
   defineRoute<void, MessagingRoutesResult>({
@@ -376,7 +393,7 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
-  defineRoute<void, GmailRoute[]>({
+  defineRoute<void, GmailRouteListed[]>({
     opId: "gmailRoutes.list",
     method: "GET",
     path: "/api/gmail/routes",

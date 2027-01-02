@@ -9,7 +9,7 @@ const NO_OTHER_NAME =
 // ../messaging/changes.test.ts.
 const WHATSAPP_ROUTE = {
   status: 400,
-  why: "a WhatsApp message is never changed; the route is read first",
+  why: "WhatsApp changes no message and passes none on; the route is read first",
 };
 
 export const CONNECTION_ROWS: Record<string, RequestRow> = {
@@ -77,6 +77,17 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
       "privileged agent": WHATSAPP_ROUTE,
     },
   },
+  // The walk's route is a WhatsApp one; server/gmail/pass-on.test.ts has the
+  // ids of a Gmail one.
+  "messaging.passOn": {
+    own: {
+      agent: WHATSAPP_ROUTE,
+      "privileged agent": WHATSAPP_ROUTE,
+    },
+    theirs: { agentId: WHATSAPP_ROUTE },
+    provenBy: { agentId: "../gmail/pass-on.test.ts" },
+    body: async (b) => ({ messageId: "19b1", agentId: await b.make("agent") }),
+  },
   "telegramRoutes.create": {
     theirs: { agentId: { status: 400, why: "the agent of another member" } },
 
@@ -92,7 +103,10 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
     body: async (b) => ({ agentId: await b.make("agent") }),
   },
   "gmailRoutes.create": {
-    theirs: { agentId: { status: 400, why: "the agent of another member" } },
+    theirs: {
+      agentId: { status: 400, why: "the agent of another member" },
+      "passTo[]": { status: 400, why: "the agent of another member" },
+    },
 
     // The route that is there already comes with a mailbox.
     body: async (b) => {
@@ -101,13 +115,20 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
         name: "walk",
         agentId: await b.make("agent"),
         match: { kind: "sender", value: `${fresh("walk")}.example` },
+        passTo: [await b.make("agent")],
       };
     },
   },
   "gmailRoutes.update": {
-    theirs: { agentId: { status: 400, why: "the agent of another member" } },
+    theirs: {
+      agentId: { status: 400, why: "the agent of another member" },
+      "passTo[]": { status: 400, why: "the agent of another member" },
+    },
 
-    body: async (b) => ({ agentId: await b.make("agent") }),
+    body: async (b) => ({
+      agentId: await b.make("agent"),
+      passTo: [await b.make("agent")],
+    }),
   },
   "discordRoutes.create": {
     provenBy: {

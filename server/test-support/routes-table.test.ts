@@ -676,6 +676,12 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["self:affordance"],
     emits: ["ask_upserted", "others_ask_upserted"],
   },
+  // An email to an agent that the member listed (task 1afcdfba): it starts a
+  // turn there. The handler refuses every other agent with 404.
+  "messaging.passOn": {
+    caps: ["self:affordance"],
+    emits: ["log_entry", "agent_updated"],
+  },
   // The row's own agent reads its chat (task 682fd65a); the handler refuses
   // every other agent with 404.
   "messaging.read": { caps: ["self:affordance"], emits: [] },

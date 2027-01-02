@@ -6,7 +6,11 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GmailKeyType, GmailMatch } from "../../shared/gmail.ts";
+import type {
+  GmailKeyType,
+  GmailMatch,
+  GmailRoute,
+} from "../../shared/gmail.ts";
 import type { GapReason, RefusedReason } from "../../shared/message-log.ts";
 import { createGoogleApi } from "../gmail/google.ts";
 import { createGmailRoutes, type GmailRoutes } from "../gmail/routes.ts";
@@ -70,6 +74,8 @@ export class GmailBench {
   // The agents whose queue refuses a delivery.
   readonly full = new Set<string>();
   readonly gone = new Set<string>();
+  // The agents that another member manages now.
+  readonly theirs = new Set<string>();
   // A member who is being removed.
   closed = false;
   origin: string | null = "https://office.example.com";
@@ -78,6 +84,10 @@ export class GmailBench {
   onForget: (() => void) | null = null;
   // Runs when a delivery is handed over.
   onDeliver: (() => void) | null = null;
+  // Takes the deliveries in place of the list `delivered`.
+  hand:
+    | ((route: GmailRoute, text: string, notes: MessageNote[]) => boolean)
+    | null = null;
   supervisor: GmailSupervisor;
   readonly routes: GmailRoutes;
 
@@ -93,7 +103,11 @@ export class GmailBench {
       agent: (agentId) =>
         this.gone.has(agentId)
           ? null
-          : { userId: SAM, access: "office", name: agentId },
+          : {
+              userId: this.theirs.has(agentId) ? "u-ned" : SAM,
+              access: "office",
+              name: agentId,
+            },
       isOfficeOwner: () => false,
       memberReachesAgentRoom: () => true,
       onChange: () => {},
@@ -126,6 +140,7 @@ export class GmailBench {
         rows: (userId) => this.routes.rows(userId),
         check: (userId, route) => this.routes.check(userId, route),
         labelsNow: (userId, labels) => this.routes.labelsNow(userId, labels),
+        passToNow: (userId, route) => this.routes.passToNow(userId, route),
       },
       log: () => ({
         waiting: () => {},
@@ -147,6 +162,7 @@ export class GmailBench {
       }),
       deliver: (_userId, route, text, notes) => {
         this.onDeliver?.();
+        if (this.hand) return this.hand(route, text, notes);
         if (this.full.has(route.agentId)) return false;
         this.delivered.push({
           agentId: route.agentId,

@@ -844,6 +844,9 @@ const FIXED_TOOLS = [
   "messaging_reply",
   "messaging_edit",
   "messaging_delete",
+  // An email of its Gmail route, to an agent that the member listed (task
+  // 1afcdfba): the only way from such an agent to one with a shell.
+  "messaging_pass_on",
   "messaging_read",
   "messaging_routes",
   // The message log (task eea114cc): these agents have no shell for the route.

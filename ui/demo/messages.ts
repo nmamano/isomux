@@ -70,6 +70,7 @@ let gmailRoutes: GmailRoute[] = [
     name: "Primary",
     agentId: "demo-assistant",
     match: { kind: "tab", tab: "primary" },
+    passTo: ["demo-trips"],
     createdAt: ago(5 * DAY),
   },
   {
@@ -322,6 +323,23 @@ const log: MessageLogItem[] = [
   row(58, "r_demo0002", { result: "context" }),
   row(63, "r_demo0002", { result: "delivered" }),
   email(72, "g_demo0001", "Priya Nair <priya@example.com>", "Your invoice"),
+  {
+    ...email(
+      96,
+      "g_demo0001",
+      "Skyline Air <bookings@skyline-air.example>",
+      "Your flight times have changed",
+    ),
+    agentId: "demo-trips",
+    agentName: "Trips",
+    passedBy: "Assistant",
+  },
+  email(
+    96,
+    "g_demo0001",
+    "Skyline Air <bookings@skyline-air.example>",
+    "Your flight times have changed",
+  ),
   row(121, "t_demo0001", { result: "delivered", answer: "approved" }),
   row(186, "d_demo0002", { result: "skipped", reason: "no_mention" }),
   row(247, "d_demo0001", { result: "delivered", answer: "sent" }),

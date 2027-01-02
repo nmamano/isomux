@@ -92,10 +92,10 @@ function parseFinish(body: unknown): URLSearchParams | null {
 }
 
 // The fields of a route body with their types checked; the routes module
-// checks the match itself.
+// checks the match and the list itself.
 function parseRoute(body: unknown): GmailRouteUpdateReq | null {
   if (!isObject(body)) return null;
-  const { name, agentId, match } = body;
+  const { name, agentId, match, passTo } = body;
   if (
     (name !== undefined && typeof name !== "string") ||
     (agentId !== undefined && typeof agentId !== "string")
@@ -107,6 +107,9 @@ function parseRoute(body: unknown): GmailRouteUpdateReq | null {
     ...(match === undefined
       ? {}
       : { match: match as GmailRouteCreateReq["match"] }),
+    ...(passTo === undefined
+      ? {}
+      : { passTo: passTo as GmailRouteUpdateReq["passTo"] }),
   };
 }
 

@@ -72,6 +72,79 @@ describe("message log: the sender and the subject of an email", () => {
   });
 });
 
+// Task 1afcdfba, part 3.
+describe("message log: an email that was passed on", () => {
+  const FIRST = { ...GMAIL, agentId: "mail", agentName: "Mail" };
+  const SECOND = { ...GMAIL, agentId: "trips", agentName: "Trips" };
+  const passed = { ...EMAIL, place: "pass:trips", passedBy: "Mail" };
+
+  it("has a row of its own, with its own outcome and who passed it on, in every read", () => {
+    const { log } = testMessageLog();
+    log.settle([log.handOver(FIRST, [note("19b1", EMAIL)])], {
+      to: "delivered",
+    });
+    log.settle([log.handOver(SECOND, [note("19b1", passed)])], {
+      to: "refused",
+      reason: "queue_full",
+    });
+    for (const own of [{}, { linkOf: () => undefined }]) {
+      const items = log.list({
+        scopes: [{ kind: "member", userId: U }],
+        limit: 10,
+        ...own,
+      }).items;
+      expect(
+        items.map((i) => [i.agentName, i.messageId, i.result, i.passedBy]),
+      ).toEqual([
+        ["Trips", "19b1", "refused", "Mail"],
+        ["Mail", "19b1", "delivered", undefined],
+      ]);
+      expect("passedBy" in items[1]).toBe(false);
+    }
+    // A second try has the name that the agent has then.
+    log.handOver(SECOND, [note("19b1", { ...passed, passedBy: "Post" })]);
+    expect(
+      rowsOf(log, U).map((i) => [i.agentName, i.result, i.passedBy]),
+    ).toEqual([
+      ["Trips", "waiting", "Post"],
+      ["Mail", "delivered", undefined],
+    ]);
+  });
+
+  it("is found by its place and key, of this member and source alone", () => {
+    const { log } = testMessageLog();
+    log.handOver(FIRST, [note("19b1", { ...EMAIL, at: 7 })]);
+    log.settle([log.handOver(SECOND, [note("19b1", { ...passed, at: 7 })])], {
+      to: "delivered",
+    });
+    const first = note("19b1").place;
+    expect(log.find(U, GMAIL_APP, first, "19b1")).toEqual({
+      routeId: "g_1",
+      agentId: "mail",
+      result: "waiting",
+      at: 7,
+      ...EMAIL,
+    });
+    expect(log.find(U, GMAIL_APP, "pass:trips", "19b1")).toMatchObject({
+      agentId: "trips",
+      result: "delivered",
+    });
+    for (const [userId, source, place, key] of [
+      ["u-bob", GMAIL_APP, first, "19b1"],
+      [U, "telegram:555", first, "19b1"],
+      [U, GMAIL_APP, "pass:mail", "19b1"],
+      [U, GMAIL_APP, first, "19b"],
+    ])
+      expect([
+        userId,
+        source,
+        place,
+        key,
+        log.find(userId, source, place, key),
+      ]).toEqual([userId, source, place, key, null]);
+  });
+});
+
 it("message log: the end of a source deletes its rows alone, and its late outcomes write none", () => {
   const { db, log } = testMessageLog();
   const ref = log.handOver(GMAIL, [note("19b1", EMAIL)]);
@@ -114,6 +187,7 @@ it("message log: a database of an older release keeps its rows and takes an emai
     ).map((c) => c.name);
     expect(columns).toContain("sender");
     expect(columns).toContain("subject");
+    expect(columns).toContain("passed_by");
     expect(
       db.query("SELECT message_id, result, sender FROM message_log").all(),
     ).toEqual([{ message_id: "1", result: "delivered", sender: null }]);

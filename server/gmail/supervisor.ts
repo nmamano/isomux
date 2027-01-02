@@ -30,7 +30,11 @@ import type {
 } from "../messaging/message-log.ts";
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
-import { buildGmailBlocks, cleanEmailText } from "./block.ts";
+import {
+  buildGmailBlocks,
+  cleanEmailText,
+  type GmailPassToAgent,
+} from "./block.ts";
 import {
   GMAIL_SCOPE,
   GOOGLE_AUTH_URL,
@@ -102,6 +106,7 @@ export interface GmailSupervisorDeps {
       route: GmailRoute,
     ): GmailRouteProblem | null | PolicyFailure;
     labelsNow(userId: string, labels: readonly GmailLabel[] | null): void;
+    passToNow(userId: string, route: GmailRoute): GmailPassToAgent[];
   };
   log?(userId: string): InboundLog<GmailRoute> & GapLog<GmailRoute>;
   // Queues one block to the route's agent; false when the agent refused it.
@@ -148,6 +153,12 @@ export interface GmailSupervisor {
   // own, used once. It replaces the mailbox only when all went well.
   finish(userId: string, query: URLSearchParams): Promise<GmailSignInResult>;
   labels(userId: string): Promise<GmailLabel[]>;
+  // One email as it is at Google now, for a pass-on. "no_contact": no mailbox
+  // that works, a pause, a limit of Google, or no answer.
+  email(
+    userId: string,
+    id: string,
+  ): Promise<GmailEmail | "gone" | "no_contact">;
   // Deletes the key, the routes, the position and the log rows at once, then
   // ends the sign-in at Google; a failure there is only reported.
   disconnect(userId: string): void;
@@ -166,7 +177,7 @@ const THREAD_HITS = 5;
 const TOKEN_MARGIN_MS = 60_000;
 const SEARCH_REQUESTS = 10;
 // The log's place of an email: an email has one row, whatever its route.
-const PLACE = "mail";
+export const GMAIL_PLACE = "mail";
 
 const DEAD_TEXT: Record<GmailDeadReason, string> = {
   signed_out:
@@ -611,7 +622,7 @@ export function createGmailSupervisor(
     for (const [routeId, items] of byRoute) {
       const emails = items.map((i) => i.email);
       const noteOf = (email: GmailEmail): MessageNote => ({
-        place: PLACE,
+        place: GMAIL_PLACE,
         key: email.id,
         messageId: email.id,
         at: email.receivedAt,
@@ -648,6 +659,10 @@ export function createGmailSupervisor(
         emails,
         reservedChars:
           formatMessagingSenderPrefix(GMAIL_APP, route.name).length + 1,
+        passTo: {
+          routeId,
+          agents: deps.routes.passToNow(userId, route),
+        },
       });
       for (const block of blocks) {
         assertLive(c);
@@ -991,6 +1006,25 @@ export function createGmailSupervisor(
         if (err instanceof GoogleError && isDeadKind(err.kind))
           die(c, err.kind);
         throw err;
+      }
+    },
+
+    // With no wait for a limit: the timer is that of the next check.
+    async email(userId, id) {
+      const c = connections.get(userId);
+      if (!c || !live(c) || isDead(c) || requestsToday(c) >= GMAIL_DAY_REQUESTS)
+        return "no_contact";
+      try {
+        return (
+          (await unlessGone(
+            caller(c)(1, (token) => google.getMessage(token, id)),
+          )) ?? "gone"
+        );
+      } catch (err) {
+        if (!(err instanceof GoogleError)) {
+          if (!(err instanceof Ended)) deps.onError?.(userId, err);
+        } else if (isDeadKind(err.kind)) die(c, err.kind);
+        return "no_contact";
       }
     },
 

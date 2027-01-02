@@ -46,9 +46,15 @@
 //   name="gmailRouteName"
 //   data-gmail-route-conflict=<taken|full>
 //   data-gmail-route-delete=<id>
+//   name="gmailPassTo"               adds an agent to the list of the form
+//   data-gmail-pass-to=<id>          an agent on the list, with
+//   data-gmail-pass-to-remove=<id>   its button, and
+//   data-gmail-pass-to-problem=<id>  why it gets no email now
+//   data-gmail-pass-to-readers       who can open the chats of these agents
+//   data-gmail-pass-to-shell         some of them have a shell
 // Needs attention: the row's id is "gmail", with data-gmail-sign-in-again or
 // data-gmail-new-key. The log: data-message-log-sender (its title is the
-// address) and data-message-log-subject.
+// address), data-message-log-subject and data-message-log-passed-by=<name>.
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api.ts";
@@ -62,7 +68,7 @@ import {
   GMAIL_APP,
   type GmailHeldBack,
   type GmailMatch,
-  type GmailRoute,
+  type GmailRouteListed,
   type GmailSignInError,
 } from "../../shared/gmail.ts";
 import {
@@ -134,7 +140,7 @@ export function GmailSection({
   setOpen,
   known,
 }: SectionProps & {
-  routes: Answer<GmailRoute[]>;
+  routes: Answer<GmailRouteListed[]>;
   // The state could not be read.
   failed: boolean;
   // How a sign-in that left the page ended, when it just came back.
@@ -440,7 +446,7 @@ function Manage({
   setOpen,
   onSignIn,
 }: {
-  routes: Answer<GmailRoute[]>;
+  routes: Answer<GmailRouteListed[]>;
   setOpen: SectionProps["setOpen"];
   onSignIn: () => void;
 }) {
@@ -487,7 +493,9 @@ function Manage({
     );
   // The agents of today: one that had a route before got emails too.
   const names = agents
-    .filter((a) => routes.value?.some((r) => r.agentId === a.id))
+    .filter((a) =>
+      routes.value?.some((r) => r.agentId === a.id || r.passTo?.includes(a.id)),
+    )
     .map((a) => a.name);
   return (
     <>
@@ -547,11 +555,11 @@ function Routes({
   first,
   foot,
 }: {
-  list: GmailRoute[];
+  list: GmailRouteListed[];
   write: boolean;
   saving: boolean;
   // The route form: null adds one.
-  form: (editing: GmailRoute | null) => React.ReactNode;
+  form: (editing: GmailRouteListed | null) => React.ReactNode;
   // Step 3, for a mailbox with no route.
   first: React.ReactNode;
   foot: React.ReactNode;
@@ -583,6 +591,9 @@ function Routes({
     <>
       {list.map((r) => {
         const editing = open?.kind === "edit" && open.id === r.id;
+        const passTo = agents
+          .filter((a) => r.passTo?.includes(a.id) && !r.passToProblems?.[a.id])
+          .map((a) => a.name);
         return (
           <ChatRow
             key={r.id}
@@ -591,7 +602,16 @@ function Routes({
               id: r.id,
               name: r.name,
               agent: agents.find((a) => a.id === r.agentId)?.name ?? null,
-              more: [takes(r.match)],
+              more: [
+                takes(r.match),
+                ...(passTo.length > 0
+                  ? [
+                      t("integrations.gmail.passesTo", {
+                        agents: passTo.join(", "),
+                      }),
+                    ]
+                  : []),
+              ],
               right: "read",
               dead: r.dead,
             }}

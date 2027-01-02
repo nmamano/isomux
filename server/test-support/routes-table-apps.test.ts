@@ -222,6 +222,8 @@ const APP_REFUSED_OPIDS = [
   // So does a change of a message the agent posted (task bf6e1771).
   "messaging.edit",
   "messaging.delete",
+  // An email of the row's agent, to another agent (task 1afcdfba).
+  "messaging.passOn",
   // A chat's messages are the row's agent's to read (task 682fd65a).
   "messaging.read",
   "messaging.routes",

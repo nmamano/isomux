@@ -217,6 +217,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
   "messaging.reply": SELF_CALL,
   "messaging.edit": SELF_CALL,
   "messaging.delete": SELF_CALL,
+  "messaging.passOn": SELF_CALL,
   "messaging.read": SELF_CALL,
   "messaging.routes": SELF_CALL,
   "view.getOwn": SELF_CALL,

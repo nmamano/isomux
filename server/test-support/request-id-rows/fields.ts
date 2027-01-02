@@ -271,6 +271,7 @@ export const FIELDS: Record<string, FieldClass> = {
   // Ids and names of items.
   agentId: item("agent"),
   "target.agentId": item("agent"),
+  "passTo[]": item("agent"),
   targetAgentId: item("agent"),
   messageTargetAgentId: item("agent"),
   createdByAgentId: item("agent"),
@@ -381,6 +382,10 @@ export const FIELDS: Record<string, FieldClass> = {
   ),
   discordUserId: OUTSIDE,
   "messaging.reply replyTo": OUTSIDE,
+  "messaging.passOn messageId": because(
+    "an email's id, looked up among those that the agent got from its route",
+    "../gmail/pass-on.test.ts",
+  ),
   "match.labelId": OUTSIDE,
   "oauth.clientId": OUTSIDE,
   clientId: OUTSIDE,

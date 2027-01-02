@@ -21,7 +21,7 @@ import type {
 } from "../../shared/discord.ts";
 import type {
   GmailLabel,
-  GmailRoute,
+  GmailRouteListed,
   GmailSetup,
   GmailSignInError,
   GmailStatus,
@@ -120,7 +120,9 @@ export const mailbox = (over: Partial<GmailStatus> = {}): GmailStatus => ({
   others: 0,
   ...over,
 });
-export const gmRoute = (over: Partial<GmailRoute> = {}): GmailRoute => ({
+export const gmRoute = (
+  over: Partial<GmailRouteListed> = {},
+): GmailRouteListed => ({
   id: "g_1",
   name: "Primary",
   agentId: "a1",
@@ -169,7 +171,7 @@ export interface FakeOffice {
   tgRoutes: TelegramRoute[];
   tgChats: TelegramChatSeen[];
   gmail: GmailStatus | null;
-  gmRoutes: GmailRoute[];
+  gmRoutes: GmailRouteListed[];
   gmLabels: GmailLabel[];
   gmSetup: GmailSetup;
   sources: MessageSourcesResult;

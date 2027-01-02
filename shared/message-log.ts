@@ -84,6 +84,8 @@ export interface MessageLogItem {
   // With reason usage_limit: when the agent goes on, epoch ms.
   until?: number;
   answer?: MessageAnswer;
+  // Gmail only: the name of the agent that passed this email on to agentId.
+  passedBy?: string;
   // GET /api/messages/log only, never for an agent.
   // Gmail only: the sender's name and address, and the subject.
   sender?: string;

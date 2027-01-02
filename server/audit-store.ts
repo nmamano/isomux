@@ -79,7 +79,7 @@ export function openOfficeDatabase(path: string): Database {
         at INTEGER NOT NULL, agent_id TEXT NOT NULL, agent_name TEXT NOT NULL,
         role TEXT NOT NULL, note TEXT, result TEXT NOT NULL, reason TEXT,
         answer TEXT, ask_id TEXT, ref TEXT, run TEXT,
-        sender TEXT, subject TEXT,
+        sender TEXT, subject TEXT, passed_by TEXT,
         UNIQUE(member, source, place, key));
       CREATE INDEX IF NOT EXISTS message_log_member
         ON message_log(member, at, seq);
@@ -104,11 +104,11 @@ export function openOfficeDatabase(path: string): Database {
       CREATE INDEX IF NOT EXISTS message_log_ask
         ON message_log(ask_id) WHERE ask_id IS NOT NULL;
       PRAGMA user_version=1;`);
-      // A log that a release before Gmail made has no such columns.
+      // A log of an older release has no such columns.
       const columns = db.query("PRAGMA table_info(message_log)").all() as {
         name: string;
       }[];
-      for (const name of ["sender", "subject"])
+      for (const name of ["sender", "subject", "passed_by"])
         if (!columns.some((c) => c.name === name))
           db.run(`ALTER TABLE message_log ADD COLUMN ${name} TEXT`);
     })();

@@ -180,6 +180,7 @@ export const AUDIT_OPERATIONS = [
   "memory.replace",
   "messaging.delete",
   "messaging.edit",
+  "messaging.passOn",
   "messaging.reply",
   "office.enterprise.setEnabled",
   "office.enterprise.setSecret",

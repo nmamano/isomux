@@ -48,6 +48,19 @@ export interface MessageNote {
   // Gmail only: who wrote, and the subject. For the member's own read alone.
   sender?: string;
   subject?: string;
+  // Gmail only: the name of the agent that passed it on. Such a row has a
+  // place of its own ("pass:<agent id>"), beside the email's first row.
+  passedBy?: string;
+}
+
+// A row as find gives it.
+export interface FoundMessage {
+  routeId: string;
+  agentId: string;
+  result: MessageResult;
+  at: number;
+  sender?: string;
+  subject?: string;
 }
 
 // The chat a row is written for.
@@ -184,6 +197,13 @@ export interface MessageLog {
   // Every row of one source of the member, for an app that keeps nothing after
   // its disconnect. Gives the refs of its deliveries that still wait.
   removeSource(userId: string, source: string): string[];
+  // The row with this key, if there is one.
+  find(
+    userId: string,
+    source: string,
+    place: string,
+    key: string,
+  ): FoundMessage | null;
   list(query: MessageLogQuery): MessageLogPage;
   summary(
     userId: string,
@@ -229,6 +249,7 @@ interface Row {
   ref: string | null;
   sender: string | null;
   subject: string | null;
+  passed_by: string | null;
 }
 
 // How many of a route's newest rows a reply that names no message can go on:
@@ -316,14 +337,16 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
     run(
       db,
       `INSERT INTO message_log(member,source,route_id,chat,place,key,message_id,
-         at,agent_id,agent_name,role,note,result,reason,ref,run,sender,subject)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         at,agent_id,agent_name,role,note,result,reason,ref,run,sender,subject,
+         passed_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(member,source,place,key) DO UPDATE SET
          route_id=excluded.route_id, chat=excluded.chat, at=excluded.at,
          agent_id=excluded.agent_id, agent_name=excluded.agent_name,
          role=excluded.role, note=excluded.note, result=excluded.result,
          reason=excluded.reason, ref=excluded.ref, run=excluded.run,
-         sender=excluded.sender, subject=excluded.subject
+         sender=excluded.sender, subject=excluded.subject,
+         passed_by=excluded.passed_by
        ${onlyIf ? `WHERE ${onlyIf}` : ""}`,
       chat.userId,
       chat.source,
@@ -343,6 +366,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       deps.run,
       note.sender ?? null,
       note.subject ?? null,
+      note.passedBy ?? null,
     );
   }
 
@@ -494,6 +518,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       ...(shown !== null ? { reason: shown as MessageReason } : {}),
       ...(wait?.until !== undefined ? { until: wait.until } : {}),
       ...(row.answer !== null ? { answer: row.answer } : {}),
+      ...(row.passed_by !== null ? { passedBy: row.passed_by } : {}),
       ...(query.linkOf && row.answer === "draft" && row.ask_id !== null
         ? { askId: row.ask_id }
         : {}),
@@ -700,6 +725,26 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
         );
       });
       return refs;
+    },
+
+    find(userId, source, place, key) {
+      const row = deps
+        .db()
+        .query(
+          `SELECT * FROM message_log
+           WHERE member=? AND source=? AND place=? AND key=?`,
+        )
+        .get(userId, source, place, key) as Row | null;
+      return (
+        row && {
+          routeId: row.route_id,
+          agentId: row.agent_id,
+          result: row.result,
+          at: row.at,
+          ...(row.sender !== null ? { sender: row.sender } : {}),
+          ...(row.subject !== null ? { subject: row.subject } : {}),
+        }
+      );
     },
 
     // Each query reads its own index, so an open page can ask after each
