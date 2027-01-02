@@ -305,6 +305,7 @@ export function ChatRow({
   onlyRead,
   autoHint = "",
   shellWarning = null,
+  below,
   children,
   ...data
 }: {
@@ -316,6 +317,8 @@ export function ChatRow({
     // What else the row says: the place, the trigger.
     more: string[];
     right: MessagingRight;
+    // The app's own words for it, with `onlyRead`.
+    rightText?: string;
     dead?: GmailRouteProblem;
   } | null;
   write: boolean;
@@ -324,11 +327,13 @@ export function ChatRow({
   editHook?: Record<`data-${string}`, string>;
   // Saves another right. Rejects when it was not saved.
   onRight?: (right: MessagingRight) => Promise<void>;
-  // An app that Isomux can only read: the right is text, not a select.
+  // Gmail's: the right is text, not a select, and the Edit form sets it.
   onlyRead?: boolean;
   // What the confirmation of "Sends by itself" says.
   autoHint?: string;
   shellWarning?: string | null;
+  // A line under the row, also when it is not edited.
+  below?: ReactNode;
   // The Edit form.
   children?: ReactNode;
   [data: `data-${string}`]: string | undefined;
@@ -359,7 +364,7 @@ export function ChatRow({
       {...(chat ? { "data-message-rights": chat.id } : {})}
       style={{ fontSize: 11.5, color: "var(--text-dim)" }}
     >
-      {t(RIGHT_LABEL[right])}
+      {chat?.rightText ?? t(RIGHT_LABEL[right])}
     </span>
   );
   return (
@@ -519,6 +524,7 @@ export function ChatRow({
           {t("integrations.whatsapp.error.failed")}
         </p>
       )}
+      {below}
       {editing && children}
     </div>
   );

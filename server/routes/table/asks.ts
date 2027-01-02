@@ -20,6 +20,7 @@ import type {
   AskCreateReq,
   AskEditReq,
   AskReplyReq,
+  AskQuestionRes,
   AskRunCommandReq,
   AskComputerAnswerReq,
   AskDismissReq,
@@ -238,7 +239,8 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "logs", level: "read" },
     emits: [],
   }),
-  defineRoute<AskReplyReq, NoContent>({
+  // 200 with a question: a Gmail draft stays open, and Google asks the member.
+  defineRoute<AskReplyReq, NoContent | AskQuestionRes>({
     opId: "asks.reply",
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
@@ -247,6 +249,7 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     plainText: { params: ASK_REPLY_PLAIN_TEXT_PARAMS },
     tokenArea: { area: "asks", level: "write" },
     emits: [
+      "ask_upserted",
       "ask_removed",
       "others_ask_removed",
       "log_entry",

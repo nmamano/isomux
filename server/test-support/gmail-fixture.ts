@@ -110,6 +110,7 @@ export class GmailBench {
             },
       isOfficeOwner: () => false,
       memberReachesAgentRoom: () => true,
+      canSend: (userId) => this.supervisor.status(userId)?.canSend === true,
       onChange: () => {},
     });
     this.supervisor = this.build();
@@ -140,6 +141,8 @@ export class GmailBench {
         rows: (userId) => this.routes.rows(userId),
         check: (userId, route) => this.routes.check(userId, route),
         labelsNow: (userId, labels) => this.routes.labelsNow(userId, labels),
+        allowReplies: (userId, routeId) =>
+          this.routes.allowReplies(userId, routeId),
       },
       log: () => ({
         waiting: () => {},

@@ -14,6 +14,27 @@ export interface RouteLimits {
   count(userId: string, routeId: string): void;
 }
 
+// A refusal when `max` drafts of the agent wait on the route, else null.
+export function draftsAtLimit(
+  deps: { app: string; asks: Pick<AskStore, "listForAgent">; max: number },
+  agentId: string,
+  routeId: string,
+): MessagingReplyFailure | null {
+  const waiting = deps.asks
+    .listForAgent(agentId)
+    .filter(
+      (e) => e.messaging?.app === deps.app && e.messaging.routeId === routeId,
+    ).length;
+  return waiting >= deps.max
+    ? {
+        ok: false,
+        status: 429,
+        code: "too_many_drafts",
+        error: `at most ${deps.max} drafts for one route wait for the member`,
+      }
+    : null;
+}
+
 export function createRouteLimits(deps: {
   app: string;
   asks: Pick<AskStore, "listForAgent">;
@@ -44,19 +65,7 @@ export function createRouteLimits(deps: {
           }
         : null,
     drafts: (agentId, routeId) =>
-      deps.asks
-        .listForAgent(agentId)
-        .filter(
-          (e) =>
-            e.messaging?.app === deps.app && e.messaging.routeId === routeId,
-        ).length >= deps.maxDrafts
-        ? {
-            ok: false,
-            status: 429,
-            code: "too_many_drafts",
-            error: `at most ${deps.maxDrafts} drafts for one route wait for the member`,
-          }
-        : null,
+      draftsAtLimit({ ...deps, max: deps.maxDrafts }, agentId, routeId),
     count: (userId, routeId) => {
       recent(userId, routeId).push(deps.now());
     },

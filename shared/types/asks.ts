@@ -209,6 +209,27 @@ export type SecretRequestPayload = SecretValueRequest & {
   bootId?: string;
 };
 
+// A question of a messaging app before it sends: Gmail's. Not in the history.
+export interface MessagingQuestion {
+  title: string;
+  text: string;
+  choices: { value: string; label: string }[];
+  // The app's own state, for the answer. Never sent to a client.
+  state: string;
+  // The answer that brought the question, by its clientMessageId: the same one
+  // again is no answer to it. Never sent to a client.
+  tryId?: string;
+}
+
+// The arguments of Google's reply tool. They are made once: Google sends only
+// when the second call has the same ones as the first.
+export interface GmailReplyArgs {
+  messageId: string;
+  to: [string];
+  body: string;
+  htmlBody: string;
+}
+
 // An ask: a prompt from an agent to one member, for what the agent
 // needs from them to get unblocked (internal-docs/asks-design.md). Only
 // open entries exist; a reply, a dismiss or the agent's delete removes
@@ -329,6 +350,15 @@ export interface AskEntry {
     // The ask is not a reply but an edit or a delete of the agent's own
     // message (task bf6e1771): `text` is the new text, "" for a delete.
     change?: MessagingChangeDraft;
+    // Gmail: what goes out, fixed when the draft was made, and the connection
+    // (its connectedAt) that it belongs to. Never sent to a client, and not in
+    // the history.
+    email?: { args: GmailReplyArgs; connectedAt: number };
+    // The app's own question after a Send: `options` are its choices then.
+    question?: MessagingQuestion;
+    // What the member added to each Send that brought a question, for the
+    // agent. Never sent to a client, and not in the history.
+    memberAdded?: string;
   };
   // A paged ask (task 74e8fc07): an ask with an alarm. Fixed at create.
   page?: AskPage;
@@ -472,8 +502,15 @@ export interface McpSignInWire {
 
 // An ask as a route or push sends it: the opening session stays server-side.
 // `members`: everyone it is for now, by name (always sent by the server).
-export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
+export type AskMemberWire = Omit<
+  AskEntry,
+  "sessionId" | "page" | "messaging"
+> & {
   members?: string[];
+  messaging?: Omit<
+    NonNullable<AskEntry["messaging"]>,
+    "email" | "question" | "sendTryId" | "memberAdded"
+  > & { question?: Omit<MessagingQuestion, "state" | "tryId"> };
   page?: AskPageWire;
   // A page asking to re-enable an expired sign-in link (task 1492af52): the
   // link the card's Re-enable button extends. Derived from the page key,
@@ -682,8 +719,8 @@ export type AskTag = (typeof ASK_TAGS)[number];
 export function automateOffered(
   entry: Pick<
     AskEntry,
-    "agentId" | "app" | "messaging" | "step" | "secret" | "sudo" | "computer"
-  >,
+    "agentId" | "app" | "step" | "secret" | "sudo" | "computer"
+  > & { messaging?: unknown },
 ): boolean {
   return (
     entry.agentId !== "" &&

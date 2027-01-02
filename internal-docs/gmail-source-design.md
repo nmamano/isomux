@@ -8,7 +8,7 @@ A member connects a Gmail mailbox on Integrations > Messages. New email that mat
 
 ## The rule that decides the connection
 
-Google's [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools/) starts on 2027-02-01. A tool that is, or is driven by, an "AI Harness" must read Google data through a Google MCP server. A harness is software that can deploy an AI agent, call tools or APIs, or orchestrate agents. Isomux is one.
+Google's [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools/) starts on 2027-02-01. A tool that is, or is driven by, an "AI Harness" and that will "access or interact with" a Google Workspace API "must use a Google MCP". That covers sending too, not only reading. A harness is software that can deploy an AI agent, call tools or APIs, or orchestrate agents. Isomux is one.
 
 So the Isomux server reads the mail through Google's [Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server), as a plain HTTPS API. Isomux gives no agent that connection.
 
@@ -87,7 +87,15 @@ Mail can pass an email on to each agent that it may write to first. The message 
 
 ## 3. After the first version
 
-**Drafts (part 4).** The agent writes a draft, the member sees it in the Inbox, and Send sends it. There is no "Sends by itself" for email. Drafts do not come first because Google's permission for them, `gmail.compose`, can also send: after that only our own check stops a send, not Google. The member signs in once more. Google's server asks for its own approval of a send to someone else, and the Inbox's Send must answer it.
+**Replies (part 4).** A route is "Read only" or "Send from the Inbox". On the second, the agent writes a reply, the member sees it in the Inbox, and Send sends it. There is no "Sends by itself" for email.
+
+- **The permission** is `gmail.send`. It sends to any address, not only replies. The member signs in once more, and a sign-in asks for what the stored routes need. Only the member signs in, in their own browser. Who may change the other settings of a route may also set this one, as on Telegram, but "Send from the Inbox" only when Google gave the permission.
+- **Who it goes to.** The address in Reply-To, else in From. The server reads the email again when the agent writes, and gives Google that address. A reply to a Reply-To address has no quote of the email.
+- **Google's question.** Before it sends, Google's server asks for its own approval. The ask stays open with that question and Google's choices, and the member's choice goes back with the same arguments. Isomux never answers it by itself. The card shows Google's words as plain text.
+- **No double send.** The ask gets its mark before a call, as on the other apps, and the ids of sent asks are kept. Google sends once for each question, so a repeat of the same answer is safe.
+- **Two faults in Google's tool** stay, and the page names them: see [Part 4: results of the test](#part-4-results-of-the-test).
+
+Next: a third choice, drafts in Gmail, with the narrow permission `gmail.drafts.create`.
 
 ## Text from strangers
 
@@ -118,10 +126,11 @@ So the form names the members who can open the chosen agent's chat. In an office
 
 **On disk:** the key and the sign-in are in a `0600` file of the member, a credential store: not in a backup, blocked by the safety hooks, never sent to a browser. The log is in `office.sqlite`, so sender and subject are in backups and in an office move.
 
-**Disconnect.** Google's terms bind the member who made the key: they may keep no data from it afterwards. Isomux revokes the sign-in and deletes the key, the routes and all Gmail rows of the log. An email that waits in an agent's queue is taken out of it. The emails stay in three places. The confirmation names them, and the agents:
+**Disconnect.** Google's terms bind the member who made the key: they may keep no data from it afterwards. Isomux revokes the sign-in and deletes the key, the routes and all Gmail rows of the log. An email that waits in an agent's queue is taken out of it. The emails stay in four places. The confirmation names them, and the agents:
 
 - The agents' chats. `/clear` starts a new conversation and deletes nothing. Only an office owner can delete old conversations, in Settings → Housekeeping → Storage, and that keeps live conversations and the newest ones of each live agent.
 - The summaries of those chats. That cleanup does not delete them.
+- The replies that agents wrote, open asks and the asks' history: each has an address, a subject and up to 500 characters of the email. One that waits can no longer go out.
 - Old backups, until they rotate out.
 
 So a member cannot delete all of it alone, as Google's terms ask. Only the [full erase](../docs/data-retention.md#erase-all-office-data) of the office is sure. The deleted log rows, too, stay in the free space of `office.sqlite` until SQLite writes over it.
@@ -156,7 +165,7 @@ A member can also add Google's Gmail MCP server on the MCP servers tab, for any 
 1. **Server.** `server/gmail/`: sign-in, the check, routes, the data block, the states and the page to the member. The delivery and the log use `server/messaging`. Docs: data retention, security audit.
 2. **Page.** The Gmail section with its count, the connect form, the log rows, the attention rows, the demo, four languages. Docs: features, how to connect.
 3. **Passing on.** The call and the log row.
-4. **Drafts.**
+4. **Replies.** Sending from the Inbox, then drafts in Gmail.
 
 ## Part 0: results
 
@@ -198,6 +207,55 @@ The text of an error is in a normal MCP result with `isError: true`, also for 40
 - The sign-in after 7 days. Google's page says that Personal mode has no such end.
 - The search on a whole inbox without a word in it, a label route, a work account, and drafts.
 - The daily count: Google's quota page still showed 0 after more than 50 calls.
+
+## The real try of parts 1 and 2
+
+One run by hand, 2027-01-01, on main, with the same rules as part 0.
+
+- Proven: a web key with pasted values, a sender route (5 of 5 emails), the Primary tab (2 of 2), the log's link, and Disconnect: Google refused the sign-in directly after it, and the files were gone.
+- A changed return address of a key takes some minutes to work at Google. A new key works at once.
+- The log's link opens the browser's first Google account, which can be another one than the mailbox.
+
+## Part 4: results of the test
+
+One run by hand, 2027-01-01, with `gmail.readonly` and `gmail.send` in Personal mode. 4 replies went out, all to addresses of ours. The sign-ins, the key and the Google project were removed directly after it.
+
+**Two faults in Google's tool.** We cannot repair them, and as we read the rule above, there is no other way to send.
+
+- **No `In-Reply-To` and no `References`.** They are missing with `reply`, and with `send_message` with `replyToMessageId` or `replyThreadId`: in the sent copy, and in the full header block that two bounces returned. The member's own Gmail groups the reply correctly. For the other person it can show as a new conversation; we did not look in another mail program. No tool adds the earlier email as a quote.
+- **Every web address becomes a `google.com/url` address**, a bare `example.com` too. A click first shows Google's "Redirect Notice" page. With `body` alone the long address is visible. With `htmlBody` too, the HTML part shows the address as written, and the text part still has the long one.
+
+**The permission.**
+
+- The consent page shows both permissions with empty boxes. A member who already gave read access sees only "Send email on your behalf", with no box.
+- Without `gmail.send`: HTTP 403, `insufficient_scope`, nothing sent.
+- A new sign-in with `gmail.readonly` alone gives a token that only reads. An earlier sign-in with `gmail.send` still sends after it. So a new sign-in takes the permission out of our file, not away at Google: only a revoke does that. One revoke ends every sign-in of that Google project at once, also a newer one.
+
+**The approval** (`/mcp/v1` only).
+
+- The call needs the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, and the protocol version, client name and capabilities in `_meta`. Google's guide does not name the last two headers. Without the elicitation capability: error -32021. `/mcp/v1self` needs none of this.
+- The first call sends nothing. It returns a question with the recipient, the subject and the whole text, and four choices: allow once, always for this audience, always for this tool, deny once. `Accept-Language` translates it. With `body` and `htmlBody`, it shows only the text of `htmlBody`: both must come from one text, or nobody approved the text part.
+- The second call, with the same arguments and `requestState`, sends. Another `to` or text gives a new question.
+- **One approval sends once.** The same allow a second time, or an allow after a deny, fails and sends nothing.
+- A question is still valid after 20 minutes: we renewed the access token, denied the question, and Google took the answer as a denial.
+- The answer has the id, the thread and a link. `get_thread` shows the sent email after 0.3 seconds, so a call with no answer can look there.
+- Errors come as text only.
+- Without `to`, Google takes the From address, not the Reply-To. The `RAW` format shows the Reply-To, but Google refuses `RAW` for an email with an attachment.
+
+**Not proven:** a reply to the mailbox itself (Google documents no question for it), a saved "always", and the 7 days that Google gives for a `requestState`.
+
+### Drafts
+
+One more run by hand on the same evening, with `gmail.readonly` and `gmail.drafts.create`. 4 emails went out, and all was removed directly after it.
+
+- **A draft has the same two faults**, in the draft, in the sent copy and in the email as it arrives: sent from Gmail untouched, and after a small edit. In the same conversation, a reply by hand with Gmail's own button has both headers, a plain link and a quote.
+- Google gives `gmail.drafts.create` in Personal mode. Its box says "Compose new draft emails." With it, `reply` and `send_message` answer HTTP 403.
+- `create_draft` is on `/mcp/v1self` and asks no question. With `replyToMessageId` the draft is in the right conversation, but its subject is empty unless the call gives one.
+- `viewUrl` names the account. It opened the draft in the right mailbox, which was the second account of that browser.
+- Gmail's Reply button goes on with a draft that waits in the conversation. This permission cannot change or delete one.
+- After the member sends, `get_draft` does not find the draft. The sent email has a new id.
+
+Not proven: the link in Gmail's phone app.
 
 ## Not in this design
 

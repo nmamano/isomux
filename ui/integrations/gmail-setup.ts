@@ -11,6 +11,7 @@ import {
   gmailMatchKey,
   type GmailKeyType,
   type GmailMatch,
+  type GmailReplyMode,
   type GmailRoute,
 } from "../../shared/gmail.ts";
 import type {
@@ -121,6 +122,8 @@ export type NewAgentEngine = "claude" | "codex";
 export interface GmailChoice {
   emails: EmailPick;
   agent: AgentPick;
+  // What the agent may do with its emails.
+  replies: GmailReplyMode;
 }
 
 // The room of a new agent: the one that the fewest members can open, and of
@@ -184,6 +187,13 @@ export function newestRouteAgent(routes: readonly GmailRoute[]): string | null {
   return newest?.agentId ?? null;
 }
 
+// What a sign-in with no other wish asks Google for, as the server decides it:
+// what the stored routes need.
+export const repliesOf = (
+  routes: readonly GmailRoute[] | null,
+): GmailReplyMode =>
+  routes?.some((r) => r.replyMode === "ask") ? "ask" : "read";
+
 // Whether the member's routes leave no place for this one: another route takes
 // the same emails, or the limit is reached. `except`: the route that changes.
 export function routeConflict(
@@ -206,8 +216,12 @@ const NOTE_MAX_AGE_MS = 15 * 60_000;
 // As in sign-in-return.ts: the clock can step back between write and read.
 const CLOCK_STEP_MS = 60_000;
 
-// Notes the choice of this member. Says nothing when there is no storage.
-export function writeGmailNote(userId: string, choice: GmailChoice): void {
+// What the page knows again after the sign-in: the choice of step 3, or
+// "replies" when a route that is there wanted the permission to send.
+export type GmailNote = GmailChoice | "replies";
+
+// Notes it for this member. Says nothing when there is no storage.
+export function writeGmailNote(userId: string, choice: GmailNote): void {
   try {
     sessionStorage.setItem(
       NOTE_KEY,
@@ -223,7 +237,7 @@ export function writeGmailNote(userId: string, choice: GmailChoice): void {
 export function takeGmailNote(
   userId: string,
   now: number = Date.now(),
-): GmailChoice | null {
+): GmailNote | null {
   try {
     const raw = sessionStorage.getItem(NOTE_KEY);
     clearGmailNote();
@@ -236,7 +250,7 @@ export function takeGmailNote(
       at - now > CLOCK_STEP_MS
     )
       return null;
-    return choiceOf(note.choice);
+    return note.choice === "replies" ? "replies" : choiceOf(note.choice);
   } catch {
     return null;
   }
@@ -247,14 +261,15 @@ function choiceOf(value: unknown): GmailChoice | null {
   const emails = EMAIL_PICKS.find((pick) => pick === value.emails);
   if (!emails) return null;
   const { kind, agentId, roomId, engine } = value.agent;
+  const replies = value.replies === "ask" ? "ask" : "read";
   if (kind === "agent" && typeof agentId === "string")
-    return { emails, agent: { kind, agentId } };
+    return { emails, agent: { kind, agentId }, replies };
   if (
     kind === "new" &&
     typeof roomId === "string" &&
     (engine === "claude" || engine === "codex")
   )
-    return { emails, agent: { kind, roomId, engine } };
+    return { emails, agent: { kind, roomId, engine }, replies };
   return null;
 }
 
@@ -277,17 +292,19 @@ export interface SaveCalls {
     name: string,
     pick: Extract<AgentPick, { kind: "new" }>,
   ): Promise<{ id: string } | "name_taken" | "no_model">;
-  // Rejects when the route was not saved.
+  // Gives the id of the route, or "no_permission": Google has not let Isomux
+  // send, and the route asks for it. Rejects when the route was not saved.
   makeRoute(route: {
     name: string;
     agentId: string;
     match: GmailMatch;
-  }): Promise<void>;
+    replyMode?: GmailReplyMode;
+  }): Promise<{ id: string } | "no_permission">;
 }
 
-// Why a save did not work. "no_model" needs another engine or login: a new try
-// does not help.
-export type SaveFailure = "failed" | "no_model";
+// Why a save did not work. "no_model" needs another engine or login, and
+// "no_permission" a sign-in at Google: a new try does not help.
+export type SaveFailure = "failed" | "no_model" | "no_permission";
 
 export interface SaveResult {
   // The agent of the routes: the picked one or the new one. Null when the new
@@ -297,6 +314,10 @@ export interface SaveResult {
   missing: { name: string; match: GmailMatch }[];
   // The new agent was refused for this.
   noModel?: true;
+  // The first missing route was refused for this.
+  noPermission?: true;
+  // The last route that was saved.
+  routeId?: string;
 }
 
 // The free names of a new agent in order, past the names that the member sees.
@@ -323,16 +344,20 @@ export async function saveGmailChoice(
     agent,
     routes,
     names,
+    replyMode,
   }: {
     agent: AgentPick;
     routes: readonly { name: string; match: GmailMatch }[];
     // The names of the agents that the member sees.
     names: readonly string[];
+    // Absent: read only.
+    replyMode?: GmailReplyMode;
   },
   calls: SaveCalls,
 ): Promise<SaveResult> {
   let agentId: string | null = null;
   let saved = 0;
+  let routeId: string | undefined;
   try {
     if (agent.kind === "agent") agentId = agent.agentId;
     else {
@@ -349,13 +374,29 @@ export async function saveGmailChoice(
     }
     if (agentId !== null)
       for (const { name, match } of routes) {
-        await calls.makeRoute({ name, agentId, match });
+        const made = await calls.makeRoute({
+          name,
+          agentId,
+          match,
+          ...(replyMode === "ask" ? { replyMode } : {}),
+        });
+        if (made === "no_permission")
+          return {
+            agentId,
+            missing: routes.slice(saved),
+            noPermission: true,
+          };
+        routeId = made.id;
         saved++;
       }
   } catch {
     // The form names what is missing.
   }
-  return { agentId, missing: routes.slice(saved) };
+  return {
+    agentId,
+    missing: routes.slice(saved),
+    ...(routeId === undefined ? {} : { routeId }),
+  };
 }
 
 // ------------------------------------------------------------------- the log

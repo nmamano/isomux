@@ -1,6 +1,7 @@
 // The asks file, ~/.isomux/asks.json: its load, its save, and the check of each
 // entry it holds. The store is in asks.ts.
 
+import { DRAFT_OPTIONS } from "./messaging/replies.ts";
 import { readFileSync, renameSync } from "fs";
 import { isAbsolute } from "path";
 import { atomicWriteFileSync } from "./persistence.ts";
@@ -352,6 +353,47 @@ const isOptTryId = (v: unknown): boolean =>
   (isObject(v) &&
     typeof v.clientMessageId === "string" &&
     typeof v.byUserId === "string");
+
+const isGmailDraft = (v: unknown) =>
+  isObject(v) &&
+  typeof v.connectedAt === "number" &&
+  isObject(v.args) &&
+  typeof v.args.messageId === "string" &&
+  typeof v.args.body === "string" &&
+  typeof v.args.htmlBody === "string" &&
+  isListOf(v.args.to, (to) => typeof to === "string") &&
+  v.args.to.length === 1;
+
+const isMessagingQuestion = (v: unknown) =>
+  isObject(v) &&
+  typeof v.title === "string" &&
+  typeof v.text === "string" &&
+  typeof v.state === "string" &&
+  isOptString(v.tryId) &&
+  isListOf(
+    v.choices,
+    (c) =>
+      isObject(c) && typeof c.value === "string" && typeof c.label === "string",
+  );
+
+// A stored draft without a part that this release cannot read: one bad draft
+// must not set the whole asks file aside. Without its email it is refused at
+// the Send; without its question it is at Send and Don't send again.
+export function withSoundDraft(entry: AskEntry): AskEntry {
+  if (!entry.messaging) return entry;
+  const { email, question, memberAdded, ...messaging } = entry.messaging;
+  const asks = question !== undefined && isMessagingQuestion(question);
+  return {
+    ...entry,
+    ...(question !== undefined && !asks ? { options: DRAFT_OPTIONS } : {}),
+    messaging: {
+      ...messaging,
+      ...(isGmailDraft(email) ? { email } : {}),
+      ...(asks ? { question } : {}),
+      ...(typeof memberAdded === "string" ? { memberAdded } : {}),
+    },
+  };
+}
 
 export function isAskEntry(v: unknown): v is AskEntry {
   if (typeof v !== "object" || v === null) return false;

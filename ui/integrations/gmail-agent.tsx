@@ -14,6 +14,7 @@ import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
 import type { SpawnReq } from "../../shared/contract-shapes.ts";
 import {
   GMAIL_AGENT_INSTRUCTIONS,
+  type GmailRoute,
   type GmailRouteCreateReq,
   type GmailSetup,
 } from "../../shared/gmail.ts";
@@ -60,6 +61,16 @@ export function useGmailSetup(): SetupAnswer {
   return answer;
 }
 
+// Google has not let Isomux send, which the page did not know.
+export const isNoPermission = (caught: unknown): boolean =>
+  caught instanceof ApiError && caught.code === "gmail_no_permission";
+
+const FAILURE_TEXT = {
+  failed: "integrations.whatsapp.error.failed",
+  no_model: "dialogs.agent.access.codexNoModel",
+  no_permission: "integrations.gmail.replies.cannotSend",
+} as const satisfies Record<SaveFailure, string>;
+
 // The calls of the last step. `onMade` gets the agent that it made.
 export function useSaveCalls(onMade: (made: MadeAgent) => void): SaveCalls {
   const { agents } = useAppState();
@@ -96,7 +107,12 @@ export function useSaveCalls(onMade: (made: MadeAgent) => void): SaveCalls {
     },
     async makeRoute(route) {
       const req: GmailRouteCreateReq = route;
-      await apiFetch("POST", "/api/gmail/routes", req);
+      try {
+        return await apiFetch<GmailRoute>("POST", "/api/gmail/routes", req);
+      } catch (caught) {
+        if (isNoPermission(caught)) return "no_permission";
+        throw caught;
+      }
     },
   };
 }
@@ -104,18 +120,13 @@ export function useSaveCalls(onMade: (made: MadeAgent) => void): SaveCalls {
 // Under step 3 and the route form: why the save did not work.
 export function SaveFailureLine({ failure }: { failure: SaveFailure }) {
   const { t } = useI18n();
-  const noModel = failure === "no_model";
   return (
     <p
       role="alert"
-      {...(noModel ? { "data-gmail-no-model": "" } : {})}
+      {...(failure === "no_model" ? { "data-gmail-no-model": "" } : {})}
       style={{ ...errorText, margin: "10px 0 0" }}
     >
-      {t(
-        noModel
-          ? "dialogs.agent.access.codexNoModel"
-          : "integrations.whatsapp.error.failed",
-      )}
+      {t(FAILURE_TEXT[failure])}
     </p>
   );
 }

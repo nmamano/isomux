@@ -14,6 +14,7 @@ import { Data } from "./Data.tsx";
 import { useAppState } from "../store.tsx";
 import { AskCard } from "../log-view/AskCard.tsx";
 import { AskPrompt } from "../log-view/AskPrompt.tsx";
+import { AskQuestion } from "../log-view/AskQuestion.tsx";
 import { RecommendedStar } from "../log-view/recommended-star.tsx";
 import { TaskChip, TaskOpener } from "../log-view/task-links.tsx";
 import { lookUpTaskIds } from "../task-lookup.ts";
@@ -171,6 +172,7 @@ function ReadOnlyAsk({ ask, isMobile }: { ask: ReadAsk; isMobile: boolean }) {
       >
         <AskPrompt content={ask.prompt} draftApp={ask.messaging?.app} />
       </div>
+      <AskQuestion messaging={ask.messaging} isMobile={isMobile} />
       {ask.options && ask.options.length > 0 && (
         <div
           style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 7 }}

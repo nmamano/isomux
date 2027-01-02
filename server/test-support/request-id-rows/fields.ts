@@ -380,10 +380,17 @@ export const FIELDS: Record<string, FieldClass> = {
     "../discord/replies.test.ts",
   ),
   discordUserId: OUTSIDE,
-  "messaging.reply replyTo": OUTSIDE,
+  "messaging.reply replyTo": because(
+    "a message's id at the app; on a Gmail route it is looked up among the emails that the agent got from it",
+    "../gmail/replies.test.ts",
+  ),
   "messaging.passOn messageId": because(
     "an email's id, looked up among those that the agent got from its route",
     "../gmail/pass-on.test.ts",
+  ),
+  "gmail.signIn replies.routeId": because(
+    "a route of the caller's own mailbox, looked up there when the sign-in ends; any other one changes nothing",
+    "../gmail/routes.test.ts",
   ),
   "match.labelId": OUTSIDE,
   "oauth.clientId": OUTSIDE,

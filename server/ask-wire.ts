@@ -45,7 +45,7 @@ export function askMemberWire(
   const officeLink = officeAskLink({ office: entry.office, page });
   return {
     ...entry,
-    ...(entry.messaging ? { messaging: withoutSendTry(entry.messaging) } : {}),
+    messaging: entry.messaging && messagingWire(entry.messaging),
     // On the wire only: isAskEntry refuses a stored link on an ask with no
     // agent, and an older release sets the whole asks file aside for one.
     ...(officeLink !== null ? { link: officeLink } : {}),
@@ -74,11 +74,25 @@ export function askMemberWire(
   };
 }
 
-function withoutSendTry({
+// Without the ids of tries, the arguments for Google, the member's words of an
+// earlier press and the app's own state: the state is half of an approval.
+function messagingWire({
   sendTryId: _try,
+  email: _args,
+  memberAdded: _added,
+  question,
   ...messaging
-}: NonNullable<AskEntry["messaging"]>) {
-  return messaging;
+}: NonNullable<AskEntry["messaging"]>): AskMemberWire["messaging"] {
+  return question
+    ? {
+        ...messaging,
+        question: {
+          title: question.title,
+          text: question.text,
+          choices: question.choices,
+        },
+      }
+    : messaging;
 }
 
 // The lines of the list on an owners' card of company sign-in. Only an office

@@ -2247,6 +2247,18 @@ Cosas que puedes hacer por él:
     "Esta lista se conserva. Con la clave de otro buzón, se eliminan el registro y los correos en espera, y hay que volver a elegir cada etiqueta.",
   "integrations.gmail.readOnly":
     "Google solo permite a Isomux leer. No puede enviar, cambiar ni eliminar correos.",
+  "integrations.gmail.replies": "Respuestas",
+  "integrations.gmail.replies.ask": "Enviar desde la bandeja de entrada",
+  "integrations.gmail.replies.note":
+    "El agente escribe la respuesta y tú pulsas Send en tu bandeja de entrada. Después, Google te pregunta una vez más. La otra persona puede ver la respuesta como una conversación nueva, y un enlace en ella abre primero una página de Google.",
+  "integrations.gmail.replies.stays":
+    "El permiso de Google para enviar se mantiene hasta que desconectes Gmail.",
+  "integrations.gmail.replies.notGiven":
+    "Google no permitió a Isomux enviar, así que los agentes solo pueden leer. Inténtalo de nuevo y concede los dos permisos en la página de Google.",
+  "integrations.gmail.replies.cannotSend":
+    "Las respuestas no pueden salir: falta el permiso de Google para enviar.",
+  "integrations.gmail.readAndSend":
+    "Google permite a Isomux leer y enviar. No puede cambiar ni eliminar correos.",
   "integrations.gmail.step1": "Crea en Google una clave para tu buzón",
   "integrations.gmail.step1.web":
     "Es gratis. En la página de Google, usa la cuenta de este buzón y elige Create a new project. Añade esta dirección de retorno, acepta las condiciones y pulsa Continue.",
@@ -2357,6 +2369,8 @@ Cosas que puedes hacer por él:
     "Los correos se quedan en los chats de los agentes que los recibieron, en los resúmenes de esos chats y en las copias de seguridad antiguas.",
   "integrations.gmail.disconnect.staysWith":
     "Los correos se quedan en los chats de los agentes que los recibieron, como {agents}, en los resúmenes de esos chats y en las copias de seguridad antiguas.",
+  "integrations.gmail.disconnect.replies":
+    "También se quedan las respuestas que escribieron los agentes, con el principio del correo.",
   "integrations.gmail.disconnect.others":
     "También se cierra la sesión de otras herramientas con una clave del mismo proyecto de Google.",
   "integrations.gmail.dead.title":
@@ -3235,6 +3249,7 @@ Cosas que puedes hacer por él:
   "asks.title": "Peticiones",
   "asks.reply": "Responder",
   "asks.dismiss": "Descartar",
+  "asks.googleAsks": "Google pregunta antes de enviar:",
   "asks.replyDefault": "hecho",
   "asks.recommended": "Recomendada",
   "asks.link": "Petición",

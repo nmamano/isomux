@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "server/routes/handlers/asks.ts",
-      "file": "1bb9b20105e8a1a752ab04aa9aa06386028dee47bab8f8dee2889f915ceea76e"
+      "file": "57e1c48a08ac5b4a5a5864f03e070ef07a534e66a9433fd8e8f3aaf7979db389"
     },
     {
       "path": "server/routes/handlers/asks-context.ts",
@@ -10,7 +10,7 @@
     },
     {
       "path": "server/routes/handlers/asks-answer.ts",
-      "file": "98186c258bfc0a52263f4d30c0c650b6f7b4815110ca987b8941a0a5b455b492"
+      "file": "d273c442dfec951ea526a7461beda65add6f5daaece9056c160cdbe00d179f56"
     },
     {
       "path": "server/routes/handlers/asks-write.ts",
@@ -36,7 +36,7 @@
     {
       "path": "server/asks.ts",
       "symbols": {
-        "createAskStore": "08d574488d77181f151a371a22ae88b026c5f4463ff6679b375e8872578cadfe"
+        "createAskStore": "963172e0c3b612b5af77c646f939b0d255586054c5c22b780364612b8917e41e"
       }
     },
     {
@@ -68,15 +68,15 @@
     {
       "path": "ui/log-view/AskCard.tsx",
       "symbols": {
-        "ReplyAskCard.commit": "6bb1b279515c9264721613e516d639a76c6154ab1c5624a6bdf9862594fe78d0",
+        "ReplyAskCard.commit": "46e7b79bb9e987fae43f9a9a72ebace9caa0f8be7adc2e64faa6aae94e0a0c48",
         "ReplyAskCard.flush": "6adcd237ca1f3c76305b980b3ed2f7eb97fcb42257b1e41f52f4ec12abb263ff"
       }
     },
     {
       "path": "ui/ask-answer-send.ts",
       "symbols": {
-        "sendAskAnswer": "d656ba701afac2634c5b021768e407ba65904d84cad7247d7fcb689ac3e7c155",
-        "postUntilAnswered": "da18146c2409d92b88dc1038ecb1b49b14cc40b250c9403ba8925a5c40ff545d"
+        "sendAskAnswer": "efc1159d329b81149cdbe7e29b46b82446eb772caff410674169c58ed7090612",
+        "postUntilAnswered": "779e82fda393d5d524bafad459c08fdb2c87a62b6a51b4c98cc9c1668d13609f"
       }
     },
     {

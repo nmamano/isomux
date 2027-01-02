@@ -12,12 +12,13 @@ import {
   type RouteHandler,
   type RouteHandlerContext,
 } from "../executor.ts";
-import type {
-  GmailFinishReq,
-  GmailRouteCreateReq,
-  GmailRouteUpdateReq,
-  GmailSetup,
-  GmailSignInReq,
+import {
+  GMAIL_REPLY_MODES,
+  type GmailFinishReq,
+  type GmailRouteCreateReq,
+  type GmailRouteUpdateReq,
+  type GmailSetup,
+  type GmailSignInReq,
 } from "../../../shared/gmail.ts";
 import type { GmailRouteResult, GmailRoutes } from "../../gmail/routes.ts";
 import type { GmailSupervisor } from "../../gmail/supervisor.ts";
@@ -42,6 +43,7 @@ function routeResult(res: GmailRouteResult) {
   if (res.ok) return ok(res.route);
   // A failure of the policy core: a 500 with its code (res.error).
   if (res.status === 500) return fail(500, res.error);
+  if (res.noPermission) return fail(409, "gmail_no_permission", res.error);
   return fail(res.status, ROUTE_ERROR_CODES[res.status], res.error);
 }
 
@@ -51,8 +53,21 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const CLIENT_ID_RE = /^\d+-[\w-]+\.apps\.googleusercontent\.com$/;
 const SECRET_RE = /^[\w-]{10,200}$/;
 
+// Whether the sign-in asks for the permission to send. Null: a bad field.
+function parseReplies(body: unknown): Pick<GmailSignInReq, "replies"> | null {
+  if (!isObject(body)) return null;
+  const { replies } = body;
+  if (replies === undefined) return {};
+  if (!isObject(replies) || replies.mode !== "ask") return null;
+  const { routeId } = replies;
+  if (routeId === undefined) return { replies: { mode: "ask" } };
+  return typeof routeId === "string"
+    ? { replies: { mode: "ask", routeId } }
+    : null;
+}
+
 // A whole key, or none: then the stored one signs in again.
-function parseSignIn(body: unknown): GmailSignInReq | null {
+function parseKey(body: unknown): GmailSignInReq | null {
   if (!isObject(body)) return null;
   const { clientId, clientSecret, keyType } = body;
   if (
@@ -96,9 +111,11 @@ function parseFinish(body: unknown): URLSearchParams | null {
 function parseRoute(body: unknown): GmailRouteUpdateReq | null {
   if (!isObject(body)) return null;
   const { name, agentId, match } = body;
+  const replyMode = GMAIL_REPLY_MODES.find((mode) => mode === body.replyMode);
   if (
     (name !== undefined && typeof name !== "string") ||
-    (agentId !== undefined && typeof agentId !== "string")
+    (agentId !== undefined && typeof agentId !== "string") ||
+    (body.replyMode !== undefined && !replyMode)
   )
     return null;
   return {
@@ -107,6 +124,7 @@ function parseRoute(body: unknown): GmailRouteUpdateReq | null {
     ...(match === undefined
       ? {}
       : { match: match as GmailRouteCreateReq["match"] }),
+    ...(replyMode ? { replyMode } : {}),
   };
 }
 
@@ -163,14 +181,15 @@ export function gmailHandlers(deps: GmailDeps): Record<string, RouteHandler> {
     }),
 
     "gmail.signIn": own((userId, ctx) => {
-      const req = parseSignIn(ctx.body);
-      if (!req)
+      const key = parseKey(ctx.body);
+      const replies = parseReplies(ctx.body);
+      if (!key || !replies)
         return fail(
           400,
           "invalid_request",
-          "send clientId, clientSecret and keyType (web or desktop), as Google shows them, or {} to sign in again",
+          'send clientId, clientSecret and keyType (web or desktop), as Google shows them, or none of them to sign in again; replies is {mode: "ask"}, with a routeId or without',
         );
-      const started = supervisor.signIn(userId, req);
+      const started = supervisor.signIn(userId, { ...key, ...replies });
       if (started.ok) return ok(started.res);
       const [status, code, message] = START_ERRORS[started.error];
       return fail(status, code, message);

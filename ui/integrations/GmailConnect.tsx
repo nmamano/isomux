@@ -10,7 +10,11 @@ import { useAppState } from "../store.tsx";
 import { useClipboardCopy } from "../components/CopyButton.tsx";
 import { noTranslate } from "../no-translate.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import type { GmailKeyType } from "../../shared/gmail.ts";
+import type {
+  GmailKeyType,
+  GmailReplyMode,
+  GmailStatus,
+} from "../../shared/gmail.ts";
 import {
   EMAIL_PICKS,
   KEY_FILE_MAX_BYTES,
@@ -35,8 +39,10 @@ import {
 import {
   GmailPasteAddress,
   GmailSignInFailure,
+  useGmailSignIn,
   type GmailSignIn,
 } from "./gmail-sign-in.tsx";
+import { GoogleAsks, RepliesField } from "./gmail-replies.tsx";
 import {
   Btn,
   Field,
@@ -332,21 +338,23 @@ function KeyStepsFields({ steps }: { steps: KeySteps }) {
 // The foot of both forms: what Google allows, Cancel and the sign-in.
 function SignInFoot({
   ready,
+  replies,
   signIn,
   onCancel,
   onSignIn,
   connected,
 }: {
   ready: boolean;
+  // What the sign-in asks Google for.
+  replies: GmailReplyMode;
   signIn: GmailSignIn;
   onCancel: () => void;
   onSignIn: () => void;
-  connected: () => Promise<void>;
+  connected: (gmail: GmailStatus) => Promise<void>;
 }) {
   const { t } = useI18n();
   const { isMobile } = useAppState();
-  const busy =
-    signIn.now.step === "starting" || signIn.now.step === "finishing";
+  const { busy } = signIn;
   return (
     <div
       style={{
@@ -366,7 +374,7 @@ function SignInFoot({
         <span
           style={{ ...hintText, flex: isMobile ? "1 1 100%" : 1, minWidth: 0 }}
         >
-          {t("integrations.gmail.readOnly")}
+          <GoogleAsks replies={replies} />
         </span>
         <Btn disabled={busy} onClick={onCancel} data-gmail-connect-cancel="">
           {t("common.cancel")}
@@ -399,21 +407,24 @@ function useReaders(
   made: MadeAgent | null,
 ) {
   const [emails, setEmails] = useState<EmailPick>(start?.emails ?? "primary");
+  const [replies, setReplies] = useState(start?.replies ?? "read");
   const agent = useAgentChoice(answer, start?.agent ?? null, made);
   return {
     answer,
     emails,
     setEmails,
+    replies,
+    setReplies,
     agent,
     choice:
       agent.pick && !agent.waiting
-        ? ({ emails, agent: agent.pick } satisfies GmailChoice)
+        ? ({ emails, agent: agent.pick, replies } satisfies GmailChoice)
         : null,
   };
 }
 
 function ReadersStep({
-  readers: { answer, emails, setEmails, agent },
+  readers: { answer, emails, setEmails, replies, setReplies, agent },
   alone,
   children,
 }: {
@@ -452,6 +463,7 @@ function ReadersStep({
         <AgentField choice={agent} answer={answer} />
       </div>
       <AgentNotes choice={agent} answer={answer} />
+      <RepliesField value={replies} onChange={setReplies} />
       {children}
     </Step>
   );
@@ -463,16 +475,29 @@ export function GmailReadersForm({
   made,
   failure,
   onSave,
+  onSignIn,
+  onSignedIn,
 }: {
   start: GmailChoice | null;
   made: MadeAgent | null;
   // Why the last save did not work.
   failure: SaveFailure | null;
   onSave: (choice: GmailChoice) => void;
+  // A sign-in for the permission to send begins, and ended well.
+  onSignIn: () => void;
+  onSignedIn: (choice: GmailChoice) => Promise<void>;
 }) {
   const { t } = useI18n();
+  const { gmailStatus } = useAppState();
   const readers = useReaders(useGmailSetup(), start, made);
+  const signIn = useGmailSignIn(onSignIn);
   const { choice } = readers;
+  // The sign-in comes first: it can switch one route, and these can be two.
+  // The route form has its own.
+  const toSend =
+    readers.replies === "ask" &&
+    readers.emails !== "chosen" &&
+    (!gmailStatus?.canSend || failure === "no_permission");
   return (
     <ReadersStep readers={readers} alone>
       <div
@@ -480,18 +505,34 @@ export function GmailReadersForm({
       >
         <Btn
           kind="primary"
-          disabled={!choice}
-          onClick={() => choice && onSave(choice)}
-          data-gmail-save=""
+          disabled={!choice || signIn.busy}
+          onClick={() => {
+            if (!choice) return;
+            if (toSend && gmailStatus)
+              void signIn.start(gmailStatus.keyType, null, { choice });
+            else onSave(choice);
+          }}
+          {...(toSend
+            ? { "data-gmail-sign-in-to-send": "" }
+            : { "data-gmail-save": "" })}
         >
           {t(
-            readers.emails === "chosen"
-              ? "integrations.gmail.next"
-              : "common.save",
+            toSend
+              ? "integrations.gmail.signIn"
+              : readers.emails === "chosen"
+                ? "integrations.gmail.next"
+                : "common.save",
           )}
         </Btn>
       </div>
       {failure && <SaveFailureLine failure={failure} />}
+      {signIn.error && <GmailSignInFailure error={signIn.error} />}
+      <GmailPasteAddress
+        signIn={signIn}
+        connected={async () => {
+          if (choice) await onSignedIn(choice);
+        }}
+      />
     </ReadersStep>
   );
 }
@@ -527,10 +568,11 @@ export function GmailConnectForm({
       <ReadersStep readers={readers} />
       <SignInFoot
         ready={key !== null && choice !== null}
+        replies={readers.replies}
         signIn={signIn}
         onCancel={onCancel}
         onSignIn={() => {
-          if (key && choice) void signIn.start(keyType, key, choice);
+          if (key && choice) void signIn.start(keyType, key, { choice });
         }}
         connected={async () => {
           if (choice) await onConnected(choice);
@@ -542,10 +584,13 @@ export function GmailConnectForm({
 
 // Steps 1 and 2, for a mailbox that is there: its routes stay.
 export function GmailNewKeyForm({
+  replies,
   signIn,
   onCancel,
   onConnected,
 }: {
+  // What the stored routes need.
+  replies: GmailReplyMode;
   signIn: GmailSignIn;
   onCancel: () => void;
   onConnected: () => Promise<void>;
@@ -567,6 +612,7 @@ export function GmailNewKeyForm({
       <KeyStepsFields steps={steps} />
       <SignInFoot
         ready={key !== null}
+        replies={replies}
         signIn={signIn}
         onCancel={onCancel}
         onSignIn={() => {

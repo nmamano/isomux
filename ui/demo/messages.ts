@@ -54,6 +54,7 @@ let gmail: GmailStatus | null = {
   address: "maya@example.com",
   connectedAt: ago(5 * DAY),
   keyType: "web",
+  canSend: true,
   status: { state: "connected" },
   lastCheckAt: ago(2 * MIN),
   lastEmailAt: ago(6 * MIN),
@@ -78,6 +79,7 @@ let gmailRoutes: GmailRoute[] = [
     agentId: "demo-trips",
     match: { kind: "sender", value: "riverside-school.example" },
     createdAt: ago(4 * DAY),
+    replyMode: "ask",
   },
 ];
 

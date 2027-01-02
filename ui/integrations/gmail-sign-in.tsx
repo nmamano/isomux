@@ -13,6 +13,7 @@ import {
   GMAIL_SIGN_IN_ERRORS,
   type GmailKeyType,
   type GmailSignInError,
+  type GmailSignInReq,
   type GmailSignInRes,
   type GmailStatus,
 } from "../../shared/gmail.ts";
@@ -89,18 +90,29 @@ export type SignInStep =
   | { step: "pasting"; url: string }
   | { step: "finishing"; url: string };
 
+// What a sign-in is for, when it is for more than a mailbox that reads:
+//   choice - step 3, for the page that comes back
+//   route  - the permission to send, for one route. It saves the route and
+//            gives its id, or null when that failed: then no sign-in starts.
+export type SignInFor =
+  { choice: GmailChoice } | { route: () => Promise<string | null> };
+
 export interface GmailSignIn {
   now: SignInStep;
+  // It waits for the office.
+  busy: boolean;
   error: Failure | null;
-  // `key` null: with the stored one. `choice`: what the connect form's step 3
-  // says, for the page that comes back.
+  // `key` null: with the stored one. To call in the click itself.
   start(
     keyType: GmailKeyType,
     key: GmailKey | null,
-    choice?: GmailChoice,
+    wanted?: SignInFor,
   ): Promise<void>;
   // Sends the address. `connected` runs before the sign-in counts as ended.
-  finish(address: string, connected: () => Promise<void>): Promise<void>;
+  finish(
+    address: string,
+    connected: (gmail: GmailStatus) => Promise<void>,
+  ): Promise<void>;
   // The form closed.
   reset(): void;
 }
@@ -114,23 +126,35 @@ export function useGmailSignIn(onStart?: () => void): GmailSignIn {
 
   return {
     now,
+    busy: now.step === "starting" || now.step === "finishing",
     error,
     reset() {
       setNow({ step: "idle" });
       setError(null);
     },
-    async start(keyType, key, choice) {
-      // In the click itself: a browser blocks a tab that opens after an await.
+    async start(keyType, key, wanted) {
+      // A browser blocks a tab that opens after an await.
       const tab =
         keyType === "desktop" ? window.open("about:blank", "_blank") : null;
       onStart?.();
       setNow({ step: "starting" });
       setError(null);
+      const choice = wanted && "choice" in wanted ? wanted.choice : null;
       try {
+        const req: GmailSignInReq = { ...key };
+        if (wanted && "route" in wanted) {
+          const routeId = await wanted.route();
+          if (routeId === null) {
+            tab?.close();
+            setNow({ step: "idle" });
+            return;
+          }
+          req.replies = { mode: "ask", routeId };
+        } else if (choice?.replies === "ask") req.replies = { mode: "ask" };
         const { url } = await apiFetch<GmailSignInRes>(
           "POST",
           "/api/gmail/sign-in",
-          key ?? {},
+          req,
         );
         if (keyType === "desktop") {
           if (tab) {
@@ -140,8 +164,8 @@ export function useGmailSignIn(onStart?: () => void): GmailSignIn {
           setNow({ step: "pasting", url });
           return;
         }
-        if (choice && sessionContext)
-          writeGmailNote(sessionContext.userId, choice);
+        if (wanted && sessionContext)
+          writeGmailNote(sessionContext.userId, choice ?? "replies");
         else clearGmailNote();
         setNow({ step: "idle" });
         window.location.assign(url);
@@ -170,7 +194,7 @@ export function useGmailSignIn(onStart?: () => void): GmailSignIn {
           { address },
         );
         dispatch({ type: "gmail_status", gmail });
-        await connected();
+        await connected(gmail);
         setNow({ step: "idle" });
       } catch (caught) {
         const reason =
@@ -197,7 +221,7 @@ export function GmailPasteAddress({
   connected,
 }: {
   signIn: GmailSignIn;
-  connected: () => Promise<void>;
+  connected: (gmail: GmailStatus) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [address, setAddress] = useState("");

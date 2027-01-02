@@ -22,8 +22,10 @@ import type {
 import type {
   GmailLabel,
   GmailRoute,
+  GmailRouteUpdateReq,
   GmailSetup,
   GmailSignInError,
+  GmailSignInReq,
   GmailStatus,
 } from "../../shared/gmail.ts";
 import type {
@@ -116,6 +118,7 @@ export const mailbox = (over: Partial<GmailStatus> = {}): GmailStatus => ({
   address: "me@example.com",
   connectedAt: 1,
   keyType: "web",
+  canSend: false,
   status: { state: "connected" },
   others: 0,
   ...over,
@@ -172,6 +175,8 @@ export interface FakeOffice {
   gmRoutes: GmailRoute[];
   gmLabels: GmailLabel[];
   gmSetup: GmailSetup;
+  // The next sign-in that ends here gets the permission to send.
+  gmGives: boolean;
   sources: MessageSourcesResult;
   // The answer to one read of the log.
   log: (query: URLSearchParams) => MessageLogPage | Promise<MessageLogPage>;
@@ -213,6 +218,7 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
       redirectUri: "https://office.example.com/api/gmail/callback",
       rooms: { r1: ["u1", "u2"], r2: ["u1"] },
     },
+    gmGives: false,
     sources: noSources(),
     log: () => ({ items: [], nextBefore: null }),
     before: () => {},
@@ -256,9 +262,17 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
     switch (`${method} ${url.pathname}`) {
       case "POST /api/gmail/sign-in":
         return { url: GOOGLE_SIGN_IN, redirectUri: o.gmSetup.redirectUri };
-      case "POST /api/gmail/sign-in/finish":
-        o.gmail = mailbox({ keyType: "desktop" });
+      case "POST /api/gmail/sign-in/finish": {
+        o.gmail = mailbox({ keyType: "desktop", canSend: o.gmGives });
+        const begun = o.calls.findLast((c) => c.path === "/api/gmail/sign-in")
+          ?.body as GmailSignInReq | undefined;
+        const wanted = begun?.replies?.routeId;
+        if (o.gmGives)
+          o.gmRoutes = o.gmRoutes.map((r) =>
+            r.id === wanted ? { ...r, replyMode: "ask" } : r,
+          );
         return o.gmail;
+      }
       case "DELETE /api/gmail":
         o.gmail = null;
         o.gmRoutes = [];
@@ -273,6 +287,14 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
         (o as unknown as Record<string, unknown>)[key] = next;
       };
       if (method === "GET" && !id) return rows;
+      // As the server: a route gets "ask" only with the permission to send.
+      if (
+        app === "gmail" &&
+        (body as GmailRouteUpdateReq | undefined)?.replyMode === "ask" &&
+        !o.gmail?.canSend &&
+        o.gmRoutes.find((r) => r.id === id)?.replyMode !== "ask"
+      )
+        throw new ApiError(409, "gmail_no_permission", "no");
       if (method === "POST" && !id) {
         const made = {
           id: `new_${app}${rows.length || ""}`,

@@ -1,14 +1,18 @@
-// The one file that talks to Google: the sign-in and the Gmail MCP server
-// (/mcp/v1self), as plain HTTPS calls. No error carries a token, a key, an
+// The one file that talks to Google: the sign-in and the Gmail MCP server, as
+// plain HTTPS calls. Reads go to /mcp/v1self; a reply goes to /mcp/v1, where
+// Google asks the member before it sends. No error carries a token, a key, an
 // address or the text of an email.
 
-import type { GmailLabel } from "../../shared/gmail.ts";
+import { normaliseGmailSender, type GmailLabel } from "../../shared/gmail.ts";
+import type { GmailReplyArgs } from "../../shared/types.ts";
+import { cleanEmailText } from "./block.ts";
 
 // What went wrong, for the caller to decide on.
 //   signed_out, key_deleted, admin_policy - the renewal or the exchange says so
 //   token_refused - the MCP server's 401: only a renewal says what it means
 //   minute_limit, day_limit - 429
 //   not_found     - the email is gone
+//   refused       - the tool's own error, in words that we do not know
 //   failed        - anything else: no answer, a 5xx, a form we do not know
 export type GoogleErrorKind =
   | "signed_out"
@@ -18,6 +22,7 @@ export type GoogleErrorKind =
   | "minute_limit"
   | "day_limit"
   | "not_found"
+  | "refused"
   | "failed";
 
 export class GoogleError extends Error {
@@ -80,6 +85,38 @@ export interface GmailEmail extends GmailHit {
   attachments: string[];
 }
 
+// The address that an email names for answers.
+//   address    - its Reply-To is this one plain address, in lower case
+//   none       - it has no Reply-To
+//   unreadable - Google does not give this email's headers, or its Reply-To is
+//                not one plain address
+export type GmailReplyTo =
+  { kind: "address"; address: string } | { kind: "none" | "unreadable" };
+
+// Google's question before it sends, in its own words.
+export interface GoogleQuestion {
+  title: string;
+  // Without the marks and the invisible characters of Google's Markdown.
+  text: string;
+  choices: { value: string; label: string }[];
+  // Google's own state, for the second call as it came.
+  state: string;
+}
+
+// How a reply ended.
+//   sent     - it went out
+//   question - nothing went out: Google asks the member first
+//   refused  - Google answered with an error. usedUp: the question took its
+//              one answer before, or is too old. gone: the email is not there.
+//   failed   - nothing went out: Google did not take the call
+//   unknown  - no answer, or one that says nothing: it may have gone out
+export type GmailReplyEnd =
+  | { end: "sent"; id: string }
+  | { end: "question"; question: GoogleQuestion }
+  | { end: "refused"; why: "used_up" | "gone" | "other" }
+  | { end: "failed"; why: "token" | "permission" | "limit" | "other" }
+  | { end: "unknown" };
+
 export interface GoogleApiDeps {
   fetch: typeof fetch;
   now(): number;
@@ -105,13 +142,26 @@ export interface GoogleApi {
   getMessage(accessToken: string, id: string): Promise<GmailEmail>;
   getThread(accessToken: string, id: string): Promise<GmailHit[]>;
   listLabels(accessToken: string): Promise<GmailLabel[]>;
+  replyToOf(accessToken: string, id: string): Promise<GmailReplyTo>;
+  // One call of the reply tool, and never a second one. Never rejects.
+  // `answer`: the member's answer to Google's question of the first call.
+  reply(
+    accessToken: string,
+    args: GmailReplyArgs,
+    opts: { language: string; answer?: { state: string; choice: string } },
+  ): Promise<GmailReplyEnd>;
 }
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 export const GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1self";
+export const GMAIL_MCP_ASKS_URL = "https://gmailmcp.googleapis.com/mcp/v1";
+
+// Google's approval question needs this version of the protocol.
+const MCP_PROTOCOL = "2026-07-28";
 
 const CALL_TIMEOUT_MS = 30_000;
 const ANSWER_MAX_BYTES = 20 * 1024 * 1024;
@@ -180,6 +230,81 @@ function hitOf(m: Json): GmailHit {
   };
 }
 
+// One plain address in lower case, or null.
+export function plainAddress(value: string): string | null {
+  const address = value.includes("@") ? normaliseGmailSender(value) : null;
+  return address?.includes("@") ? address : null;
+}
+
+// A name in front of <address>: one quoted text, or words without the marks of
+// a list, a group or a comment.
+const NAMED_ADDRESS = /^(?:"(?:[^"\\]|\\.)*"[ \t]*|[^"<>,;:()\\]*)<([^<>]*)>$/;
+
+// The Reply-To of an email's source. Only the headers count: the text of the
+// email can hold such a line too.
+function replyToIn(source: string): GmailReplyTo {
+  const end = /\r?\n\r?\n/.exec(source)?.index ?? source.length;
+  const headers = source
+    .slice(0, end)
+    .replace(/\r?\n(?=[ \t])/g, "")
+    .split(/\r?\n/)
+    .flatMap((line) => /^reply-to[ \t]*:(.*)$/i.exec(line)?.[1] ?? []);
+  if (headers.length === 0) return { kind: "none" };
+  const value = headers[0].trim();
+  const address =
+    headers.length === 1
+      ? plainAddress(NAMED_ADDRESS.exec(value)?.[1] ?? value)
+      : null;
+  return address ? { kind: "address", address } : { kind: "unreadable" };
+}
+
+// The name of Google's question, and of the one field in its form.
+const ASKS = "approval_choice";
+
+// Google's Markdown as plain text.
+const unmarked = (text: string, oneLine = false) =>
+  cleanEmailText(text, { oneLine })
+    .replace(/\uFF20/g, "@")
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
+    .trim();
+
+// The question of an answer that asks for input, or null for a form that we do
+// not know: the member then gets no half of a question.
+function questionOf(result: Json): GoogleQuestion | null {
+  const asks = isObject(result.inputRequests) ? result.inputRequests : {};
+  const request = asks[ASKS];
+  if (Object.keys(asks).length !== 1 || !isObject(request)) return null;
+  const { params } = request;
+  if (request.method !== "elicitation/create" || !isObject(params)) return null;
+  const schema = params.requestedSchema;
+  const fields =
+    isObject(schema) && isObject(schema.properties) ? schema.properties : {};
+  const field = fields[ASKS];
+  if (Object.keys(fields).length !== 1 || !isObject(field)) return null;
+  const values = Array.isArray(field.enum) ? field.enum.map(str) : [];
+  const names = Array.isArray(field.enumNames) ? field.enumNames.map(str) : [];
+  const choices = values.map((value, i) => ({
+    value,
+    label: unmarked(names[i] ?? "", true),
+  }));
+  const state = str(result.requestState);
+  const text = unmarked(str(params.message));
+  const labels = new Set(choices.map((c) => c.label.toLowerCase()));
+  if (
+    !state ||
+    !text ||
+    choices.length === 0 ||
+    names.length !== values.length ||
+    labels.size !== choices.length ||
+    !choices.every((c) => /^(ALLOW|DENY)/.test(c.value) && c.label !== "")
+  )
+    return null;
+  return { title: unmarked(str(field.title), true), text, choices, state };
+}
+
 // An email with no id or no time cannot be told from an old one.
 const usable = (hit: GmailHit) =>
   hit.id !== "" && Number.isFinite(hit.receivedAt);
@@ -242,6 +367,22 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
     };
   }
 
+  // The JSON of an MCP answer, which can come as a stream of events.
+  const rpcAnswer = (res: Response, text: string) =>
+    parsed(
+      res.headers.get("content-type")?.startsWith("text/event-stream")
+        ? text
+            .split("\n")
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim())
+            .join("")
+        : text,
+    );
+  const saidIn = (result: Json) =>
+    list(result.content)
+      .map((c) => str(c.text))
+      .join("");
+
   // One tool of the Gmail MCP server: what it gives, and Google's clock.
   async function tool(
     accessToken: string,
@@ -269,26 +410,12 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
         /per day/i.test(text) ? "day_limit" : "minute_limit",
         status,
       );
-    const stream = res.headers
-      .get("content-type")
-      ?.startsWith("text/event-stream");
-    const answer = parsed(
-      stream
-        ? text
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => line.slice(5).trim())
-            .join("")
-        : text,
-    );
-    const result = answer?.result;
+    const result = rpcAnswer(res, text)?.result;
     if (!res.ok || !isObject(result)) throw new GoogleError("failed", status);
-    const said = list(result.content)
-      .map((c) => str(c.text))
-      .join("");
+    const said = saidIn(result);
     if (result.isError)
       throw new GoogleError(
-        /not found/i.test(said) ? "not_found" : "failed",
+        /not found/i.test(said) ? "not_found" : "refused",
         status,
       );
     const value = isObject(result.structuredContent)
@@ -384,6 +511,102 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
       return list(value.labels)
         .filter((l) => l.labelType !== "SYSTEM" && str(l.labelId) !== "")
         .map((l) => ({ id: str(l.labelId), name: str(l.name) }));
+    },
+
+    async replyToOf(accessToken, id) {
+      try {
+        const { value } = await tool(accessToken, "get_message", {
+          messageId: id,
+          messageFormat: "RAW",
+        });
+        const raw = str(value.raw);
+        if (!raw) throw new GoogleError("failed", 200);
+        return replyToIn(Buffer.from(raw, "base64url").toString("utf8"));
+      } catch (err) {
+        // Google gives no source of an email with an attachment.
+        if (err instanceof GoogleError && err.kind === "refused")
+          return { kind: "unreadable" };
+        throw err;
+      }
+    },
+
+    async reply(accessToken, args, { language, answer }) {
+      let res: Response;
+      let text: string;
+      try {
+        ({ res, text } = await post(
+          GMAIL_MCP_ASKS_URL,
+          {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            "Accept-Language": language,
+            "MCP-Protocol-Version": MCP_PROTOCOL,
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": "reply",
+          },
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "reply",
+              arguments: args,
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL,
+                "io.modelcontextprotocol/clientInfo": {
+                  name: "Isomux",
+                  version: "1.0.0",
+                },
+                "io.modelcontextprotocol/clientCapabilities": {
+                  elicitation: { form: {} },
+                },
+              },
+              ...(answer
+                ? {
+                    requestState: answer.state,
+                    inputResponses: {
+                      [ASKS]: {
+                        action: "accept",
+                        content: { [ASKS]: answer.choice },
+                      },
+                    },
+                  }
+                : {}),
+            },
+          }),
+        ));
+      } catch {
+        return { end: "unknown" };
+      }
+      const { status } = res;
+      if (status === 401) return { end: "failed", why: "token" };
+      if (status === 403) return { end: "failed", why: "permission" };
+      if (status === 429) return { end: "failed", why: "limit" };
+      if (status >= 400 && status < 500) return { end: "failed", why: "other" };
+      const result = res.ok ? rpcAnswer(res, text)?.result : null;
+      if (!isObject(result)) return { end: "unknown" };
+      if (result.resultType === "input_required") {
+        const question = questionOf(result);
+        return question
+          ? { end: "question", question }
+          : { end: "failed", why: "other" };
+      }
+      const said = saidIn(result);
+      if (result.isError)
+        return {
+          end: "refused",
+          why: /precondition check failed/i.test(said)
+            ? "used_up"
+            : /could not be found|not found/i.test(said)
+              ? "gone"
+              : "other",
+        };
+      const value = isObject(result.structuredContent)
+        ? result.structuredContent
+        : parsed(said);
+      const id = str(value?.id);
+      return id ? { end: "sent", id } : { end: "unknown" };
     },
   };
 }

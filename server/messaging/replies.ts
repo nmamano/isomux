@@ -7,12 +7,13 @@
 
 import type { PolicyFailure } from "../policy/core.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
+import { GMAIL_APP } from "../../shared/gmail.ts";
 import { TELEGRAM_APP } from "../../shared/telegram.ts";
 import type {
   MessagingReadResult,
   MessagingRouteListed,
 } from "../../shared/messaging.ts";
-import type { AskEntry } from "../../shared/types.ts";
+import type { AskEntry, MessagingQuestion } from "../../shared/types.ts";
 
 export type MessagingReplyFailure = {
   ok: false;
@@ -47,7 +48,24 @@ export type MessagingAnswerResult =
       status: 409 | 500 | 502 | 504;
       code: string;
       error: string;
+      // The app's question has no answer any more: the ask goes back to Send
+      // and Don't send.
+      questionEnds?: true;
     };
+
+// Nothing went out: the app asks the member before it sends (Gmail). The ask
+// stays open with the question and its choices.
+export type MessagingAskedBack = {
+  kind: "question";
+  question: Omit<MessagingQuestion, "tryId">;
+  // What the member added to this answer and the ones before it.
+  memberAdded?: string;
+};
+
+// The choices of a draft.
+export const DRAFT_SEND_OPTION = "Send";
+export const DRAFT_DONT_SEND_OPTION = "Don't send";
+export const DRAFT_OPTIONS = [DRAFT_SEND_OPTION, DRAFT_DONT_SEND_OPTION];
 
 // A failure of the policy core on a route's agent (task 00d83732 slice 16):
 // the reply does not go out, and the answer names the code.
@@ -66,6 +84,8 @@ export interface MessagingAnswerInput {
   dismissed: boolean;
   text: string | undefined;
   tag?: "postpone" | "rewrite";
+  // The language of the member's page, for the words of the app.
+  language?: string;
 }
 
 // A draft's text as a quote, each line after "> ". The ask card draws the
@@ -254,6 +274,16 @@ export interface MessagingAppReplies {
   ): Promise<MessagingAnswerResult>;
 }
 
+// As MessagingAppReplies, for an app that can ask the member back.
+export interface MessagingAskingReplies extends Pick<
+  MessagingAppReplies,
+  "reply"
+> {
+  answer(
+    ...args: Parameters<MessagingAppReplies["answer"]>
+  ): Promise<MessagingAnswerResult | MessagingAskedBack>;
+}
+
 // An agent's read of its route: WhatsApp only.
 export type MessagingReadOutcome =
   ({ ok: true } & MessagingReadResult) | MessagingReplyFailure;
@@ -276,7 +306,7 @@ export interface MessagingAppPassOn {
 }
 
 export interface MessagingRoutesApi
-  extends MessagingAppReplies, MessagingAppChanges, MessagingAppPassOn {
+  extends MessagingAskingReplies, MessagingAppChanges, MessagingAppPassOn {
   // The agent's own live routes in every app, WhatsApp first.
   routes(agentId: string): MessagingRouteListed[];
   // limit is the raw query value, undefined when absent.
@@ -293,7 +323,7 @@ export interface MessagingRepliesDeps {
   };
   discord: MessagingAppReplies & MessagingAppChanges;
   telegram: MessagingAppReplies & MessagingAppChanges;
-  gmail: MessagingAppPassOn;
+  gmail: MessagingAppPassOn & MessagingAskingReplies;
   // The app of the route when it is the agent's own (same member, the
   // route's agent), else null.
   routeApp(
@@ -303,7 +333,7 @@ export interface MessagingRepliesDeps {
   // Each app's live routes to the agent (WhatsAppRoutes, DiscordRoutes and
   // TelegramRoutes routesOf).
   routesOf: Record<
-    "whatsapp" | "discord" | "telegram",
+    "whatsapp" | "discord" | "telegram" | "gmail",
     (agentId: string) => { id: string; name: string }[]
   >;
   // The message log: a reply is a draft, is out, or may be out; and a
@@ -331,12 +361,6 @@ export function createMessagingReplies(
     code: "not_found",
     error: "no such route",
   };
-  const gmailReadOnly = {
-    ok: false,
-    status: 409,
-    code: "messaging_read_only",
-    error: "Gmail is read only: you cannot answer an email",
-  } as const;
   const given = (value: unknown) =>
     typeof value === "string" ? value : undefined;
 
@@ -366,7 +390,7 @@ export function createMessagingReplies(
 
   return {
     routes(agentId) {
-      const apps = ["whatsapp", "discord", "telegram"] as const;
+      const apps = ["whatsapp", "discord", "telegram", "gmail"] as const;
       return apps.flatMap((app) =>
         deps.routesOf[app](agentId).map((r) => ({
           id: r.id,
@@ -392,13 +416,12 @@ export function createMessagingReplies(
     async reply(agentId, routeId, body) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
-      if (app === "gmail") return gmailReadOnly;
-      const send = async (to: MessagingAppReplies) => {
+      const send = async (to: Pick<MessagingAppReplies, "reply">) => {
         const res = await to.reply(agentId, routeId, body);
         noteReply(agentId, routeId, body, res);
         return res;
       };
-      if (app === "discord" || app === "telegram") return send(deps[app]);
+      if (app !== "whatsapp") return send(deps[app]);
       if (body.channelId !== undefined || body.replyTo !== undefined)
         return {
           ok: false,
@@ -412,7 +435,13 @@ export function createMessagingReplies(
     async change(agentId, routeId, change) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
-      if (app === "gmail") return gmailReadOnly;
+      if (app === "gmail")
+        return {
+          ok: false,
+          status: 409,
+          code: "messaging_read_only",
+          error: "an email that went out cannot be edited or deleted",
+        };
       if (app === "whatsapp")
         return {
           ok: false,
@@ -437,7 +466,7 @@ export function createMessagingReplies(
       return deps.gmail.passOn(agentId, routeId, body);
     },
 
-    // A draft carries its app. Discord and Telegram answer their own; every
+    // A draft carries its app. Discord, Telegram and Gmail answer their own; every
     // other draft (WhatsApp's, and an app this release does not know) goes to
     // WhatsApp, which answers messaging_app_unknown for an unknown one.
     async answer(entry, input, beforeSend) {
@@ -447,7 +476,9 @@ export function createMessagingReplies(
           ? deps.discord
           : messaging?.app === TELEGRAM_APP
             ? deps.telegram
-            : deps.whatsapp;
+            : messaging?.app === GMAIL_APP
+              ? deps.gmail
+              : deps.whatsapp;
       const res = await app.answer(entry, input, beforeSend);
       if (res.kind === "deliver" && res.sent && messaging && !messaging.change)
         deps.answered?.({

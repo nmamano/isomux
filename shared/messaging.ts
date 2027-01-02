@@ -96,7 +96,7 @@ export interface MessagingChangeDraft {
 // use.
 export interface MessagingRouteListed {
   id: string;
-  app: "whatsapp" | "discord" | "telegram";
+  app: "whatsapp" | "discord" | "telegram" | "gmail";
   name: string;
 }
 

@@ -80,6 +80,12 @@
 // Selecting text in the prompt shows the chat's Cite pill where the chat has
 // one (task ad4b51ac): it puts the selection into the agent's chat draft as a
 // cite block, as Discuss in chat does (AskCitePill; task d9a347a6).
+//
+// A draft whose app asks a question before it sends (messaging.question:
+// Gmail's) shows it under the prompt ([data-ask-question]), as plain text in
+// the app's own words. Its choices are the ask's options. A reply on a Gmail
+// draft has no Undo time: the card stays locked in its place until the office
+// answers, as the answer can be that question.
 
 import {
   createContext,
@@ -109,6 +115,7 @@ import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { getDevice } from "../device-settings.ts";
 import { timeSince } from "../../shared/i18n/time.ts";
+import { GMAIL_APP } from "../../shared/gmail.ts";
 import {
   ASK_TAGS,
   automateOffered,
@@ -122,6 +129,7 @@ import type {
   AskSetPriorityReq,
   AskSimplifyReq,
 } from "../../shared/contract-shapes.ts";
+import { AskQuestion } from "./AskQuestion.tsx";
 import { AskPrompt } from "./AskPrompt.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { Data } from "../components/Data.tsx";
@@ -944,7 +952,12 @@ function ReplyAskCard({
       });
       armBanner();
     }
-    if (undoMs === undefined) {
+    // A Gmail draft's answer goes at once, and its card stays in its place:
+    // the answer can be Google's question, and that is for the same card.
+    if (
+      undoMs === undefined ||
+      (kind === "reply" && entry.messaging?.app === GMAIL_APP)
+    ) {
       void sendAskAnswer(dispatch, answer);
       return;
     }
@@ -1917,6 +1930,7 @@ function ReplyAskCard({
             </div>
           )}
         </div>
+        <AskQuestion messaging={entry.messaging} isMobile={isMobile} />
         {stepView && (
           <AskStepBlock askId={entry.id} view={stepView} isMobile={isMobile} />
         )}

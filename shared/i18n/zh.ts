@@ -2007,6 +2007,18 @@ export const zh: Catalog = {
     "此列表会保留。如果使用另一个邮箱的密钥，日志和等待中的邮件会被删除，并且需要重新选择每个标签。",
   "integrations.gmail.readOnly":
     "Google 只允许 Isomux 读取。它不能发送、更改或删除邮件。",
+  "integrations.gmail.replies": "回复",
+  "integrations.gmail.replies.ask": "从收件箱发送",
+  "integrations.gmail.replies.note":
+    "智能体撰写回复，你在收件箱中按 Send。然后 Google 会再询问你一次。对方可能会把回复看作新的对话，其中的链接会先打开 Google 的一个页面。",
+  "integrations.gmail.replies.stays":
+    "在你断开 Gmail 连接之前，Google 的发送权限会一直保留。",
+  "integrations.gmail.replies.notGiven":
+    "Google 没有允许 Isomux 发送，因此智能体只能读取。请重试，并在 Google 的页面上允许这两项权限。",
+  "integrations.gmail.replies.cannotSend":
+    "回复无法发出：缺少 Google 的发送权限。",
+  "integrations.gmail.readAndSend":
+    "Google 允许 Isomux 读取和发送。它不能更改或删除邮件。",
   "integrations.gmail.step1": "在 Google 为你的邮箱创建密钥",
   "integrations.gmail.step1.web":
     "这是免费的。在 Google 的页面上，使用此邮箱的账号并选择 Create a new project。添加此返回地址，接受条款，然后按 Continue。",
@@ -2107,6 +2119,8 @@ export const zh: Catalog = {
     "邮件会保留在收到它们的智能体的聊天、这些聊天的摘要以及旧备份中。",
   "integrations.gmail.disconnect.staysWith":
     "邮件会保留在收到它们的智能体（例如 {agents}）的聊天、这些聊天的摘要以及旧备份中。",
+  "integrations.gmail.disconnect.replies":
+    "智能体撰写的回复也会保留，其中包含邮件的开头部分。",
   "integrations.gmail.disconnect.others":
     "使用同一 Google 项目密钥的其他工具也会退出登录。",
   "integrations.gmail.dead.title": "Gmail 已退出登录：没有智能体收到你的新邮件",
@@ -2869,6 +2883,7 @@ export const zh: Catalog = {
   "asks.title": "请示",
   "asks.reply": "回复",
   "asks.dismiss": "忽略",
+  "asks.googleAsks": "Google 在发送前询问：",
   "asks.replyDefault": "完成",
   "asks.recommended": "推荐",
   "asks.link": "请示",

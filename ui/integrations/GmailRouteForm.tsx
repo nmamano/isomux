@@ -15,8 +15,10 @@ import {
   normaliseGmailSender,
   type GmailLabel,
   type GmailMatch,
+  type GmailReplyMode,
   type GmailRoute,
   type GmailRouteUpdateReq,
+  type GmailStatus,
   type GmailTab,
 } from "../../shared/gmail.ts";
 import {
@@ -31,10 +33,17 @@ import {
   AgentField,
   AgentNotes,
   SaveFailureLine,
+  isNoPermission,
   useAgentChoice,
   useGmailSetup,
   type MadeAgent,
 } from "./gmail-agent.tsx";
+import {
+  GmailPasteAddress,
+  GmailSignInFailure,
+  useGmailSignIn,
+} from "./gmail-sign-in.tsx";
+import { RepliesField } from "./gmail-replies.tsx";
 import { Field, FormButtons, errorText, hintText, input } from "./kit.tsx";
 import { ConfirmButton } from "./message-parts.tsx";
 
@@ -57,6 +66,8 @@ const KIND_LABEL: Record<Kind, PlainMessageKey> = {
 // What an Add form starts with, when the page opens it by itself.
 export interface RouteDraft {
   agent: AgentPick;
+  // What step 3 said that the agent may do.
+  replies: GmailReplyMode;
   // The route that the last step did not save.
   missing?: { name: string; match: GmailMatch };
 }
@@ -68,6 +79,8 @@ export function GmailRouteForm({
   made,
   calls,
   reload,
+  onSignIn,
+  onSignedIn,
   onClose,
 }: {
   editing: GmailRoute | null;
@@ -76,10 +89,13 @@ export function GmailRouteForm({
   made: MadeAgent | null;
   calls: SaveCalls;
   reload: () => Promise<void>;
+  // A sign-in for the permission to send begins, and ended well.
+  onSignIn: () => void;
+  onSignedIn: (gmail: GmailStatus) => Promise<void>;
   onClose: () => void;
 }) {
   const { t, rich } = useI18n();
-  const { agents } = useAppState();
+  const { agents, gmailStatus } = useAppState();
   const first = editing ?? draft?.missing ?? null;
   const match = first?.match;
   const [kind, setKind] = useState<Kind>(match?.kind ?? "sender");
@@ -121,7 +137,20 @@ export function GmailRouteForm({
     made,
   );
 
-  const [busy, setBusy] = useState(false);
+  // The route that this form made, when the sign-in after it did not begin.
+  const [madeId, setMadeId] = useState<string | null>(null);
+  const routeId = editing?.id ?? madeId;
+  const storedReplies = editing?.replyMode ?? "read";
+  const [replies, setReplies] = useState<GmailReplyMode>(
+    editing ? storedReplies : (draft?.replies ?? "read"),
+  );
+  // The server said that the permission is missing, whatever the page knew.
+  const [refused, setRefused] = useState(false);
+  const toSend = replies === "ask" && (refused || !gmailStatus?.canSend);
+  const signIn = useGmailSignIn(onSignIn);
+
+  const [saving, setSaving] = useState(false);
+  const busy = saving || signIn.busy;
   const [failure, setFailure] = useState<SaveFailure | null>(null);
 
   const label = options.find((l) => l.id === labelId);
@@ -137,8 +166,8 @@ export function GmailRouteForm({
           : null
         : { kind, tab };
   const conflict = next
-    ? routeConflict(next, routes, editing?.id)
-    : !editing && routes.length >= GMAIL_ROUTES_MAX
+    ? routeConflict(next, routes, routeId ?? undefined)
+    : routeId === null && routes.length >= GMAIL_ROUTES_MAX
       ? "full"
       : null;
   const name =
@@ -159,190 +188,238 @@ export function GmailRouteForm({
     !agent.waiting;
 
   // `work` gives why it did not work, or null; a throw is "failed".
-  async function run(work: () => Promise<SaveFailure | null>) {
-    setBusy(true);
+  async function attempt(
+    work: () => Promise<SaveFailure | null>,
+  ): Promise<boolean> {
+    setSaving(true);
     setFailure(null);
-    const why = await work().catch(() => "failed" as const);
+    const why = await work().catch((caught: unknown) =>
+      isNoPermission(caught) ? "no_permission" : "failed",
+    );
     // After a failure too: the answer alone can be lost.
     await reload();
-    setBusy(false);
+    setSaving(false);
     setFailure(why);
-    if (why === null) onClose();
+    if (why === "no_permission") setRefused(true);
+    return why === null;
   }
 
-  const save = () =>
-    run(async () => {
+  // Saves the form and gives the route's id, or null. While the permission is
+  // missing, a route that is read only stays it: the sign-in switches it.
+  async function store(): Promise<string | null> {
+    const replyMode = toSend ? storedReplies : replies;
+    let id = routeId;
+    const saved = await attempt(async () => {
       if (!next || !agent.pick) return "failed";
-      const { agentId, missing, noModel } = await saveGmailChoice(
+      const made = await saveGmailChoice(
         {
           agent: agent.pick,
-          routes: editing ? [] : [{ name: name.trim(), match: next }],
+          routes: id === null ? [{ name: name.trim(), match: next }] : [],
           names: agents.map((a) => a.name),
+          replyMode,
         },
         calls,
       );
+      const { agentId, missing, noModel, noPermission } = made;
       if (agentId === null) return noModel ? "no_model" : "failed";
-      // The next try takes the agent that this one made.
+      // The next try takes the agent and the route that this one made.
       agent.setValue(agentId);
-      if (!editing) return missing.length === 0 ? null : "failed";
+      if (id === null) {
+        if (missing.length > 0 || made.routeId === undefined)
+          return noPermission ? "no_permission" : "failed";
+        id = made.routeId;
+        setMadeId(id);
+        return null;
+      }
       const update: GmailRouteUpdateReq = {
         name: name.trim(),
         agentId,
         match: next,
+        ...(toSend && replyMode === "read" ? {} : { replyMode }),
       };
-      await apiFetch("PATCH", `/api/gmail/routes/${editing.id}`, update);
+      await apiFetch("PATCH", `/api/gmail/routes/${id}`, update);
       return null;
     });
+    return saved ? id : null;
+  }
+
+  async function save() {
+    if (toSend && gmailStatus)
+      await signIn.start(gmailStatus.keyType, null, { route: store });
+    else if ((await store()) !== null) onClose();
+  }
 
   return (
-    <form
-      data-gmail-route-form=""
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (ready && !busy) void save();
-      }}
-      style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 4 }}
-    >
-      {draft?.missing && (
-        <p
-          role="alert"
-          data-gmail-missing={draft.missing.name}
-          style={{ ...errorText, margin: "10px 0 0" }}
-        >
-          {rich("integrations.gmail.route.missing", {
-            name: dataList([draft.missing.name]),
-          })}
-        </p>
-      )}
-      <Field label={t("integrations.gmail.emails")}>
-        <select
-          name="gmailRouteKind"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as Kind)}
-          style={input}
-        >
-          {KINDS.map((k) => (
-            <option key={k} value={k}>
-              {t(KIND_LABEL[k])}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {kind === "sender" && (
+    <>
+      <form
+        data-gmail-route-form=""
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready && !busy) void save();
+        }}
+        style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 4 }}
+      >
+        {draft?.missing && (
+          <p
+            role="alert"
+            data-gmail-missing={draft.missing.name}
+            style={{ ...errorText, margin: "10px 0 0" }}
+          >
+            {rich("integrations.gmail.route.missing", {
+              name: dataList([draft.missing.name]),
+            })}
+          </p>
+        )}
+        <Field label={t("integrations.gmail.emails")}>
+          <select
+            name="gmailRouteKind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as Kind)}
+            style={input}
+          >
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {t(KIND_LABEL[k])}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {kind === "sender" && (
+          <Field
+            label={t("integrations.gmail.route.sender")}
+            hint={t("integrations.gmail.route.senderHint")}
+          >
+            <input
+              name="gmailRouteSender"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={sender}
+              onChange={(e) => setSender(e.target.value)}
+              style={input}
+            />
+          </Field>
+        )}
+        {kind === "label" && (
+          <Field
+            label={t("integrations.gmail.route.label")}
+            hint={
+              labels === "failed"
+                ? t("integrations.gmail.route.labelsFailed")
+                : labels?.length === 0
+                  ? t("integrations.gmail.route.noLabels")
+                  : undefined
+            }
+          >
+            <select
+              name="gmailRouteLabel"
+              value={label ? labelId : ""}
+              disabled={options.length === 0}
+              onChange={(e) => setLabelId(e.target.value)}
+              style={{ ...input, opacity: options.length === 0 ? 0.45 : 1 }}
+            >
+              <option value="" disabled hidden>
+                {t("integrations.gmail.route.labelPrompt")}
+              </option>
+              {options.map((l) => (
+                <option key={l.id} value={l.id} {...noTranslate()}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {kind === "tab" && (
+          <Field label={t("integrations.gmail.route.tab")}>
+            <select
+              name="gmailRouteTab"
+              value={tab}
+              onChange={(e) => setTab(e.target.value as GmailTab)}
+              style={input}
+            >
+              {GMAIL_TABS.map((one) => (
+                <option key={one} value={one}>
+                  {t(TAB_NAME[one])}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {conflict && (
+          <p
+            data-gmail-route-conflict={conflict}
+            style={{
+              ...hintText,
+              color: "var(--orange-text)",
+              margin: "10px 0 0",
+            }}
+          >
+            {conflict === "taken"
+              ? t("integrations.gmail.route.taken")
+              : t("integrations.gmail.route.full", { max: GMAIL_ROUTES_MAX })}
+          </p>
+        )}
         <Field
-          label={t("integrations.gmail.route.sender")}
-          hint={t("integrations.gmail.route.senderHint")}
+          label={t("integrations.whatsapp.rows.name")}
+          hint={t("integrations.whatsapp.rows.nameHint")}
         >
           <input
-            name="gmailRouteSender"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={sender}
-            onChange={(e) => setSender(e.target.value)}
+            name="gmailRouteName"
+            value={name}
+            onChange={(e) => setOwnName(e.target.value)}
+            maxLength={GMAIL_ROUTE_NAME_MAX}
             style={input}
           />
         </Field>
-      )}
-      {kind === "label" && (
-        <Field
-          label={t("integrations.gmail.route.label")}
-          hint={
-            labels === "failed"
-              ? t("integrations.gmail.route.labelsFailed")
-              : labels?.length === 0
-                ? t("integrations.gmail.route.noLabels")
-                : undefined
-          }
-        >
-          <select
-            name="gmailRouteLabel"
-            value={label ? labelId : ""}
-            disabled={options.length === 0}
-            onChange={(e) => setLabelId(e.target.value)}
-            style={{ ...input, opacity: options.length === 0 ? 0.45 : 1 }}
-          >
-            <option value="" disabled hidden>
-              {t("integrations.gmail.route.labelPrompt")}
-            </option>
-            {options.map((l) => (
-              <option key={l.id} value={l.id} {...noTranslate()}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      {kind === "tab" && (
-        <Field label={t("integrations.gmail.route.tab")}>
-          <select
-            name="gmailRouteTab"
-            value={tab}
-            onChange={(e) => setTab(e.target.value as GmailTab)}
-            style={input}
-          >
-            {GMAIL_TABS.map((one) => (
-              <option key={one} value={one}>
-                {t(TAB_NAME[one])}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      {conflict && (
-        <p
-          data-gmail-route-conflict={conflict}
-          style={{
-            ...hintText,
-            color: "var(--orange-text)",
-            margin: "10px 0 0",
-          }}
-        >
-          {conflict === "taken"
-            ? t("integrations.gmail.route.taken")
-            : t("integrations.gmail.route.full", { max: GMAIL_ROUTES_MAX })}
-        </p>
-      )}
-      <Field
-        label={t("integrations.whatsapp.rows.name")}
-        hint={t("integrations.whatsapp.rows.nameHint")}
-      >
-        <input
-          name="gmailRouteName"
-          value={name}
-          onChange={(e) => setOwnName(e.target.value)}
-          maxLength={GMAIL_ROUTE_NAME_MAX}
-          style={input}
+        <AgentField choice={agent} answer={answer} />
+        <AgentNotes choice={agent} answer={answer} />
+        <RepliesField
+          value={replies}
+          stored={storedReplies}
+          onChange={setReplies}
         />
-      </Field>
-      <AgentField choice={agent} answer={answer} />
-      <AgentNotes choice={agent} answer={answer} />
-      <FormButtons
-        ready={ready}
-        busy={busy}
-        onCancel={onClose}
-        onSave={save}
-        saveLabel={t(
-          editing ? "common.save" : "integrations.whatsapp.rows.save",
-        )}
-        start={
-          editing && (
-            <ConfirmButton
-              id={editing.id}
-              label={t("common.delete")}
-              disabled={busy}
-              onConfirm={() =>
-                void run(async () => {
-                  await apiFetch("DELETE", `/api/gmail/routes/${editing.id}`);
-                  return null;
-                })
-              }
-              data-gmail-route-delete={editing.id}
-            />
-          )
-        }
+        <FormButtons
+          ready={ready}
+          busy={busy}
+          onCancel={onClose}
+          onSave={save}
+          saveLabel={t(
+            toSend
+              ? "integrations.gmail.signIn"
+              : editing
+                ? "common.save"
+                : "integrations.whatsapp.rows.save",
+          )}
+          {...(toSend
+            ? { saveHook: { "data-gmail-sign-in-to-send": "" } }
+            : {})}
+          start={
+            editing && (
+              <ConfirmButton
+                id={editing.id}
+                label={t("common.delete")}
+                disabled={busy}
+                onConfirm={() =>
+                  void attempt(async () => {
+                    await apiFetch("DELETE", `/api/gmail/routes/${editing.id}`);
+                    return null;
+                  }).then((gone) => gone && onClose())
+                }
+                data-gmail-route-delete={editing.id}
+              />
+            )
+          }
+        />
+        {failure && <SaveFailureLine failure={failure} />}
+        {signIn.error && <GmailSignInFailure error={signIn.error} />}
+      </form>
+      <GmailPasteAddress
+        signIn={signIn}
+        connected={async (gmail) => {
+          await onSignedIn(gmail);
+          onClose();
+        }}
       />
-      {failure && <SaveFailureLine failure={failure} />}
-    </form>
+    </>
   );
 }

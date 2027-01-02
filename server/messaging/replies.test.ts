@@ -58,6 +58,8 @@ function harness() {
     discord: fakeApp("discord", calls),
     telegram: fakeApp("telegram", calls),
     gmail: {
+      reply: fakeApp("gmail", calls).reply,
+      answer: fakeApp("gmail", calls).answer,
       passOn: async (agentId, routeId, body) => {
         calls.push(
           `gmail.passOn ${agentId} ${routeId} ${JSON.stringify(body)}`,
@@ -70,6 +72,10 @@ function harness() {
       return own[`${agentId} ${routeId}`] ?? null;
     },
     routesOf: {
+      gmail: (agentId) => {
+        calls.push(`gmail.routesOf ${agentId}`);
+        return agentId === "agent-a" ? [{ id: "g_1", name: "Primary" }] : [];
+      },
       whatsapp: (agentId) => {
         calls.push(`whatsapp.routesOf ${agentId}`);
         return agentId === "agent-a"
@@ -186,6 +192,30 @@ describe("messaging replies: the dispatch", () => {
     ]);
   });
 
+  // Task 1afcdfba. Gmail checks every field itself.
+  it("a Gmail route's reply goes to Gmail as sent; an email that went out has no edit and no delete", async () => {
+    const { calls, replies } = harness();
+    for (const body of [
+      { text: "hi", replyTo: "19b1" },
+      { text: 5, channelId: "x", files: "a" },
+    ])
+      expect((await replies.reply("agent-a", "g_1", body)).ok).toBe(true);
+    const asked = calls.filter((c) => !c.startsWith("routeApp"));
+    expect(asked).toEqual([
+      `gmail.reply agent-a g_1 ${JSON.stringify({ text: "hi", replyTo: "19b1" })}`,
+      `gmail.reply agent-a g_1 ${JSON.stringify({ text: 5, channelId: "x", files: "a" })}`,
+    ]);
+    for (const change of [
+      { kind: "edit", messageId: "19b1", text: "x" },
+      { kind: "delete", messageId: "19b1" },
+    ] as const)
+      expect(await replies.change("agent-a", "g_1", change)).toMatchObject({
+        ok: false,
+        status: 409,
+      });
+    expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual(asked);
+  });
+
   it("a WhatsApp row with a channelId or a replyTo is 400 and WhatsApp is not asked", async () => {
     const { calls, replies } = harness();
     for (const body of [
@@ -253,6 +283,13 @@ describe("messaging replies: the dispatch", () => {
         () => {},
       ),
     ).toMatchObject({ text: "telegram" });
+    expect(
+      await replies.answer(
+        entry("gmail"),
+        { dismissed: false, text: "Send" },
+        () => {},
+      ),
+    ).toMatchObject({ text: "gmail" });
     // An app this release does not know still goes to WhatsApp, which answers
     // messaging_app_unknown rather than the office guessing.
     await replies.answer(
@@ -264,6 +301,7 @@ describe("messaging replies: the dispatch", () => {
       "discord.answer ask-discord",
       "whatsapp.answer ask-whatsapp",
       "telegram.answer ask-telegram",
+      "gmail.answer ask-gmail",
       "whatsapp.answer ask-carrier-pigeon",
     ]);
   });
@@ -315,15 +353,18 @@ describe("messaging replies: routes", () => {
       { id: "r_2", app: "whatsapp", name: "Family" },
       { id: "d_1", app: "discord", name: "general" },
       { id: "t_1", app: "telegram", name: "reading room" },
+      { id: "g_1", app: "gmail", name: "Primary" },
     ]);
     expect(replies.routes("agent-b")).toEqual([]);
     expect(calls).toEqual([
       "whatsapp.routesOf agent-a",
       "discord.routesOf agent-a",
       "telegram.routesOf agent-a",
+      "gmail.routesOf agent-a",
       "whatsapp.routesOf agent-b",
       "discord.routesOf agent-b",
       "telegram.routesOf agent-b",
+      "gmail.routesOf agent-b",
     ]);
   });
 });

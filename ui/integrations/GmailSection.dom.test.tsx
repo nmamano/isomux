@@ -1,7 +1,8 @@
 // The Gmail section of the Messages page (task 1afcdfba): the connect form,
 // the way back from Google with its last step, the mailbox and its routes.
 // What the form decides by itself is in gmail-setup.test.ts; the states that
-// Gmail shares with the other apps are in MessagesPage.dom.test.tsx. Copy is
+// Gmail shares with the other apps are in MessagesPage.dom.test.tsx; the choice
+// that the agent may answer is in gmail-replies.dom.test.tsx. Copy is
 // never matched, only the hooks.
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -30,6 +31,7 @@ const {
 } = await import("../test-support/messages-page-fixture.tsx");
 type AppState = import("../store.tsx").AppState;
 type GmailChoice = import("./gmail-setup.ts").GmailChoice;
+type GmailNote = import("./gmail-setup.ts").GmailNote;
 type FakeOffice =
   import("../test-support/messages-page-fixture.tsx").FakeOffice;
 type ShownMessages =
@@ -46,7 +48,7 @@ let popups: {
 }[];
 let open: { mockRestore(): void };
 // What the page had left behind when the browser went to Google.
-let noteAtLeave: GmailChoice | null;
+let noteAtLeave: GmailNote | null;
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
@@ -177,6 +179,7 @@ const PRIMARY = { kind: "tab", tab: "primary" } as const;
 const NEW: GmailChoice = {
   emails: "primary",
   agent: { kind: "new", roomId: "r2", engine: "claude" },
+  replies: "read",
 };
 
 describe("gmail: the connect form", () => {
@@ -545,7 +548,11 @@ describe("gmail: back from Google", () => {
 
   it("says why Google did not connect it, over the open form with the choice", async () => {
     const { o, shown } = back(
-      { emails: "chosen", agent: { kind: "agent", agentId: "a1" } },
+      {
+        emails: "chosen",
+        agent: { kind: "agent", agentId: "a1" },
+        replies: "read",
+      },
       { gmail: null },
       {},
       "refused",

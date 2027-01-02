@@ -274,10 +274,12 @@ describe("the note", () => {
   const CHOICE: GmailChoice = {
     emails: "primary_updates",
     agent: { kind: "new", roomId: "r1", engine: "codex" },
+    replies: "ask",
   };
   const AGENT: GmailChoice = {
     emails: "chosen",
     agent: { kind: "agent", agentId: "a1" },
+    replies: "read",
   };
   beforeEach(() => {
     store.clear();
@@ -285,10 +287,22 @@ describe("the note", () => {
   });
 
   it("gives the member the whole choice back, once", () => {
-    for (const choice of [CHOICE, AGENT]) {
+    for (const choice of [CHOICE, AGENT, "replies"] as const) {
       writeGmailNote("u1", choice);
       expect(takeGmailNote("u1")).toEqual(choice);
       expect(takeGmailNote("u1")).toBeNull();
+    }
+  });
+
+  // A tab can leave for Google before an update of the office and come back
+  // after it. Nobody asked for the permission to send then.
+  it("from before agents could answer reads as read only, and so does a word that is none", () => {
+    for (const replies of [undefined, "always"]) {
+      writeGmailNote("u1", { ...CHOICE, replies } as unknown as GmailChoice);
+      expect([replies, takeGmailNote("u1")]).toEqual([
+        replies,
+        { ...CHOICE, replies: "read" },
+      ]);
     }
   });
 
@@ -359,6 +373,7 @@ describe("the last step", () => {
       },
       makeRoute: async (route) => {
         seen.push(`route ${route.name} to ${route.agentId}`);
+        return { id: `id of ${route.name}` };
       },
       ...over,
     };
@@ -375,7 +390,7 @@ describe("the last step", () => {
         { agent: NEW, routes: [PRIMARY, UPDATES], names: [] },
         calls,
       ),
-    ).toEqual({ agentId: "a9", missing: [] });
+    ).toEqual({ agentId: "a9", missing: [], routeId: "id of Updates" });
     expect(seen).toEqual([
       "agent Mail in r1 on claude",
       "route Primary to a9",
@@ -394,7 +409,7 @@ describe("the last step", () => {
         },
         calls,
       ),
-    ).toEqual({ agentId: "a1", missing: [] });
+    ).toEqual({ agentId: "a1", missing: [], routeId: "id of Primary" });
     expect(seen).toEqual(["route Primary to a1"]);
   });
 
@@ -452,6 +467,7 @@ describe("the last step", () => {
         makeRoute: async ({ name }) => {
           asked.push(name);
           if (name === fails) await broken();
+          return { id: name };
         },
       });
       expect(
@@ -459,9 +475,22 @@ describe("the last step", () => {
           { agent: NEW, routes: [PRIMARY, UPDATES], names: [] },
           calls,
         ),
-      ).toEqual({ agentId: "a9", missing: [...missing] });
+      ).toMatchObject({ agentId: "a9", missing: [...missing] });
       expect([fails, asked.at(-1)]).toEqual([fails, fails]);
     }
+  });
+
+  it("stops at a route that Google's permission is missing for, and says that this is why", async () => {
+    const { calls } = office({ makeRoute: async () => "no_permission" });
+    const saved = await saveGmailChoice(
+      { agent: NEW, routes: [PRIMARY, UPDATES], names: [] },
+      calls,
+    );
+    expect(saved).toEqual({
+      agentId: "a9",
+      missing: [PRIMARY, UPDATES],
+      noPermission: true,
+    });
   });
 });
 

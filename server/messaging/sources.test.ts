@@ -340,6 +340,7 @@ describe("the member's message sources", () => {
     h.gmail = {
       connectedAt: 1,
       keyType: "web",
+      canSend: false,
       status: { state: "connected" },
       others: 0,
     };

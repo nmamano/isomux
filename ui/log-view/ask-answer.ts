@@ -89,6 +89,8 @@ export function tabToReplyField(e: KeyboardEvent<HTMLTextAreaElement>) {
 // so one tap sends it. An action ask starts empty: Apply makes the change, and
 // a "done" sent as it stands would close the ask with nothing changed.
 export function replyDefault(entry: AskMemberWire, done: string): string {
+  // The member picks the answer to an app's question, also a single one.
+  if (entry.messaging?.question) return "";
   if (!entry.options?.length)
     return entry.step && isActionStep(entry.step) ? "" : done;
   if (

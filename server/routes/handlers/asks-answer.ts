@@ -1,9 +1,10 @@
 // The member's answer to an ask, and its way to the agent. The store and the
 // route map: asks.ts.
 
-import type {
-  MessagingAnswerInput,
-  MessagingAnswerResult,
+import {
+  DRAFT_OPTIONS,
+  type MessagingAnswerInput,
+  type MessagingAnswerResult,
 } from "../../messaging/replies.ts";
 import {
   ok,
@@ -34,6 +35,7 @@ import { askAgentId, ASK_PROMPT_MAX, ringsNobody } from "../../asks.ts";
 import { AsksUnavailableError } from "../../ask-persistence.ts";
 import { askAutomateRule } from "../../ask-audience.ts";
 import { askMemberWire } from "../../ask-wire.ts";
+import { languageFromAcceptLanguage } from "../../../shared/languages.ts";
 import { USER_CLIENT_MESSAGE_ID_MAX } from "../../user-send-dedupe.ts";
 import type { AsksDeps } from "./asks.ts";
 import type { HandlerResult, AskHandlerContext } from "./asks-context.ts";
@@ -81,13 +83,15 @@ function sendRefusalOf(
 // Stops the page's own copy of a Send that may have gone out, right before it
 // would leave (answerDraft).
 class CopyOfASend extends Error {}
-const SENT_BEFORE = {
+// The ask stays open with a question of the messaging app.
+const ASKS_BACK = { status: "question" } as const;
+const SENT_BEFORE: MessagingAnswerResult = {
   kind: "fail",
   status: 504,
   code: "messaging_send_unknown",
   error:
     "Your reply may have gone out. Check the chat before you send it again.",
-} as const satisfies MessagingAnswerResult;
+};
 
 // What a member does with an ask: a reply, a dismiss, a postpone, a rewrite, an
 // ack and a priority, and the one way an answer reaches the agent (sendAnswer).
@@ -657,9 +661,30 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
       tryId !== undefined &&
       entry.messaging?.sendTryId === tryId;
     let markedNow = false;
+    const asksNow = entry.messaging?.question !== undefined;
+    // The app's question is over: Send and Don't send are back.
+    const endQuestion = () => {
+      if (!asksNow) return;
+      try {
+        store.endMessagingQuestion(entry.id, DRAFT_OPTIONS);
+      } catch (err) {
+        console.error(
+          `[asks] ${entry.id}: the question could not be taken off:`,
+          err,
+        );
+      }
+    };
+    const acceptLanguage = ctx.req.headers.get("accept-language");
     try {
+      // The page's own copy of the answer that brought the question.
+      if (tryId !== undefined && entry.messaging?.question?.tryId === tryId)
+        return ok(ASKS_BACK);
+      const withLanguage =
+        acceptLanguage === null
+          ? input
+          : { ...input, language: languageFromAcceptLanguage(acceptLanguage) };
       const res = await deps.messaging
-        .answer(entry, input, () => {
+        .answer(entry, withLanguage, () => {
           if (isCopy) throw new CopyOfASend();
           if (markedBefore && tryId === undefined) return;
           store.markSendUnknown(entry.id, tryId);
@@ -669,6 +694,17 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           if (err instanceof CopyOfASend) return SENT_BEFORE;
           throw err;
         });
+      if (res.kind === "question") {
+        const asked = store.askMessagingQuestion(
+          entry.id,
+          { ...res.question, ...(tryId !== undefined ? { tryId } : {}) },
+          { mayHaveGoneOut: markedBefore, memberAdded: res.memberAdded },
+        );
+        // The agent took the draft back meanwhile.
+        return asked
+          ? ok(ASKS_BACK)
+          : closedOrNotFound(ctx.identity, ctx.params.askId);
+      }
       // A known failure: nothing went out, so this answer's mark goes.
       if (
         res.kind === "fail" &&
@@ -696,6 +732,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
               err,
             );
           }
+        if (res.questionEnds) endQuestion();
         return fail(res.status, res.code, res.error);
       }
       let result: UserSendAcceptance;
@@ -725,12 +762,14 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           `[asks] ${entry.id}: the reply went out, but the agent could not be told:`,
           err,
         );
+        endQuestion();
         return sentNotTold(entry, 500);
       }
-      if (!result.ok)
-        return res.sent
-          ? sentNotTold(entry, result.status, result.message)
-          : fail(result.status, result.code, result.message);
+      if (!result.ok) {
+        if (!res.sent) return fail(result.status, result.code, result.message);
+        endQuestion();
+        return sentNotTold(entry, result.status, result.message);
+      }
       return res.refusal
         ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
         : noContent();

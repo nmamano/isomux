@@ -1,6 +1,7 @@
 // Gmail through the real route table and server (task 1afcdfba): who may call
 // its routes, a sign-in from the page to Google and back, an email from the
-// mailbox to the log and its two readers, and the three ends of a connection.
+// mailbox to the log and its two readers, an agent's answer from its call to
+// the email that leaves, and the three ends of a connection.
 // The rules of a check are in server/gmail/checks.test.ts, those of a
 // connection in server/gmail/connection.test.ts.
 //
@@ -163,6 +164,21 @@ async function office(opts: { busy?: boolean } = {}) {
     key.redirects.push(redirectUri);
     return `/api/gmail/callback?${google.consent(url)}`;
   };
+  // Another sign-in with the stored key, for this route's answers.
+  const allowReplies = async (routeId: string) => {
+    const res = await call(srv, "POST", "/api/gmail/sign-in", mia, {
+      replies: { mode: "ask", routeId },
+    });
+    expect(res.status).toBe(200);
+    const { url } = res.body as GmailSignInRes;
+    const back = await call(
+      srv,
+      "GET",
+      `/api/gmail/callback?${google.consent(url)}`,
+      mia,
+    );
+    expect(back.location).toContain("gmailSignIn=ok");
+  };
   // Connected, with a route of Primary to Mail.
   const connect = async () => {
     const back = await call(srv, "GET", await start(), mia);
@@ -211,6 +227,7 @@ async function office(opts: { busy?: boolean } = {}) {
     people,
     start,
     connect,
+    allowReplies,
     email,
     log,
     privileged: { bearer: mintAgentToken(helper.id, miaId, true) },
@@ -506,6 +523,147 @@ describe("gmail: an email through the office", () => {
       ]);
     }
     expect(o.google.calls.length).toBe(calls);
+  });
+});
+
+describe("gmail: the choice that the agent may answer", () => {
+  it("needs Google's permission; a sign-in for a route sets it, and the page sees both", async () => {
+    const o = await office();
+    const route = await o.connect();
+    const path = `/api/gmail/routes/${route.id}`;
+    const patch = async (replyMode: unknown) => {
+      const res = await call(o.srv, "PATCH", path, o.mia, { replyMode });
+      return res.status === 200 ? 200 : [res.status, errorOf(res.body)];
+    };
+    expect(await patch("bot")).toEqual([400, "invalid_request"]);
+    expect(await patch("ask")).toEqual([409, "gmail_no_permission"]);
+    expect(await patch("read")).toBe(200);
+    for (const replies of [
+      "ask",
+      {},
+      { mode: "read" },
+      { mode: "ask", routeId: 5 },
+    ]) {
+      const bad = await call(o.srv, "POST", "/api/gmail/sign-in", o.mia, {
+        replies,
+      });
+      expect([replies, bad.status, errorOf(bad.body)]).toEqual([
+        replies,
+        400,
+        "invalid_request",
+      ]);
+    }
+    const seen = async () => {
+      const status = await call(o.srv, "GET", "/api/gmail", o.mia);
+      const routes = await call(o.srv, "GET", "/api/gmail/routes", o.mia);
+      return [
+        (status.body as GmailStatus).canSend,
+        (routes.body as GmailRoute[])[0].replyMode ?? "read",
+      ];
+    };
+    expect(await seen()).toEqual([false, "read"]);
+    await o.allowReplies(route.id);
+    expect(await seen()).toEqual([true, "ask"]);
+    const made = await call(o.srv, "POST", "/api/gmail/routes", o.mia, {
+      name: "Shop",
+      agentId: o.mail.id,
+      match: { kind: "sender", value: "shop.example" },
+      replyMode: "ask",
+    });
+    expect((made.body as GmailRoute).replyMode).toBe("ask");
+    expect(await patch("read")).toBe(200);
+    expect(await seen()).toEqual([true, "read"]);
+  });
+});
+
+// Task 1afcdfba, part 4. What a press can meet is in
+// server/gmail/replies-send.test.ts.
+describe("gmail: an agent's answer through the office", () => {
+  it("is drafted over /mcp, waits for the member's Send and for their answer to Google, and has its place in the log", async () => {
+    const o = await office();
+    const route = await o.connect();
+    await o.allowReplies(route.id);
+    const mail = await o.email("delivered");
+    await o.srv.agentManager.setAccess(o.mail.id, grantAt("office"));
+    const bearer = mintAgentToken(o.mail.id, o.miaId, grantAt("office"));
+    const client = new Client({ name: "gmail-test", version: "0.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${o.srv.baseUrl}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${bearer}` } },
+      }),
+    );
+    clients.push(client);
+
+    // Another agent gets the same email: the answer is not in its row.
+    const passed = await call(
+      o.srv,
+      "POST",
+      `/api/messaging/routes/${route.id}/pass-on`,
+      { bearer },
+      { messageId: mail.id, agentId: o.helper.id },
+    );
+    // Helper is Standard, and Mail may not write to it first.
+    expect(passed.status).toBe(403);
+    await o.srv.agentManager.setAccess(o.helper.id, grantAt("office"));
+    expect(
+      (
+        await call(
+          o.srv,
+          "POST",
+          `/api/messaging/routes/${route.id}/pass-on`,
+          { bearer },
+          { messageId: mail.id, agentId: o.helper.id },
+        )
+      ).status,
+    ).toBeLessThan(300);
+
+    const listed = await call(o.srv, "GET", "/api/messaging/routes", {
+      bearer,
+    });
+    expect(JSON.stringify(listed.body)).toContain(route.id);
+    const drafted = await client.callTool({
+      name: "messaging_reply",
+      arguments: { routeId: route.id, replyTo: mail.id, text: "I paid it." },
+    });
+    expect([drafted.isError === true, JSON.stringify(drafted)]).toEqual([
+      false,
+      expect.stringContaining("askId"),
+    ]);
+    const answers = async () =>
+      Object.fromEntries(
+        (await o.log())
+          .filter((r) => r.messageId === mail.id)
+          .map((r) => [r.agentId, r.answer ?? null]),
+      );
+    expect(await answers()).toEqual({
+      [o.mail.id]: "draft",
+      [o.helper.id]: null,
+    });
+
+    const asks = (await call(o.srv, "GET", "/api/asks", o.mia)).body;
+    const [{ id }] = (
+      (Array.isArray(asks) ? asks : (asks as { asks: unknown }).asks) as {
+        id: string;
+        messaging?: unknown;
+      }[]
+    ).filter((a) => a.messaging);
+    const reply = (who: Who, text: string) =>
+      call(o.srv, "POST", `/api/asks/${id}/reply`, who, { text });
+    // Neither the agent nor another member, the office's owner neither.
+    for (const who of [{ bearer }, o.ned, o.morgan])
+      expect((await reply(who, "Send")).status).toBeGreaterThanOrEqual(403);
+    expect(o.google.count("reply")).toBe(0);
+
+    const asked = await reply(o.mia, "Send");
+    expect([asked.status, asked.body]).toEqual([200, { status: "question" }]);
+    expect(o.google.sent.length).toBe(0);
+    expect((await answers())[o.mail.id]).toBe("draft");
+    expect((await reply(o.mia, "Allow once")).status).toBe(204);
+    expect(o.google.sent.map((s) => s.args.messageId)).toEqual([mail.id]);
+    expect(await answers()).toEqual({
+      [o.mail.id]: "approved",
+      [o.helper.id]: null,
+    });
   });
 });
 

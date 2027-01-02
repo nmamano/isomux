@@ -1,12 +1,12 @@
 // A member's Gmail routes: which emails reach which agent. The checks of the
-// agent are those of the Telegram routes (server/telegram/routes.ts). A route
-// is always read only, so it takes no reply.
+// agent are those of the Telegram routes (server/telegram/routes.ts).
 
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { routeAgentProblem } from "../policy/senders.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import {
+  GMAIL_REPLY_MODES,
   GMAIL_ROUTE_NAME_MAX,
   GMAIL_ROUTES_MAX,
   GMAIL_TABS,
@@ -37,18 +37,27 @@ export interface GmailRoutesDeps {
   agentsRestored?(): boolean;
   isOfficeOwner(userId: string): boolean;
   memberReachesAgentRoom(userId: string, agentId: string): boolean;
+  // Whether Google gave the permission to send for the member's mailbox.
+  canSend(userId: string): boolean;
   onChange(userId: string): void;
 }
 
 export type GmailRouteResult =
   | { ok: true; route: GmailRoute }
-  | { ok: false; status: 400 | 404 | 409 | 500; error: string };
+  | {
+      ok: false;
+      status: 400 | 404 | 409 | 500;
+      error: string;
+      // "ask" without the permission to send.
+      noPermission?: true;
+    };
 
 export interface GmailRoutes {
   list(userId: string): GmailRoute[];
   // As stored, with no check of the agents.
   rows(userId: string): GmailRoute[];
-  // 409 for a match that another route has, and for a member with no mailbox.
+  // 409 for a match that another route has, for a member with no mailbox, and
+  // for "ask" without the permission to send.
   create(userId: string, req: GmailRouteCreateReq): GmailRouteResult;
   update(
     userId: string,
@@ -57,8 +66,7 @@ export interface GmailRoutes {
   ): GmailRouteResult;
   remove(userId: string, routeId: string): boolean;
   rowMember(agentId: string, routeId: string): string | null;
-  // The live routes of this agent; none without readOnly, which a reply asks
-  // without.
+  // The live routes of this agent, with readOnly also those that take no reply.
   routesOf(
     agentId: string,
     opts?: { readOnly?: boolean },
@@ -67,6 +75,9 @@ export interface GmailRoutes {
     userId: string,
     route: GmailRoute,
   ): GmailRouteProblem | null | PolicyFailure;
+  // Sets the route to "ask" after a sign-in that gave the permission. A route
+  // that is gone or dead stays as it is.
+  allowReplies(userId: string, routeId: string): void;
   checkAgent(agentId: string): void;
   checkMember(userId: string): void;
   checkAll(): void;
@@ -171,6 +182,33 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
       "match must be a sender (an address or a domain), a label (labelId and name) or a tab",
   } as const;
 
+  const badReplyMode = {
+    ok: false,
+    status: 400,
+    error: "replyMode must be read or ask",
+  } as const;
+  const noPermission = {
+    ok: false,
+    status: 409,
+    error:
+      "Google has not given the permission to send: the member signs in with Google for it in the route's form",
+    noPermission: true,
+  } as const;
+
+  // The route with another reply mode, or why it cannot have it. "read" is
+  // stored as no field. A route that is on "ask" keeps it without the
+  // permission.
+  function withReplyMode(
+    userId: string,
+    { replyMode: now, ...route }: GmailRoute,
+    wanted: unknown,
+  ): GmailRoute | typeof badReplyMode | typeof noPermission {
+    if (!GMAIL_REPLY_MODES.some((mode) => mode === wanted)) return badReplyMode;
+    if (wanted === "read") return route;
+    if (now !== "ask" && !deps.canSend(userId)) return noPermission;
+    return { ...route, replyMode: "ask" };
+  }
+
   const routes: GmailRoutes = {
     list(userId) {
       routes.checkMember(userId);
@@ -197,13 +235,18 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
           status: 409,
           error: `at most ${GMAIL_ROUTES_MAX} routes`,
         };
-      const route: GmailRoute = {
-        id: deps.newId(),
-        name,
-        agentId: req.agentId,
-        match,
-        createdAt: deps.now(),
-      };
+      const route = withReplyMode(
+        userId,
+        {
+          id: deps.newId(),
+          name,
+          agentId: req.agentId,
+          match,
+          createdAt: deps.now(),
+        },
+        req.replyMode === undefined ? "read" : req.replyMode,
+      );
+      if ("ok" in route) return route;
       return put(userId, route, existing, () =>
         save(userId, [...existing, route]),
       );
@@ -213,7 +256,7 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
       const existing = rows(userId);
       const current = existing.find((r) => r.id === routeId);
       if (!current) return { ok: false, status: 404, error: "no such route" };
-      const next: GmailRoute = { ...current };
+      let next: GmailRoute = { ...current };
       if (req.name !== undefined) {
         const name = normaliseWhatsAppRouteName(req.name);
         if (!name) return badName;
@@ -224,6 +267,11 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
         const match = matchOf(req.match);
         if (!match) return badMatch;
         next.match = match;
+      }
+      if (req.replyMode !== undefined) {
+        const changed = withReplyMode(userId, next, req.replyMode);
+        if ("ok" in changed) return changed;
+        next = changed;
       }
       // An update that passes the check makes the route live again, but the
       // same label is still gone.
@@ -260,12 +308,12 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
     },
 
     routesOf(agentId, opts) {
-      if (!opts?.readOnly) return [];
       return members().flatMap((userId) =>
         rows(userId)
           .filter(
             (r) =>
               r.agentId === agentId &&
+              (opts?.readOnly || r.replyMode === "ask") &&
               !r.dead &&
               routes.check(userId, r) === null,
           )
@@ -286,6 +334,18 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
         save(userId, all);
       }
       return problem;
+    },
+
+    allowReplies(userId, routeId) {
+      const all = rows(userId);
+      const route = all.find((r) => r.id === routeId);
+      if (!route || route.dead || routes.check(userId, route) !== null) return;
+      const next = withReplyMode(userId, route, "ask");
+      if ("ok" in next) return;
+      save(
+        userId,
+        all.map((r) => (r === route ? next : r)),
+      );
     },
 
     checkAgent(agentId) {

@@ -252,11 +252,14 @@ import {
 import { TELEGRAM_APP } from "../shared/telegram.ts";
 import {
   createGmailSupervisor,
+  GMAIL_PLACE,
   type GmailSupervisor,
 } from "./gmail/supervisor.ts";
 import { createGmailRoutes, type GmailRoutes } from "./gmail/routes.ts";
 import { createGoogleApi } from "./gmail/google.ts";
 import { createGmailPassOn } from "./gmail/pass-on.ts";
+import { createGmailReplies } from "./gmail/replies.ts";
+import { openGmailSentRing } from "./gmail/store.ts";
 import { GMAIL_APP } from "../shared/gmail.ts";
 import { assertMemberOpen } from "./member-removal.ts";
 import { createDiscordInbound } from "./discord/inbound.ts";
@@ -1721,6 +1724,7 @@ export function createManagers(
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),
+    canSend: (userId) => gmailSupervisor.status(userId)?.canSend === true,
     onChange: (userId) => messagesChanged.changed(userId),
   });
   fitRoutes.push({
@@ -1737,6 +1741,8 @@ export function createManagers(
       rows: (userId) => gmailRoutes.rows(userId),
       check: (userId, route) => gmailRoutes.check(userId, route),
       labelsNow: (userId, labels) => gmailRoutes.labelsNow(userId, labels),
+      allowReplies: (userId, routeId) =>
+        gmailRoutes.allowReplies(userId, routeId),
     },
     log: (userId) => inboundLog(userId, GMAIL_APP),
     deliver: (userId, route, text, notes) =>
@@ -1801,29 +1807,54 @@ export function createManagers(
       answer: (entry, input, beforeSend) =>
         telegramReplies.answer(entry, input, beforeSend),
     },
-    gmail: createGmailPassOn({
-      routes: gmailRoutes,
-      // Called at use: a test may stub the office's supervisor.
-      email: (userId, id) => gmailSupervisor.email(userId, id),
-      log: messageLog,
-      deliver: (userId, route, text, notes) =>
-        deliverMessages(GMAIL_APP, GMAIL_APP, { userId, route, text, notes }),
-      memberName: (userId) => getUserById(userId)?.name ?? "the member",
-      agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? agentId,
-      mayPassTo: deps.mayWriteFirst,
-    }),
+    gmail: {
+      ...createGmailReplies({
+        routes: gmailRoutes,
+        agent: (agentId) => {
+          const info = agentManager.getAgent(agentId);
+          return info ? { userId: info.userId, name: info.name } : null;
+        },
+        supervisor: {
+          email: (...args) => gmailSupervisor.email(...args),
+          replyToOf: (...args) => gmailSupervisor.replyToOf(...args),
+          sender: (...args) => gmailSupervisor.sender(...args),
+          status: (...args) => gmailSupervisor.status(...args),
+          connectedAt: (...args) => gmailSupervisor.connectedAt(...args),
+        },
+        log: messageLog,
+        asks: askStore,
+        sent: createSentIds("gmail", (userId) =>
+          openGmailSentRing(STATE_ROOT, userId),
+        ),
+      }),
+      ...createGmailPassOn({
+        routes: gmailRoutes,
+        // Called at use: a test may stub the office's supervisor.
+        email: (userId, id) => gmailSupervisor.email(userId, id),
+        log: messageLog,
+        deliver: (userId, route, text, notes) =>
+          deliverMessages(GMAIL_APP, GMAIL_APP, { userId, route, text, notes }),
+        memberName: (userId) => getUserById(userId)?.name ?? "the member",
+        agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? agentId,
+        mayPassTo: deps.mayWriteFirst,
+      }),
+    },
     answered: ({ agentId, routeId, channelId, ...answer }) => {
+      const emailOf = gmailRoutes.rowMember(agentId, routeId);
       const userId =
         discordRoutes.rowMember(agentId, routeId) ??
         whatsappRoutes.rowMember(agentId, routeId) ??
-        telegramRoutes.rowMember(agentId, routeId);
+        telegramRoutes.rowMember(agentId, routeId) ??
+        emailOf;
+      // A passed email has a row for each agent: the answer is the first one's.
+      const place = emailOf === null ? channelId : GMAIL_PLACE;
       if (userId)
         messageLog.answered({
           ...answer,
           userId,
           agentId,
           routeId,
-          ...(channelId !== undefined ? { place: channelId } : {}),
+          ...(place !== undefined ? { place } : {}),
         });
     },
     // A route or row may be an office owner's, to an agent they do not
@@ -1839,6 +1870,7 @@ export function createManagers(
       whatsapp: (agentId) => whatsappRoutes.routesOf(agentId),
       discord: (agentId) => discordRoutes.routesOf(agentId),
       telegram: (agentId) => telegramRoutes.routesOf(agentId),
+      gmail: (agentId) => gmailRoutes.routesOf(agentId),
     },
   });
   turnEndWatch = createTurnEndWatch({

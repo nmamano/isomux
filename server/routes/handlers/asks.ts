@@ -25,7 +25,7 @@
 
 import type { ComputerPrompts } from "../../computer-prompts.ts";
 import type { StepAsks, StepRoute, StepRun } from "../../step-asks.ts";
-import type { MessagingAppReplies } from "../../messaging/replies.ts";
+import type { MessagingAskingReplies } from "../../messaging/replies.ts";
 import type { LogMessage } from "../../../shared/i18n/log-message.ts";
 import type { AskRunResult } from "../../ask-command-runner.ts";
 import {
@@ -255,7 +255,7 @@ export interface AsksDeps {
   // Messaging reply drafts (WhatsApp, task d03a61d8; Discord, task
   // 7fd44c30): only the route's member, signed in, answers one, and a Send
   // answer sends it before the agent is told. Absent in leaf tests.
-  messaging?: Pick<MessagingAppReplies, "answer">;
+  messaging?: Pick<MessagingAskingReplies, "answer">;
 }
 
 // The query of the history route (filter `member`) or the log route (filter

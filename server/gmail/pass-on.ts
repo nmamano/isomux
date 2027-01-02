@@ -61,6 +61,21 @@ const unchecked = ({ failure }: PolicyFailure) =>
 const arrived = (row: FoundMessage | null) =>
   row?.result === "waiting" || row?.result === "delivered";
 
+// The log's row of an email that this route gave this agent, else null: no other
+// one of the mailbox, and none that another agent passed to it.
+export function emailOfRoute(
+  log: Pick<MessageLog, "find">,
+  userId: string,
+  route: Pick<GmailRoute, "id">,
+  agentId: string,
+  messageId: string,
+): FoundMessage | null {
+  const row = log.find(userId, GMAIL_APP, GMAIL_PLACE, messageId);
+  return row?.routeId === route.id && row.agentId === agentId && arrived(row)
+    ? row
+    : null;
+}
+
 export function createGmailPassOn(deps: GmailPassOnDeps): MessagingAppPassOn {
   const { routes, log } = deps;
 
@@ -96,15 +111,8 @@ export function createGmailPassOn(deps: GmailPassOnDeps): MessagingAppPassOn {
         "messaging_pass_on_agent",
         "there is no such agent, or you may not write to it first",
       );
-    // Only an email that the route gave this agent: no other one of the
-    // mailbox, and none that another agent passed to it.
-    const first = log.find(userId, GMAIL_APP, GMAIL_PLACE, messageId);
-    if (
-      !first ||
-      first.routeId !== route.id ||
-      first.agentId !== agentId ||
-      !arrived(first)
-    )
+    const first = emailOfRoute(log, userId, route, agentId, messageId);
+    if (!first)
       return no(
         404,
         "messaging_email_not_found",

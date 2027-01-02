@@ -2249,6 +2249,18 @@ Coses que pots fer per ell:
     "Aquesta llista es conserva. Amb la clau d'una altra bústia, s'eliminen el registre i els correus en espera, i cal tornar a triar cada etiqueta.",
   "integrations.gmail.readOnly":
     "Google només permet a Isomux llegir. No pot enviar, canviar ni eliminar correus.",
+  "integrations.gmail.replies": "Respostes",
+  "integrations.gmail.replies.ask": "Enviar des de la safata d'entrada",
+  "integrations.gmail.replies.note":
+    "L'agent escriu la resposta i tu prems Send a la teva safata d'entrada. Després, Google t'ho pregunta una vegada més. L'altra persona pot veure la resposta com una conversa nova, i un enllaç que hi hagi obre primer una pàgina de Google.",
+  "integrations.gmail.replies.stays":
+    "El permís de Google per enviar es manté fins que desconnectis Gmail.",
+  "integrations.gmail.replies.notGiven":
+    "Google no ha permès a Isomux enviar, i per això els agents només poden llegir. Torna-ho a provar i concedeix els dos permisos a la pàgina de Google.",
+  "integrations.gmail.replies.cannotSend":
+    "Les respostes no poden sortir: falta el permís de Google per enviar.",
+  "integrations.gmail.readAndSend":
+    "Google permet a Isomux llegir i enviar. No pot canviar ni eliminar correus.",
   "integrations.gmail.step1": "Crea a Google una clau per a la teva bústia",
   "integrations.gmail.step1.web":
     "És gratuït. A la pàgina de Google, fes servir el compte d'aquesta bústia i tria Create a new project. Afegeix aquesta adreça de retorn, accepta les condicions i prem Continue.",
@@ -2360,6 +2372,8 @@ Coses que pots fer per ell:
     "Els correus es queden als xats dels agents que els van rebre, als resums d'aquests xats i a les còpies de seguretat antigues.",
   "integrations.gmail.disconnect.staysWith":
     "Els correus es queden als xats dels agents que els van rebre, com ara {agents}, als resums d'aquests xats i a les còpies de seguretat antigues.",
+  "integrations.gmail.disconnect.replies":
+    "També es queden les respostes que van escriure els agents, amb el principi del correu.",
   "integrations.gmail.disconnect.others":
     "També es tanca la sessió d'altres eines amb una clau del mateix projecte de Google.",
   "integrations.gmail.dead.title":
@@ -3238,6 +3252,7 @@ Coses que pots fer per ell:
   "asks.title": "Peticions",
   "asks.reply": "Respon",
   "asks.dismiss": "Descarta",
+  "asks.googleAsks": "Google pregunta abans d'enviar:",
   "asks.replyDefault": "fet",
   "asks.recommended": "Recomanada",
   "asks.link": "Petició",

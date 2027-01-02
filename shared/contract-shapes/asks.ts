@@ -174,6 +174,13 @@ export interface AskReplyReq {
   clientMessageId?: string;
 }
 
+// 204 when the answer is done. A Gmail draft can answer 200 with "question":
+// nothing went out, and the ask stays open with Google's own question
+// (messaging.question) and its choices as the options.
+export interface AskQuestionRes {
+  status: "question";
+}
+
 // POST /api/asks/:askId/computer-answer (task 1557fc23): the member's answer
 // to a computer prompt card. updatedAt as on the other answers.
 export interface AskComputerAnswerReq {

@@ -9,7 +9,10 @@
 // the ask is still open.
 
 import type { Dispatch } from "react";
-import type { AskRewriteReq } from "../shared/contract-shapes.ts";
+import type {
+  AskQuestionRes,
+  AskRewriteReq,
+} from "../shared/contract-shapes.ts";
 import { apiFetch, ApiError, NoConnectionError } from "./api.ts";
 import { errorReason } from "./error-text.ts";
 import type { AnswerBody, AnswerKind } from "./log-view/ask-answer.ts";
@@ -46,7 +49,8 @@ export function isAskAnswerSending(askId: string): boolean {
 }
 
 // Sends the answer and says in the store how it ended; true once the agent has
-// it. Never rejects. The first request starts in the same task as the call: a
+// it. False too when the draft's app asks a question first: the ask stays open
+// with an empty field. Never rejects. The first request starts in the same task as the call: a
 // page event must start it before the page goes.
 export async function sendAskAnswer(
   dispatch: Dispatch<Action>,
@@ -58,8 +62,9 @@ export async function sendAskAnswer(
   if (onTheirWay.has(id)) return false;
   onTheirWay.add(id);
   let failure: { err: unknown } | null = null;
+  let asksBack = false;
   try {
-    await postUntilAnswered(answer, opts?.keepalive === true, () =>
+    asksBack = await postUntilAnswered(answer, opts?.keepalive === true, () =>
       dispatch({ type: "ask_answered", id, phase: "waiting" }),
     );
   } catch (err) {
@@ -69,11 +74,11 @@ export async function sendAskAnswer(
 
   if (!failure) {
     dispatch(
-      answer.staysOpen
+      answer.staysOpen || asksBack
         ? { type: "ask_answer_taken", id }
         : { type: "ask_removed", id },
     );
-    return true;
+    return !asksBack;
   }
   const { err } = failure;
   // Another member answered first (task 9461c464): the ask is closed, and the
@@ -101,12 +106,13 @@ export async function sendAskAnswer(
 }
 
 // Posts the try until the office answers it: with its error, that is thrown.
+// True: with a question of the draft's app.
 // `onNoAnswer` runs after each try that got no answer and is not the last one.
 async function postUntilAnswered(
   { askId, kind, body }: AskAnswerTry,
   keepalive: boolean,
   onNoAnswer: () => void,
-): Promise<void> {
+): Promise<boolean> {
   const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
   let outlivesPage = keepalive && bytes <= KEEPALIVE_MAX_BYTES;
   // What the network or the page coming back does now: it cuts the wait, or
@@ -129,11 +135,16 @@ async function postUntilAnswered(
         request.abort();
       };
       try {
-        await apiFetch("POST", `/api/asks/${askId}/${kind}`, body, {
-          signal: request.signal,
-          ...(outlivesPage ? { keepalive: true } : {}),
-        });
-        return;
+        const res = await apiFetch<AskQuestionRes | undefined>(
+          "POST",
+          `/api/asks/${askId}/${kind}`,
+          body,
+          {
+            signal: request.signal,
+            ...(outlivesPage ? { keepalive: true } : {}),
+          },
+        );
+        return res?.status === "question";
       } catch (err) {
         outlivesPage = false;
         if (replaced && !(err instanceof ApiError)) continue;

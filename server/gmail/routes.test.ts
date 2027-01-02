@@ -1,5 +1,5 @@
 // The rules of a Gmail route that the other apps' routes do not have: what it
-// matches, that it takes no reply, and what a label of Gmail does to it. The
+// matches, when its agent may answer, and what a label of Gmail does to it. The
 // check of its agent is theirs (server/telegram/routes.test.ts).
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -42,6 +42,8 @@ function routesOf(connected = ["u1"]) {
   let seq = 0;
   const agents = { ...AGENTS };
   const boot = { restoring: false };
+  // Whether Google gave the permission to send.
+  const google = { canSend: false };
   const routes = createGmailRoutes({
     stateRoot,
     now: () => 1,
@@ -49,12 +51,13 @@ function routesOf(connected = ["u1"]) {
     agent: (id) => (agents[id] ? { ...agents[id], name: id } : null),
     isOfficeOwner: () => false,
     memberReachesAgentRoom: () => true,
+    canSend: () => google.canSend,
     onChange: () => {},
     agentsRestored: () => !boot.restoring,
   });
   const add = (match: unknown, agentId = "mail", name = "Mail") =>
     routes.create("u1", { name, agentId, match: match as GmailMatch });
-  return { routes, add, agents, boot };
+  return { routes, add, agents, boot, google };
 }
 
 const PRIMARY: GmailMatch = { kind: "tab", tab: "primary" };
@@ -141,6 +144,99 @@ it("takes no reply: its agent finds it only among the read only routes", () => {
   ]);
   expect(routes.rowMember("mail", made.route.id)).toBe("u1");
   expect(routes.rowMember("trips", made.route.id)).toBeNull();
+});
+
+describe("the choice that the agent may answer", () => {
+  const isAsk = { ok: true, route: { replyMode: "ask" } };
+  const noPermission = { ok: false, status: 409, noPermission: true };
+
+  it("needs Google's permission, on a new route and on a change, and the route stays as it was without it", () => {
+    const { routes, add, google } = routesOf();
+    const make = (match: GmailMatch) =>
+      routes.create("u1", {
+        name: "Mail",
+        agentId: "mail",
+        match,
+        replyMode: "ask",
+      });
+    expect(make(PRIMARY)).toMatchObject(noPermission);
+    expect(routes.rows("u1").length).toBe(0);
+    const made = add(PRIMARY);
+    if (!made.ok) throw new Error(made.error);
+    const { id } = made.route;
+    expect(
+      routes.update("u1", id, { replyMode: "ask", name: "New" }),
+    ).toMatchObject(noPermission);
+    expect(routes.rows("u1")).toEqual([made.route]);
+
+    google.canSend = true;
+    expect(make(bills)).toMatchObject(isAsk);
+    expect(routes.update("u1", id, { replyMode: "ask" })).toMatchObject(isAsk);
+    expect(routes.routesOf("mail").map((r) => r.id)).toContain(id);
+    // Another change keeps it, also after the permission is gone.
+    google.canSend = false;
+    expect(routes.update("u1", id, { name: "New" })).toMatchObject(isAsk);
+    expect(
+      routes.update("u1", id, { name: "Newer", replyMode: "ask" }),
+    ).toMatchObject(isAsk);
+    // Read only needs nothing.
+    const back = routes.update("u1", id, { replyMode: "read" });
+    expect(back.ok && (back.route.replyMode ?? "read")).toBe("read");
+    expect(routes.routesOf("mail").map((r) => r.id)).not.toContain(id);
+  });
+
+  it("is read or ask, and nothing else", () => {
+    const { routes, add, google } = routesOf();
+    google.canSend = true;
+    const made = add(PRIMARY);
+    if (!made.ok) throw new Error(made.error);
+    for (const replyMode of ["bot", "", null, true]) {
+      const bad = { replyMode } as unknown as { replyMode: "ask" };
+      expect([
+        replyMode,
+        routes.update("u1", made.route.id, bad),
+        routes.create("u1", {
+          name: "Mail",
+          agentId: "mail",
+          match: bills,
+          ...bad,
+        }),
+      ]).toMatchObject([
+        replyMode,
+        { ok: false, status: 400 },
+        { ok: false, status: 400 },
+      ]);
+    }
+    expect(routes.rows("u1")).toEqual([made.route]);
+  });
+
+  it("is set by a sign-in that gave the permission, on a live route alone", () => {
+    const { routes, add, agents, google } = routesOf();
+    google.canSend = true;
+    const made = add(PRIMARY);
+    const dead = add(bills, "trips");
+    const unlabelled = add({ kind: "label", labelId: "Label_9", name: "Old" });
+    if (!made.ok || !dead.ok || !unlabelled.ok) throw new Error("no route");
+    delete agents.trips;
+    routes.checkAgent("trips");
+    routes.labelsNow("u1", [{ id: "Label_1", name: "Bills" }]);
+    for (const id of [
+      made.route.id,
+      dead.route.id,
+      unlabelled.route.id,
+      "g_none",
+    ])
+      routes.allowReplies("u1", id);
+    expect(routes.rows("u1").map((r) => r.replyMode)).toEqual([
+      "ask",
+      undefined,
+      undefined,
+    ]);
+    // Another member's.
+    routes.update("u1", made.route.id, { replyMode: "read" });
+    routes.allowReplies("u2", made.route.id);
+    expect(routes.rows("u1")[0].replyMode ?? "read").toBe("read");
+  });
 });
 
 it("is dead when its agent is gone, and alive again with another one", () => {

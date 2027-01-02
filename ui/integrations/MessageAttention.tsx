@@ -18,6 +18,8 @@ import { TELEGRAM_APP } from "../../shared/telegram.ts";
 import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
 import { DiscordConnectForm, DISCORD_REASON } from "./DiscordSection.tsx";
 import { GmailNewKeyForm } from "./GmailConnect.tsx";
+import { GoogleAsks } from "./gmail-replies.tsx";
+import { repliesOf } from "./gmail-setup.ts";
 import {
   GmailPasteAddress,
   GmailSignInFailure,
@@ -150,6 +152,7 @@ export function useAttention({
   if (gmailStatus) {
     const { status, keyType } = gmailStatus;
     const connected = data.gmail.read;
+    const gmailReplies = repliesOf(data.gmail.value);
     down(
       { id: GMAIL_APP, app: "Gmail" },
       gmailSource(gmailStatus),
@@ -158,6 +161,7 @@ export function useAttention({
         ? reconnect(
             GMAIL_APP,
             <GmailNewKeyForm
+              replies={gmailReplies}
               signIn={gmailAgain}
               onCancel={() => {
                 gmailAgain.reset();
@@ -176,18 +180,18 @@ export function useAttention({
               <Btn
                 small
                 kind="primary"
-                disabled={
-                  gmailAgain.now.step === "starting" ||
-                  gmailAgain.now.step === "finishing"
-                }
+                disabled={gmailAgain.busy}
                 onClick={() => void gmailAgain.start(keyType, null)}
                 data-gmail-sign-in-again=""
               >
                 {t("integrations.gmail.signInAgain")}
               </Btn>
             ),
-            form: (gmailAgain.error || "url" in gmailAgain.now) && (
+            form: (
               <>
+                <p style={{ ...hintText, margin: 0 }}>
+                  <GoogleAsks replies={gmailReplies} />
+                </p>
                 {gmailAgain.error && (
                   <GmailSignInFailure error={gmailAgain.error} />
                 )}

@@ -21,6 +21,7 @@ import {
   type GmailState,
   type GmailStatus,
 } from "../../shared/gmail.ts";
+import type { GmailReplyArgs } from "../../shared/types.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import type { GapReason } from "../../shared/message-log.ts";
 import type {
@@ -33,10 +34,13 @@ import { isPolicyFailure } from "../policy/schedules.ts";
 import { buildGmailBlocks, cleanEmailText } from "./block.ts";
 import {
   GMAIL_SCOPE,
+  GMAIL_SEND_SCOPE,
   GOOGLE_AUTH_URL,
   GoogleError,
   type GmailEmail,
   type GmailHit,
+  type GmailReplyEnd,
+  type GmailReplyTo,
   type GmailThread,
   type GoogleApi,
   type GoogleErrorKind,
@@ -102,6 +106,8 @@ export interface GmailSupervisorDeps {
       route: GmailRoute,
     ): GmailRouteProblem | null | PolicyFailure;
     labelsNow(userId: string, labels: readonly GmailLabel[] | null): void;
+    // Sets the route to "ask" when it is still there and live.
+    allowReplies(userId: string, routeId: string): void;
   };
   log?(userId: string): InboundLog<GmailRoute> & GapLog<GmailRoute>;
   // Queues one block to the route's agent; false when the agent refused it.
@@ -154,12 +160,36 @@ export interface GmailSupervisor {
     userId: string,
     id: string,
   ): Promise<GmailEmail | "gone" | "no_contact">;
+  // The address that the email names for answers. "gone" and "no_contact" as
+  // for email().
+  replyToOf(
+    userId: string,
+    id: string,
+  ): Promise<GmailReplyTo | "gone" | "no_contact">;
+  // Ready to send now: the mailbox works, Google gave the permission, and there
+  // is an access token that is good for the call. The caller then makes its
+  // last checks and calls send() with no wait in between. "no_permission": also
+  // when Google ended the sign-in.
+  sender(userId: string): Promise<GmailSender | "no_contact" | "no_permission">;
+  // The moment of the connection, which a sign-in of the same mailbox keeps.
+  // Null with no mailbox.
+  connectedAt(userId: string): number | null;
   // Deletes the key, the routes, the position and the log rows at once, then
   // ends the sign-in at Google; a failure there is only reported.
   disconnect(userId: string): void;
   pause(userId: string): void;
   resume(userId: string): void;
   shutdown(): Promise<void>;
+}
+
+export interface GmailSender {
+  // One call. Never rejects. What Google answered counts also when the
+  // connection ended meanwhile. After a refused token the next sender has a new
+  // one.
+  send(
+    args: GmailReplyArgs,
+    opts: { language: string; answer?: { state: string; choice: string } },
+  ): Promise<GmailReplyEnd>;
 }
 
 // The return address of a Desktop key. Nothing answers there: the member
@@ -219,6 +249,9 @@ function officeDay(at: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
+const canSend = (account: StoredGmailAccount) =>
+  account.scopes?.includes(GMAIL_SEND_SCOPE) === true;
+
 // The number of the key's Google project, in front of the client id.
 const projectOf = (clientId: string) => clientId.split("-")[0];
 
@@ -229,6 +262,8 @@ interface Pending {
   key: GoogleKey;
   keyType: GmailKeyType;
   until: number;
+  // The route to set to "ask" when Google gives the permission to send.
+  routeId?: string;
 }
 
 // One connection: from a sign-in, the boot or the end of a pause to the next
@@ -274,6 +309,7 @@ export function createGmailSupervisor(
       ...(account.address ? { address: account.address } : {}),
       connectedAt: account.connectedAt,
       keyType: account.keyType,
+      canSend: canSend(account),
       status: c.state,
       ...(position.lastCheckAt === undefined
         ? {}
@@ -391,6 +427,22 @@ export function createGmailSupervisor(
     return access;
   }
 
+  // An access token that is good for a call now.
+  async function goodAccess(c: Connection): Promise<GoogleTokens> {
+    assertLive(c);
+    const { access } = c;
+    if (access && access.expiresAt - TOKEN_MARGIN_MS > clock.now())
+      return access;
+    const renewed = await renew(c);
+    assertLive(c);
+    return renewed;
+  }
+
+  function countRequests(c: Connection, requests: number): void {
+    const day = pacificDay(clock.now());
+    c.position.requests = { day, count: requestsToday(c) + requests };
+  }
+
   // A run of calls with one renewal at most after a refused token: only the
   // renewal says what a 401 means. With `waits`, a call that meets the limit
   // for a minute waits once and goes on: a search that began again would meet
@@ -403,14 +455,8 @@ export function createGmailSupervisor(
     ): Promise<T> => {
       let waited = !waits;
       for (;;) {
-        assertLive(c);
-        let access = c.access;
-        if (!access || access.expiresAt - TOKEN_MARGIN_MS <= clock.now()) {
-          access = await renew(c);
-          assertLive(c);
-        }
-        const day = pacificDay(clock.now());
-        c.position.requests = { day, count: requestsToday(c) + requests };
+        const access = await goodAccess(c);
+        countRequests(c, requests);
         try {
           const value = await call(access.accessToken);
           assertLive(c);
@@ -419,7 +465,10 @@ export function createGmailSupervisor(
           assertLive(c);
           if (!(err instanceof GoogleError)) throw err;
           if (err.kind === "day_limit")
-            c.position.requests = { day, count: GMAIL_DAY_REQUESTS };
+            c.position.requests = {
+              day: pacificDay(clock.now()),
+              count: GMAIL_DAY_REQUESTS,
+            };
           if (err.kind === "minute_limit" && !waited) {
             waited = true;
             await minute(c);
@@ -655,6 +704,7 @@ export function createGmailSupervisor(
         reservedChars:
           formatMessagingSenderPrefix(GMAIL_APP, route.name).length + 1,
         routeId,
+        canAnswer: route.replyMode === "ask" && canSend(c.account),
       });
       for (const block of blocks) {
         assertLive(c);
@@ -681,6 +731,25 @@ export function createGmailSupervisor(
     } catch (err) {
       if (err instanceof GoogleError && err.kind === "not_found") return null;
       throw err;
+    }
+  }
+
+  // One read for an agent's call, with no wait for a limit: the timer is that
+  // of the next check.
+  async function readNow<T>(
+    userId: string,
+    call: (accessToken: string) => Promise<T>,
+  ): Promise<T | "gone" | "no_contact"> {
+    const c = connections.get(userId);
+    if (!c || !live(c) || isDead(c) || requestsToday(c) >= GMAIL_DAY_REQUESTS)
+      return "no_contact";
+    try {
+      return (await unlessGone(caller(c)(1, call))) ?? "gone";
+    } catch (err) {
+      if (!(err instanceof GoogleError)) {
+        if (!(err instanceof Ended)) deps.onError?.(userId, err);
+      } else if (isDeadKind(err.kind)) die(c, err.kind);
+      return "no_contact";
     }
   }
 
@@ -841,6 +910,7 @@ export function createGmailSupervisor(
         refreshToken,
         connectedAt: position && old ? old.connectedAt : clock.now(),
         ...(own?.from ? { address: own.from } : {}),
+        scopes,
       };
       // Read again: a check may have gone on meanwhile. A copy: the mailbox at
       // work keeps its own when a write below fails.
@@ -868,6 +938,13 @@ export function createGmailSupervisor(
       start(userId, account, next, access);
       if (old && projectOf(old.clientId) !== projectOf(account.clientId))
         revoke(userId, old.refreshToken);
+      if (begun.routeId !== undefined && canSend(account))
+        try {
+          deps.routes.allowReplies(userId, begun.routeId);
+        } catch (err) {
+          // The sign-in is kept; the route can be set again.
+          deps.onError?.(userId, err);
+        }
       return { ok: true, status: view(connections.get(userId)!) };
     } catch (err) {
       if (!(err instanceof GoogleError)) throw err;
@@ -968,12 +1045,18 @@ export function createGmailSupervisor(
         key: { clientId, clientSecret },
         keyType,
         until: clock.now() + GMAIL_SIGN_IN_MS,
+        ...(req.replies?.routeId === undefined
+          ? {}
+          : { routeId: req.replies.routeId }),
       });
+      const sends =
+        req.replies !== undefined ||
+        deps.routes.rows(userId).some((r) => r.replyMode === "ask");
       const url = `${GOOGLE_AUTH_URL}?${new URLSearchParams({
         client_id: clientId,
         redirect_uri: back,
         response_type: "code",
-        scope: GMAIL_SCOPE,
+        scope: [GMAIL_SCOPE, ...(sends ? [GMAIL_SEND_SCOPE] : [])].join(" "),
         // Without consent Google gives no sign-in that lasts.
         access_type: "offline",
         prompt: "consent",
@@ -1001,24 +1084,47 @@ export function createGmailSupervisor(
       }
     },
 
-    // With no wait for a limit: the timer is that of the next check.
-    async email(userId, id) {
+    email: (userId, id) =>
+      readNow(userId, (token) => google.getMessage(token, id)),
+
+    replyToOf: (userId, id) =>
+      readNow(userId, (token) => google.replyToOf(token, id)),
+
+    async sender(userId) {
       const c = connections.get(userId);
-      if (!c || !live(c) || isDead(c) || requestsToday(c) >= GMAIL_DAY_REQUESTS)
-        return "no_contact";
+      if (!c || !live(c)) return "no_contact";
+      if (isDead(c) || !canSend(c.account)) return "no_permission";
+      if (requestsToday(c) >= GMAIL_DAY_REQUESTS) return "no_contact";
+      let access: GoogleTokens;
       try {
-        return (
-          (await unlessGone(
-            caller(c)(1, (token) => google.getMessage(token, id)),
-          )) ?? "gone"
-        );
+        access = await goodAccess(c);
       } catch (err) {
         if (!(err instanceof GoogleError)) {
           if (!(err instanceof Ended)) deps.onError?.(userId, err);
-        } else if (isDeadKind(err.kind)) die(c, err.kind);
-        return "no_contact";
+          return "no_contact";
+        }
+        if (!isDeadKind(err.kind)) return "no_contact";
+        die(c, err.kind);
+        return "no_permission";
       }
+      return {
+        async send(args, opts) {
+          countRequests(c, 1);
+          const end = await google.reply(access.accessToken, args, opts);
+          if (
+            end.end === "failed" &&
+            end.why === "token" &&
+            c.access === access
+          )
+            c.access = null;
+          return end;
+        },
+      };
     },
+
+    connectedAt: (userId) =>
+      (connections.get(userId)?.account ?? readAccount(stateRoot, userId))
+        ?.connectedAt ?? null,
 
     disconnect(userId) {
       changed(userId);

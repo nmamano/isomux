@@ -2189,6 +2189,18 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This list stays. With the key of another mailbox, the log and the emails that wait are deleted, and each label must be chosen again.",
   "integrations.gmail.readOnly":
     "Google only lets Isomux read. It cannot send, change or delete email.",
+  "integrations.gmail.replies": "Replies",
+  "integrations.gmail.replies.ask": "Send from the Inbox",
+  "integrations.gmail.replies.note":
+    "The agent writes the reply, and you press Send in your Inbox. Google then asks you once more. The other person can see the reply as a new conversation, and a link in it opens a page of Google first.",
+  "integrations.gmail.replies.stays":
+    "Google's permission to send stays until you disconnect Gmail.",
+  "integrations.gmail.replies.notGiven":
+    "Google did not let Isomux send, so agents can only read. Try again, and allow both permissions on Google's page.",
+  "integrations.gmail.replies.cannotSend":
+    "Replies cannot go out: Google's permission to send is missing.",
+  "integrations.gmail.readAndSend":
+    "Google lets Isomux read and send. It cannot change or delete email.",
   "integrations.gmail.step1": "Make a key for your mailbox at Google",
   "integrations.gmail.step1.web":
     "It is free. On Google's page, use the account of this mailbox and choose Create a new project. Add this return address, accept the terms and press Continue.",
@@ -2297,6 +2309,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The emails stay in the chats of the agents that got them, in the summaries of those chats and in old backups.",
   "integrations.gmail.disconnect.staysWith":
     "The emails stay in the chats of the agents that got them, such as {agents}, in the summaries of those chats and in old backups.",
+  "integrations.gmail.disconnect.replies":
+    "Replies that agents wrote stay too, with the start of the email.",
   "integrations.gmail.disconnect.others":
     "Other tools with a key of the same Google project are signed out too.",
   "integrations.gmail.dead.title":
@@ -3145,6 +3159,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.title": "Asks",
   "asks.reply": "Reply",
   "asks.dismiss": "Dismiss",
+  "asks.googleAsks": "Google asks before it sends:",
   "asks.replyDefault": "done",
   "asks.recommended": "Recommended",
   "asks.link": "Ask",

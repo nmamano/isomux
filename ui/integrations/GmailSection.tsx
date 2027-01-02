@@ -1,6 +1,7 @@
 // Gmail on the Messages page (task 1afcdfba): the member connects their
 // mailbox with their own Google key, and sends its new email to their agents
-// by tab, sender or label. Read only. Only the viewer's own.
+// by tab, sender or label. On a route that the member sets to "ask", the agent
+// can draft an answer, which they send from the Inbox. Only the viewer's own.
 //
 // The key lives only in the connect form's own state, until its sign-in ends
 // or the page leaves for Google: never in the store, the held layout, the note
@@ -22,6 +23,20 @@
 //   data-gmail-readers               who can open the agent's chat: the names
 //   data-gmail-shell-warning         the picked agent has a shell
 //   data-gmail-no-model              the login has no model for the new agent
+//   name="gmailReplies"              step 3 and the route form: read | ask
+//   data-gmail-send-note             while "ask" is picked: what a Send needs,
+//                                    and the two limits of Google's tool
+//   data-gmail-permission-stays      a route goes from "ask" to "read": Google's
+//                                    permission stays
+//   data-gmail-sign-in-to-send       instead of Save, Add or data-gmail-save:
+//                                    "ask" is picked, and Google has not given
+//                                    the permission to send. Under the form, a
+//                                    Desktop key has the same paste field as
+//                                    the connect form.
+//   data-gmail-no-permission         a sign-in to send came back without it
+//   data-gmail-cannot-send=<id>      a route on "ask" without the permission,
+//                                    with data-gmail-sign-in-to-send
+//   data-gmail-asks-google=<read|ask>   beside the sign-in: what it asks for
 //   data-gmail-connect               Sign in with Google
 //   data-gmail-connect-cancel        closes the form
 //   data-gmail-sign-in-link          Google's sign-in, for a Desktop key
@@ -64,8 +79,10 @@ import {
   type GmailMatch,
   type GmailRoute,
   type GmailSignInError,
+  type GmailStatus,
 } from "../../shared/gmail.ts";
 import {
+  repliesOf,
   saveGmailChoice,
   takeGmailNote,
   type EmailPick,
@@ -74,6 +91,7 @@ import {
 } from "./gmail-setup.ts";
 import { useSaveCalls, type MadeAgent } from "./gmail-agent.tsx";
 import { GmailSignInFailure, useGmailSignIn } from "./gmail-sign-in.tsx";
+import { CannotSend, NoPermission } from "./gmail-replies.tsx";
 import {
   GmailConnectForm,
   GmailNewKeyForm,
@@ -119,8 +137,9 @@ type LastStep =
   | { step: "rest"; choice?: GmailChoice; failure?: SaveFailure }
   // Back from Google: the note waits for the session, which says whose it is.
   | { step: "back" }
-  // Waits until the server gave the mailbox and its routes.
-  | { step: "due"; choice: GmailChoice | null }
+  // Waits until the server gave the mailbox and its routes. `toSend`: the
+  // sign-in asked for the permission to send.
+  | { step: "due"; choice: GmailChoice | null; toSend: boolean }
   | { step: "saving" };
 
 export function GmailSection({
@@ -149,7 +168,17 @@ export function GmailSection({
   const mayMake = useCan("agentManagement", "write");
   const [held] = useState(getGmailLayout);
   const list = routes.value;
-  const signIn = useGmailSignIn(endBack);
+  // A sign-in asked for the permission to send and came back without it.
+  const [notGiven, setNotGiven] = useState(false);
+  const beginSignIn = () => {
+    endBack();
+    setNotGiven(false);
+  };
+  const signedInToSend = async (now: GmailStatus) => {
+    await routes.read();
+    setNotGiven(!now.canSend);
+  };
+  const signIn = useGmailSignIn(beginSignIn);
   // The connect form, with the choice that it starts on.
   const [connecting, setConnecting] = useState<{
     start: GmailChoice | null;
@@ -181,7 +210,7 @@ export function GmailSection({
   async function run(choice: GmailChoice) {
     if (choice.emails === "chosen") {
       setLast({ step: "rest", choice });
-      addRoute({ agent: choice.agent });
+      addRoute({ agent: choice.agent, replies: choice.replies });
       return;
     }
     if (running.current) return;
@@ -191,11 +220,13 @@ export function GmailSection({
       name: t(TAB_NAME[tab]),
       match: { kind: "tab", tab } satisfies GmailMatch,
     }));
-    const { agentId, missing, noModel } = await saveGmailChoice(
+    const { agentId, missing, noModel, noPermission } = await saveGmailChoice(
       {
         agent: choice.agent,
         routes: wanted,
         names: agents.map((a) => a.name),
+        // Without the permission the agent can only read, as the page says.
+        replyMode: gmail?.canSend ? choice.replies : "read",
       },
       calls,
     );
@@ -210,11 +241,16 @@ export function GmailSection({
       setLast({
         step: "rest",
         choice: { ...choice, agent },
-        failure: noModel ? "no_model" : "failed",
+        failure: noModel
+          ? "no_model"
+          : noPermission
+            ? "no_permission"
+            : "failed",
       });
     else {
       setLast({ step: "rest" });
-      if (missing.length > 0) addRoute({ agent, missing: missing[0] });
+      if (missing.length > 0)
+        addRoute({ agent, replies: choice.replies, missing: missing[0] });
     }
   }
 
@@ -223,13 +259,21 @@ export function GmailSection({
   /* eslint-disable react-hooks/set-state-in-effect */
   const userId = sessionContext?.userId;
   useEffect(() => {
-    if (last.step === "back" && userId !== undefined)
-      setLast({ step: "due", choice: takeGmailNote(userId) });
-  }, [last, userId]);
+    if (last.step === "back" && userId !== undefined) {
+      const note = takeGmailNote(userId);
+      setLast({
+        step: "due",
+        choice: note === "replies" ? null : note,
+        // A sign-in that failed says why by itself.
+        toSend:
+          (note === "replies" || note?.replies === "ask") && back === "ok",
+      });
+    }
+  }, [last, userId, back]);
 
   useEffect(() => {
     if (last.step !== "due" || gmail === undefined) return;
-    const { choice } = last;
+    const { choice, toSend } = last;
     if (gmail === null) {
       setLast({ step: "rest" });
       // The form again, under the reason.
@@ -239,6 +283,7 @@ export function GmailSection({
     }
     // No rooms: the office has not come yet.
     if (list === null || routes.failed || rooms.length === 0) return;
+    if (toSend) setNotGiven(!gmail.canSend);
     const agent = choice?.agent;
     const there =
       agent?.kind === "new"
@@ -272,7 +317,7 @@ export function GmailSection({
         setOpen={setOpen}
         manage={
           write ? (
-            <Manage routes={routes} setOpen={setOpen} onSignIn={endBack} />
+            <Manage routes={routes} setOpen={setOpen} onSignIn={beginSignIn} />
           ) : undefined
         }
       />
@@ -280,6 +325,13 @@ export function GmailSection({
         <SourceChats>
           <div style={{ paddingBottom: 10 }}>
             <GmailSignInFailure error={error} />
+          </div>
+        </SourceChats>
+      )}
+      {notGiven && gmail && !gmail.canSend && (
+        <SourceChats>
+          <div style={{ paddingBottom: 10 }}>
+            <NoPermission />
           </div>
         </SourceChats>
       )}
@@ -295,6 +347,8 @@ export function GmailSection({
                   made={null}
                   failure={null}
                   onSave={() => {}}
+                  onSignIn={() => {}}
+                  onSignedIn={async () => {}}
                 />
               ) : (
                 <>
@@ -317,6 +371,19 @@ export function GmailSection({
             open={open}
             setOpen={setOpen}
             saving={saving}
+            below={(r) =>
+              r.replyMode === "ask" &&
+              !r.dead &&
+              !gmail.canSend &&
+              gmail.status.state === "connected" && (
+                <CannotSend
+                  routeId={r.id}
+                  write={write}
+                  onSignIn={beginSignIn}
+                  onSignedIn={signedInToSend}
+                />
+              )
+            }
             form={(editing) => (
               <GmailRouteForm
                 key={editing?.id ?? "add"}
@@ -326,6 +393,8 @@ export function GmailSection({
                 made={made}
                 calls={calls}
                 reload={routes.read}
+                onSignIn={beginSignIn}
+                onSignedIn={signedInToSend}
                 onClose={() => {
                   setDraft(null);
                   setOpen(null);
@@ -342,6 +411,11 @@ export function GmailSection({
                   made={made}
                   failure={last.failure ?? null}
                   onSave={(choice) => void run(choice)}
+                  onSignIn={beginSignIn}
+                  onSignedIn={async (choice) => {
+                    await routes.read();
+                    setLast({ step: "due", choice, toSend: true });
+                  }}
                 />
               ) : null
             }
@@ -412,13 +486,17 @@ export function GmailSection({
               start={connecting.start}
               onCancel={() => {
                 signIn.reset();
-                endBack();
+                beginSignIn();
                 setConnecting(null);
               }}
               onConnected={async (choice) => {
                 await routes.read();
                 setConnecting(null);
-                setLast({ step: "due", choice });
+                setLast({
+                  step: "due",
+                  choice,
+                  toSend: choice.replies === "ask",
+                });
               }}
             />
           )}
@@ -473,6 +551,7 @@ function Manage({
     return (
       <div style={full}>
         <GmailNewKeyForm
+          replies={repliesOf(routes.value)}
           signIn={signIn}
           onCancel={() => {
             signIn.reset();
@@ -503,6 +582,12 @@ function Manage({
               agents: dataList(names),
             })}
         {sentenceGap(language)}
+        {repliesOf(routes.value) === "ask" && (
+          <>
+            {t("integrations.gmail.disconnect.replies")}
+            {sentenceGap(language)}
+          </>
+        )}
         {t("integrations.gmail.disconnect.others")}
       </p>
       <Btn small onClick={() => setNewKey(true)} data-gmail-new-key="">
@@ -543,6 +628,7 @@ function Routes({
   open,
   setOpen,
   saving,
+  below,
   form,
   first,
   foot,
@@ -550,6 +636,8 @@ function Routes({
   list: GmailRoute[];
   write: boolean;
   saving: boolean;
+  // A line under a route.
+  below: (route: GmailRoute) => React.ReactNode;
   // The route form: null adds one.
   form: (editing: GmailRoute | null) => React.ReactNode;
   // Step 3, for a mailbox with no route.
@@ -593,10 +681,15 @@ function Routes({
               agent: agents.find((a) => a.id === r.agentId)?.name ?? null,
               more: [takes(r.match)],
               right: "read",
+              ...(r.replyMode === "ask"
+                ? { rightText: t("integrations.gmail.replies.ask") }
+                : {}),
               dead: r.dead,
             }}
             write={write}
             onlyRead
+            // The form says it too, with its own sign-in.
+            below={!editing && below(r)}
             editing={editing}
             onEdit={() => setOpen(editing ? null : { kind: "edit", id: r.id })}
             editHook={{ "data-gmail-route-edit": r.id }}

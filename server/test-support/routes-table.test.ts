@@ -329,6 +329,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   "asks.reply": {
     caps: ["agent:converse", "api:send-message"],
     emits: [
+      "ask_upserted",
       "ask_removed",
       "others_ask_removed",
       "log_entry",

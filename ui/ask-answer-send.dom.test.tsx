@@ -33,6 +33,8 @@ interface Post {
   aborted: () => boolean;
   // The office answers.
   ok: () => Promise<void>;
+  // It answers with a question of the draft's app: nothing went out.
+  asks: () => Promise<void>;
   refuse: (status: number, error?: Record<string, unknown>) => Promise<void>;
   // The browser gives up on it, in its own words.
   drop: () => Promise<void>;
@@ -74,6 +76,7 @@ beforeEach(() => {
         body: JSON.parse(String(init.body)) as Record<string, unknown>,
         aborted: () => aborted,
         ok: () => end(() => resolve(new Response(null, { status: 204 }))),
+        asks: () => end(() => resolve(Response.json({ status: "question" }))),
         refuse: (status, error) =>
           end(() =>
             resolve(
@@ -705,4 +708,106 @@ it("a rewrite of a messaging draft that got through on a later try closes its ca
   expect(posts.length).toBe(2);
   await last().ok();
   expect([look("q1"), at.state.asks.length]).toEqual(["no card", 0]);
+});
+
+// Gmail asks the member before it sends (task 1afcdfba): the answer comes back
+// with the question, which the office pushes to the page first.
+const gmailDraft = (id: string): AskEntry =>
+  ask(id, {
+    options: ["Send", "Don't send"],
+    messaging: { app: "gmail", routeId: "g1", text: "I paid it." },
+  });
+const asksOn = (id: string): AskEntry => {
+  const draft = gmailDraft(id);
+  const question = {
+    title: "Allow?",
+    text: "To: ana",
+    choices: [
+      { value: "ALLOW_ONCE", label: "Allow once" },
+      { value: "DENY_ONCE", label: "Don't allow" },
+    ],
+  };
+  return {
+    ...draft,
+    options: question.choices.map((c) => c.label),
+    messaging: { ...draft.messaging!, question } as AskEntry["messaging"],
+  };
+};
+const optionsOf = (id: string) =>
+  [
+    ...cardsOf(id)[0].querySelectorAll<HTMLElement>(
+      "[data-ask-options] button",
+    ),
+  ].map((b) => b.textContent?.trim());
+
+it("a draft whose app asks back keeps its card, which takes the answer to the question", async () => {
+  const { at } = office([gmailDraft("q1")], "stack");
+  await answer("q1", "Send\nFile the bill");
+  await act(async () =>
+    at.dispatch({ type: "ask_upserted", entry: asksOn("q1") }),
+  );
+  await last().asks();
+  // The office has the member's words, so a second press does not repeat them.
+  expect(look("q1")).toEqual({
+    waits: 0,
+    tryAgain: 0,
+    alert: 0,
+    locked: false,
+    words: "",
+  });
+  expect(optionsOf("q1")).toEqual(["Allow once", "Don't allow"]);
+  await answer("q1", "Allow once");
+  expect(posts.map((p) => p.body.text)).toEqual([
+    "Send\nFile the bill",
+    "Allow once",
+  ]);
+  expect(posts[1].body.clientMessageId).not.toBe(posts[0].body.clientMessageId);
+  await last().ok();
+  expect([look("q1"), at.state.asks.length]).toEqual(["no card", 0]);
+});
+
+it("the Inbox keeps the card of a Gmail draft in its place while the answer goes, and takes any other one away", async () => {
+  for (const app of ["gmail", "telegram"]) {
+    posts = [];
+    const first = gmailDraft("q1");
+    first.messaging!.app = app;
+    const { view, at } = office([first, ask("q2"), ask("q3")], "inbox");
+    const order = () =>
+      [...document.body.querySelectorAll<HTMLElement>("[data-ask]")].map(
+        (el) => el.dataset.ask,
+      );
+    const before = order();
+    expect(before).toHaveLength(3);
+    await answer("q1", "Send");
+    await advance(ASK_UNDO_MS);
+    expect([app, posts.length]).toEqual([app, 1]);
+    if (app === "telegram") {
+      expect(order()).toEqual(before.filter((id) => id !== "q1"));
+      await last().ok();
+    } else {
+      expect(order()).toEqual(before);
+      // One answer at a time.
+      const card = cardsOf("q1")[0];
+      expect(fieldOf(card)?.disabled ?? true).toBe(true);
+      expect(card.querySelector("[data-ask-undo]")).toBeNull();
+      await act(async () =>
+        at.dispatch({ type: "ask_upserted", entry: asksOn("q1") }),
+      );
+      await last().asks();
+      expect([order(), optionsOf("q1")]).toEqual([
+        before,
+        ["Allow once", "Don't allow"],
+      ]);
+      expect(look("q1")).toMatchObject({ locked: false, words: "", alert: 0 });
+    }
+    view.unmount();
+  }
+});
+
+it("a Gmail draft that Google refused keeps its card in the Inbox, with the reason and the words", async () => {
+  office([gmailDraft("q1"), ask("q2")], "inbox");
+  await answer("q1", "Send");
+  await advance(ASK_UNDO_MS);
+  await last().refuse(502, { code: "messaging_send_failed", message: "no" });
+  expect(look("q1")).toMatchObject({ alert: 1, locked: false, words: "Send" });
 });

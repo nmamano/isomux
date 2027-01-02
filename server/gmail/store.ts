@@ -3,6 +3,7 @@
 //                   store: server/credential-store-paths.ts, not in backups)
 //   routes.json   - which emails go to which agent
 //   position.json - how far the checks got
+//   sent.json     - the asks whose reply went out
 // Files are 0600 and written atomically. A file that does not parse reads as
 // empty, never as a crash.
 
@@ -24,6 +25,7 @@ import {
   type GmailRoute,
 } from "../../shared/gmail.ts";
 import { writeSyncedFileSync } from "../persistence/base.ts";
+import type { IdRing } from "../whatsapp/routes-store.ts";
 import type { TabsInPrimary } from "./search.ts";
 
 export interface StoredGmailAccount {
@@ -33,6 +35,8 @@ export interface StoredGmailAccount {
   refreshToken: string;
   connectedAt: number;
   address?: string;
+  // What Google gave with the sign-in. Absent: reading only.
+  scopes?: string[];
 }
 
 // Times are epoch ms, by Google's clock where a check compares them.
@@ -64,6 +68,8 @@ export interface GmailPosition {
 const ACCOUNT_FILE = "account.json";
 const ROUTES_FILE = "routes.json";
 const POSITION_FILE = "position.json";
+const SENT_FILE = "sent.json";
+const GMAIL_SENT_MAX = 500;
 
 const gmailRoot = (stateRoot: string) => join(stateRoot, "gmail");
 
@@ -124,6 +130,9 @@ export function readAccount(
     refreshToken: raw.refreshToken,
     connectedAt: isTime(raw.connectedAt) ? raw.connectedAt : 0,
     ...(typeof raw.address === "string" ? { address: raw.address } : {}),
+    ...(Array.isArray(raw.scopes)
+      ? { scopes: raw.scopes.filter((s) => typeof s === "string") }
+      : {}),
   };
 }
 
@@ -189,6 +198,26 @@ export function writePosition(
   position: GmailPosition,
 ): void {
   write(stateRoot, userId, POSITION_FILE, position);
+}
+
+// The asks whose reply went out: the last GMAIL_SENT_MAX ids. An add after a
+// disconnect throws: the member's folder is gone, and stays so.
+export function openGmailSentRing(stateRoot: string, userId: string): IdRing {
+  const raw = read(stateRoot, userId, SENT_FILE);
+  const ids = Array.isArray(raw)
+    ? raw.filter((id): id is string => typeof id === "string")
+    : [];
+  return {
+    has: (id) => ids.includes(id),
+    add(id) {
+      if (ids.includes(id)) return;
+      if (!existsSync(join(gmailMemberDir(stateRoot, userId), ACCOUNT_FILE)))
+        throw new Error("no Gmail mailbox");
+      ids.push(id);
+      ids.splice(0, ids.length - GMAIL_SENT_MAX);
+      write(stateRoot, userId, SENT_FILE, ids);
+    },
+  };
 }
 
 // Deletes the member's folder.

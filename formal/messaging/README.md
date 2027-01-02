@@ -259,7 +259,7 @@ Other tests already pin these:
 - The pause of company sign-in (`formal/company-sign-in`), except in `TelegramPoll.tla`: it only refuses more. On WhatsApp a burst whose flush falls in the pause is dropped. On Discord the cursors stay, and the catch-up after the pause reads its messages.
 - A connect of a bot, or a WhatsApp link, that waits while its member is removed: `formal/lifecycle/Removal.tla`.
 - The operator's sign-out of a member (`endMember` of the WhatsApp and Discord supervisors, `disconnect` on Telegram): it takes all their routes at once, as a removal does.
-- Gmail (`server/gmail/`): its routes are read only, so there is no reply, draft or Send, and `server/messaging/replies.ts` refuses one before any step of the model. `server/gmail/*.test.ts` checks which agent gets an email, and that each email comes once.
+- Gmail (`server/gmail/`): which agent gets an email, and its reply. The reply takes the same path as the others (one answer at a time, the early mark, the sent ring, the refusals), but it needs two presses, because Google asks a question before it sends. To the model, the first press is a Send that Google refuses: nothing goes out, and its own mark goes. The question, the try that brought it and the arguments that must not change are not in the model. `server/gmail/*.test.ts` checks them.
 - How the WhatsApp bridge, Discord and the Telegram Bot API work inside, and the Telegram bot's token (security audit 4.10).
 - The rate limits (20 sends in 10 minutes, 5 drafts per route), beyond the slot bounds.
 - The member's change of a draft's priority: it keeps the draft open, unsent, with the same text and version.

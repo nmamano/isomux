@@ -12,6 +12,20 @@
 //   - a renewal token comes only with the member's consent, and a revoke ends
 //     every sign-in of the Google project.
 //
+// /mcp/v1 has the reply tool, as in the test of 2027-01-01 (the same doc,
+// "Part 4: results of the test"):
+//
+//   - a call without the three Mcp headers, or without the protocol version and
+//     the capabilities in _meta, is refused with a JSON-RPC error;
+//   - the first call sends nothing and gives a question; the same arguments with
+//     its requestState and a choice send, once. Other arguments give a new
+//     question;
+//   - a deny, and an allow after any answer, is an error in words only. The words
+//     follow Accept-Language, as Google's guide says;
+//   - "always" lasts: the next reply to that address, or any reply, goes out
+//     with no question;
+//   - RAW gives the email's headers, but not for an email with an attachment.
+//
 // Not seen at Google, so a guess: the text of the limit for a day, and that
 // category:primary leaves out the emails of a tab that is on
 // (Mailbox.primaryShowsAll is the other answer).
@@ -24,8 +38,10 @@ import type { GmailTab } from "../../shared/gmail.ts";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1self";
+const MCP_ASKS_URL = "https://gmailmcp.googleapis.com/mcp/v1";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+export const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 
 export interface FakeMail {
   id: string;
@@ -38,6 +54,8 @@ export interface FakeMail {
   text: string;
   labels: string[];
   attachments?: string[];
+  // The header lines after From, as the email has them: "Reply-To: a@b.example".
+  headers?: string[];
   // Gmail's search finds it from then on; absent: at once.
   foundFrom?: number;
 }
@@ -68,6 +86,13 @@ export interface FakeCall {
   args: Record<string, unknown>;
 }
 
+// An email that went out through the reply tool.
+export interface SentReply {
+  id: string;
+  mailbox: string;
+  args: Record<string, unknown>;
+}
+
 interface Grant {
   client: GoogleClient;
   scope: string;
@@ -88,7 +113,81 @@ const COSTS: Record<string, { requests: number; units: number }> = {
   get_message: { requests: 1, units: 60 },
   get_thread: { requests: 1, units: 110 },
   list_labels: { requests: 1, units: 1 },
+  reply: { requests: 1, units: 160 },
 };
+// The protocol version that /mcp/v1 took.
+const PROTOCOL = "2026-07-28";
+
+// Google's words of the reply tool. The Spanish question is Google's own; the
+// Spanish errors are a guess.
+interface Words {
+  to: string;
+  subject: string;
+  body: string;
+  title: string;
+  choices: string[];
+  denied: string;
+  usedUp: string;
+  gone: string;
+  badAddress: string;
+}
+const ENGLISH: Words = {
+  to: "To",
+  subject: "Subject",
+  body: "Body",
+  title: "Allow Isomux to use reply for this recipient?",
+  choices: [
+    "Allow once",
+    "Always allow for this recipient",
+    "Always allow this tool",
+    "Don't allow",
+  ],
+  denied: "Action canceled. The user declined the confirmation request.",
+  usedUp: "Precondition check failed.",
+  gone: "The requested message could not be found.",
+  badAddress:
+    "Invalid email address. Please provide a raw email address in the format 'user@example.com'.",
+};
+const WORDS: Record<string, Words | undefined> = {
+  en: ENGLISH,
+  es: {
+    to: "Para",
+    subject: "Asunto",
+    body: "Cuerpo",
+    title: "¿Permitir que Isomux use reply en este destinatario?",
+    choices: [
+      "Permitir una vez",
+      "Permitir siempre en este destinatario",
+      "Permitir siempre esta herramienta",
+      "No permitir",
+    ],
+    denied: "Acción cancelada.",
+    usedUp: "No se cumple una condición previa.",
+    gone: "No se ha encontrado el mensaje.",
+    badAddress: "La dirección no es válida.",
+  },
+};
+
+const reSubject = (subject: string) =>
+  /^re:/i.test(subject) ? subject : `Re: ${subject}`;
+// The text of an HTML part, as Google's question shows it.
+const htmlText = (html: string) =>
+  html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+// Google's Markdown: marks escaped, and an address that no client makes a link.
+const shown = (text: string) =>
+  text
+    .replace(/[\\*_`\]<>&~#|]/g, "\\$&")
+    .replace(/@/g, "\uFF20")
+    .replace(/\.(?=\w)/g, ".\u2060")
+    .replace(/:\/\//g, ":\u2060//");
+
 const MINUTE_UNITS = 15_000;
 const DAY_REQUESTS = 5_000;
 
@@ -265,6 +364,13 @@ export class FakeGoogle {
   // The Google projects whose sign-ins were revoked, in order.
   readonly revoked: string[] = [];
   requestsToday = 0;
+  // What went out, in order.
+  readonly sent: SentReply[] = [];
+  // Runs after Google did what a call asked, before its answer leaves: a throw
+  // loses the answer, a promise holds it.
+  after: ((call: FakeCall) => void | Promise<void>) | null = null;
+  // Google's Workspace admin or an earlier "always" lets every reply go out.
+  allowsAll = false;
   // Runs before each call. A Response is the answer; a promise holds the call.
   intercept:
     | ((call: FakeCall) => Response | undefined | Promise<Response | void>)
@@ -280,6 +386,11 @@ export class FakeGoogle {
   private readonly access = new Map<string, Grant & { until: number }>();
   private readonly lasting = new Map<string, Grant>();
   private readonly agreed = new Set<string>();
+  private readonly questions = new Map<
+    string,
+    { mailbox: string; args: string; answered: boolean }
+  >();
+  private readonly allowed = new Set<string>();
   private units: { at: number; n: number }[] = [];
 
   // now: Google's clock, epoch ms.
@@ -331,7 +442,11 @@ export class FakeGoogle {
   // browser back with. Throws on a sign-in address that Google would refuse.
   consent(
     address: string,
-    opts: { deny?: boolean; withoutScope?: boolean } = {},
+    opts: {
+      deny?: boolean;
+      withoutScope?: boolean;
+      withoutSend?: boolean;
+    } = {},
   ): URLSearchParams {
     const url = new URL(address);
     const q = url.searchParams;
@@ -355,7 +470,13 @@ export class FakeGoogle {
     const state = q.get("state") ?? "";
     if (opts.deny)
       return new URLSearchParams({ error: "access_denied", state });
-    const scope = opts.withoutScope ? "" : (q.get("scope") ?? "");
+    // The member can untick the box of a permission.
+    const scope = opts.withoutScope
+      ? ""
+      : (q.get("scope") ?? "")
+          .split(" ")
+          .filter((one) => one !== SEND_SCOPE || !opts.withoutSend)
+          .join(" ");
     const code = `4/0Acode-${++this.seq}`;
     this.codes.set(code, {
       client,
@@ -384,6 +505,16 @@ export class FakeGoogle {
     this.access.clear();
   }
 
+  // No question is known any more: its answer gets a new one.
+  forgetQuestions(): void {
+    this.questions.clear();
+  }
+
+  // Every open question took its one answer.
+  useUpQuestions(): void {
+    for (const question of this.questions.values()) question.answered = true;
+  }
+
   count(name: string): number {
     return this.calls.filter((c) => c.name === name).length;
   }
@@ -407,7 +538,14 @@ export class FakeGoogle {
   private async answer(request: Request, body: string): Promise<Response> {
     if (request.method !== "POST")
       throw new Error(`the Gmail stand-in takes no ${request.method}`);
-    if (request.url === MCP_URL) return this.mcp(request, body);
+    if (request.url === MCP_URL || request.url === MCP_ASKS_URL) {
+      const answer = await this.mcp(request, body);
+      const { params } = JSON.parse(body) as {
+        params: { name: string; arguments?: Record<string, unknown> };
+      };
+      await this.after?.({ name: params.name, args: params.arguments ?? {} });
+      return answer;
+    }
     const form = new URLSearchParams(body);
     const args = Object.fromEntries(form);
     if (request.url === TOKEN_URL) {
@@ -484,12 +622,19 @@ export class FakeGoogle {
     const call = JSON.parse(body) as {
       id: number;
       method: string;
-      params?: { name?: string; arguments?: Record<string, unknown> };
+      params?: {
+        name?: string;
+        arguments?: Record<string, unknown>;
+        _meta?: Record<string, unknown>;
+        requestState?: unknown;
+        inputResponses?: unknown;
+      };
     };
+    const asks = request.url === MCP_ASKS_URL;
     const name = call.params?.name ?? "";
     const args = call.params?.arguments ?? {};
     const cost = COSTS[name];
-    if (call.method !== "tools/call" || !cost)
+    if (call.method !== "tools/call" || !cost || asks !== (name === "reply"))
       throw new Error(`the Gmail stand-in has no ${call.method} ${name}`);
     const result = (
       status: number,
@@ -528,6 +673,9 @@ export class FakeGoogle {
         quotaText("Total Query Cost", "Units per minute per user"),
       );
     this.units.push({ at: this.now(), n: cost.units });
+    if (asks) return this.reply(request, call, grant);
+    if (name === "get_message" && args.messageFormat === "RAW")
+      return this.raw(args, grant, result, refuse);
 
     const box = this.boxes.get(grant.client.mailbox)!;
     const value = this.tool(name, args, box);
@@ -537,6 +685,205 @@ export class FakeGoogle {
           content: [{ type: "text", text: JSON.stringify(value) }],
           structuredContent: value,
         });
+  }
+
+  private raw(
+    args: Record<string, unknown>,
+    grant: Grant,
+    result: (status: number, value: Record<string, unknown>) => Response,
+    refuse: (status: number, text: string) => Response,
+  ): Response {
+    const box = this.boxes.get(grant.client.mailbox)!;
+    const mail = box.mails.find((m) => m.id === args.messageId);
+    if (!mail) return refuse(200, "Requested entity was not found.");
+    if (mail.attachments?.length)
+      return refuse(200, "Message has attachments and cannot be given as RAW.");
+    const text = [
+      `Delivered-To: ${box.address}`,
+      `From: ${mail.fromName ? `"${mail.fromName}" ` : ""}<${mail.from}>`,
+      ...(mail.headers ?? []),
+      `To: ${box.address}`,
+      `Subject: ${mail.subject}`,
+      `Message-ID: <${mail.id}@mail.example>`,
+      "",
+      mail.text,
+    ].join("\r\n");
+    const value = {
+      ...messageView(mail, "hit"),
+      raw: Buffer.from(text).toString("base64url"),
+    };
+    return result(200, {
+      content: [{ type: "text", text: JSON.stringify(value) }],
+      structuredContent: value,
+    });
+  }
+
+  // The reply tool on /mcp/v1.
+  private reply(
+    request: Request,
+    call: {
+      id: number;
+      params?: {
+        arguments?: Record<string, unknown>;
+        _meta?: Record<string, unknown>;
+        requestState?: unknown;
+        inputResponses?: unknown;
+      };
+    },
+    grant: Grant,
+  ): Response {
+    const { arguments: args = {}, _meta: meta = {} } = call.params ?? {};
+    const { requestState: state, inputResponses } = call.params ?? {};
+    const rpcError = (code: number, message: string) =>
+      json(400, {
+        error: { code, message },
+        id: call.id,
+        jsonrpc: "2.0",
+      });
+    const end = (value: Record<string, unknown>, status = 200, headers = {}) =>
+      json(status, { id: call.id, jsonrpc: "2.0", result: value }, headers);
+    const words = WORDS[request.headers.get("accept-language") ?? "en"];
+    if (!words) throw new Error("the Gmail stand-in has no such language");
+    const error = (text: string, status = 200, headers = {}) =>
+      end(
+        {
+          content: [{ type: "text", text }],
+          isError: true,
+          resultType: "complete",
+        },
+        status,
+        headers,
+      );
+
+    const version = meta["io.modelcontextprotocol/protocolVersion"];
+    if (
+      request.headers.get("mcp-protocol-version") !== PROTOCOL ||
+      request.headers.get("mcp-method") !== "tools/call" ||
+      request.headers.get("mcp-name") !== "reply"
+    )
+      return rpcError(-32020, "Header mismatch");
+    const can = meta["io.modelcontextprotocol/clientCapabilities"];
+    if (version !== PROTOCOL || typeof can !== "object" || can === null)
+      return rpcError(
+        -32602,
+        "Missing or invalid io.modelcontextprotocol/protocolVersion or io.modelcontextprotocol/clientCapabilities in _meta",
+      );
+    if (!("elicitation" in can))
+      return rpcError(-32021, "This action requires user confirmation.");
+    if (!grant.scope.split(" ").includes(SEND_SCOPE))
+      return error("Request had insufficient authentication scopes.", 403, {
+        "www-authenticate":
+          'Bearer realm="https://accounts.google.com/", error="insufficient_scope"',
+      });
+
+    const { mailbox } = grant.client;
+    const box = this.boxes.get(mailbox)!;
+    const mail = box.mails.find((m) => m.id === args.messageId);
+    if (!mail) return error(words.gone);
+    const to = Array.isArray(args.to) ? args.to.map(String) : [mail.from];
+    if (!to.every((one) => /^[^\s<>@]+@[^\s<>@]+$/.test(one)))
+      return error(words.badAddress);
+    const bound = JSON.stringify(args);
+
+    if (state !== undefined) {
+      const question = this.questions.get(String(state));
+      if (question?.mailbox === mailbox && question.args === bound) {
+        if (question.answered) return error(words.usedUp);
+        question.answered = true;
+        const said = (
+          inputResponses as {
+            approval_choice?: {
+              action?: string;
+              content?: { approval_choice?: string };
+            };
+          }
+        ).approval_choice;
+        const choice =
+          said?.action === "accept" ? said.content?.approval_choice : undefined;
+        if (choice === "ALLOW_AUDIENCE_ALWAYS")
+          for (const one of to) this.allowed.add(`${mailbox} ${one}`);
+        if (choice === "ALLOW_TOOL_ALWAYS") this.allowsAll = true;
+        return choice?.startsWith("ALLOW_")
+          ? this.goesOut(call.id, mailbox, mail, args)
+          : error(words.denied);
+      }
+    }
+    if (
+      this.allowsAll ||
+      to.every(
+        (one) => one === box.address || this.allowed.has(`${mailbox} ${one}`),
+      )
+    )
+      return this.goesOut(call.id, mailbox, mail, args);
+
+    const id = `{"elicitationId":"elicitations/${++this.seq}","requestBinding":"b${this.seq}"}`;
+    this.questions.set(id, { mailbox, args: bound, answered: false });
+    return end({
+      _meta: { isConfirmation: true, title: "Confirmation Required" },
+      content: [],
+      inputRequests: {
+        approval_choice: {
+          method: "elicitation/create",
+          params: {
+            message: `${words.to}: ${to.map(shown).join(", ")}  \n\n${words.subject}: ${shown(reSubject(mail.subject))}  \n\n${words.body}:  \n${shown(htmlText(String(args.htmlBody ?? args.body)))}`,
+            mode: "form",
+            requestedSchema: {
+              type: "object",
+              required: ["approval_choice"],
+              properties: {
+                approval_choice: {
+                  type: "string",
+                  title: words.title,
+                  enum: [
+                    "ALLOW_ONCE",
+                    "ALLOW_AUDIENCE_ALWAYS",
+                    "ALLOW_TOOL_ALWAYS",
+                    "DENY_ONCE",
+                  ],
+                  enumNames: words.choices,
+                },
+              },
+            },
+          },
+        },
+      },
+      requestState: id,
+      resultType: "input_required",
+    });
+  }
+
+  private goesOut(
+    callId: number,
+    mailbox: string,
+    mail: FakeMail,
+    args: Record<string, unknown>,
+  ): Response {
+    const id = (0x19c0000000000000n + BigInt(++this.seq)).toString(16);
+    this.sent.push({ id, mailbox, args });
+    const box = this.boxes.get(mailbox)!;
+    box.mails.push({
+      id,
+      threadId: mail.threadId,
+      at: this.now(),
+      from: box.address,
+      subject: reSubject(mail.subject),
+      text: String(args.body ?? ""),
+      labels: ["SENT"],
+    });
+    const value = {
+      id,
+      threadId: mail.threadId,
+      viewUrl: `https://mail.google.com/mail/#all/${id}`,
+    };
+    return json(200, {
+      id: callId,
+      jsonrpc: "2.0",
+      result: {
+        content: [{ type: "text", text: JSON.stringify(value) }],
+        resultType: "complete",
+        structuredContent: value,
+      },
+    });
   }
 
   // Null: not found.

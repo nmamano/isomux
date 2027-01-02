@@ -499,6 +499,7 @@ export function FormButtons({
   saveLabel,
   danger,
   start,
+  saveHook = { "data-panel-save": "" },
 }: {
   ready: boolean;
   busy: boolean;
@@ -508,6 +509,8 @@ export function FormButtons({
   onSave: () => void | Promise<void>;
   saveLabel: string;
   danger?: boolean;
+  // For a button that does more than save.
+  saveHook?: Record<`data-${string}`, string>;
 }) {
   const { t } = useI18n();
   return (
@@ -528,7 +531,7 @@ export function FormButtons({
         kind={danger ? "danger" : "primary"}
         disabled={!ready || busy}
         onClick={() => void onSave()}
-        data-panel-save
+        {...saveHook}
       >
         {busy ? t("common.saving") : saveLabel}
       </Btn>

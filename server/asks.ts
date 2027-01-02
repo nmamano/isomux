@@ -33,6 +33,7 @@ import {
   type AskCommandRun,
   type AskEditableKey,
   type AskEntry,
+  type MessagingQuestion,
   type AskEvent,
   type AskRef,
   type InstructionsScope,
@@ -51,6 +52,7 @@ import {
   isAskEntry,
   AsksUnavailableError,
   withoutMark,
+  withSoundDraft,
   KNOWN_ANSWER_STEPS,
   ANSWER_CLOSES,
 } from "./ask-persistence.ts";
@@ -211,6 +213,8 @@ export interface AskStore {
       routeId: string;
       text: string;
       change?: MessagingChangeDraft;
+      replyTo?: string;
+      email?: NonNullable<AskEntry["messaging"]>["email"];
     };
     // A paged ask (task 74e8fc07): it rings for these members. `key` is the
     // source's dedupe key (openPaged).
@@ -323,6 +327,18 @@ export interface AskStore {
   // (task 9bc398c2): clears messaging.mayHaveGoneOut. updatedAt stays. Null,
   // with nothing written, when the entry is gone or is not a messaging draft.
   unmarkSendUnknown(id: string): AskEntry | null;
+  // The app of a messaging draft asks the member before it sends (Gmail): in
+  // one write the question, its choices as the options, and no mark that the
+  // reply may have gone out unless `mayHaveGoneOut`. `memberAdded`: the
+  // member's words so far. Null, with nothing written, when the entry is gone
+  // or is not a messaging draft. updatedAt stays.
+  askMessagingQuestion(
+    id: string,
+    question: MessagingQuestion,
+    opts: { mayHaveGoneOut: boolean; memberAdded?: string },
+  ): AskEntry | null;
+  // The question has no answer any more: it goes, and the options are these.
+  endMessagingQuestion(id: string, options: string[]): AskEntry | null;
   // At boot: every run still "running" becomes "lost" (the server's restart
   // ended it). Returns each entry it changed, with the run.
   markLostRuns(): { entry: AskEntry; run: AskCommandRun }[];
@@ -514,7 +530,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       Array.isArray(loaded.value) &&
       loaded.value.every((v) => isAskEntry(v))
     ) {
-      entries = loaded.value;
+      entries = loaded.value.map(withSoundDraft);
     } else {
       available = deps.persistence.quarantine();
     }
@@ -527,13 +543,26 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
   // Records closed entries, after their removal is committed. A failure is
   // logged: the ask is closed, and a throw would make the caller retry a
   // close whose answer the agent already has.
+  // A Gmail draft's arguments repeat its text and the earlier email, and its
+  // question is over.
+  function forHistory(entry: AskEntry): AskEntry {
+    if (!entry.messaging) return entry;
+    const {
+      email: _args,
+      question: _question,
+      memberAdded: _added,
+      ...messaging
+    } = entry.messaging;
+    return { ...entry, messaging };
+  }
+
   function recordClosed(closed: AskEntry[], close: AskCloseInput): void {
     if (!deps.history) return;
     const at = now();
     for (const entry of closed) {
       try {
         deps.history.record(
-          withoutMark(entry),
+          forHistory(withoutMark(entry)),
           { ...askClosureFor(entry, close), at },
           deps.audienceIds?.(entry),
         );
@@ -1297,6 +1326,43 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         ...messaging
       } = prev.messaging;
       const entry: AskEntry = { ...prev, messaging };
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [{ kind: "upserted", entry }],
+      );
+      return { ...entry };
+    },
+    askMessagingQuestion(id, question, { mayHaveGoneOut, memberAdded }) {
+      check();
+      const prev = entries.find((e) => e.id === id);
+      if (!prev?.messaging) return null;
+      const messaging = {
+        ...prev.messaging,
+        question,
+        ...(memberAdded ? { memberAdded } : {}),
+      };
+      if (!mayHaveGoneOut) {
+        delete messaging.mayHaveGoneOut;
+        delete messaging.sendTryId;
+      }
+      const entry: AskEntry = {
+        ...prev,
+        options: question.choices.map((c) => c.label),
+        messaging,
+      };
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [{ kind: "upserted", entry }],
+      );
+      return { ...entry };
+    },
+    endMessagingQuestion(id, options) {
+      check();
+      const prev = entries.find((e) => e.id === id);
+      if (!prev?.messaging) return null;
+      const { question, ...messaging } = prev.messaging;
+      if (!question) return { ...prev };
+      const entry: AskEntry = { ...prev, options, messaging };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
         [{ kind: "upserted", entry }],
