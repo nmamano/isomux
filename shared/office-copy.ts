@@ -30,7 +30,9 @@ export type CopyOwner = { kind: "office" } | { kind: "user"; userId: string };
 export interface CopyPaused {
   /** Schedules and webhooks by id, apps by name: those that were on. */
   schedules: { id: string; name: string }[];
-  apps: { name: string; createdAt: number }[];
+  /** public: anyone could open it in the old office. Absent also in a file
+   *  from before this mark. */
+  apps: { name: string; createdAt: number; public?: true }[];
   webhooks: { id: string; name: string }[];
   /** State files that did not parse, set aside: their names now. Nothing of
    *  them runs, and nothing of them is in the office. */
@@ -67,6 +69,8 @@ export interface CopyRow {
    *  of the agents that use it. */
   names?: string[];
   mcp?: CopyMcpServer;
+  /** An app that was public in the old office. The copy made it private. */
+  wasPublic?: true;
   /** A bot's routes in the old office. `agent` is the name of an agent that is
    *  here, else its id. */
   routes?: { place: string; agent: string }[];

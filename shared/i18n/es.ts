@@ -5327,6 +5327,8 @@ Cosas que puedes hacer por él:
   "copySetup.hint.pair": "Vuelve a emparejar: {names}",
   "copySetup.hint.stillRuns":
     "También sigue funcionando en la oficina antigua.",
+  "copySetup.hint.appWasPublic":
+    "También sigue funcionando en la oficina antigua. Aquí es privada hasta que un propietario de la oficina la vuelva a hacer pública.",
   "copySetup.hint.webhook":
     "Aquí tiene una dirección nueva y un secreto nuevo. Actívalo para verlos.",
   "copySetup.hint.folder":

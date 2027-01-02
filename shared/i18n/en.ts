@@ -5156,6 +5156,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "copySetup.hint.apiToken": "Make new ones for: {names}",
   "copySetup.hint.pair": "Pair again: {names}",
   "copySetup.hint.stillRuns": "It still runs in the old office too.",
+  "copySetup.hint.appWasPublic":
+    "It still runs in the old office too. Here it is private until an office owner makes it public again.",
   "copySetup.hint.webhook":
     "It has a new address and a new secret here. Turn it on to see them.",
   "copySetup.hint.folder":

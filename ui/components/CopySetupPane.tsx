@@ -561,7 +561,11 @@ function Hint({ row, secretWaits }: { row: CopyRow; secretWaits: boolean }) {
         return rich("copySetup.hint.pair", names);
       case "schedule":
       case "app":
-        return t("copySetup.hint.stillRuns");
+        return t(
+          row.wasPublic
+            ? "copySetup.hint.appWasPublic"
+            : "copySetup.hint.stillRuns",
+        );
       case "folder":
         return rich("copySetup.hint.folder", names);
       case "provider":

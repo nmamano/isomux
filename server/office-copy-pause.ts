@@ -4,6 +4,8 @@
 //
 // - off: each schedule, app (shouldRun false on every record) and webhook,
 //   and company sign-in (its provider and groups stay).
+// - private: each app. An office owner makes one public again; its sandbox
+//   mark stays.
 // - gone: the queued messages, the scheduled messages, the turns in flight,
 //   the resume after a usage limit (agents.json, killed agents too), an app's
 //   ranBeforeMove, the mark of a schedule's run in progress (its row then only
@@ -97,7 +99,7 @@ const objects = (v: unknown): Json[] =>
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 
 // Each file with work in it: its records, or null when the file has another
-// shape, and what turns them off.
+// shape, and what turns them off (an app also private).
 const FILES: {
   file: string;
   records: (content: unknown) => Json[] | null;
@@ -115,6 +117,7 @@ const FILES: {
     off: (app) => {
       app.shouldRun = false;
       delete app.ranBeforeMove;
+      delete app.public;
     },
   },
   {
@@ -286,6 +289,7 @@ function whatIsOn(stateRoot: string, now: Date): CopyPaused {
       .map((app) => ({
         name: text(app.name),
         createdAt: typeof app.createdAt === "number" ? app.createdAt : 0,
+        ...(app.public === true ? { public: true as const } : {}),
       })),
     webhooks: (records.get(WEBHOOKS) ?? [])
       .filter((hook) => hook.enabled === true)

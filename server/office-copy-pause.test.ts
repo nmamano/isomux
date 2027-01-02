@@ -159,13 +159,15 @@ function office() {
   });
 }
 
-/** Four apps: on, on from before the mark, off, and one that a member's move
- *  took down while it ran. */
+/** Five apps: on, on from before the mark, off, one that a member's move took
+ *  down while it ran, and an archived one. All but "old" are public, in their
+ *  sandbox. */
+const PUBLIC = { public: true, isolated: true } as const;
 function apps() {
   const dir = join(root, "apps");
   const file = join(dir, "apps.json");
   const registry = createAppRegistry({ dir, probePort: () => true });
-  for (const name of ["on", "old", "off", "taken"])
+  for (const name of ["on", "old", "off", "taken", "shelved"])
     registry.register({
       name,
       command: "bun run start",
@@ -179,6 +181,8 @@ function apps() {
     if (record.name === "old") delete record.shouldRun;
     if (record.name === "off") record.shouldRun = false;
     if (record.name === "taken") record.ranBeforeMove = true;
+    if (record.name === "shelved") record.archived = true;
+    if (record.name !== "old") Object.assign(record, PUBLIC);
   }
   writeFileSync(file, JSON.stringify(state));
   return () => createAppRegistry({ dir, probePort: () => true }).list();
@@ -188,7 +192,7 @@ it("turns every schedule, app, webhook and company sign-in off, and drops the wo
   office();
   const list = apps();
   // The condition: the store reads the marks that start an app at boot.
-  expect(list().filter((a) => a.shouldRun || a.ranBeforeMove)).toHaveLength(2);
+  expect(list().filter((a) => a.shouldRun || a.ranBeforeMove)).toHaveLength(3);
 
   const paused = pause();
 
@@ -206,6 +210,7 @@ it("turns every schedule, app, webhook and company sign-in off, and drops the wo
     ["off", false, undefined],
     ["old", false, undefined],
     ["on", false, undefined],
+    ["shelved", false, undefined],
     ["taken", false, undefined],
   ]);
   const hooks = createWebhookRegistry({ dir: join(root, "webhooks") }).list();
@@ -255,6 +260,47 @@ it("turns every schedule, app, webhook and company sign-in off, and drops the wo
     closed: [],
   } satisfies CopySetupFile);
   expect(statSync(join(root, COPY_SETUP_FILE)).mode & 0o777).toBe(0o600);
+});
+
+// Only an office owner makes an app public (apps.publish), but its own member
+// starts it. The list names those that ran and were public, for that owner.
+it("every app of the copy is private and still in its sandbox, and the list says which of those that ran were public", () => {
+  const list = apps();
+  const marks = () =>
+    Object.fromEntries(
+      list().map((a) => [
+        a.name,
+        [a.public === true ? "public" : "private", a.isolated === true],
+      ]),
+    );
+  // The condition: the store reads the marks.
+  expect(marks()).toEqual({
+    on: ["public", true],
+    old: ["private", false],
+    off: ["public", true],
+    taken: ["public", true],
+    shelved: ["public", true],
+  });
+  const paused = pause();
+  expect(marks()).toEqual({
+    on: ["private", true],
+    old: ["private", false],
+    off: ["private", true],
+    taken: ["private", true],
+    shelved: ["private", true],
+  });
+  const wanted = [
+    ["on", true],
+    ["old", false],
+    ["taken", true],
+  ];
+  const named = (apps: CopySetupFile["paused"]["apps"]) =>
+    apps.map((a) => [a.name, a.public === true]);
+  expect(named(paused.apps)).toEqual(wanted);
+  // The page reads the file, also when nothing says public any more.
+  expect(named((read(COPY_SETUP_FILE) as CopySetupFile).paused.apps)).toEqual(
+    wanted,
+  );
 });
 
 // The boot goes on with a run that a restart cut (cronjob-restart.ts), and

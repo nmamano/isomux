@@ -5335,6 +5335,8 @@ Coses que pots fer per ell:
   "copySetup.hint.apiToken": "Crea'n de nous per a: {names}",
   "copySetup.hint.pair": "Torna a aparellar: {names}",
   "copySetup.hint.stillRuns": "També continua funcionant a l'oficina antiga.",
+  "copySetup.hint.appWasPublic":
+    "També continua funcionant a l'oficina antiga. Aquí és privada fins que un propietari de l'oficina la torni a fer pública.",
   "copySetup.hint.webhook":
     "Aquí té una adreça nova i un secret nou. Activa'l per veure'ls.",
   "copySetup.hint.folder":

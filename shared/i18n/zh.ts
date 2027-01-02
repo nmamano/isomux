@@ -4769,6 +4769,8 @@ export const zh: Catalog = {
   "copySetup.hint.apiToken": "请为以下用途创建新令牌：{names}",
   "copySetup.hint.pair": "请重新配对：{names}",
   "copySetup.hint.stillRuns": "它在旧办公室中也仍在运行。",
+  "copySetup.hint.appWasPublic":
+    "它在旧办公室中也仍在运行。在这里它是私有的，直到办公室所有者再次将它公开。",
   "copySetup.hint.webhook": "它在这里有新的地址和新的密钥。开启后即可查看。",
   "copySetup.hint.folder":
     "这台机器上没有此文件夹。请将它复制到这里，或为以下智能体指定其他文件夹：{names}",

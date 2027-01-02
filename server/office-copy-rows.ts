@@ -126,9 +126,15 @@ export function everyCopyRow(file: CopySetupFile, live?: CopyLive): CopyRow[] {
     ...paused.schedules.map((s) =>
       work("schedule", s.id, s.name, live && find(live.schedules, s.id)),
     ),
-    ...paused.apps.map((a) =>
-      work("app", a.name, a.name, live && find(live.apps, a.name, a.createdAt)),
-    ),
+    ...paused.apps.map((a) => ({
+      ...work(
+        "app",
+        a.name,
+        a.name,
+        live && find(live.apps, a.name, a.createdAt),
+      ),
+      ...(a.public ? { wasPublic: true as const } : {}),
+    })),
     ...paused.webhooks.map((w) =>
       work("webhook", w.id, w.name, live && find(live.webhooks, w.id)),
     ),

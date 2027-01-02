@@ -62,6 +62,10 @@ import {
 
 const NOW = new Date("2026-11-16T10:00:00Z");
 const UNIT_DIR = ".config/systemd/user";
+/** The part of the old office's app registry that the swap could act on. */
+const OLD_APPS = JSON.stringify({
+  apps: [{ name: "hello", shouldRun: true, isolated: true, public: true }],
+});
 
 let base = "";
 afterEach(() => {
@@ -294,6 +298,7 @@ function fixture(dir: string, opts: FixtureOpts = {}): Fixture {
   put(stage, ".isomux/agents.json", "old-agents");
   put(stage, ".isomux/turns-in-flight.json", "old-turns");
   put(stage, ".isomux/apps-stopped-by-lock.json", "old-apps");
+  put(stage, ".isomux/apps/apps.json", OLD_APPS);
   put(stage, ".claude/settings.json", "old-settings");
   // Slice 3: the old office's sign-ins and secrets, and its bound files.
   put(stage, ".claude/.credentials.json", "old-cred");
@@ -545,6 +550,9 @@ describe("the swap at boot", () => {
     expect(h(".isomux/agents.json")).toBe("old-agents");
     expect(h(".isomux/turns-in-flight.json")).toBe("old-turns");
     expect(h(".isomux/apps-stopped-by-lock.json")).toBe("old-apps");
+    // An app that runs and is public stays so. A copy turns it off and makes
+    // it private: office-copy-pause.test.ts.
+    expect(h(".isomux/apps/apps.json")).toBe(OLD_APPS);
     expect(h(".claude/settings.json")).toBe("old-settings");
     expect(h(".claude/projects/p.jsonl")).toBe("old-project");
     expect(h(".config/other.conf")).toBe("old-other");
