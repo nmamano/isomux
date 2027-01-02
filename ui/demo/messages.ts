@@ -55,6 +55,7 @@ let gmail: GmailStatus | null = {
   connectedAt: ago(5 * DAY),
   keyType: "web",
   canSend: true,
+  canDraft: true,
   status: { state: "connected" },
   lastCheckAt: ago(2 * MIN),
   lastEmailAt: ago(6 * MIN),

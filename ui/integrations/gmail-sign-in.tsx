@@ -16,12 +16,14 @@ import {
   type GmailSignInReq,
   type GmailSignInRes,
   type GmailStatus,
+  type GmailWriteMode,
 } from "../../shared/gmail.ts";
 import {
   clearGmailNote,
   writeGmailNote,
   type GmailChoice,
   type GmailKey,
+  type GmailNote,
 } from "./gmail-setup.ts";
 import { Btn, Field, errorText, hintText, input } from "./kit.tsx";
 
@@ -92,10 +94,11 @@ export type SignInStep =
 
 // What a sign-in is for, when it is for more than a mailbox that reads:
 //   choice - step 3, for the page that comes back
-//   route  - the permission to send, for one route. It saves the route and
+//   route  - the permission of this mode, for one route. It saves the route and
 //            gives its id, or null when that failed: then no sign-in starts.
 export type SignInFor =
-  { choice: GmailChoice } | { route: () => Promise<string | null> };
+  | { choice: GmailChoice }
+  | { route: () => Promise<string | null>; mode: GmailWriteMode };
 
 export interface GmailSignIn {
   now: SignInStep;
@@ -139,7 +142,11 @@ export function useGmailSignIn(onStart?: () => void): GmailSignIn {
       onStart?.();
       setNow({ step: "starting" });
       setError(null);
-      const choice = wanted && "choice" in wanted ? wanted.choice : null;
+      const note: GmailNote | null = !wanted
+        ? null
+        : "choice" in wanted
+          ? wanted.choice
+          : { replies: wanted.mode };
       try {
         const req: GmailSignInReq = { ...key };
         if (wanted && "route" in wanted) {
@@ -149,8 +156,9 @@ export function useGmailSignIn(onStart?: () => void): GmailSignIn {
             setNow({ step: "idle" });
             return;
           }
-          req.replies = { mode: "ask", routeId };
-        } else if (choice?.replies === "ask") req.replies = { mode: "ask" };
+          req.replies = { mode: wanted.mode, routeId };
+        } else if (note && note.replies !== "read")
+          req.replies = { mode: note.replies };
         const { url } = await apiFetch<GmailSignInRes>(
           "POST",
           "/api/gmail/sign-in",
@@ -164,8 +172,7 @@ export function useGmailSignIn(onStart?: () => void): GmailSignIn {
           setNow({ step: "pasting", url });
           return;
         }
-        if (wanted && sessionContext)
-          writeGmailNote(sessionContext.userId, choice ?? "replies");
+        if (note && sessionContext) writeGmailNote(sessionContext.userId, note);
         else clearGmailNote();
         setNow({ step: "idle" });
         window.location.assign(url);

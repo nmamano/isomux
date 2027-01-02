@@ -62,8 +62,11 @@ export type WaitReason =
 export type MessageReason =
   SkipReason | UnreadableReason | GapReason | RefusedReason | WaitReason;
 
-// "unknown": the reply may have gone out.
-export type MessageAnswer = "draft" | "sent" | "approved" | "unknown";
+// "unknown": the reply may have gone out. "in_gmail": the member put it in Gmail
+// as a draft, and nobody was answered yet. "maybe_in_gmail": Google did not say
+// if that worked.
+export type MessageAnswer =
+  "draft" | "sent" | "approved" | "unknown" | "in_gmail" | "maybe_in_gmail";
 
 export interface MessageLogItem {
   id: number;

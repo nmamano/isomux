@@ -120,7 +120,10 @@ export type AskResult =
   | { kind: "command-run"; agentId: string; runs: AskCommandRun[] }
   // Another member answered a shared ask first (task 9461c464), while this
   // member's answer was held or on its way: it was not sent.
-  | { kind: "answered-first"; agentId: string; by: string };
+  | { kind: "answered-first"; agentId: string; by: string }
+  // The member put an answer in Gmail as a draft, which url opens (task
+  // 1afcdfba).
+  | { kind: "gmail-draft"; agentId: string; url?: string };
 
 // An ask that closed with every command run and succeeded (task c3b91695):
 // the result that keeps the output on screen.

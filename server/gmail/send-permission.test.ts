@@ -1,12 +1,17 @@
-// Google's permission to send (task 1afcdfba, part 4): when a sign-in asks for
-// it, what the mailbox does without it, and what the agent is told. The rest of
-// a sign-in is in connection.test.ts.
+// Google's permissions to send and to make drafts (task 1afcdfba, part 4): when
+// a sign-in asks for them, what the mailbox does without them, and what the
+// agent is told. The rest of a sign-in is in connection.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { GmailSignInReq } from "../../shared/gmail.ts";
+import type {
+  GmailReplyMode,
+  GmailSignInReq,
+  GmailWriteMode,
+} from "../../shared/gmail.ts";
 import {
+  DRAFT_SCOPE,
   READ_SCOPE,
   SEND_SCOPE,
   type GoogleClient,
@@ -21,9 +26,10 @@ import { gmailMemberDir, readAccount } from "./store.ts";
 
 afterEach(endGmailBenches);
 
-const ask = (routeId?: string): GmailSignInReq => ({
-  replies: { mode: "ask", ...(routeId ? { routeId } : {}) },
+const wants = (mode: GmailWriteMode, routeId?: string): GmailSignInReq => ({
+  replies: { mode, ...(routeId ? { routeId } : {}) },
 });
+const ask = (routeId?: string) => wants("ask", routeId);
 const keyOf = (client: GoogleClient): GmailSignInReq => ({
   clientId: client.id,
   clientSecret: client.secret,
@@ -37,7 +43,7 @@ function begin(bench: GmailBench, req: GmailSignInReq = {}) {
   const { url } = started.res;
   const scopes = new URL(url).searchParams.get("scope")!.split(" ").toSorted();
   const finish = async (
-    opts: { withoutSend?: boolean } = {},
+    opts: { withoutSend?: boolean; withoutDraft?: boolean } = {},
     address: string = url,
   ) => {
     const result = await bench.supervisor.finish(
@@ -53,6 +59,25 @@ const canSend = (bench: GmailBench) => bench.supervisor.status(SAM)?.canSend;
 const modes = (bench: GmailBench) =>
   bench.routes.rows(SAM).map((r) => r.replyMode ?? "read");
 const BOTH = [READ_SCOPE, SEND_SCOPE].toSorted();
+// What Google lets the mailbox do.
+const allowed = (bench: GmailBench) => {
+  const { canSend, canDraft } = bench.supervisor.status(SAM)!;
+  return { canSend, canDraft };
+};
+// A mailbox with a route for each mode, each set by a sign-in of its own.
+async function withRoutes(...modes: GmailReplyMode[]) {
+  const bench = new GmailBench();
+  await bench.connect(null);
+  const ids: string[] = [];
+  for (const [i, mode] of modes.entries()) {
+    const value = `s${i}.example`;
+    ids.push(bench.route({ kind: "sender", value }, "mail"));
+    if (mode === "read") continue;
+    const { ok } = await begin(bench, wants(mode, ids[i])).finish();
+    if (!ok) throw new Error(`no sign-in for ${mode}`);
+  }
+  return { bench, ids };
+}
 
 describe("a sign-in asks for the permission to send", () => {
   it("when the member wants it, or when a route needs it, and at no other time", async () => {
@@ -70,6 +95,80 @@ describe("a sign-in asks for the permission to send", () => {
     expect(begin(bench, keyOf(bench.google.client())).scopes).toEqual(BOTH);
     expect(bench.routes.update(SAM, id, { replyMode: "read" }).ok).toBe(true);
     expect(begin(bench).scopes).toEqual([READ_SCOPE]);
+  });
+});
+
+describe("a sign-in asks for the modes in use and the one the member wants", () => {
+  const NAMES: Record<string, string> = {
+    [SEND_SCOPE]: "ask",
+    [DRAFT_SCOPE]: "draft",
+  };
+  const asksFor = (bench: GmailBench, req: GmailSignInReq) => {
+    const { scopes } = begin(bench, req);
+    expect(scopes).toContain(READ_SCOPE);
+    return scopes
+      .filter((scope) => scope !== READ_SCOPE)
+      .map((scope) => NAMES[scope] ?? scope)
+      .toSorted();
+  };
+
+  // Without the old mode of the route: a member who goes from Send to Drafts
+  // gets a key that cannot send any more.
+  it("and leaves out the old mode of the route that it is for, unless another route has it", async () => {
+    for (const [routes, mode, at, want] of [
+      [["draft"], null, null, ["draft"]],
+      [["draft", "ask"], null, null, ["ask", "draft"]],
+      [["read"], "draft", 0, ["draft"]],
+      [["ask"], "draft", 0, ["draft"]],
+      [["draft"], "ask", 0, ["ask"]],
+      [["ask", "ask"], "draft", 0, ["ask", "draft"]],
+      [["ask", "read"], "draft", 1, ["ask", "draft"]],
+      [["ask"], "ask", 0, ["ask"]],
+      // For no route: nothing ends.
+      [["ask"], "draft", null, ["ask", "draft"]],
+    ] as [
+      GmailReplyMode[],
+      GmailWriteMode | null,
+      number | null,
+      GmailWriteMode[],
+    ][]) {
+      const { bench, ids } = await withRoutes(...routes);
+      const req = mode ? wants(mode, at === null ? undefined : ids[at]) : {};
+      expect([routes, mode, at, asksFor(bench, req)]).toEqual([
+        routes,
+        mode,
+        at,
+        want,
+      ]);
+    }
+  });
+});
+
+describe("a route that goes from one mode to the other", () => {
+  it("has the new mode once Google gave it, and the mailbox keeps only what is in use, also after a restart", async () => {
+    for (const [from, to] of [
+      ["ask", "draft"],
+      ["draft", "ask"],
+    ] as const) {
+      const { bench, ids } = await withRoutes(from);
+      expect((await begin(bench, wants(to, ids[0])).finish()).ok).toBe(true);
+      await bench.restart();
+      expect([from, modes(bench), allowed(bench)]).toEqual([
+        from,
+        [to],
+        { canSend: to === "ask", canDraft: to === "draft" },
+      ]);
+    }
+  });
+
+  it("stays as it is when the member leaves the new box empty, and other routes go on", async () => {
+    const { bench, ids } = await withRoutes("ask", "ask");
+    const sign = begin(bench, wants("draft", ids[0]));
+    expect((await sign.finish({ withoutDraft: true })).ok).toBe(true);
+    expect([modes(bench), allowed(bench)]).toEqual([
+      ["ask", "ask"],
+      { canSend: true, canDraft: false },
+    ]);
   });
 });
 
@@ -184,4 +283,10 @@ it("a delivery says how to answer only on a route that may answer and can", asyn
   expect((await begin(bench).finish({ withoutSend: true })).ok).toBe(true);
   expect(modes(bench)).toEqual(["ask"]);
   expect(await offers()).toBe(false);
+  // Drafts: the permission to send is not enough.
+  expect((await begin(bench, wants("draft", id)).finish()).ok).toBe(true);
+  expect([modes(bench), await offers()]).toEqual([["draft"], true]);
+  const other = begin(bench, ask());
+  expect((await other.finish({ withoutDraft: true })).ok).toBe(true);
+  expect([canSend(bench), await offers()]).toEqual([true, false]);
 });

@@ -14,6 +14,7 @@ import {
 } from "../executor.ts";
 import {
   GMAIL_REPLY_MODES,
+  GMAIL_WRITE_MODES,
   type GmailFinishReq,
   type GmailRouteCreateReq,
   type GmailRouteUpdateReq,
@@ -53,17 +54,17 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const CLIENT_ID_RE = /^\d+-[\w-]+\.apps\.googleusercontent\.com$/;
 const SECRET_RE = /^[\w-]{10,200}$/;
 
-// Whether the sign-in asks for the permission to send. Null: a bad field.
+// The mode that the sign-in asks Google's permission for. Null: a bad field.
 function parseReplies(body: unknown): Pick<GmailSignInReq, "replies"> | null {
   if (!isObject(body)) return null;
   const { replies } = body;
   if (replies === undefined) return {};
-  if (!isObject(replies) || replies.mode !== "ask") return null;
+  if (!isObject(replies)) return null;
+  const mode = GMAIL_WRITE_MODES.find((m) => m === replies.mode);
   const { routeId } = replies;
-  if (routeId === undefined) return { replies: { mode: "ask" } };
-  return typeof routeId === "string"
-    ? { replies: { mode: "ask", routeId } }
-    : null;
+  if (!mode) return null;
+  if (routeId === undefined) return { replies: { mode } };
+  return typeof routeId === "string" ? { replies: { mode, routeId } } : null;
 }
 
 // A whole key, or none: then the stored one signs in again.

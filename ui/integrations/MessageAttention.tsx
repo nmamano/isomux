@@ -13,13 +13,16 @@ import { OfficeLinkOpener } from "../office-link.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import type { AgentStuck } from "../../shared/message-log.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
-import { GMAIL_APP, type GmailDeadReason } from "../../shared/gmail.ts";
+import {
+  GMAIL_APP,
+  gmailSignInModes,
+  type GmailDeadReason,
+} from "../../shared/gmail.ts";
 import { TELEGRAM_APP } from "../../shared/telegram.ts";
 import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
 import { DiscordConnectForm, DISCORD_REASON } from "./DiscordSection.tsx";
 import { GmailNewKeyForm } from "./GmailConnect.tsx";
 import { GoogleAsks } from "./gmail-replies.tsx";
-import { repliesOf } from "./gmail-setup.ts";
 import {
   GmailPasteAddress,
   GmailSignInFailure,
@@ -152,7 +155,7 @@ export function useAttention({
   if (gmailStatus) {
     const { status, keyType } = gmailStatus;
     const connected = data.gmail.read;
-    const gmailReplies = repliesOf(data.gmail.value);
+    const gmailModes = gmailSignInModes(data.gmail.value ?? []);
     down(
       { id: GMAIL_APP, app: "Gmail" },
       gmailSource(gmailStatus),
@@ -161,7 +164,7 @@ export function useAttention({
         ? reconnect(
             GMAIL_APP,
             <GmailNewKeyForm
-              replies={gmailReplies}
+              modes={gmailModes}
               signIn={gmailAgain}
               onCancel={() => {
                 gmailAgain.reset();
@@ -190,7 +193,7 @@ export function useAttention({
             form: (
               <>
                 <p style={{ ...hintText, margin: 0 }}>
-                  <GoogleAsks replies={gmailReplies} />
+                  <GoogleAsks modes={gmailModes} />
                 </p>
                 {gmailAgain.error && (
                   <GmailSignInFailure error={gmailAgain.error} />

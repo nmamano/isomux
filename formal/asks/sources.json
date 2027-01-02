@@ -10,7 +10,7 @@
     },
     {
       "path": "server/routes/handlers/asks-answer.ts",
-      "file": "d273c442dfec951ea526a7461beda65add6f5daaece9056c160cdbe00d179f56"
+      "file": "4343c54c929ea095c27cb49cacdc9c1e3543401333bc21a5514812c7372c5499"
     },
     {
       "path": "server/routes/handlers/asks-write.ts",
@@ -75,8 +75,8 @@
     {
       "path": "ui/ask-answer-send.ts",
       "symbols": {
-        "sendAskAnswer": "efc1159d329b81149cdbe7e29b46b82446eb772caff410674169c58ed7090612",
-        "postUntilAnswered": "779e82fda393d5d524bafad459c08fdb2c87a62b6a51b4c98cc9c1668d13609f"
+        "sendAskAnswer": "feff44322b0d8acc72dd38fdf092964766bdbdfa56fa47fdf61bfb3f5bb37901",
+        "postUntilAnswered": "f6a099c77f0f109b880135f54705bfe8c70d679d08b4ed74d20f8ed2a43743b6"
       }
     },
     {

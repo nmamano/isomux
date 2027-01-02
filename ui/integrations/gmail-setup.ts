@@ -7,11 +7,14 @@
 // note once when it is back (as sign-in-return.ts does for an MCP server).
 
 import {
+  GMAIL_REPLY_MODES,
+  GMAIL_WRITE_MODES,
   GMAIL_ROUTES_MAX,
   gmailMatchKey,
   type GmailKeyType,
   type GmailMatch,
   type GmailReplyMode,
+  type GmailWriteMode,
   type GmailRoute,
 } from "../../shared/gmail.ts";
 import type {
@@ -187,13 +190,6 @@ export function newestRouteAgent(routes: readonly GmailRoute[]): string | null {
   return newest?.agentId ?? null;
 }
 
-// What a sign-in with no other wish asks Google for, as the server decides it:
-// what the stored routes need.
-export const repliesOf = (
-  routes: readonly GmailRoute[] | null,
-): GmailReplyMode =>
-  routes?.some((r) => r.replyMode === "ask") ? "ask" : "read";
-
 // Whether the member's routes leave no place for this one: another route takes
 // the same emails, or the limit is reached. `except`: the route that changes.
 export function routeConflict(
@@ -216,9 +212,9 @@ const NOTE_MAX_AGE_MS = 15 * 60_000;
 // As in sign-in-return.ts: the clock can step back between write and read.
 const CLOCK_STEP_MS = 60_000;
 
-// What the page knows again after the sign-in: the choice of step 3, or
-// "replies" when a route that is there wanted the permission to send.
-export type GmailNote = GmailChoice | "replies";
+// What the page knows again after the sign-in: the choice of step 3, or the
+// mode alone when a route that is there wanted its permission.
+export type GmailNote = GmailChoice | { replies: GmailWriteMode };
 
 // Notes it for this member. Says nothing when there is no storage.
 export function writeGmailNote(userId: string, choice: GmailNote): void {
@@ -250,10 +246,18 @@ export function takeGmailNote(
       at - now > CLOCK_STEP_MS
     )
       return null;
-    return note.choice === "replies" ? "replies" : choiceOf(note.choice);
+    // The word of a page before drafts.
+    if (note.choice === "replies") return { replies: "ask" };
+    return choiceOf(note.choice) ?? modeOf(note.choice);
   } catch {
     return null;
   }
+}
+
+function modeOf(value: unknown): { replies: GmailWriteMode } | null {
+  if (!isObject(value) || "emails" in value) return null;
+  const replies = GMAIL_WRITE_MODES.find((mode) => mode === value.replies);
+  return replies ? { replies } : null;
 }
 
 function choiceOf(value: unknown): GmailChoice | null {
@@ -261,7 +265,8 @@ function choiceOf(value: unknown): GmailChoice | null {
   const emails = EMAIL_PICKS.find((pick) => pick === value.emails);
   if (!emails) return null;
   const { kind, agentId, roomId, engine } = value.agent;
-  const replies = value.replies === "ask" ? "ask" : "read";
+  const replies =
+    GMAIL_REPLY_MODES.find((mode) => mode === value.replies) ?? "read";
   if (kind === "agent" && typeof agentId === "string")
     return { emails, agent: { kind, agentId }, replies };
   if (
@@ -292,8 +297,8 @@ export interface SaveCalls {
     name: string,
     pick: Extract<AgentPick, { kind: "new" }>,
   ): Promise<{ id: string } | "name_taken" | "no_model">;
-  // Gives the id of the route, or "no_permission": Google has not let Isomux
-  // send, and the route asks for it. Rejects when the route was not saved.
+  // Gives the id of the route, or "no_permission": Google has not given the
+  // permission of its mode. Rejects when the route was not saved.
   makeRoute(route: {
     name: string;
     agentId: string;
@@ -378,7 +383,7 @@ export async function saveGmailChoice(
           name,
           agentId,
           match,
-          ...(replyMode === "ask" ? { replyMode } : {}),
+          ...(replyMode && replyMode !== "read" ? { replyMode } : {}),
         });
         if (made === "no_permission")
           return {

@@ -1,10 +1,10 @@
 // The one file that talks to Google: the sign-in and the Gmail MCP server, as
-// plain HTTPS calls. Reads go to /mcp/v1self; a reply goes to /mcp/v1, where
-// Google asks the member before it sends. No error carries a token, a key, an
-// address or the text of an email.
+// plain HTTPS calls. Reads and new drafts go to /mcp/v1self; a reply goes to
+// /mcp/v1, where Google asks the member before it sends. No error carries a
+// token, a key, an address or the text of an email.
 
 import { normaliseGmailSender, type GmailLabel } from "../../shared/gmail.ts";
-import type { GmailReplyArgs } from "../../shared/types.ts";
+import type { GmailDraftArgs, GmailReplyArgs } from "../../shared/types.ts";
 import { cleanEmailText } from "./block.ts";
 
 // What went wrong, for the caller to decide on.
@@ -117,6 +117,24 @@ export type GmailReplyEnd =
   | { end: "failed"; why: "token" | "permission" | "limit" | "other" }
   | { end: "unknown" };
 
+// How a draft ended.
+//   made    - it is in Gmail. url opens it, when Google gave a good one.
+//   gone    - the email is not there, so nothing was made
+//   failed  - nothing was made
+//   unknown - no answer, or one that says nothing: there may be a draft
+export type GmailDraftEnd =
+  | { end: "made"; url?: string }
+  | { end: "gone" }
+  | { end: "failed"; why: "token" | "permission" | "limit" | "other" }
+  | { end: "unknown" };
+
+// A page of the drafts in the mailbox, the member's own too. A draft whose
+// conversation Google does not name is left out.
+export interface GmailDraftPage {
+  drafts: { threadId: string; url?: string }[];
+  nextPageToken?: string;
+}
+
 export interface GoogleApiDeps {
   fetch: typeof fetch;
   now(): number;
@@ -150,10 +168,18 @@ export interface GoogleApi {
     args: GmailReplyArgs,
     opts: { language: string; answer?: { state: string; choice: string } },
   ): Promise<GmailReplyEnd>;
+  listDrafts(accessToken: string, pageToken?: string): Promise<GmailDraftPage>;
+  // One call of the create_draft tool, and never a second one. Never rejects.
+  createDraft(
+    accessToken: string,
+    args: GmailDraftArgs,
+  ): Promise<GmailDraftEnd>;
 }
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const GMAIL_DRAFT_SCOPE =
+  "https://www.googleapis.com/auth/gmail.drafts.create";
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
@@ -163,7 +189,10 @@ export const GMAIL_MCP_ASKS_URL = "https://gmailmcp.googleapis.com/mcp/v1";
 // Google's approval question needs this version of the protocol.
 const MCP_PROTOCOL = "2026-07-28";
 
+const NOT_FOUND = /could not be found|not found/i;
 const CALL_TIMEOUT_MS = 30_000;
+// The most that Google gives in a page.
+const DRAFTS_PAGE = 50;
 const ANSWER_MAX_BYTES = 20 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
@@ -256,6 +285,20 @@ function replyToIn(source: string): GmailReplyTo {
       ? plainAddress(NAMED_ADDRESS.exec(value)?.[1] ?? value)
       : null;
   return address ? { kind: "address", address } : { kind: "unreadable" };
+}
+
+const GMAIL_ORIGIN = "https://mail.google.com";
+const GMAIL_LINK_MAX = 1_000;
+
+// Google's link to a draft, or nothing when it is no address of Gmail: it goes
+// into the agent's chat.
+function gmailLink(value: unknown): { url?: string } {
+  const link = str(value);
+  if (!URL.canParse(link)) return {};
+  const { origin, username, href } = new URL(link);
+  return origin === GMAIL_ORIGIN && !username && href.length <= GMAIL_LINK_MAX
+    ? { url: href }
+    : {};
 }
 
 // The name of Google's question, and of the one field in its form.
@@ -415,7 +458,7 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
     const said = saidIn(result);
     if (result.isError)
       throw new GoogleError(
-        /not found/i.test(said) ? "not_found" : "refused",
+        NOT_FOUND.test(said) ? "not_found" : "refused",
         status,
       );
     const value = isObject(result.structuredContent)
@@ -598,7 +641,7 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
           end: "refused",
           why: /precondition check failed/i.test(said)
             ? "used_up"
-            : /could not be found|not found/i.test(said)
+            : NOT_FOUND.test(said)
               ? "gone"
               : "other",
         };
@@ -607,6 +650,51 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
         : parsed(said);
       const id = str(value?.id);
       return id ? { end: "sent", id } : { end: "unknown" };
+    },
+
+    async listDrafts(accessToken, pageToken) {
+      const { value } = await tool(accessToken, "list_drafts", {
+        pageSize: DRAFTS_PAGE,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      return {
+        drafts: list(value.drafts).flatMap(({ threadId, viewUrl }) =>
+          str(threadId)
+            ? [{ threadId: str(threadId), ...gmailLink(viewUrl) }]
+            : [],
+        ),
+        ...(str(value.nextPageToken)
+          ? { nextPageToken: str(value.nextPageToken) }
+          : {}),
+      };
+    },
+
+    async createDraft(accessToken, args) {
+      try {
+        const { value } = await tool(accessToken, "create_draft", { ...args });
+        return str(value.id)
+          ? { end: "made", ...gmailLink(value.viewUrl) }
+          : { end: "unknown" };
+      } catch (err) {
+        if (!(err instanceof GoogleError)) return { end: "unknown" };
+        switch (err.kind) {
+          case "token_refused":
+            return { end: "failed", why: "token" };
+          case "minute_limit":
+          case "day_limit":
+            return { end: "failed", why: "limit" };
+          case "not_found":
+            return { end: "gone" };
+          case "refused":
+            return { end: "failed", why: "other" };
+        }
+        // Only a 4xx says that Google did not take the call.
+        if (err.status < 400 || err.status >= 500) return { end: "unknown" };
+        return {
+          end: "failed",
+          why: err.status === 403 ? "permission" : "other",
+        };
+      }
     },
   };
 }

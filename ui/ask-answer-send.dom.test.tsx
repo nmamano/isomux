@@ -35,6 +35,8 @@ interface Post {
   ok: () => Promise<void>;
   // It answers with a question of the draft's app: nothing went out.
   asks: () => Promise<void>;
+  // It answers that the draft is in Gmail.
+  drafted: (url?: string) => Promise<void>;
   refuse: (status: number, error?: Record<string, unknown>) => Promise<void>;
   // The browser gives up on it, in its own words.
   drop: () => Promise<void>;
@@ -77,6 +79,8 @@ beforeEach(() => {
         aborted: () => aborted,
         ok: () => end(() => resolve(new Response(null, { status: 204 }))),
         asks: () => end(() => resolve(Response.json({ status: "question" }))),
+        drafted: (url) =>
+          end(() => resolve(Response.json({ status: "drafted", url }))),
         refuse: (status, error) =>
           end(() =>
             resolve(
@@ -810,4 +814,60 @@ it("a Gmail draft that Google refused keeps its card in the Inbox, with the reas
   await advance(ASK_UNDO_MS);
   await last().refuse(502, { code: "messaging_send_failed", message: "no" });
   expect(look("q1")).toMatchObject({ alert: 1, locked: false, words: "Send" });
+});
+
+// The ask is closed, and the way to the draft is left where it was.
+it("an answer that is a draft in Gmail leaves its link until the member closes it, in the chat and in the Inbox", async () => {
+  const url = "https://mail.google.com/mail/?authuser=me%40example.com#all/1";
+  const inGmail = (id: string): AskEntry => ({
+    ...gmailDraft(id),
+    options: ["Put in Gmail", "Don't send"],
+  });
+  for (const shows of ["stack", "inbox"] as const)
+    for (const link of [url, undefined]) {
+      const row = [shows, link];
+      const { view, at } = office([inGmail("q1"), ask("q2")], shows);
+      await answer("q1", "Put in Gmail");
+      // The office's word to every page that the ask is closed can come before
+      // its answer to this one, or after it.
+      if (shows === "stack")
+        await act(async () => at.dispatch({ type: "ask_removed", id: "q1" }));
+      await last().drafted(link);
+      expect([...row, look("q1"), at.state.asks.length]).toEqual([
+        ...row,
+        "no card",
+        1,
+      ]);
+      const results = () => [
+        ...document.body.querySelectorAll<HTMLElement>(
+          '[data-ask-result="q1"]',
+        ),
+      ];
+      expect([...row, results().length]).toEqual([...row, 1]);
+      const links = [
+        ...results()[0].querySelectorAll<HTMLAnchorElement>(
+          "a[data-gmail-draft-link]",
+        ),
+      ].map((a) => [a.getAttribute("href"), a.target, a.rel]);
+      expect([...row, links]).toEqual([
+        ...row,
+        link ? [[url, "_blank", expect.stringContaining("noopener")]] : [],
+      ]);
+      expect(results()[0].textContent).toContain("Gmail");
+      await act(
+        async () =>
+          void fireEvent.click(
+            results()[0].querySelector("[data-ask-result-close]")!,
+          ),
+      );
+      expect([...row, results().length]).toEqual([...row, 0]);
+      view.unmount();
+    }
+});
+
+it("an answer that puts nothing in Gmail leaves no card behind", async () => {
+  const { at } = office([gmailDraft("q1")], "stack");
+  await answer("q1", "Don't send");
+  await last().ok();
+  expect([look("q1"), at.state.askResults.size]).toEqual(["no card", 0]);
 });

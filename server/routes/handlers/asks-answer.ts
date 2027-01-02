@@ -2,7 +2,12 @@
 // route map: asks.ts.
 
 import {
+  GMAIL_DRAFT_UNKNOWN,
+  GMAIL_PUT_OPTION,
+} from "../../gmail/draft-answers.ts";
+import {
   DRAFT_OPTIONS,
+  DRAFT_SEND_OPTION,
   type MessagingAnswerInput,
   type MessagingAnswerResult,
 } from "../../messaging/replies.ts";
@@ -29,6 +34,7 @@ import {
   type AskRuleSave,
   type AskStep,
 } from "../../../shared/types.ts";
+import type { AskDraftedRes } from "../../../shared/contract-shapes.ts";
 import type { UserSendAcceptance } from "../../internal-types.ts";
 import { isPolicyFailure } from "../../policy/schedules.ts";
 import { askAgentId, ASK_PROMPT_MAX, ringsNobody } from "../../asks.ts";
@@ -92,6 +98,11 @@ const SENT_BEFORE: MessagingAnswerResult = {
   error:
     "Your reply may have gone out. Check the chat before you send it again.",
 };
+const IN_GMAIL_BEFORE: MessagingAnswerResult = {
+  ...SENT_BEFORE,
+  error: GMAIL_DRAFT_UNKNOWN,
+};
+const toGmail = ({ messaging }: AskEntry) => messaging?.email?.mode === "draft";
 
 // What a member does with an ask: a reply, a dismiss, a postpone, a rewrite, an
 // ack and a priority, and the one way an answer reaches the agent (sendAnswer).
@@ -604,10 +615,20 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
   // nothing more; a mark left behind (or a store that cannot be read) waits
   // for the boot, so the member is not told to Send again.
   const sentNotTold = (
-    { id, messaging, options }: AskEntry,
+    entry: AskEntry,
     status: HandlerErrorStatus,
     reason?: string,
   ): HandlerResult => {
+    const { id, messaging, options } = entry;
+    const [done, button, again] = messaging?.change
+      ? ["The change is done", options?.[0], "Nothing changes twice."]
+      : toGmail(entry)
+        ? ["The draft is in Gmail", GMAIL_PUT_OPTION, "No second one is made."]
+        : [
+            "Your reply went out",
+            DRAFT_SEND_OPTION,
+            "The reply will not go out twice.",
+          ];
     let resend = false;
     try {
       const now = store.get(id);
@@ -620,14 +641,11 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     return fail(
       status,
       "messaging_sent_not_told",
-      (messaging?.change ? "The change is done" : "Your reply went out") +
-        ", but the agent was not told." +
+      `${done}, but the agent was not told.` +
         (why ? ` ${why}` : "") +
         (!resend
           ? ""
-          : messaging?.change
-            ? ` Press ${options?.[0] ?? "the button"} again to tell the agent. Nothing changes twice.`
-            : " Press Send again to tell the agent. The reply will not go out twice."),
+          : ` Press ${button ?? "the button"} again to tell the agent. ${again}`),
     );
   };
 
@@ -691,7 +709,8 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           markedNow = !markedBefore;
         })
         .catch((err: unknown) => {
-          if (err instanceof CopyOfASend) return SENT_BEFORE;
+          if (err instanceof CopyOfASend)
+            return toGmail(entry) ? IN_GMAIL_BEFORE : SENT_BEFORE;
           throw err;
         });
       if (res.kind === "question") {
@@ -735,6 +754,8 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         if (res.questionEnds) endQuestion();
         return fail(res.status, res.code, res.error);
       }
+      // The reply is out, or in Gmail.
+      const done = res.sent || res.drafted !== undefined;
       let result: UserSendAcceptance;
       try {
         result = await sendAnswer(
@@ -757,7 +778,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           sentAs,
         );
       } catch (err) {
-        if (!res.sent) throw err;
+        if (!done) throw err;
         console.error(
           `[asks] ${entry.id}: the reply went out, but the agent could not be told:`,
           err,
@@ -766,10 +787,15 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         return sentNotTold(entry, 500);
       }
       if (!result.ok) {
-        if (!res.sent) return fail(result.status, result.code, result.message);
+        if (!done) return fail(result.status, result.code, result.message);
         endQuestion();
         return sentNotTold(entry, result.status, result.message);
       }
+      if (res.drafted)
+        return ok({
+          status: "drafted",
+          ...res.drafted,
+        } satisfies AskDraftedRes);
       return res.refusal
         ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
         : noContent();

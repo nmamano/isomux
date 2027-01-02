@@ -2011,6 +2011,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.messages.answer.draft": "Draft in your Inbox",
   "integrations.messages.answer.sent": "Answered by itself",
   "integrations.messages.answer.approved": "Answered, you approved it",
+  "integrations.messages.answer.inGmail": "You put the answer in Gmail",
+  "integrations.messages.answer.maybeInGmail": "The answer may be in Gmail",
   "integrations.messages.answer.unknown": "The answer may have gone out",
   "integrations.messages.reasonUntil": "{reason} until {time}",
   "integrations.messages.reason.noMention": "No mention",
@@ -2190,17 +2192,28 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.gmail.readOnly":
     "Google only lets Isomux read. It cannot send, change or delete email.",
   "integrations.gmail.replies": "Replies",
+  "integrations.gmail.replies.draft": "Drafts in Gmail",
   "integrations.gmail.replies.ask": "Send from the Inbox",
+  "integrations.gmail.replies.draftNote":
+    "The agent writes the reply, and you put it in Gmail from your Inbox. You send it there.",
   "integrations.gmail.replies.note":
-    "The agent writes the reply, and you press Send in your Inbox. Google then asks you once more. The other person can see the reply as a new conversation, and a link in it opens a page of Google first.",
-  "integrations.gmail.replies.stays":
+    "The agent writes the reply, and you press Send in your Inbox. Google then asks you once more.",
+  "integrations.gmail.replies.limits":
+    "The other person can see the reply as a new conversation, and a link in it opens a page of Google first.",
+  "integrations.gmail.replies.staysSend":
     "Google's permission to send stays until you disconnect Gmail.",
+  "integrations.gmail.replies.staysDraft":
+    "Google's permission to make drafts stays until you disconnect Gmail.",
   "integrations.gmail.replies.notGiven":
-    "Google did not let Isomux send, so agents can only read. Try again, and allow both permissions on Google's page.",
+    "Google did not give the permission, so agents can only read. Try again, and tick each box on Google's page.",
   "integrations.gmail.replies.cannotSend":
-    "Replies cannot go out: Google's permission to send is missing.",
+    "Agents cannot reply: Google's permission is missing.",
   "integrations.gmail.readAndSend":
     "Google lets Isomux read and send. It cannot change or delete email.",
+  "integrations.gmail.readAndDraft":
+    "Google lets Isomux read and make drafts. It cannot send, change or delete email.",
+  "integrations.gmail.readDraftAndSend":
+    "Google lets Isomux read, make drafts and send. It cannot change or delete email.",
   "integrations.gmail.step1": "Make a key for your mailbox at Google",
   "integrations.gmail.step1.web":
     "It is free. On Google's page, use the account of this mailbox and choose Create a new project. Add this return address, accept the terms and press Continue.",
@@ -3525,6 +3538,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.result.commandRun": "Ran from the ask",
   "asks.result.answeredFirst":
     "{member} answered first. Your answer was not sent.",
+  "asks.result.gmailDraft": "The draft is in Gmail. Send it there.",
+  "asks.result.gmailDraft.open": "Open in Gmail",
   "asks.viewInInbox": "View in Inbox",
   "asks.pinnedMissing": "You cannot see this ask, or it does not exist.",
   "asks.stillOpen": "Still open",

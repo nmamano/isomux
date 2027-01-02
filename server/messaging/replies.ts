@@ -9,6 +9,7 @@ import type { PolicyFailure } from "../policy/core.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
 import { GMAIL_APP } from "../../shared/gmail.ts";
 import { TELEGRAM_APP } from "../../shared/telegram.ts";
+import type { MessageAnswer } from "../../shared/message-log.ts";
 import type {
   MessagingReadResult,
   MessagingRouteListed,
@@ -41,6 +42,9 @@ export type MessagingAnswerResult =
       outcome: "replied" | "dismissed" | "postponed";
       // A Send whose reply is out, now or by an earlier Send (task 8f46c893).
       sent?: true;
+      // The reply is a draft in Gmail now, by this press or an earlier one. url
+      // opens it; absent when it is not known. Never with `sent`.
+      drafted?: { url?: string };
       refusal?: { status: 409; code: string; error: string };
     }
   | {
@@ -158,11 +162,12 @@ export function taggedDraftAnswer(
   routeId: string,
   input: MessagingAnswerInput,
   earlier: SentEarlier,
+  // What an earlier press did, when that was no Send.
+  opening = earlierOpening(appName, label, earlier),
 ): MessagingAnswerResult | null {
   if (input.dismissed || input.tag === undefined) return null;
   const mayHaveGoneOut = earlier !== "no";
   const words = input.text?.trim() ?? "";
-  const opening = earlierOpening(appName, label, earlier);
   if (input.tag === "postpone")
     return {
       kind: "deliver",
@@ -346,7 +351,7 @@ export interface MessagingReplyNote {
   routeId: string;
   channelId?: string;
   replyTo?: string;
-  state: "draft" | "sent" | "approved" | "unknown";
+  state: MessageAnswer;
   askId?: string;
 }
 
@@ -480,13 +485,21 @@ export function createMessagingReplies(
               ? deps.gmail
               : deps.whatsapp;
       const res = await app.answer(entry, input, beforeSend);
-      if (res.kind === "deliver" && res.sent && messaging && !messaging.change)
+      const state =
+        res.kind !== "deliver"
+          ? null
+          : res.drafted
+            ? "in_gmail"
+            : res.sent
+              ? "approved"
+              : null;
+      if (state && messaging && !messaging.change)
         deps.answered?.({
           agentId: entry.agentId,
           routeId: messaging.routeId,
           channelId: messaging.channelId,
           replyTo: messaging.replyTo,
-          state: "approved",
+          state,
           askId: entry.id,
         });
       return res;

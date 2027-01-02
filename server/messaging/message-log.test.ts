@@ -323,8 +323,46 @@ describe("message log: the answer", () => {
     expect(answers(log)).toEqual({ 1: "unknown", 2: "draft" });
   });
 
+  // The same changes of an ask whose answer becomes a draft in Gmail: nobody was
+  // answered, so no row may say so.
+  it("an answer that goes to Gmail is in Gmail, or may be, and never approved or out", () => {
+    const { log } = testMessageLog();
+    delivered(log, "1", "2", "3");
+    const change = (
+      askId: string,
+      kind: "upserted" | "removed",
+      maybe: boolean,
+    ) => log.askChanged({ askId, kind, mayHaveGoneOut: maybe, toGmail: true });
+    for (const id of ["1", "2", "3"]) {
+      const askId = `ask-${id}`;
+      log.answered({ ...by, state: "draft", askId, replyTo: id });
+      change(askId, "upserted", true);
+    }
+    expect(answers(log)).toEqual({
+      1: "maybe_in_gmail",
+      2: "maybe_in_gmail",
+      3: "maybe_in_gmail",
+    });
+    log.answered({ ...by, state: "in_gmail", askId: "ask-1" });
+    change("ask-1", "upserted", true);
+    change("ask-1", "removed", true);
+    change("ask-2", "removed", true);
+    change("ask-3", "upserted", false);
+    expect(answers(log)).toEqual({
+      1: "in_gmail",
+      2: "maybe_in_gmail",
+      3: "draft",
+    });
+  });
+
   it("a second draft hides no answer that went out, and its end leaves that answer", () => {
-    for (const first of ["sent", "approved", "unknown"] as const) {
+    for (const first of [
+      "sent",
+      "approved",
+      "unknown",
+      "in_gmail",
+      "maybe_in_gmail",
+    ] as const) {
       const { log } = testMessageLog();
       delivered(log, "1");
       if (first !== "sent")

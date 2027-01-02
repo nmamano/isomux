@@ -14,7 +14,7 @@ You see the messages of the routes that are yours now. At Standard access or abo
 - `refused`: the agent did not get it, or did nothing with it. `queue_full`, `usage_cap`, `stopped`, `agent_gone`, `killed`, `removed` (someone took it out of the queue), `route_gone`, `paused` (the member must sign in with their company again), `turn_failed` (the turn that had it ended in an error with no output), `restart`, `error`.
 - `too_old`: Discord messages or emails from while Isomux was away that it did not read. One line stands for all of them. `read_failed`, `age_limit`, `page_limit`.
 
-An email that one agent passed on to another has a line for each of them: `passedBy` names the agent that passed it on. `answer` is there when the agent replied: `draft` (it waits for the member), `approved`, `sent` (with no approval), `unknown` (it may have gone out). A route that no longer delivers adds no lines: Isomux does not see its messages. Nor does a chat with no agent.
+An email that one agent passed on to another has a line for each of them: `passedBy` names the agent that passed it on. `answer` is there when the agent replied: `draft` (it waits for the member), `approved`, `sent` (with no approval), `unknown` (it may have gone out), `in_gmail` (the member put it in Gmail as a draft), `maybe_in_gmail`. A route that no longer delivers adds no lines: Isomux does not see its messages. Nor does a chat with no agent.
 
 ## Route contract
 

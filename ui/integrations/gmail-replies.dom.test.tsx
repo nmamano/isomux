@@ -1,8 +1,9 @@
 // The choice that an agent may answer a mailbox's email (task 1afcdfba, part
 // 4) on the Messages page: in the route form and in step 3, the sign-in that
-// Google's permission to send needs, and what the page says without it. The
-// rest of the section is in GmailSection.dom.test.tsx. Copy is never matched,
-// only the hooks.
+// Google's permission to send or to make drafts needs, and what the page says
+// without it. What both modes share is tested with sending. The rest of the
+// section is in GmailSection.dom.test.tsx. Copy is never matched, only the
+// hooks.
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -23,6 +24,7 @@ const {
   showMessages,
 } = await import("../test-support/messages-page-fixture.tsx");
 type AppState = import("../store.tsx").AppState;
+type GmailReplyMode = import("../../shared/gmail.ts").GmailReplyMode;
 type GmailNote = import("./gmail-setup.ts").GmailNote;
 type GmailChoice = import("./gmail-setup.ts").GmailChoice;
 type FakeOffice =
@@ -130,7 +132,9 @@ const save = `${form} [data-panel-save]`;
 const toSend = "[data-gmail-sign-in-to-send]";
 const note = "[data-gmail-send-note]";
 const without = "[data-gmail-no-permission]";
-const pick = (s: ShownMessages, to: "read" | "ask") =>
+const limits = "[data-gmail-reply-limits]";
+const stays = "[data-gmail-permission-stays]";
+const pick = (s: ShownMessages, to: GmailReplyMode) =>
   s.change('[name="gmailReplies"]', to);
 async function add(s: ShownMessages) {
   await s.click(`${card} [data-integrations-add]`);
@@ -156,7 +160,7 @@ describe("gmail replies: a route, when Google gave the permission", () => {
       value(s, "gmailReplies"),
       s.count(note),
       // It never was more.
-      s.count("[data-gmail-permission-stays]"),
+      s.count(stays),
     ]).toEqual(["read", 0, 0]);
     await press(s, save);
     expect(modes(o)).toEqual(["read", "read"]);
@@ -172,23 +176,21 @@ describe("gmail replies: a route, when Google gave the permission", () => {
   it("says in its row which route may answer", async () => {
     const match = { kind: "sender", value: "same.example" } as const;
     fakeOffice({
-      gmail: mailbox({ canSend: true }),
+      gmail: mailbox({ canSend: true, canDraft: true }),
       gmRoutes: [
         gmRoute({ name: "Same", match }),
         gmRoute({ id: "g_2", name: "Same", match, replyMode: "ask" }),
+        gmRoute({ id: "g_3", name: "Same", match, replyMode: "draft" }),
       ],
     });
     const s = await show();
-    const [read, ask] = s
-      .all("[data-gmail-route]")
-      .map((row) => row.textContent);
-    expect(read).toContain("Same");
-    expect(ask).not.toBe(read);
+    const rows = s.all("[data-gmail-route]").map((row) => row.textContent);
+    expect(rows[0]).toContain("Same");
+    expect([rows.length, new Set(rows).size]).toEqual([3, 3]);
     expect(s.count("[data-gmail-cannot-send]")).toBe(0);
   });
 
   it("goes back to read only, and the form says what stays at Google", async () => {
-    const stays = "[data-gmail-permission-stays]";
     const o = fakeOffice({
       gmail: mailbox({ canSend: true }),
       gmRoutes: [gmRoute({ replyMode: "ask" })],
@@ -197,9 +199,18 @@ describe("gmail replies: a route, when Google gave the permission", () => {
     await edit(s);
     expect([value(s, "gmailReplies"), s.count(stays)]).toEqual(["ask", 0]);
     await pick(s, "read");
-    expect([s.count(stays), s.count(note)]).toEqual([1, 0]);
+    expect(s.values(stays, "data-gmail-permission-stays")).toEqual(["ask"]);
+    expect(s.count(note)).toBe(0);
     await press(s, save);
     expect(bodyOf(o, CHANGE)).toMatchObject({ replyMode: "read" });
+    // Nothing stays when Google has not given it.
+    o.gmail = mailbox();
+    o.gmRoutes = [gmRoute({ replyMode: "ask" })];
+    s.view.unmount();
+    const without = await show();
+    await edit(without);
+    await pick(without, "read");
+    expect(without.count(stays)).toBe(0);
   });
 });
 
@@ -227,7 +238,7 @@ describe("gmail replies: a route, before Google gave the permission", () => {
       expect([how, assign.mock.calls.length, noteAtLeave]).toEqual([
         how,
         1,
-        "replies",
+        { replies: "ask" },
       ]);
       assign.mock.calls.length = 0;
       s.view.unmount();
@@ -274,6 +285,14 @@ describe("gmail replies: a route, before Google gave the permission", () => {
     o.gmail = mailbox();
     await press(s, save);
     expect([s.count(toSend), s.count(save)]).toEqual([1, 0]);
+    // The refusal is for that choice alone.
+    await s.push({
+      type: "gmail_status",
+      gmail: mailbox({ canSend: true, canDraft: true }),
+    });
+    await pick(s, "draft");
+    expect([s.count(toSend), s.count(save)]).toEqual([0, 1]);
+    await pick(s, "ask");
     o.calls.length = 0;
     await press(s, toSend);
     expect(bodyOf(o, SIGN_IN)).toEqual({
@@ -353,7 +372,7 @@ describe("gmail replies: a route on ask that lost the permission", () => {
     expect(writes(o)).toEqual([
       [SIGN_IN, { replies: { mode: "ask", routeId: "g_1" } }],
     ]);
-    expect(noteAtLeave).toBe("replies");
+    expect(noteAtLeave).toEqual({ replies: "ask" });
   });
 
   it("is said only at a mailbox that works, and with no button for a member who may only read", async () => {
@@ -393,20 +412,20 @@ describe("gmail replies: a route on ask that lost the permission", () => {
 
 describe("gmail replies: back from Google", () => {
   it("says that Google did not allow it, only after a sign-in that was for it", async () => {
-    for (const [was, canSend, said] of [
-      ["replies", false, 1],
-      ["replies", true, 0],
+    for (const [was, gives, said] of [
+      [{ replies: "ask" }, {}, 1],
+      [{ replies: "ask" }, { canSend: true }, 0],
+      // The other permission is not the one.
+      [{ replies: "draft" }, { canSend: true }, 1],
+      [{ replies: "draft" }, { canDraft: true }, 0],
       // Sign in again, or a new key.
-      [null, false, 0],
+      [null, {}, 0],
     ] as const) {
-      const o = back(was, {
-        gmail: mailbox({ canSend }),
-        gmRoutes: [gmRoute()],
-      });
+      const o = back(was, { gmail: mailbox(gives), gmRoutes: [gmRoute()] });
       const s = await show({}, "ok");
-      expect([was, canSend, s.count(without), asked(o)]).toEqual([
+      expect([was, gives, s.count(without), asked(o)]).toEqual([
         was,
-        canSend,
+        gives,
         said,
         [],
       ]);
@@ -415,7 +434,7 @@ describe("gmail replies: back from Google", () => {
   });
 
   it("says it no more once a new sign-in begins", async () => {
-    back("replies", { gmail: mailbox(), gmRoutes: [gmRoute()] });
+    back({ replies: "ask" }, { gmail: mailbox(), gmRoutes: [gmRoute()] });
     const s = await show({}, "ok");
     expect(s.count(without)).toBe(1);
     await edit(s);
@@ -425,7 +444,7 @@ describe("gmail replies: back from Google", () => {
   });
 
   it("says only why the sign-in failed when it did", async () => {
-    back("replies", { gmail: mailbox(), gmRoutes: [gmRoute()] });
+    back({ replies: "ask" }, { gmail: mailbox(), gmRoutes: [gmRoute()] });
     const s = await show({}, "refused");
     expect([s.count("[data-gmail-sign-in-error]"), s.count(without)]).toEqual([
       1, 0,
@@ -570,12 +589,160 @@ describe("gmail replies: step 3", () => {
   });
 });
 
+describe("gmail replies: drafts in Gmail", () => {
+  const draftNote = "[data-gmail-draft-note]";
+
+  it("is the choice between reading and sending, with a note of its own and the same limits", async () => {
+    fakeOffice({
+      gmail: mailbox({ canSend: true, canDraft: true }),
+      gmRoutes: [gmRoute()],
+    });
+    const s = await show();
+    await edit(s);
+    expect(s.values('[name="gmailReplies"] option', "value")).toEqual([
+      "read",
+      "draft",
+      "ask",
+    ]);
+    const said: string[] = [];
+    for (const [mode, notes] of [
+      ["read", [0, 0, 0]],
+      ["draft", [1, 0, 1]],
+      ["ask", [0, 1, 1]],
+    ] as const) {
+      await pick(s, mode);
+      const seen = [s.count(draftNote), s.count(note), s.count(limits)];
+      expect([mode, seen]).toEqual([mode, [...notes]]);
+      if (mode !== "read") said.push(s.at(limits).textContent ?? "");
+    }
+    expect([said[0] === said[1], said[0] !== ""]).toEqual([true, true]);
+  });
+
+  it("is saved with Google's permission for drafts, and signs in for it without, whatever Google lets Isomux send", async () => {
+    for (const canDraft of [true, false]) {
+      const o = fakeOffice({
+        gmail: mailbox({ canSend: true, canDraft }),
+        gmRoutes: [gmRoute({ replyMode: "ask" })],
+      });
+      const s = await show();
+      await edit(s);
+      await pick(s, "draft");
+      // With no sign-in the permission to send stays; the new one leaves it out.
+      expect([canDraft, s.count(stays), s.count(toSend)]).toEqual([
+        canDraft,
+        canDraft ? 1 : 0,
+        canDraft ? 0 : 1,
+      ]);
+      await press(s, canDraft ? save : toSend);
+      expect([canDraft, modes(o), asked(o), noteAtLeave]).toEqual([
+        canDraft,
+        [canDraft ? "draft" : "ask"],
+        canDraft ? [CHANGE] : [CHANGE, SIGN_IN],
+        canDraft ? null : { replies: "draft" },
+      ]);
+      if (!canDraft)
+        expect(bodyOf(o, SIGN_IN)).toEqual({
+          replies: { mode: "draft", routeId: "g_1" },
+        });
+      s.view.unmount();
+    }
+  });
+
+  it("with a Desktop key sets the route, or the page says that Google did not allow it", async () => {
+    for (const gives of [true, false]) {
+      const o = fakeOffice({
+        gmail: mailbox({ keyType: "desktop" }),
+        gmRoutes: [gmRoute()],
+        gmGives: gives,
+      });
+      const s = await show();
+      await edit(s);
+      await pick(s, "draft");
+      await press(s, toSend);
+      await pasteAddress(s);
+      expect([gives, modes(o), s.count(without), s.count(form)]).toEqual([
+        gives,
+        [gives ? "draft" : "read"],
+        gives ? 0 : 1,
+        0,
+      ]);
+      s.view.unmount();
+    }
+  });
+
+  it("says in its row when the permission for drafts is missing, with the sign-in for it", async () => {
+    const gmRoutes = [gmRoute({ replyMode: "draft" })];
+    const lost = '[data-gmail-cannot-send="g_1"]';
+    const o = fakeOffice({ gmail: mailbox({ canSend: true }), gmRoutes });
+    const s = await show();
+    await press(s, `${lost} ${toSend}`);
+    expect(writes(o)).toEqual([
+      [SIGN_IN, { replies: { mode: "draft", routeId: "g_1" } }],
+    ]);
+    expect(noteAtLeave).toEqual({ replies: "draft" });
+    s.view.unmount();
+    // In the row with a Desktop key, where the page says how it ended.
+    for (const gives of [true, false]) {
+      fakeOffice({
+        gmail: mailbox({ keyType: "desktop" }),
+        gmRoutes,
+        gmGives: gives,
+      });
+      const row = await show();
+      await press(row, `${lost} ${toSend}`);
+      await pasteAddress(row);
+      expect([gives, row.count(lost), row.count(without)]).toEqual([
+        gives,
+        gives ? 0 : 1,
+        gives ? 0 : 1,
+      ]);
+      row.view.unmount();
+    }
+    fakeOffice({ gmail: mailbox({ canDraft: true }), gmRoutes });
+    const well = await show();
+    expect([
+      well.count("[data-gmail-route]"),
+      well.count("[data-gmail-cannot-send]"),
+    ]).toEqual([1, 0]);
+    await edit(well);
+    await pick(well, "read");
+    expect(well.values(stays, "data-gmail-permission-stays")).toEqual([
+      "draft",
+    ]);
+  });
+
+  it("in step 3 is what the first sign-in asks for, and what each route gets, or read only without the permission", async () => {
+    const o = fakeOffice({ gmail: mailbox({ canSend: true }) });
+    const s = await show();
+    await s.change('[name="gmailEmails"]', "primary_updates");
+    await pick(s, "draft");
+    await press(s, toSend);
+    expect(writes(o)).toEqual([[SIGN_IN, { replies: { mode: "draft" } }]]);
+    const choice = noteAtLeave;
+    expect(choice).toMatchObject({ replies: "draft" });
+    s.view.unmount();
+    for (const canDraft of [true, false]) {
+      const after = back(choice, {
+        gmail: mailbox({ canSend: true, canDraft }),
+      });
+      const again = await show({}, "ok");
+      const mode = canDraft ? "draft" : "read";
+      expect([canDraft, modes(after), again.count(without)]).toEqual([
+        canDraft,
+        [mode, mode],
+        canDraft ? 0 : 1,
+      ]);
+      again.view.unmount();
+    }
+  });
+});
+
 // They hold the address, the subject and the start of an email.
 it("gmail replies: Disconnect names the replies that stay when an agent may write some", async () => {
   const notes: (string | null)[] = [];
-  for (const replyMode of ["read", "ask"] as const) {
+  for (const replyMode of ["read", "ask", "draft"] as const) {
     fakeOffice({
-      gmail: mailbox({ canSend: true }),
+      gmail: mailbox({ canSend: true, canDraft: true }),
       gmRoutes: [gmRoute({ replyMode })],
     });
     const s = await show();
@@ -583,32 +750,41 @@ it("gmail replies: Disconnect names the replies that stay when an agent may writ
     notes.push(s.at("[data-gmail-disconnect-note]").textContent);
     s.view.unmount();
   }
-  const [read, ask] = notes;
+  const [read, ask, draft] = notes;
   expect(read).toContain("Agent a1");
   expect(ask!.length).toBeGreaterThan(read!.length);
+  expect(draft!.length).toBeGreaterThan(read!.length);
 });
 
 // The server asks for what the stored routes need, and Google's page shows it.
 it("gmail replies: a new key and Sign in again say what they ask Google for", async () => {
   const since = 1;
   const says = "[data-gmail-asks-google]";
-  for (const replyMode of ["read", "ask"] as const) {
+  for (const [want, ...modes] of [
+    ["read", "read"],
+    ["ask", "ask"],
+    ["draft", "draft", "read"],
+    ["draft ask", "ask", "draft"],
+  ] as [string, ...GmailReplyMode[]][]) {
     fakeOffice({
       gmail: mailbox({
         status: { state: "dead", reason: "signed_out", since },
       }),
-      gmRoutes: [gmRoute({ replyMode })],
+      gmRoutes: modes.map((replyMode, i) =>
+        gmRoute({
+          id: `g_${i + 1}`,
+          match: { kind: "sender", value: `s${i}.example` },
+          replyMode,
+        }),
+      ),
     });
     const s = await show();
     const at = (where: string) =>
       s.values(`${where} ${says}`, "data-gmail-asks-google");
-    expect([replyMode, at('[data-messages-attention-id="gmail"]')]).toEqual([
-      replyMode,
-      [replyMode],
-    ]);
+    expect(at('[data-messages-attention-id="gmail"]')).toEqual([want]);
     await s.click('[data-message-source-manage="gmail"]');
     await s.click(`${card} [data-gmail-new-key]`);
-    expect([replyMode, at(card)]).toEqual([replyMode, [replyMode]]);
+    expect(at(card)).toEqual([want]);
     s.view.unmount();
   }
 });

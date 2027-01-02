@@ -7,6 +7,24 @@ import { noTranslate } from "../no-translate.ts";
 import { GMAIL_APP } from "../../shared/gmail.ts";
 import type { AskMemberWire } from "../../shared/types.ts";
 
+// The ask's prompt as the card draws it. While Google asks, its box holds the
+// address, the subject and the text, so the card's own copy of them goes, with
+// the heading's colon. Only a note on the address stays, under that address. A
+// prompt in another form than draftPrompt() of server/gmail/replies.ts writes
+// stays whole.
+export function promptBesideQuestion({
+  prompt,
+  messaging,
+}: Pick<AskMemberWire, "prompt" | "messaging">): string {
+  if (!messaging?.question || messaging.app !== GMAIL_APP) return prompt;
+  const reply = /^(.+):\n\n(> To: .*\n)(> (?!Subject: ).*\n)?> Subject: /.exec(
+    prompt,
+  );
+  if (!reply) return prompt;
+  const [, heading, to, note] = reply;
+  return note ? `${heading}\n\n${to}${note.trimEnd()}` : heading;
+}
+
 export function AskQuestion({
   messaging,
   isMobile,
@@ -45,7 +63,7 @@ export function AskQuestion({
           style={{
             marginTop: 4,
             whiteSpace: "pre-wrap",
-            maxHeight: 240,
+            maxHeight: 360,
             overflowY: "auto",
           }}
         >

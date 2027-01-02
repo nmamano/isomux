@@ -157,7 +157,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **WhatsApp** - link your WhatsApp in Integrations and send chats with chosen contacts or groups to your agents, with their photos, voice notes and files. Per chat, the agent only reads, waits for your Send in your Inbox, or replies by itself.
 - **Discord** - connect your own Discord bot in Integrations and send channels, categories or whole servers to your agents. Per route, the agent replies as the bot, only reads, or waits for your Send in your Inbox.
 - **Telegram** - connect your own Telegram bot in Integrations and send its private chats or groups to your agents. Per route, the agent replies as the bot, only reads, or waits for your Send in your Inbox.
-- **Gmail** - connect your Gmail in Integrations with your own free Google key, and new email goes to the agents you choose, by tab, sender or label. Agents can write replies, which you send from your Inbox. See [Gmail](gmail.md).
+- **Gmail** - connect your Gmail in Integrations with your own free Google key, and new email goes to the agents you choose, by tab, sender or label. Agents can write replies, which you send from your Inbox or find as drafts in Gmail. See [Gmail](gmail.md).
 - **Messages page** - every messaging app in one place: which chats go to which agent, what each agent may do, and what happened to each message.
 - **Agent alerts** - a schedule can message an agent that its creator can see. The message is labeled as coming from the scheduled job, not a person or peer agent.
 - OpenCode scheduled runs can read and edit the project and run commands. They cannot ask follow-up questions, hand work to another agent, or use Isomux actions such as messaging agents or posting files.

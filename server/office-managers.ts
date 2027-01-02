@@ -259,8 +259,9 @@ import { createGmailRoutes, type GmailRoutes } from "./gmail/routes.ts";
 import { createGoogleApi } from "./gmail/google.ts";
 import { createGmailPassOn } from "./gmail/pass-on.ts";
 import { createGmailReplies } from "./gmail/replies.ts";
+import { timeZoneForUserId } from "./env-loader.ts";
 import { openGmailSentRing } from "./gmail/store.ts";
-import { GMAIL_APP } from "../shared/gmail.ts";
+import { GMAIL_APP, gmailAllows } from "../shared/gmail.ts";
 import { assertMemberOpen } from "./member-removal.ts";
 import { createDiscordInbound } from "./discord/inbound.ts";
 import { DISCORD_API_BASE, createDiscordRest } from "./discord/rest.ts";
@@ -1087,6 +1088,7 @@ export function createManagers(
           askId: change.entry.id,
           kind: change.kind,
           mayHaveGoneOut: messaging.mayHaveGoneOut === true,
+          toGmail: messaging.email?.mode === "draft",
         });
       // A closed ask rings nobody, so only a new or changed one plans a ring.
       if (change.kind === "upserted")
@@ -1726,7 +1728,10 @@ export function createManagers(
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),
-    canSend: (userId) => gmailSupervisor.status(userId)?.canSend === true,
+    allows: (userId, mode) => {
+      const status = gmailSupervisor.status(userId);
+      return status !== null && gmailAllows(status, mode);
+    },
     onChange: (userId) => messagesChanged.changed(userId),
   });
   fitRoutes.push({
@@ -1743,8 +1748,7 @@ export function createManagers(
       rows: (userId) => gmailRoutes.rows(userId),
       check: (userId, route) => gmailRoutes.check(userId, route),
       labelsNow: (userId, labels) => gmailRoutes.labelsNow(userId, labels),
-      allowReplies: (userId, routeId) =>
-        gmailRoutes.allowReplies(userId, routeId),
+      allowReplies: (...a) => gmailRoutes.allowReplies(...a),
     },
     log: (userId) => inboundLog(userId, GMAIL_APP),
     deliver: (userId, route, text, notes) =>
@@ -1816,9 +1820,11 @@ export function createManagers(
           const info = agentManager.getAgent(agentId);
           return info ? { userId: info.userId, name: info.name } : null;
         },
+        timeZoneOf: timeZoneForUserId,
         supervisor: {
           email: (...args) => gmailSupervisor.email(...args),
           replyToOf: (...args) => gmailSupervisor.replyToOf(...args),
+          draftIn: (...args) => gmailSupervisor.draftIn(...args),
           sender: (...args) => gmailSupervisor.sender(...args),
           status: (...args) => gmailSupervisor.status(...args),
           connectedAt: (...args) => gmailSupervisor.connectedAt(...args),

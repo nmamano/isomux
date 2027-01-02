@@ -180,6 +180,12 @@ export interface AskReplyReq {
 export interface AskQuestionRes {
   status: "question";
 }
+// 200 when a Gmail draft ask is done and the answer is a draft in Gmail: the
+// ask is closed. url opens it there; absent when it is not known.
+export interface AskDraftedRes {
+  status: "drafted";
+  url?: string;
+}
 
 // POST /api/asks/:askId/computer-answer (task 1557fc23): the member's answer
 // to a computer prompt card. updatedAt as on the other answers.

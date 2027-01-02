@@ -99,6 +99,8 @@ const ANSWER: Record<MessageAnswer, PlainMessageKey> = {
   sent: "integrations.messages.answer.sent",
   approved: "integrations.messages.answer.approved",
   unknown: "integrations.messages.answer.unknown",
+  in_gmail: "integrations.messages.answer.inGmail",
+  maybe_in_gmail: "integrations.messages.answer.maybeInGmail",
 };
 const TONE: Partial<Record<MessageResult, string>> = {
   refused: "var(--red-text)",

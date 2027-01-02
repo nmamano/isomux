@@ -26,6 +26,19 @@
 //     with no question;
 //   - RAW gives the email's headers, but not for an email with an attachment.
 //
+// Drafts, on /mcp/v1self (the same doc, "Drafts"):
+//
+//   - create_draft asks no question. It needs gmail.drafts.create: gmail.send is
+//     not enough, and reply does not take gmail.drafts.create;
+//   - the draft is in the conversation of replyToMessageId, and has no subject
+//     when the call gives none;
+//   - list_drafts takes the permission to read and costs 10 requests. get_thread
+//     and search_threads leave drafts out;
+//   - a draft that the member sent or deleted is not in the list.
+//
+// Not seen at Google: the order of list_drafts (here the newest first), and its
+// threadId, which Google's page names (listsThreads = false leaves it out).
+//
 // Not seen at Google, so a guess: the text of the limit for a day, and that
 // category:primary leaves out the emails of a tab that is on
 // (Mailbox.primaryShowsAll is the other answer).
@@ -42,6 +55,9 @@ const MCP_ASKS_URL = "https://gmailmcp.googleapis.com/mcp/v1";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 export const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+
+export const DRAFT_SCOPE =
+  "https://www.googleapis.com/auth/gmail.drafts.create";
 
 export interface FakeMail {
   id: string;
@@ -60,9 +76,20 @@ export interface FakeMail {
   foundFrom?: number;
 }
 
+// A draft that waits in Gmail. args: absent on the member's own.
+export interface FakeDraft {
+  id: string;
+  messageId: string;
+  threadId: string;
+  viewUrl: string;
+  args?: Record<string, unknown>;
+}
+
 export interface Mailbox {
   address: string;
   mails: FakeMail[];
+  // In the order that they were made.
+  drafts: FakeDraft[];
   labels: { id: string; name: string }[];
   // The tabs that the member has turned off.
   tabsOff: Set<GmailTab>;
@@ -114,6 +141,8 @@ const COSTS: Record<string, { requests: number; units: number }> = {
   get_thread: { requests: 1, units: 110 },
   list_labels: { requests: 1, units: 1 },
   reply: { requests: 1, units: 160 },
+  list_drafts: { requests: 10, units: 110 },
+  create_draft: { requests: 1, units: 110 },
 };
 // The protocol version that /mcp/v1 took.
 const PROTOCOL = "2026-07-28";
@@ -293,6 +322,7 @@ export function emptyMailbox(address = "sam@example.com"): Mailbox {
   return {
     address,
     mails: [],
+    drafts: [],
     labels: [],
     tabsOff: new Set(),
     primaryShowsAll: false,
@@ -371,6 +401,8 @@ export class FakeGoogle {
   after: ((call: FakeCall) => void | Promise<void>) | null = null;
   // Google's Workspace admin or an earlier "always" lets every reply go out.
   allowsAll = false;
+  // Whether list_drafts names the conversation of each draft.
+  listsThreads = true;
   // Runs before each call. A Response is the answer; a promise holds the call.
   intercept:
     | ((call: FakeCall) => Response | undefined | Promise<Response | void>)
@@ -438,6 +470,29 @@ export class FakeGoogle {
     return mail;
   }
 
+  // A draft in the mailbox: the member's own, unless it has args.
+  draft(
+    threadId: string,
+    args?: Record<string, unknown>,
+    box = this.box,
+  ): FakeDraft {
+    const messageId = (0x19d0000000000000n + BigInt(++this.seq)).toString(16);
+    const draft: FakeDraft = {
+      id: `r-${7_000_000_000 + this.seq}`,
+      messageId,
+      threadId,
+      viewUrl: `https://mail.google.com/mail/?authuser=${encodeURIComponent(box.address)}#all/${messageId}`,
+      ...(args ? { args } : {}),
+    };
+    box.drafts.push(draft);
+    return draft;
+  }
+
+  // The member sends or deletes the drafts of a conversation in Gmail.
+  clearDrafts(threadId: string, box = this.box): void {
+    box.drafts = box.drafts.filter((d) => d.threadId !== threadId);
+  }
+
   // What the member does on Google's page: the query that Google sends their
   // browser back with. Throws on a sign-in address that Google would refuse.
   consent(
@@ -446,6 +501,7 @@ export class FakeGoogle {
       deny?: boolean;
       withoutScope?: boolean;
       withoutSend?: boolean;
+      withoutDraft?: boolean;
     } = {},
   ): URLSearchParams {
     const url = new URL(address);
@@ -476,6 +532,7 @@ export class FakeGoogle {
       : (q.get("scope") ?? "")
           .split(" ")
           .filter((one) => one !== SEND_SCOPE || !opts.withoutSend)
+          .filter((one) => one !== DRAFT_SCOPE || !opts.withoutDraft)
           .join(" ");
     const code = `4/0Acode-${++this.seq}`;
     this.codes.set(code, {
@@ -676,6 +733,15 @@ export class FakeGoogle {
     if (asks) return this.reply(request, call, grant);
     if (name === "get_message" && args.messageFormat === "RAW")
       return this.raw(args, grant, result, refuse);
+
+    if (
+      name === "create_draft" &&
+      !grant.scope.split(" ").includes(DRAFT_SCOPE)
+    )
+      return refuse(403, "Request had insufficient authentication scopes.", {
+        "www-authenticate":
+          'Bearer realm="https://accounts.google.com/", error="insufficient_scope"',
+      });
 
     const box = this.boxes.get(grant.client.mailbox)!;
     const value = this.tool(name, args, box);
@@ -903,6 +969,39 @@ export class FakeGoogle {
           })),
         ],
       };
+    if (name === "create_draft") {
+      const mail = box.mails.find((m) => m.id === args.replyToMessageId);
+      if (!mail) return null;
+      const { id, messageId, threadId, viewUrl } = this.draft(
+        mail.threadId,
+        args,
+        box,
+      );
+      return { id, messageId, threadId, viewUrl };
+    }
+    if (name === "list_drafts") {
+      const size = Number(args.pageSize ?? 20);
+      if (size > 50) throw new Error("Google: pageSize is at most 50");
+      const from = Number(args.pageToken ?? 0);
+      const all = box.drafts.toReversed();
+      const page = all.slice(from, from + size);
+      return {
+        ...(page.length > 0
+          ? {
+              drafts: page.map(({ id, messageId, threadId, viewUrl }) => ({
+                id,
+                messageId,
+                ...(this.listsThreads ? { threadId } : {}),
+                labelIds: ["DRAFT"],
+                viewUrl,
+              })),
+            }
+          : {}),
+        ...(from + size < all.length
+          ? { nextPageToken: String(from + size) }
+          : {}),
+      };
+    }
     if (name === "get_message") {
       const mail = box.mails.find((m) => m.id === args.messageId);
       return mail ? messageView(mail, "full") : null;

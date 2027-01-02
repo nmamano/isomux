@@ -19,6 +19,7 @@ import {
   rowsOf,
 } from "../test-support/message-log-fixture.ts";
 import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
+import { promptBesideQuestion } from "../../ui/log-view/AskQuestion.tsx";
 import {
   GMAIL_DRAFTS_PER_ROUTE_MAX,
   GMAIL_QUOTE_MAX_CHARS,
@@ -136,6 +137,33 @@ describe("a draft", () => {
     expect(quoted).toBeLessThanOrEqual(GMAIL_QUOTE_MAX_CHARS + 5);
   });
 
+  it("gives the earlier email's time as the member's clock shows it, in both parts", async () => {
+    const o = await answering();
+    const clock = (at: number, hours: number) =>
+      new Date(at + hours * 3_600_000)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ");
+    const here = -new Date(o.bench.now).getTimezoneOffset() / 60;
+    for (const [zone, hours] of [
+      // On another day than in UTC.
+      ["Asia/Kolkata", 5.5],
+      ["America/Los_Angeles", -8],
+      // A member can set any TZ: the office's own clock then.
+      ["Mars/Base", here],
+      [null, here],
+    ] as [string | null, number][]) {
+      o.zone.of = zone;
+      const { mail, entry } = await o.draft("ok");
+      const { body, htmlBody } = argsOf(entry);
+      const head = body.split("\n").find((l) => l.includes("ana@")) ?? "";
+      // Nothing after the time: no name of a zone.
+      const end = `${clock(mail.at, hours)}:`;
+      expect([zone, head.slice(-end.length)]).toEqual([zone, end]);
+      expect([zone, wordsOfHtml(htmlBody)]).toEqual([zone, wordsOfBody(body)]);
+    }
+  });
+
   it("takes the longest text, and is whole on the card", async () => {
     const o = await answering();
     const text = "x".repeat(GMAIL_REPLY_MAX_CHARS);
@@ -228,6 +256,42 @@ describe("whom an answer goes to", () => {
       const unread = (await o.draft("ok", { at, ...over })).entry;
       expect([over, argsOf(unread).body]).toEqual([over, argsOf(plain).body]);
       expect([over, unread.prompt]).not.toEqual([over, plain.prompt]);
+    }
+  });
+
+  // Google's box has the address, the subject and the text, so the card keeps
+  // only what Google does not say: a note, and the address that it is about.
+  it("beside Google's question the card keeps only a note on the address, with that address", async () => {
+    const o = await answering();
+    for (const [what, over, stays] of [
+      ["no note", {}, []],
+      [
+        "another address",
+        lines("Reply-To: eva_x_@home.example"),
+        ["eva_x_@home.example", "ana@shop.example"],
+      ],
+      ["unreadable", lines("Reply-To: x"), ["ana@shop.example"]],
+    ] as [string, Partial<FakeMail>, string[]][]) {
+      const { id, entry } = await o.draft("I paid it.", over);
+      expect([what, promptBesideQuestion(entry)]).toEqual([what, entry.prompt]);
+      expect([what, await o.press(id, "Send")]).toEqual([what, "asked"]);
+      const asked = (await o.card(id))!;
+      const prompt = promptBesideQuestion(asked);
+      const { plain, markdown } = shown({ ...asked, prompt });
+      expect([what, markdown.includes("Primary")]).toEqual([what, true]);
+      expect([what, markdown.includes("@")]).toEqual([what, false]);
+      expect([what, plain.length]).toEqual([what, stays.length ? 1 : 0]);
+      for (const address of stays)
+        expect([what, plain[0].includes(address)]).toEqual([what, true]);
+      for (const gone of ["Your bill", "I paid it.", "Pay by Friday."])
+        expect([what, gone, prompt.includes(gone)]).toEqual([
+          what,
+          gone,
+          false,
+        ]);
+      // A form that it does not know stays whole.
+      const other = { ...asked, prompt: asked.prompt.replace("> To:", "> A:") };
+      expect([what, promptBesideQuestion(other)]).toEqual([what, other.prompt]);
     }
   });
 

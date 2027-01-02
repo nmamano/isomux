@@ -1,26 +1,43 @@
 // An agent's answer to an email of its route, on a route that the member set
-// to "ask": an Inbox ask with Send and Don't send. Nothing goes out without
-// the member's Send.
+// to "ask" (an Inbox ask with Send and Don't send) or "draft" (Put in Gmail and
+// Don't send). Nothing leaves without the member's press.
 //
 // The draft. The checks run in this order: the route is the caller's (404), it
 // is live (409 messaging_route_dead), it may answer (409 messaging_read_only),
-// Google gave the permission to send (409 messaging_not_linked), the fields
-// (400), the agent got that email from this route (404), and the cap on open
-// drafts (429). Then the server reads the email at Google again, for the
-// address, the subject and the quote, and runs the checks a second time.
+// Google gave the permission of the route's mode (409 messaging_not_linked), the
+// fields (400), the agent got that email from this route (404), and the cap on
+// open drafts (429). Then the server reads the email at Google again, for the
+// address, the subject and the quote, and runs the checks a second time. On
+// "draft" it also looks if a draft waits in the conversation (409
+// messaging_draft_waits): Gmail's Reply button goes on with that one.
 //
 // The Send. Google asks its own question before it sends: the ask then stays
 // open with that question and Google's choices, and the member's choice goes
 // back with the same arguments. Isomux never answers it by itself. Google
 // sends once for each question, and the sent ring keeps a second Send from
 // beginning a new one.
+//
+// Put in Gmail. Google asks nothing and makes a draft for each call, so each
+// press looks for a draft first. After a call with no answer, a draft that is
+// there counts as the one of that call: the member may send it in Gmail, and a
+// second one would be a second reply.
 
 import {
   GMAIL_APP,
   GMAIL_REPLY_MAX_CHARS,
+  gmailAllows,
   type GmailRoute,
 } from "../../shared/gmail.ts";
-import type { AskEntry, GmailReplyArgs } from "../../shared/types.ts";
+import {
+  localTimeZone,
+  validTimeZone,
+  zonedParts,
+} from "../../shared/time-zone.ts";
+import type {
+  AskEntry,
+  GmailAnswer,
+  GmailReplyArgs,
+} from "../../shared/types.ts";
 import type { AskStore } from "../asks.ts";
 import type { MessageLog } from "../messaging/message-log.ts";
 import {
@@ -44,7 +61,17 @@ import type { SentIds } from "../messaging/sent-ids.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { cleanEmailText } from "./block.ts";
 import {
+  GMAIL_DRAFT_OPTIONS,
+  GMAIL_DRAFT_UNKNOWN,
+  GMAIL_PUT_OPTION,
+  madeDraftAnswer,
+  notPutAnswer,
+  refusedPutAnswer,
+  taggedGmailDraft,
+} from "./draft-answers.ts";
+import {
   plainAddress,
+  type GmailDraftEnd,
   type GmailEmail,
   type GmailReplyEnd,
   type GmailReplyTo,
@@ -62,9 +89,11 @@ export interface GmailRepliesDeps {
   routes: Pick<GmailRoutes, "rowMember" | "rows" | "check">;
   // The agent as it is now, or null when it is gone.
   agent(agentId: string): { userId: string | null; name: string } | null;
+  // The member's zone, for the time in a quote. Unchecked; null: the office's.
+  timeZoneOf(userId: string): string | null;
   supervisor: Pick<
     GmailSupervisor,
-    "email" | "replyToOf" | "sender" | "status" | "connectedAt"
+    "email" | "replyToOf" | "draftIn" | "sender" | "status" | "connectedAt"
   >;
   log: Pick<MessageLog, "find">;
   asks: Pick<AskStore, "create" | "listForAgent">;
@@ -99,6 +128,9 @@ export function gmailRecipient(
 const shortField = (text: string) =>
   cleanEmailText(text, { oneLine: true, max: SHORT_FIELD_MAX });
 
+const replySubject = (subject: string) =>
+  /^re:/i.test(subject) ? subject : `Re: ${subject}`;
+
 const HTML_MARKS: Record<string, string> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -124,20 +156,22 @@ function quoted({ text }: GmailEmail): string {
 
 // The two parts of an email, made from the same cleaned text: Google's question
 // shows only the HTML one. The quote of the earlier email goes only to the one
-// who wrote it.
+// who wrote it, with its time in the member's zone.
 export function gmailReplyParts(
   text: string,
   email: GmailEmail,
   { address, why }: GmailRecipient,
+  timeZone: string | null,
 ): { body: string; htmlBody: string } {
   const quote = why === "reply_to" ? "" : quoted(email);
   if (!quote) return { body: text, htmlBody: `<div>${asHtml(text)}</div>` };
   const name = shortField(email.fromName ?? "");
-  const time = new Date(email.receivedAt)
-    .toISOString()
-    .slice(0, 16)
-    .replace("T", " ");
-  const head = `${name ? `${name} ` : ""}<${address}>, ${time} UTC:`;
+  const zone = validTimeZone(timeZone) ?? localTimeZone();
+  const time = zonedParts(email.receivedAt, zone);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const day = `${time.year}-${two(time.month + 1)}-${two(time.day)}`;
+  const at = `${day} ${two(time.hour)}:${two(time.minute)}`;
+  const head = `${name ? `${name} ` : ""}<${address}>, ${at}:`;
   return {
     body: `${text}\n\n${head}\n${quoteDraft(quote)}`,
     htmlBody:
@@ -147,14 +181,14 @@ export function gmailReplyParts(
 }
 
 // What the card shows. All that a stranger wrote is inside the quote, which the
-// card draws as plain text.
+// card draws as plain text. promptBesideQuestion() in
+// ui/log-view/AskQuestion.tsx reads this form.
 function draftPrompt(
   route: GmailRoute,
   email: GmailEmail,
   { address, why }: GmailRecipient,
   body: string,
 ): string {
-  const subject = shortField(email.subject);
   const note = {
     sender: [],
     reply_to: [
@@ -167,7 +201,7 @@ function draftPrompt(
   const shown = [
     `To: ${address}`,
     ...note,
-    `Subject: ${/^re:/i.test(subject) ? subject : `Re: ${subject}`}`,
+    `Subject: ${replySubject(shortField(email.subject))}`,
     "",
     body,
   ].join("\n");
@@ -204,6 +238,17 @@ const notLinked = failed(
   "messaging_not_linked",
   "Google does not let Isomux send from this mailbox. Sign in with Google again in Integrations › Messages, then try again.",
 );
+const noDrafts = failed(
+  502,
+  "messaging_not_linked",
+  "Google does not let Isomux make drafts in this mailbox. Sign in with Google again in Integrations › Messages, then try again.",
+);
+const noContact = (nothing: string) =>
+  failed(
+    502,
+    "messaging_gmail_unavailable",
+    `Isomux has no contact with Gmail right now. ${nothing} Try again later.`,
+  );
 
 // A call that did not send, as the member reads it. `asked`: the call answered
 // Google's question, which any error of Google ends.
@@ -250,6 +295,33 @@ function callFailed(
   );
 }
 
+// A call that made no draft, as the member reads it.
+function draftFailed(end: Exclude<GmailDraftEnd, { end: "made" }>): Failed {
+  if (end.end === "unknown")
+    return failed(504, "messaging_send_unknown", GMAIL_DRAFT_UNKNOWN);
+  if (end.end === "gone")
+    return failed(
+      409,
+      "messaging_email_gone",
+      "The email is no longer in your mailbox, so there is no conversation for the draft.",
+    );
+  if (end.why === "token" || end.why === "permission") return noDrafts;
+  return failed(
+    502,
+    "messaging_send_failed",
+    end.why === "limit"
+      ? "Google takes no more requests right now. No draft was made. Try again later."
+      : "Google did not take the draft, and none was made. Try again.",
+  );
+}
+
+// Whether the ask puts its answer in Gmail. An ask whose email this release
+// cannot read still has its button.
+const toGmail = ({ messaging, options }: AskEntry) =>
+  messaging?.email
+    ? messaging.email.mode === "draft"
+    : options?.[0] === GMAIL_PUT_OPTION;
+
 export function createGmailReplies(
   deps: GmailRepliesDeps,
 ): MessagingAskingReplies {
@@ -272,18 +344,20 @@ export function createGmailReplies(
         "messaging_route_dead",
         "this route no longer delivers: ask its member to change it",
       );
-    if (route.replyMode !== "ask")
+    const { replyMode: mode = "read" } = route;
+    if (mode === "read")
       return no(
         409,
         "messaging_read_only",
         "this route is read only: you cannot answer an email",
       );
     const connectedAt = supervisor.connectedAt(userId);
-    if (!supervisor.status(userId)?.canSend || connectedAt === null)
+    const status = supervisor.status(userId);
+    if (!status || !gmailAllows(status, mode) || connectedAt === null)
       return no(
         409,
         "messaging_not_linked",
-        "Google has not given Isomux the permission to send from this mailbox: the member signs in with Google again in Integrations › Messages",
+        `Google has not given Isomux the permission to ${mode === "ask" ? "send from" : "make drafts in"} this mailbox: the member signs in with Google again in Integrations › Messages`,
       );
     const { replyTo } = body;
     const text =
@@ -324,6 +398,7 @@ export function createGmailReplies(
         ok: true as const,
         userId,
         route,
+        mode,
         text,
         messageId: replyTo,
         connectedAt,
@@ -337,19 +412,20 @@ export function createGmailReplies(
     const route = routeOf(userId, draft.routeId);
     const problem = route && (route.dead ?? routes.check(userId, route));
     if (isPolicyFailure(problem)) return uncheckedAnswer(problem);
-    const gone = (why: string, reason: string) =>
-      refusedSendAnswer(
-        "Gmail",
-        label,
-        why,
-        { code: "messaging_route_gone", reason },
-        draft.mayHaveGoneOut === true,
-      );
+    const maybe = draft.mayHaveGoneOut === true;
+    const gone = (
+      why: string,
+      reason: string,
+      code = "messaging_route_gone",
+    ) =>
+      toGmail(entry)
+        ? refusedPutAnswer(label, why, { code, reason }, maybe)
+        : refusedSendAnswer("Gmail", label, why, { code, reason }, maybe);
     if (
       !route ||
       problem ||
       route.agentId !== entry.agentId ||
-      route.replyMode !== "ask" ||
+      (route.replyMode ?? "read") === "read" ||
       !deps.agent(entry.agentId)
     )
       return gone(
@@ -363,6 +439,16 @@ export function createGmailReplies(
       return gone(
         "it belongs to another mailbox",
         "this reply belongs to another mailbox than the one that is connected now.",
+      );
+    if (route.replyMode !== (draft.email.mode ?? "ask"))
+      return gone(
+        // After a press with no answer, a second reply could reach the person.
+        "the member changed how answers on that route work" +
+          (maybe
+            ? ""
+            : `. Write it again on route ${route.id}, if it is still needed`),
+        "you changed how replies on this route work after the agent wrote this one. The agent was told.",
+        "messaging_route_changed",
       );
     return null;
   }
@@ -379,21 +465,60 @@ export function createGmailReplies(
     beforeSend: () => void,
   ): Promise<GmailReplyEnd | { stop: MessagingAnswerResult }> {
     for (let again = false; ; again = true) {
-      const sender = await supervisor.sender(userId);
+      const sender = await supervisor.sender(userId, "ask");
       const refused = lastChecks();
       if (refused) return { stop: refused };
       if (sender === "no_permission") return { stop: notLinked };
       if (sender === "no_contact")
-        return {
-          stop: failed(
-            502,
-            "messaging_gmail_unavailable",
-            "Isomux has no contact with Gmail right now. Nothing went out. Try again later.",
-          ),
-        };
+        return { stop: noContact("Nothing went out.") };
       beforeSend();
       const end = await sender.send(args, opts);
       if (again || end.end !== "failed" || end.why !== "token") return end;
+    }
+  }
+
+  // One press of Put in Gmail, after the first checks. beforeSend and a refused
+  // token as in send().
+  async function putInGmail(
+    entry: AskEntry,
+    userId: string,
+    { args, threadId }: Extract<GmailAnswer, { mode: "draft" }>,
+    lastChecks: () => MessagingAnswerResult | null,
+    beforeSend: () => void,
+  ): Promise<Extract<GmailDraftEnd, { end: "made" }> | MessagingAnswerResult> {
+    for (let again = false; ; again = true) {
+      const sender = await supervisor.sender(userId, "draft");
+      const waiting =
+        typeof sender === "string"
+          ? null
+          : await supervisor.draftIn(userId, threadId);
+      // The press that got no answer made it.
+      if (
+        entry.messaging?.mayHaveGoneOut &&
+        waiting !== null &&
+        waiting !== "no_contact"
+      )
+        return { end: "made", ...waiting };
+      const refused = lastChecks();
+      if (refused) return refused;
+      if (sender === "no_permission") return noDrafts;
+      if (sender === "no_contact" || waiting === "no_contact")
+        return noContact(
+          entry.messaging?.mayHaveGoneOut
+            ? "An earlier press may have put the draft there."
+            : "No draft was made.",
+        );
+      if (waiting)
+        return failed(
+          409,
+          "messaging_draft_waits",
+          "A draft already waits in this conversation in Gmail. Send it or delete it there, then try again.",
+        );
+      beforeSend();
+      const end = await sender.makeDraft(args);
+      if (end.end === "made") return end;
+      if (again || end.end !== "failed" || end.why !== "token")
+        return draftFailed(end);
     }
   }
 
@@ -406,6 +531,10 @@ export function createGmailReplies(
         supervisor.email(userId, messageId),
         supervisor.replyToOf(userId, messageId),
       ]);
+      const waiting =
+        before.mode === "draft" && typeof email === "object"
+          ? await supervisor.draftIn(userId, email.threadId)
+          : null;
       // Google took a while. From here to the ask nothing waits.
       const now = gate(agentId, routeId, body);
       if (!now.ok) return now;
@@ -418,6 +547,7 @@ export function createGmailReplies(
       if (
         email === "no_contact" ||
         replyTo === "no_contact" ||
+        waiting === "no_contact" ||
         now.connectedAt !== before.connectedAt
       )
         return no(
@@ -432,22 +562,47 @@ export function createGmailReplies(
           "messaging_no_reply_address",
           "this email has no address that an answer can go to",
         );
-      const { route, text, connectedAt } = now;
-      const parts = gmailReplyParts(text, email, recipient);
+      const { route, mode, text, connectedAt } = now;
+      if (waiting && mode === "draft")
+        return no(
+          409,
+          "messaging_draft_waits",
+          "a draft already waits in this conversation in the member's Gmail: answer after they sent or deleted it there",
+        );
+      const parts = gmailReplyParts(
+        text,
+        email,
+        recipient,
+        deps.timeZoneOf(userId),
+      );
+      const to: [string] = [recipient.address];
+      const answer: GmailAnswer =
+        mode === "draft"
+          ? {
+              mode,
+              args: {
+                replyToMessageId: messageId,
+                to,
+                subject: replySubject(
+                  cleanEmailText(email.subject, { oneLine: true }),
+                ),
+                ...parts,
+              },
+              threadId: email.threadId,
+              connectedAt,
+            }
+          : { args: { messageId, to, ...parts }, connectedAt };
       const made = deps.asks.create({
         agentId,
         memberUserId: userId,
         prompt: draftPrompt(route, email, recipient, parts.body),
-        options: DRAFT_OPTIONS,
+        options: mode === "draft" ? GMAIL_DRAFT_OPTIONS : DRAFT_OPTIONS,
         messaging: {
           app: GMAIL_APP,
           routeId,
           text,
           replyTo: messageId,
-          email: {
-            args: { messageId, to: [recipient.address], ...parts },
-            connectedAt,
-          },
+          email: answer,
         },
       });
       return made.ok
@@ -474,18 +629,37 @@ export function createGmailReplies(
         : maybeOut
           ? "maybe"
           : "no";
-      const tagged = taggedDraftAnswer(
-        "Gmail",
-        label,
-        draft.routeId,
-        input,
-        earlier,
-      );
+      const tagged = toGmail(entry)
+        ? taggedGmailDraft(label, draft.routeId, input, earlier)
+        : taggedDraftAnswer("Gmail", label, draft.routeId, input, earlier);
       if (tagged) return tagged;
 
       const { question, email } = draft;
       const text = input.text ?? "";
       const first = input.dismissed ? "" : firstLine(text);
+
+      if (toGmail(entry)) {
+        if (first !== GMAIL_PUT_OPTION.toLowerCase())
+          return notPutAnswer(label, input, earlier);
+        const added = noteAfterFirstLine(text);
+        // It is there already: say so again. Its link was not kept.
+        if (earlier === "out") return madeDraftAnswer(label, undefined, added);
+        const refused = refusal(entry, userId, label);
+        if (refused || email?.mode !== "draft")
+          return refused ?? notPutAnswer(label, input, earlier);
+        const end = await putInGmail(
+          entry,
+          userId,
+          email,
+          () => refusal(entry, userId, label),
+          beforeSend,
+        );
+        if (!("end" in end)) return end;
+        deps.sent.add(userId, [key]);
+        return madeDraftAnswer(label, end.url, added);
+      }
+      if (email?.mode === "draft") throw new Error("a draft is never sent");
+
       const choice = question?.choices.find(
         (c) => c.label.toLowerCase() === first,
       );

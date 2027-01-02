@@ -87,15 +87,17 @@ Mail can pass an email on to each agent that it may write to first. The message 
 
 ## 3. After the first version
 
-**Replies (part 4).** A route is "Read only" or "Send from the Inbox". On the second, the agent writes a reply, the member sees it in the Inbox, and Send sends it. There is no "Sends by itself" for email.
+**Replies (part 4).** A route is "Read only", "Drafts in Gmail" or "Send from the Inbox". On the last two the agent writes a reply, and the member sees it in the Inbox. Send sends it; Put in Gmail makes a draft, which the member sends in Gmail. There is no "Sends by itself" for email.
 
-- **The permission** is `gmail.send`. It sends to any address, not only replies. The member signs in once more, and a sign-in asks for what the stored routes need. Only the member signs in, in their own browser. Who may change the other settings of a route may also set this one, as on Telegram, but "Send from the Inbox" only when Google gave the permission.
-- **Who it goes to.** The address in Reply-To, else in From. The server reads the email again when the agent writes, and gives Google that address. A reply to a Reply-To address has no quote of the email.
-- **Google's question.** Before it sends, Google's server asks for its own approval. The ask stays open with that question and Google's choices, and the member's choice goes back with the same arguments. Isomux never answers it by itself. The card shows Google's words as plain text.
+- **The permission** is `gmail.send`, or `gmail.drafts.create` for drafts, which cannot send. Each one works for any address, not only for replies. The member signs in once more, and a sign-in asks for what the stored routes need and for the new mode, without the old mode of the route that it is for (`gmailSignInModes`). Only the member signs in, in their own browser. Who may change the other settings of a route may also set this one, as on Telegram, but a mode only when Google gave its permission.
+- **Who it goes to.** The address in Reply-To, else in From. The server reads the email again when the agent writes, and gives Google that address. A reply to a Reply-To address has no quote of the email. The line over the quote has the email's time in the member's zone.
+- **Google's question.** Before it sends, Google's server asks for its own approval. The ask stays open with that question and Google's choices, and the member's choice goes back with the same arguments. Isomux never answers it by itself. The card shows Google's words as plain text, and while the question is open no copy of the reply of its own: Google's box has the address and the whole text. A note on the address stays, with that address.
 - **No double send.** The ask gets its mark before a call, as on the other apps, and the ids of sent asks are kept. Google sends once for each question, so a repeat of the same answer is safe.
 - **Two faults in Google's tool** stay, and the page names them: see [Part 4: results of the test](#part-4-results-of-the-test).
 
-Next: a third choice, drafts in Gmail, with the narrow permission `gmail.drafts.create`.
+- **One draft in a conversation.** Gmail's Reply button goes on with a draft that waits there, and we cannot delete one. So the server looks with `list_drafts` before the ask and again at the press, and refuses while one waits, the member's own too. We keep no list of our own. A look goes through the newest 100 drafts: 2 pages, each counted as 10 requests of the day. Google's page names the `threadId` of each draft; an answer without it counts as no draft. Two presses at the same moment can still make two.
+- **No second draft after a lost answer.** `create_draft` has no key against a repeat. A press that got no answer leaves its mark, and the next press takes a draft that it finds in the conversation as the one that was made.
+- **After Put in Gmail** the ask closes, the member gets Google's link, and so does the agent. Isomux does not watch if the draft was sent.
 
 ## Text from strangers
 
@@ -165,7 +167,7 @@ A member can also add Google's Gmail MCP server on the MCP servers tab, for any 
 1. **Server.** `server/gmail/`: sign-in, the check, routes, the data block, the states and the page to the member. The delivery and the log use `server/messaging`. Docs: data retention, security audit.
 2. **Page.** The Gmail section with its count, the connect form, the log rows, the attention rows, the demo, four languages. Docs: features, how to connect.
 3. **Passing on.** The call and the log row.
-4. **Replies.** Sending from the Inbox, then drafts in Gmail.
+4. **Replies.** Sending from the Inbox, and drafts in Gmail.
 
 ## Part 0: results
 

@@ -354,11 +354,16 @@ const isOptTryId = (v: unknown): boolean =>
     typeof v.clientMessageId === "string" &&
     typeof v.byUserId === "string");
 
-const isGmailDraft = (v: unknown) =>
+const isGmailAnswer = (v: unknown) =>
   isObject(v) &&
   typeof v.connectedAt === "number" &&
   isObject(v.args) &&
-  typeof v.args.messageId === "string" &&
+  (v.mode === undefined
+    ? typeof v.args.messageId === "string"
+    : v.mode === "draft" &&
+      typeof v.threadId === "string" &&
+      typeof v.args.replyToMessageId === "string" &&
+      typeof v.args.subject === "string") &&
   typeof v.args.body === "string" &&
   typeof v.args.htmlBody === "string" &&
   isListOf(v.args.to, (to) => typeof to === "string") &&
@@ -388,7 +393,7 @@ export function withSoundDraft(entry: AskEntry): AskEntry {
     ...(question !== undefined && !asks ? { options: DRAFT_OPTIONS } : {}),
     messaging: {
       ...messaging,
-      ...(isGmailDraft(email) ? { email } : {}),
+      ...(isGmailAnswer(email) ? { email } : {}),
       ...(asks ? { question } : {}),
       ...(typeof memberAdded === "string" ? { memberAdded } : {}),
     },

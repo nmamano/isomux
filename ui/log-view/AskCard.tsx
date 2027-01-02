@@ -129,7 +129,7 @@ import type {
   AskSetPriorityReq,
   AskSimplifyReq,
 } from "../../shared/contract-shapes.ts";
-import { AskQuestion } from "./AskQuestion.tsx";
+import { AskQuestion, promptBesideQuestion } from "./AskQuestion.tsx";
 import { AskPrompt } from "./AskPrompt.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { Data } from "../components/Data.tsx";
@@ -414,6 +414,10 @@ function ReplyAskCard({
   );
   const [priorityError, setPriorityError] = useState<string | null>(null);
   const promptRef = useRef<HTMLDivElement>(null);
+  // Beside a messaging app's question the prompt can be short, and then it is
+  // never cut. `expanded` waits for the whole prompt to come back.
+  const shownPrompt = promptBesideQuestion(entry);
+  const short = shownPrompt !== entry.prompt;
   const openLink = useContext(OfficeLinkOpener);
   // An unknown-email card's address (undefined while the read is out, null
   // when refused); no read for any other ask.
@@ -708,7 +712,7 @@ function ReplyAskCard({
       el.removeEventListener("load", measure, true);
       el.removeEventListener("loadedmetadata", measure, true);
     };
-  }, [entry.prompt, expanded, promptLines]);
+  }, [shownPrompt, expanded, promptLines]);
 
   const since = timeSince(language, entry.createdAt);
   const age = since.kind === "now" ? t("common.justNow") : since.text;
@@ -1852,7 +1856,7 @@ function ReplyAskCard({
               // Starts under the meta when it floats above, over the office
               // and member lines, so the prompt keeps its full width.
               clear: "right",
-              ...(expanded
+              ...(expanded || short
                 ? {}
                 : {
                     display: "-webkit-box",
@@ -1867,7 +1871,7 @@ function ReplyAskCard({
             <div>
               {!metaAtTop && meta}
               <AskPrompt
-                content={entry.prompt}
+                content={shownPrompt}
                 files={entry.readFiles}
                 srcFor={askFileSrc(entry)}
                 isMobile={isMobile}
@@ -1875,7 +1879,7 @@ function ReplyAskCard({
               />
             </div>
           </div>
-          {(clamped || expanded) && (
+          {(clamped || expanded) && !short && (
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}

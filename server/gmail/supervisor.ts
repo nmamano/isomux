@@ -10,9 +10,12 @@ import {
   GMAIL_APP,
   GMAIL_LOG_SENDER_MAX,
   GMAIL_LOG_SUBJECT_MAX,
+  gmailAllows,
+  gmailSignInModes,
   type GmailDeadReason,
   type GmailKeyType,
   type GmailLabel,
+  type GmailReplyMode,
   type GmailRoute,
   type GmailRouteProblem,
   type GmailSignInError,
@@ -20,8 +23,9 @@ import {
   type GmailSignInRes,
   type GmailState,
   type GmailStatus,
+  type GmailWriteMode,
 } from "../../shared/gmail.ts";
-import type { GmailReplyArgs } from "../../shared/types.ts";
+import type { GmailDraftArgs, GmailReplyArgs } from "../../shared/types.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import type { GapReason } from "../../shared/message-log.ts";
 import type {
@@ -34,11 +38,13 @@ import { isPolicyFailure } from "../policy/schedules.ts";
 import { buildGmailBlocks, cleanEmailText } from "./block.ts";
 import {
   GMAIL_SCOPE,
+  GMAIL_DRAFT_SCOPE,
   GMAIL_SEND_SCOPE,
   GOOGLE_AUTH_URL,
   GoogleError,
   type GmailEmail,
   type GmailHit,
+  type GmailDraftEnd,
   type GmailReplyEnd,
   type GmailReplyTo,
   type GmailThread,
@@ -106,8 +112,8 @@ export interface GmailSupervisorDeps {
       route: GmailRoute,
     ): GmailRouteProblem | null | PolicyFailure;
     labelsNow(userId: string, labels: readonly GmailLabel[] | null): void;
-    // Sets the route to "ask" when it is still there and live.
-    allowReplies(userId: string, routeId: string): void;
+    // Sets the route to this mode when it is still there and live.
+    allowReplies(userId: string, routeId: string, mode: GmailWriteMode): void;
   };
   log?(userId: string): InboundLog<GmailRoute> & GapLog<GmailRoute>;
   // Queues one block to the route's agent; false when the agent refused it.
@@ -166,11 +172,20 @@ export interface GmailSupervisor {
     userId: string,
     id: string,
   ): Promise<GmailReplyTo | "gone" | "no_contact">;
-  // Ready to send now: the mailbox works, Google gave the permission, and there
-  // is an access token that is good for the call. The caller then makes its
-  // last checks and calls send() with no wait in between. "no_permission": also
-  // when Google ended the sign-in.
-  sender(userId: string): Promise<GmailSender | "no_contact" | "no_permission">;
+  // Ready to send, or to make a draft, now: the mailbox works, Google gave the
+  // permission of this mode, and there is an access token that is good for the
+  // call. The caller then makes its last checks and calls with no wait in
+  // between. "no_permission": also when Google ended the sign-in.
+  sender(
+    userId: string,
+    mode: GmailWriteMode,
+  ): Promise<GmailSender | "no_contact" | "no_permission">;
+  // A draft that waits in this conversation, the member's own too, or null.
+  // "no_contact" as for email(), also for an answer that cannot be read.
+  draftIn(
+    userId: string,
+    threadId: string,
+  ): Promise<{ url?: string } | null | "no_contact">;
   // The moment of the connection, which a sign-in of the same mailbox keeps.
   // Null with no mailbox.
   connectedAt(userId: string): number | null;
@@ -190,12 +205,17 @@ export interface GmailSender {
     args: GmailReplyArgs,
     opts: { language: string; answer?: { state: string; choice: string } },
   ): Promise<GmailReplyEnd>;
+  makeDraft(args: GmailDraftArgs): Promise<GmailDraftEnd>;
 }
 
 // The return address of a Desktop key. Nothing answers there: the member
 // copies the address that their browser stops on.
 const DESKTOP_REDIRECT = "http://127.0.0.1:47831/";
 const PAGE_SIZE = 50;
+// A look for a draft goes through the newest 100. Google counts each page as 10
+// requests of the day.
+const DRAFT_PAGES = 2;
+const LIST_DRAFTS_REQUESTS = 10;
 // The newest emails of a thread that a search gives.
 const THREAD_HITS = 5;
 // An access token is renewed this long before its end.
@@ -249,8 +269,16 @@ function officeDay(at: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
-const canSend = (account: StoredGmailAccount) =>
-  account.scopes?.includes(GMAIL_SEND_SCOPE) === true;
+const SCOPE_OF: Record<GmailWriteMode, string> = {
+  draft: GMAIL_DRAFT_SCOPE,
+  ask: GMAIL_SEND_SCOPE,
+};
+const permissions = ({ scopes }: StoredGmailAccount) => ({
+  canSend: scopes?.includes(SCOPE_OF.ask) === true,
+  canDraft: scopes?.includes(SCOPE_OF.draft) === true,
+});
+const allows = (account: StoredGmailAccount, mode: GmailReplyMode) =>
+  gmailAllows(permissions(account), mode);
 
 // The number of the key's Google project, in front of the client id.
 const projectOf = (clientId: string) => clientId.split("-")[0];
@@ -262,8 +290,9 @@ interface Pending {
   key: GoogleKey;
   keyType: GmailKeyType;
   until: number;
-  // The route to set to "ask" when Google gives the permission to send.
-  routeId?: string;
+  // With a routeId: the route to set to this mode when Google gives its
+  // permission.
+  replies?: GmailSignInReq["replies"];
 }
 
 // One connection: from a sign-in, the boot or the end of a pause to the next
@@ -309,7 +338,7 @@ export function createGmailSupervisor(
       ...(account.address ? { address: account.address } : {}),
       connectedAt: account.connectedAt,
       keyType: account.keyType,
-      canSend: canSend(account),
+      ...permissions(account),
       status: c.state,
       ...(position.lastCheckAt === undefined
         ? {}
@@ -704,7 +733,10 @@ export function createGmailSupervisor(
         reservedChars:
           formatMessagingSenderPrefix(GMAIL_APP, route.name).length + 1,
         routeId,
-        canAnswer: route.replyMode === "ask" && canSend(c.account),
+        answers:
+          route.replyMode !== undefined && allows(c.account, route.replyMode)
+            ? route.replyMode
+            : "read",
       });
       for (const block of blocks) {
         assertLive(c);
@@ -739,12 +771,13 @@ export function createGmailSupervisor(
   async function readNow<T>(
     userId: string,
     call: (accessToken: string) => Promise<T>,
+    requests = 1,
   ): Promise<T | "gone" | "no_contact"> {
     const c = connections.get(userId);
     if (!c || !live(c) || isDead(c) || requestsToday(c) >= GMAIL_DAY_REQUESTS)
       return "no_contact";
     try {
-      return (await unlessGone(caller(c)(1, call))) ?? "gone";
+      return (await unlessGone(caller(c)(requests, call))) ?? "gone";
     } catch (err) {
       if (!(err instanceof GoogleError)) {
         if (!(err instanceof Ended)) deps.onError?.(userId, err);
@@ -938,9 +971,10 @@ export function createGmailSupervisor(
       start(userId, account, next, access);
       if (old && projectOf(old.clientId) !== projectOf(account.clientId))
         revoke(userId, old.refreshToken);
-      if (begun.routeId !== undefined && canSend(account))
+      const { routeId, mode } = begun.replies ?? {};
+      if (routeId !== undefined && mode && allows(account, mode))
         try {
-          deps.routes.allowReplies(userId, begun.routeId);
+          deps.routes.allowReplies(userId, routeId, mode);
         } catch (err) {
           // The sign-in is kept; the route can be set again.
           deps.onError?.(userId, err);
@@ -1045,18 +1079,14 @@ export function createGmailSupervisor(
         key: { clientId, clientSecret },
         keyType,
         until: clock.now() + GMAIL_SIGN_IN_MS,
-        ...(req.replies?.routeId === undefined
-          ? {}
-          : { routeId: req.replies.routeId }),
+        ...(req.replies ? { replies: req.replies } : {}),
       });
-      const sends =
-        req.replies !== undefined ||
-        deps.routes.rows(userId).some((r) => r.replyMode === "ask");
+      const modes = gmailSignInModes(deps.routes.rows(userId), req.replies);
       const url = `${GOOGLE_AUTH_URL}?${new URLSearchParams({
         client_id: clientId,
         redirect_uri: back,
         response_type: "code",
-        scope: [GMAIL_SCOPE, ...(sends ? [GMAIL_SEND_SCOPE] : [])].join(" "),
+        scope: [GMAIL_SCOPE, ...[...modes].map((m) => SCOPE_OF[m])].join(" "),
         // Without consent Google gives no sign-in that lasts.
         access_type: "offline",
         prompt: "consent",
@@ -1090,10 +1120,27 @@ export function createGmailSupervisor(
     replyToOf: (userId, id) =>
       readNow(userId, (token) => google.replyToOf(token, id)),
 
-    async sender(userId) {
+    async draftIn(userId, threadId) {
+      let pageToken: string | undefined;
+      for (let page = 0; page < DRAFT_PAGES; page++) {
+        const found = await readNow(
+          userId,
+          (token) => google.listDrafts(token, pageToken),
+          LIST_DRAFTS_REQUESTS,
+        );
+        if (found === "gone" || found === "no_contact") return "no_contact";
+        const draft = found.drafts.find((d) => d.threadId === threadId);
+        if (draft) return draft.url === undefined ? {} : { url: draft.url };
+        pageToken = found.nextPageToken;
+        if (pageToken === undefined) break;
+      }
+      return null;
+    },
+
+    async sender(userId, mode) {
       const c = connections.get(userId);
       if (!c || !live(c)) return "no_contact";
-      if (isDead(c) || !canSend(c.account)) return "no_permission";
+      if (isDead(c) || !allows(c.account, mode)) return "no_permission";
       if (requestsToday(c) >= GMAIL_DAY_REQUESTS) return "no_contact";
       let access: GoogleTokens;
       try {
@@ -1107,18 +1154,18 @@ export function createGmailSupervisor(
         die(c, err.kind);
         return "no_permission";
       }
+      const once = async <T extends GmailReplyEnd | GmailDraftEnd>(
+        call: (accessToken: string) => Promise<T>,
+      ): Promise<T> => {
+        countRequests(c, 1);
+        const end = await call(access.accessToken);
+        if (end.end === "failed" && end.why === "token" && c.access === access)
+          c.access = null;
+        return end;
+      };
       return {
-        async send(args, opts) {
-          countRequests(c, 1);
-          const end = await google.reply(access.accessToken, args, opts);
-          if (
-            end.end === "failed" &&
-            end.why === "token" &&
-            c.access === access
-          )
-            c.access = null;
-          return end;
-        },
+        send: (args, opts) => once((token) => google.reply(token, args, opts)),
+        makeDraft: (args) => once((token) => google.createDraft(token, args)),
       };
     },
 

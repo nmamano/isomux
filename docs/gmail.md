@@ -20,16 +20,20 @@ If your office has no https address, the form asks for a Desktop key. After the 
 
 ## Replies
 
-Each row has **Replies**: **Read only**, or **Send from the Inbox**. For the second one, Google asks you to let Isomux send.
+Each row has **Replies**: **Read only**, **Drafts in Gmail** or **Send from the Inbox**. For the last two, Google asks you for a permission. The one for drafts cannot send.
 
-The agent then writes a reply, and you see its address and text in your Inbox. When you press **Send**, Google shows its own question there, and your answer sends the reply or stops it. If you choose one of Google's "Always allow" answers, Google keeps it for up to 90 days, also after you disconnect. Each reply still needs your Send.
+The agent then writes a reply, and you see its address and text in your Inbox.
 
-Google sends the reply, with two limits:
+**Drafts in Gmail:** press **Put in Gmail**, then open the draft with the link and send it there. An agent writes no new reply while a draft waits in that conversation, also one of yours.
+
+**Send from the Inbox:** when you press **Send**, Google shows its own question there, and your answer sends the reply or stops it. If you choose one of Google's "Always allow" answers, Google keeps it for up to 90 days, also after you disconnect. Each reply still needs your Send.
+
+Google makes the draft or sends the reply, with two limits:
 
 - The other person can see it as a new conversation.
 - A link in it opens a page of Google first.
 
-Google's permission to send stays when you go back to **Read only**. It ends when you disconnect Gmail.
+Google's permission stays when you go back to **Read only**. It ends when you disconnect Gmail.
 
 ## Pass emails on
 
@@ -47,4 +51,4 @@ Everyone who can open the agent's room can read the emails in its chat. The form
 
 ## Disconnect
 
-**Edit → Disconnect** deletes the key, your choices, the log lines and the emails that wait. Emails that agents already got stay in their chats, the summaries of those chats and old backups. Replies that agents wrote stay too, with the start of the email. One that waits in your Inbox can no longer go out.
+**Edit → Disconnect** deletes the key, your choices, the log lines and the emails that wait. Emails that agents already got stay in their chats, the summaries of those chats and old backups. Replies that agents wrote stay too, with the start of the email. One that waits in your Inbox can no longer go out. Drafts in Gmail stay there.

@@ -2059,6 +2059,8 @@ Coses que pots fer per ell:
   "integrations.messages.answer.draft": "Esborrany a la teva safata",
   "integrations.messages.answer.sent": "Respost pel seu compte",
   "integrations.messages.answer.approved": "Respost, ho vas aprovar",
+  "integrations.messages.answer.inGmail": "Vas posar la resposta a Gmail",
+  "integrations.messages.answer.maybeInGmail": "La resposta pot ser a Gmail",
   "integrations.messages.answer.unknown":
     "Pot ser que la resposta s'hagi enviat",
   "integrations.messages.reasonUntil": "{reason} fins a {time}",
@@ -2250,17 +2252,28 @@ Coses que pots fer per ell:
   "integrations.gmail.readOnly":
     "Google només permet a Isomux llegir. No pot enviar, canviar ni eliminar correus.",
   "integrations.gmail.replies": "Respostes",
+  "integrations.gmail.replies.draft": "Esborranys a Gmail",
   "integrations.gmail.replies.ask": "Enviar des de la safata d'entrada",
+  "integrations.gmail.replies.draftNote":
+    "L'agent escriu la resposta i tu la poses a Gmail des de la teva safata d'entrada. L'envies allà.",
   "integrations.gmail.replies.note":
-    "L'agent escriu la resposta i tu prems Send a la teva safata d'entrada. Després, Google t'ho pregunta una vegada més. L'altra persona pot veure la resposta com una conversa nova, i un enllaç que hi hagi obre primer una pàgina de Google.",
-  "integrations.gmail.replies.stays":
+    "L'agent escriu la resposta i tu prems Send a la teva safata d'entrada. Després, Google t'ho pregunta una vegada més.",
+  "integrations.gmail.replies.limits":
+    "L'altra persona pot veure la resposta com una conversa nova, i un enllaç que hi hagi obre primer una pàgina de Google.",
+  "integrations.gmail.replies.staysSend":
     "El permís de Google per enviar es manté fins que desconnectis Gmail.",
+  "integrations.gmail.replies.staysDraft":
+    "El permís de Google per crear esborranys es manté fins que desconnectis Gmail.",
   "integrations.gmail.replies.notGiven":
-    "Google no ha permès a Isomux enviar, i per això els agents només poden llegir. Torna-ho a provar i concedeix els dos permisos a la pàgina de Google.",
+    "Google no ha donat el permís, i per això els agents només poden llegir. Torna-ho a provar i marca cada casella a la pàgina de Google.",
   "integrations.gmail.replies.cannotSend":
-    "Les respostes no poden sortir: falta el permís de Google per enviar.",
+    "Els agents no poden respondre: falta el permís de Google.",
   "integrations.gmail.readAndSend":
     "Google permet a Isomux llegir i enviar. No pot canviar ni eliminar correus.",
+  "integrations.gmail.readAndDraft":
+    "Google permet a Isomux llegir i crear esborranys. No pot enviar, canviar ni eliminar correus.",
+  "integrations.gmail.readDraftAndSend":
+    "Google permet a Isomux llegir, crear esborranys i enviar. No pot canviar ni eliminar correus.",
   "integrations.gmail.step1": "Crea a Google una clau per a la teva bústia",
   "integrations.gmail.step1.web":
     "És gratuït. A la pàgina de Google, fes servir el compte d'aquesta bústia i tria Create a new project. Afegeix aquesta adreça de retorn, accepta les condicions i prem Continue.",
@@ -3629,6 +3642,8 @@ Coses que pots fer per ell:
   "asks.result.commandRun": "Executat des de la petició",
   "asks.result.answeredFirst":
     "{member} ha respost primer. La teva resposta no s'ha enviat.",
+  "asks.result.gmailDraft": "L'esborrany és a Gmail. Envia'l allà.",
+  "asks.result.gmailDraft.open": "Obre a Gmail",
   "asks.viewInInbox": "Mostra a la safata d'entrada",
   "asks.pinnedMissing": "No pots veure aquesta petició, o no existeix.",
   "asks.stillOpen": "Encara oberta",

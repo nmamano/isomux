@@ -88,19 +88,21 @@ export interface LogAnswer {
   place?: string;
   replyTo?: string;
   // draft: only on a row with no answer or a draft. sent and unknown replace
-  // any answer. approved: on the row that has the ask id, else on the row
-  // that replyTo names.
-  state: "draft" | "sent" | "approved" | "unknown";
+  // any answer. approved and in_gmail: on the row that has the ask id, else on
+  // the row that replyTo names.
+  state: MessageAnswer;
   askId?: string;
 }
 
-// A change of a draft's ask. It moves only between draft and unknown: sent and
-// approved are final. A removal clears only a draft. A reopened ask whose row
-// has no other answer shows its draft again.
+// A change of a draft's ask. It moves only between draft and unknown (toGmail:
+// maybe_in_gmail): sent, approved and in_gmail are final. A removal clears only
+// a draft. A reopened ask whose row has no other answer shows its draft again.
 export interface LogAskChange {
   askId: string;
   kind: "upserted" | "removed";
   mayHaveGoneOut: boolean;
+  // The ask puts its answer in Gmail as a draft, and sends nothing.
+  toGmail?: boolean;
 }
 
 // What a waiting row's agent waits for, read with the log.
@@ -404,10 +406,14 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
   }
 
   function answer(db: Database, a: LogAnswer): void {
-    if (a.state === "approved" && a.askId !== undefined) {
+    if (
+      (a.state === "approved" || a.state === "in_gmail") &&
+      a.askId !== undefined
+    ) {
       const changes = run(
         db,
-        "UPDATE message_log SET answer='approved' WHERE ask_id=?",
+        "UPDATE message_log SET answer=? WHERE ask_id=?",
+        a.state,
         a.askId,
       );
       if (changes > 0 || a.replyTo === undefined) return;
@@ -649,7 +655,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       write("an answer", (db) => answer(db, a));
     },
 
-    askChanged({ askId, kind, mayHaveGoneOut }) {
+    askChanged({ askId, kind, mayHaveGoneOut, toGmail }) {
       write("a draft's change", (db) => {
         // The row keeps the ask id of a draft that ended: the ask can come
         // back.
@@ -663,8 +669,9 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
           run(
             db,
             `UPDATE message_log SET answer=?
-             WHERE ask_id=? AND (answer IS NULL OR answer IN ('draft','unknown'))`,
-            mayHaveGoneOut ? "unknown" : "draft",
+             WHERE ask_id=? AND (answer IS NULL
+               OR answer IN ('draft','unknown','maybe_in_gmail'))`,
+            !mayHaveGoneOut ? "draft" : toGmail ? "maybe_in_gmail" : "unknown",
             askId,
           );
       });

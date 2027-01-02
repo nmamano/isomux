@@ -10,6 +10,7 @@
 
 import type { Dispatch } from "react";
 import type {
+  AskDraftedRes,
   AskQuestionRes,
   AskRewriteReq,
 } from "../shared/contract-shapes.ts";
@@ -62,9 +63,9 @@ export async function sendAskAnswer(
   if (onTheirWay.has(id)) return false;
   onTheirWay.add(id);
   let failure: { err: unknown } | null = null;
-  let asksBack = false;
+  let end: AnswerEnd;
   try {
-    asksBack = await postUntilAnswered(answer, opts?.keepalive === true, () =>
+    end = await postUntilAnswered(answer, opts?.keepalive === true, () =>
       dispatch({ type: "ask_answered", id, phase: "waiting" }),
     );
   } catch (err) {
@@ -73,11 +74,22 @@ export async function sendAskAnswer(
   onTheirWay.delete(id);
 
   if (!failure) {
+    const asksBack = end?.status === "question";
     dispatch(
       answer.staysOpen || asksBack
         ? { type: "ask_answer_taken", id }
         : { type: "ask_removed", id },
     );
+    if (end?.status === "drafted")
+      dispatch({
+        type: "ask_result_shown",
+        askId: id,
+        result: {
+          kind: "gmail-draft",
+          agentId,
+          ...(end.url === undefined ? {} : { url: end.url }),
+        },
+      });
     return !asksBack;
   }
   const { err } = failure;
@@ -105,14 +117,17 @@ export async function sendAskAnswer(
   return false;
 }
 
+// What the office answers with, beside 204: a question of the draft's app, or a
+// draft in Gmail.
+type AnswerEnd = AskQuestionRes | AskDraftedRes | undefined;
+
 // Posts the try until the office answers it: with its error, that is thrown.
-// True: with a question of the draft's app.
 // `onNoAnswer` runs after each try that got no answer and is not the last one.
 async function postUntilAnswered(
   { askId, kind, body }: AskAnswerTry,
   keepalive: boolean,
   onNoAnswer: () => void,
-): Promise<boolean> {
+): Promise<AnswerEnd> {
   const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
   let outlivesPage = keepalive && bytes <= KEEPALIVE_MAX_BYTES;
   // What the network or the page coming back does now: it cuts the wait, or
@@ -135,7 +150,7 @@ async function postUntilAnswered(
         request.abort();
       };
       try {
-        const res = await apiFetch<AskQuestionRes | undefined>(
+        return await apiFetch<AnswerEnd>(
           "POST",
           `/api/asks/${askId}/${kind}`,
           body,
@@ -144,7 +159,6 @@ async function postUntilAnswered(
             ...(outlivesPage ? { keepalive: true } : {}),
           },
         );
-        return res?.status === "question";
       } catch (err) {
         outlivesPage = false;
         if (replaced && !(err instanceof ApiError)) continue;

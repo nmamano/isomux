@@ -1,7 +1,8 @@
 // Gmail as a source on the Messages page: a member connects one mailbox with
 // their own Google key, and the office reads it every few minutes through
 // Google's Gmail MCP server (server/gmail/). On a route that the member set to
-// "ask", its agent can draft an answer, which goes out with the member's Send.
+// "draft" or "ask", its agent can write an answer, and nothing leaves without
+// the member.
 // Design: internal-docs/gmail-source-design.md.
 
 // Gmail's id among the messaging apps (shared/messaging.ts), and its source in
@@ -18,10 +19,17 @@ export const GMAIL_EMAIL_MAX_CHARS = 8_000;
 export const GMAIL_DELIVERY_MAX_CHARS = 40_000;
 
 // What the agent of a route can do with an email it got:
-//   read - nothing
-//   ask  - draft an answer, which waits in the member's Inbox for their Send
-export const GMAIL_REPLY_MODES = ["read", "ask"] as const;
+//   read  - nothing
+//   draft - write an answer, which the member puts in Gmail from their Inbox,
+//           as a draft that they send there
+//   ask   - write an answer, which waits in the member's Inbox for their Send
+export const GMAIL_REPLY_MODES = ["read", "draft", "ask"] as const;
 export type GmailReplyMode = (typeof GMAIL_REPLY_MODES)[number];
+// The modes that need a permission of Google on top of reading.
+export type GmailWriteMode = Exclude<GmailReplyMode, "read">;
+export const GMAIL_WRITE_MODES = GMAIL_REPLY_MODES.filter(
+  (mode) => mode !== "read",
+);
 // The most characters of an agent's answer.
 export const GMAIL_REPLY_MAX_CHARS = 8_000;
 
@@ -63,6 +71,9 @@ export interface GmailStatus {
   keyType: GmailKeyType;
   // Google gave the permission to send. Without it an "ask" route sends nothing.
   canSend: boolean;
+  // Google gave the permission to make drafts: a "draft" route needs it. It
+  // cannot send, and canSend makes no drafts.
+  canDraft: boolean;
   status: GmailState;
   lastCheckAt?: number;
   // When the newest email arrived, also of one with no route.
@@ -82,10 +93,36 @@ export interface GmailSignInReq {
   clientId?: string;
   clientSecret?: string;
   keyType?: GmailKeyType;
-  // Ask Google for the permission to send too. With routeId, that route is set
-  // to "ask" when Google gave it. Without `replies`, the sign-in asks for what
-  // the stored routes need.
-  replies?: { mode: "ask"; routeId?: string };
+  // Ask Google for the permission of this mode too. With routeId, that route is
+  // set to the mode when Google gave it. Without `replies`, the sign-in asks for
+  // what the stored routes need.
+  replies?: { mode: GmailWriteMode; routeId?: string };
+}
+
+// Whether the sign-in of this mailbox lets a route work in this mode.
+export function gmailAllows(
+  status: Pick<GmailStatus, "canSend" | "canDraft">,
+  mode: GmailReplyMode,
+): boolean {
+  const allowed = {
+    read: true,
+    draft: status.canDraft,
+    ask: status.canSend,
+  } satisfies Record<GmailReplyMode, boolean>;
+  return allowed[mode];
+}
+
+// The modes whose permissions a sign-in asks Google for, beside reading: the
+// request's, and those of the stored routes. The request's own route counts
+// with its new mode only.
+export function gmailSignInModes(
+  routes: readonly Pick<GmailRoute, "id" | "replyMode">[],
+  replies?: GmailSignInReq["replies"],
+): ReadonlySet<GmailWriteMode> {
+  const modes = new Set<GmailWriteMode>(replies ? [replies.mode] : []);
+  for (const { id, replyMode = "read" } of routes)
+    if (replyMode !== "read" && id !== replies?.routeId) modes.add(replyMode);
+  return modes;
 }
 
 // url: Google's sign-in page for the member's browser. redirectUri: the return

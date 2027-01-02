@@ -2060,6 +2060,9 @@ Cosas que puedes hacer por él:
   "integrations.messages.answer.draft": "Borrador en tu bandeja",
   "integrations.messages.answer.sent": "Respondido por su cuenta",
   "integrations.messages.answer.approved": "Respondido, lo aprobaste",
+  "integrations.messages.answer.inGmail": "Pusiste la respuesta en Gmail",
+  "integrations.messages.answer.maybeInGmail":
+    "La respuesta puede estar en Gmail",
   "integrations.messages.answer.unknown":
     "Puede que la respuesta se haya enviado",
   "integrations.messages.reasonUntil": "{reason} hasta {time}",
@@ -2248,17 +2251,28 @@ Cosas que puedes hacer por él:
   "integrations.gmail.readOnly":
     "Google solo permite a Isomux leer. No puede enviar, cambiar ni eliminar correos.",
   "integrations.gmail.replies": "Respuestas",
+  "integrations.gmail.replies.draft": "Borradores en Gmail",
   "integrations.gmail.replies.ask": "Enviar desde la bandeja de entrada",
+  "integrations.gmail.replies.draftNote":
+    "El agente escribe la respuesta y tú la pones en Gmail desde tu bandeja de entrada. La envías allí.",
   "integrations.gmail.replies.note":
-    "El agente escribe la respuesta y tú pulsas Send en tu bandeja de entrada. Después, Google te pregunta una vez más. La otra persona puede ver la respuesta como una conversación nueva, y un enlace en ella abre primero una página de Google.",
-  "integrations.gmail.replies.stays":
+    "El agente escribe la respuesta y tú pulsas Send en tu bandeja de entrada. Después, Google te pregunta una vez más.",
+  "integrations.gmail.replies.limits":
+    "La otra persona puede ver la respuesta como una conversación nueva, y un enlace en ella abre primero una página de Google.",
+  "integrations.gmail.replies.staysSend":
     "El permiso de Google para enviar se mantiene hasta que desconectes Gmail.",
+  "integrations.gmail.replies.staysDraft":
+    "El permiso de Google para crear borradores se mantiene hasta que desconectes Gmail.",
   "integrations.gmail.replies.notGiven":
-    "Google no permitió a Isomux enviar, así que los agentes solo pueden leer. Inténtalo de nuevo y concede los dos permisos en la página de Google.",
+    "Google no dio el permiso, así que los agentes solo pueden leer. Inténtalo de nuevo y marca cada casilla en la página de Google.",
   "integrations.gmail.replies.cannotSend":
-    "Las respuestas no pueden salir: falta el permiso de Google para enviar.",
+    "Los agentes no pueden responder: falta el permiso de Google.",
   "integrations.gmail.readAndSend":
     "Google permite a Isomux leer y enviar. No puede cambiar ni eliminar correos.",
+  "integrations.gmail.readAndDraft":
+    "Google permite a Isomux leer y crear borradores. No puede enviar, cambiar ni eliminar correos.",
+  "integrations.gmail.readDraftAndSend":
+    "Google permite a Isomux leer, crear borradores y enviar. No puede cambiar ni eliminar correos.",
   "integrations.gmail.step1": "Crea en Google una clave para tu buzón",
   "integrations.gmail.step1.web":
     "Es gratis. En la página de Google, usa la cuenta de este buzón y elige Create a new project. Añade esta dirección de retorno, acepta las condiciones y pulsa Continue.",
@@ -3626,6 +3640,8 @@ Cosas que puedes hacer por él:
   "asks.result.commandRun": "Ejecutado desde la petición",
   "asks.result.answeredFirst":
     "{member} respondió primero. Tu respuesta no se envió.",
+  "asks.result.gmailDraft": "El borrador está en Gmail. Envíalo allí.",
+  "asks.result.gmailDraft.open": "Abrir en Gmail",
   "asks.viewInInbox": "Ver en la bandeja de entrada",
   "asks.pinnedMissing": "No puedes ver esta petición, o no existe.",
   "asks.stillOpen": "Sigue abierta",

@@ -10,10 +10,12 @@ import { useAppState } from "../store.tsx";
 import { useClipboardCopy } from "../components/CopyButton.tsx";
 import { noTranslate } from "../no-translate.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import type {
-  GmailKeyType,
-  GmailReplyMode,
-  GmailStatus,
+import {
+  gmailAllows,
+  gmailSignInModes,
+  type GmailKeyType,
+  type GmailStatus,
+  type GmailWriteMode,
 } from "../../shared/gmail.ts";
 import {
   EMAIL_PICKS,
@@ -338,15 +340,15 @@ function KeyStepsFields({ steps }: { steps: KeySteps }) {
 // The foot of both forms: what Google allows, Cancel and the sign-in.
 function SignInFoot({
   ready,
-  replies,
+  modes,
   signIn,
   onCancel,
   onSignIn,
   connected,
 }: {
   ready: boolean;
-  // What the sign-in asks Google for.
-  replies: GmailReplyMode;
+  // What the sign-in asks Google for, beside reading.
+  modes: ReadonlySet<GmailWriteMode>;
   signIn: GmailSignIn;
   onCancel: () => void;
   onSignIn: () => void;
@@ -374,7 +376,7 @@ function SignInFoot({
         <span
           style={{ ...hintText, flex: isMobile ? "1 1 100%" : 1, minWidth: 0 }}
         >
-          <GoogleAsks replies={replies} />
+          <GoogleAsks modes={modes} />
         </span>
         <Btn disabled={busy} onClick={onCancel} data-gmail-connect-cancel="">
           {t("common.cancel")}
@@ -483,7 +485,7 @@ export function GmailReadersForm({
   // Why the last save did not work.
   failure: SaveFailure | null;
   onSave: (choice: GmailChoice) => void;
-  // A sign-in for the permission to send begins, and ended well.
+  // A sign-in for the permission of a mode begins, and ended well.
   onSignIn: () => void;
   onSignedIn: (choice: GmailChoice) => Promise<void>;
 }) {
@@ -495,9 +497,11 @@ export function GmailReadersForm({
   // The sign-in comes first: it can switch one route, and these can be two.
   // The route form has its own.
   const toSend =
-    readers.replies === "ask" &&
+    readers.replies !== "read" &&
     readers.emails !== "chosen" &&
-    (!gmailStatus?.canSend || failure === "no_permission");
+    (!gmailStatus ||
+      !gmailAllows(gmailStatus, readers.replies) ||
+      failure === "no_permission");
   return (
     <ReadersStep readers={readers} alone>
       <div
@@ -568,7 +572,10 @@ export function GmailConnectForm({
       <ReadersStep readers={readers} />
       <SignInFoot
         ready={key !== null && choice !== null}
-        replies={readers.replies}
+        modes={gmailSignInModes(
+          [],
+          readers.replies === "read" ? undefined : { mode: readers.replies },
+        )}
         signIn={signIn}
         onCancel={onCancel}
         onSignIn={() => {
@@ -584,13 +591,13 @@ export function GmailConnectForm({
 
 // Steps 1 and 2, for a mailbox that is there: its routes stay.
 export function GmailNewKeyForm({
-  replies,
+  modes,
   signIn,
   onCancel,
   onConnected,
 }: {
   // What the stored routes need.
-  replies: GmailReplyMode;
+  modes: ReadonlySet<GmailWriteMode>;
   signIn: GmailSignIn;
   onCancel: () => void;
   onConnected: () => Promise<void>;
@@ -612,7 +619,7 @@ export function GmailNewKeyForm({
       <KeyStepsFields steps={steps} />
       <SignInFoot
         ready={key !== null}
-        replies={replies}
+        modes={modes}
         signIn={signIn}
         onCancel={onCancel}
         onSignIn={() => {

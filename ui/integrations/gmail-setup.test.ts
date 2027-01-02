@@ -287,7 +287,13 @@ describe("the note", () => {
   });
 
   it("gives the member the whole choice back, once", () => {
-    for (const choice of [CHOICE, AGENT, "replies"] as const) {
+    for (const choice of [
+      CHOICE,
+      { ...CHOICE, replies: "draft" },
+      AGENT,
+      { replies: "ask" },
+      { replies: "draft" },
+    ] as const) {
       writeGmailNote("u1", choice);
       expect(takeGmailNote("u1")).toEqual(choice);
       expect(takeGmailNote("u1")).toBeNull();
@@ -304,6 +310,13 @@ describe("the note", () => {
         { ...CHOICE, replies: "read" },
       ]);
     }
+  });
+
+  it("from before there were drafts reads as the permission to send, and a mode that is none as no note", () => {
+    writeGmailNote("u1", "replies" as unknown as GmailChoice);
+    expect(takeGmailNote("u1")).toEqual({ replies: "ask" });
+    writeGmailNote("u1", { replies: "read" } as unknown as GmailChoice);
+    expect(takeGmailNote("u1")).toBeNull();
   });
 
   // The tab outlives a sign-out.

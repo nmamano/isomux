@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gmailAllows } from "../../shared/gmail.ts";
 import type {
   GmailKeyType,
   GmailMatch,
@@ -110,7 +111,10 @@ export class GmailBench {
             },
       isOfficeOwner: () => false,
       memberReachesAgentRoom: () => true,
-      canSend: (userId) => this.supervisor.status(userId)?.canSend === true,
+      allows: (userId, mode) => {
+        const status = this.supervisor.status(userId);
+        return status !== null && gmailAllows(status, mode);
+      },
       onChange: () => {},
     });
     this.supervisor = this.build();
@@ -141,8 +145,7 @@ export class GmailBench {
         rows: (userId) => this.routes.rows(userId),
         check: (userId, route) => this.routes.check(userId, route),
         labelsNow: (userId, labels) => this.routes.labelsNow(userId, labels),
-        allowReplies: (userId, routeId) =>
-          this.routes.allowReplies(userId, routeId),
+        allowReplies: (...a) => this.routes.allowReplies(...a),
       },
       log: () => ({
         waiting: () => {},

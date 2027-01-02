@@ -5,8 +5,10 @@
 // keeps it. A link for another member says to send it to them, by name (Nil,
 // 2026-11-05: a member, not an invitee); the member's own link does not. Part 5: what a storage
 // prune or compress did, in the page's words: the member's only receipt.
-// Task c3b91695: the output of the commands whose Run closed the ask.
+// Task c3b91695: the output of the commands whose Run closed the ask. Task
+// 1afcdfba: the way to an answer that is a draft in Gmail now.
 
+import type { CSSProperties } from "react";
 import { useDispatch, type AskResult } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { MintedSecretBox, MintedUrlBox } from "../components/access-shared.tsx";
@@ -27,6 +29,16 @@ export function AskResultCard({
   const { t, tn, rich, language } = useI18n();
   const dispatch = useDispatch();
   const size = (bytes: number) => sizeText(language, t, bytes);
+  const button: CSSProperties = {
+    padding: isMobile ? "7px 12px" : "4px 12px",
+    borderRadius: 6,
+    border: "1px solid var(--border-medium)",
+    background: "var(--btn-surface)",
+    color: "var(--text-primary)",
+    fontSize: 12,
+    lineHeight: 1.5,
+    cursor: "pointer",
+  };
   const muted = { color: "var(--text-muted)", fontSize: isMobile ? 12 : 11 };
 
   function body() {
@@ -91,6 +103,8 @@ export function AskResultCard({
             })}
           </div>
         );
+      case "gmail-draft":
+        return <div>{t("asks.result.gmailDraft")}</div>;
       case "command-run":
         return (
           <>
@@ -167,23 +181,34 @@ export function AskResultCard({
       }}
     >
       {body()}
-      <button
-        type="button"
-        data-ask-result-close=""
-        onClick={() => dispatch({ type: "ask_result_closed", askId })}
-        style={{
-          marginTop: 8,
-          padding: isMobile ? "7px 12px" : "4px 12px",
-          borderRadius: 6,
-          border: "1px solid var(--border-medium)",
-          background: "var(--btn-surface)",
-          color: "var(--text-primary)",
-          fontSize: 12,
-          cursor: "pointer",
-        }}
-      >
-        {t("common.close")}
-      </button>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+        {result.kind === "gmail-draft" && result.url && (
+          <a
+            href={result.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-gmail-draft-link=""
+            style={{
+              ...button,
+              border: "1px solid var(--accent-text)",
+              background: "var(--accent-text)",
+              color: "var(--bg-base)",
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            {t("asks.result.gmailDraft.open")}
+          </a>
+        )}
+        <button
+          type="button"
+          data-ask-result-close=""
+          onClick={() => dispatch({ type: "ask_result_closed", askId })}
+          style={button}
+        >
+          {t("common.close")}
+        </button>
+      </div>
     </div>
   );
 }

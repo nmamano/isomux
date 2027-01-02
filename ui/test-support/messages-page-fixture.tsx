@@ -119,6 +119,7 @@ export const mailbox = (over: Partial<GmailStatus> = {}): GmailStatus => ({
   connectedAt: 1,
   keyType: "web",
   canSend: false,
+  canDraft: false,
   status: { state: "connected" },
   others: 0,
   ...over,
@@ -175,7 +176,7 @@ export interface FakeOffice {
   gmRoutes: GmailRoute[];
   gmLabels: GmailLabel[];
   gmSetup: GmailSetup;
-  // The next sign-in that ends here gets the permission to send.
+  // The next sign-in that ends here gets the permission that it is for.
   gmGives: boolean;
   sources: MessageSourcesResult;
   // The answer to one read of the log.
@@ -263,13 +264,17 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
       case "POST /api/gmail/sign-in":
         return { url: GOOGLE_SIGN_IN, redirectUri: o.gmSetup.redirectUri };
       case "POST /api/gmail/sign-in/finish": {
-        o.gmail = mailbox({ keyType: "desktop", canSend: o.gmGives });
         const begun = o.calls.findLast((c) => c.path === "/api/gmail/sign-in")
           ?.body as GmailSignInReq | undefined;
-        const wanted = begun?.replies?.routeId;
-        if (o.gmGives)
+        const { mode, routeId } = begun?.replies ?? {};
+        o.gmail = mailbox({
+          keyType: "desktop",
+          canSend: o.gmGives && mode === "ask",
+          canDraft: o.gmGives && mode === "draft",
+        });
+        if (o.gmGives && mode)
           o.gmRoutes = o.gmRoutes.map((r) =>
-            r.id === wanted ? { ...r, replyMode: "ask" } : r,
+            r.id === routeId ? { ...r, replyMode: mode } : r,
           );
         return o.gmail;
       }
@@ -287,12 +292,15 @@ export function fakeOffice(over: Partial<FakeOffice> = {}): FakeOffice {
         (o as unknown as Record<string, unknown>)[key] = next;
       };
       if (method === "GET" && !id) return rows;
-      // As the server: a route gets "ask" only with the permission to send.
+      // As the server: a route gets a mode only with its permission.
+      const mode =
+        app === "gmail"
+          ? (body as GmailRouteUpdateReq | undefined)?.replyMode
+          : undefined;
       if (
-        app === "gmail" &&
-        (body as GmailRouteUpdateReq | undefined)?.replyMode === "ask" &&
-        !o.gmail?.canSend &&
-        o.gmRoutes.find((r) => r.id === id)?.replyMode !== "ask"
+        ((mode === "ask" && !o.gmail?.canSend) ||
+          (mode === "draft" && !o.gmail?.canDraft)) &&
+        o.gmRoutes.find((r) => r.id === id)?.replyMode !== mode
       )
         throw new ApiError(409, "gmail_no_permission", "no");
       if (method === "POST" && !id) {

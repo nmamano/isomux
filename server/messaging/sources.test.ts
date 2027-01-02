@@ -341,6 +341,7 @@ describe("the member's message sources", () => {
       connectedAt: 1,
       keyType: "web",
       canSend: false,
+      canDraft: false,
       status: { state: "connected" },
       others: 0,
     };

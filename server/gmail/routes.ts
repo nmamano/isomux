@@ -18,6 +18,7 @@ import {
   type GmailRouteCreateReq,
   type GmailRouteProblem,
   type GmailRouteUpdateReq,
+  type GmailWriteMode,
 } from "../../shared/gmail.ts";
 import { normaliseWhatsAppRouteName } from "../../shared/whatsapp.ts";
 import {
@@ -37,8 +38,8 @@ export interface GmailRoutesDeps {
   agentsRestored?(): boolean;
   isOfficeOwner(userId: string): boolean;
   memberReachesAgentRoom(userId: string, agentId: string): boolean;
-  // Whether Google gave the permission to send for the member's mailbox.
-  canSend(userId: string): boolean;
+  // Whether Google gave the permission of this mode for the member's mailbox.
+  allows(userId: string, mode: GmailWriteMode): boolean;
   onChange(userId: string): void;
 }
 
@@ -48,7 +49,7 @@ export type GmailRouteResult =
       ok: false;
       status: 400 | 404 | 409 | 500;
       error: string;
-      // "ask" without the permission to send.
+      // A mode without Google's permission for it.
       noPermission?: true;
     };
 
@@ -57,7 +58,7 @@ export interface GmailRoutes {
   // As stored, with no check of the agents.
   rows(userId: string): GmailRoute[];
   // 409 for a match that another route has, for a member with no mailbox, and
-  // for "ask" without the permission to send.
+  // for a mode without Google's permission for it.
   create(userId: string, req: GmailRouteCreateReq): GmailRouteResult;
   update(
     userId: string,
@@ -75,9 +76,9 @@ export interface GmailRoutes {
     userId: string,
     route: GmailRoute,
   ): GmailRouteProblem | null | PolicyFailure;
-  // Sets the route to "ask" after a sign-in that gave the permission. A route
-  // that is gone or dead stays as it is.
-  allowReplies(userId: string, routeId: string): void;
+  // Sets the route to this mode after a sign-in that gave the permission. A
+  // route that is gone or dead stays as it is.
+  allowReplies(userId: string, routeId: string, mode: GmailWriteMode): void;
   checkAgent(agentId: string): void;
   checkMember(userId: string): void;
   checkAll(): void;
@@ -185,28 +186,29 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
   const badReplyMode = {
     ok: false,
     status: 400,
-    error: "replyMode must be read or ask",
+    error: `replyMode must be one of: ${GMAIL_REPLY_MODES.join(", ")}`,
   } as const;
   const noPermission = {
     ok: false,
     status: 409,
     error:
-      "Google has not given the permission to send: the member signs in with Google for it in the route's form",
+      "Google has not given the permission for this replyMode: the member signs in with Google for it in the route's form",
     noPermission: true,
   } as const;
 
   // The route with another reply mode, or why it cannot have it. "read" is
-  // stored as no field. A route that is on "ask" keeps it without the
+  // stored as no field. A route keeps the mode that it has without the
   // permission.
   function withReplyMode(
     userId: string,
     { replyMode: now, ...route }: GmailRoute,
     wanted: unknown,
   ): GmailRoute | typeof badReplyMode | typeof noPermission {
-    if (!GMAIL_REPLY_MODES.some((mode) => mode === wanted)) return badReplyMode;
-    if (wanted === "read") return route;
-    if (now !== "ask" && !deps.canSend(userId)) return noPermission;
-    return { ...route, replyMode: "ask" };
+    const mode = GMAIL_REPLY_MODES.find((m) => m === wanted);
+    if (!mode) return badReplyMode;
+    if (mode === "read") return route;
+    if (mode !== now && !deps.allows(userId, mode)) return noPermission;
+    return { ...route, replyMode: mode };
   }
 
   const routes: GmailRoutes = {
@@ -313,7 +315,7 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
           .filter(
             (r) =>
               r.agentId === agentId &&
-              (opts?.readOnly || r.replyMode === "ask") &&
+              (opts?.readOnly || (r.replyMode ?? "read") !== "read") &&
               !r.dead &&
               routes.check(userId, r) === null,
           )
@@ -336,11 +338,11 @@ export function createGmailRoutes(deps: GmailRoutesDeps): GmailRoutes {
       return problem;
     },
 
-    allowReplies(userId, routeId) {
+    allowReplies(userId, routeId, mode) {
       const all = rows(userId);
       const route = all.find((r) => r.id === routeId);
       if (!route || route.dead || routes.check(userId, route) !== null) return;
-      const next = withReplyMode(userId, route, "ask");
+      const next = withReplyMode(userId, route, mode);
       if ("ok" in next) return;
       save(
         userId,

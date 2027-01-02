@@ -1,7 +1,8 @@
 // Gmail on the Messages page (task 1afcdfba): the member connects their
 // mailbox with their own Google key, and sends its new email to their agents
-// by tab, sender or label. On a route that the member sets to "ask", the agent
-// can draft an answer, which they send from the Inbox. Only the viewer's own.
+// by tab, sender or label. On a route that the member sets to "draft" or "ask",
+// the agent can write an answer, which the member puts in Gmail as a draft, or
+// sends, from the Inbox. Only the viewer's own.
 //
 // The key lives only in the connect form's own state, until its sign-in ends
 // or the page leaves for Google: never in the store, the held layout, the note
@@ -23,20 +24,24 @@
 //   data-gmail-readers               who can open the agent's chat: the names
 //   data-gmail-shell-warning         the picked agent has a shell
 //   data-gmail-no-model              the login has no model for the new agent
-//   name="gmailReplies"              step 3 and the route form: read | ask
-//   data-gmail-send-note             while "ask" is picked: what a Send needs,
-//                                    and the two limits of Google's tool
-//   data-gmail-permission-stays      a route goes from "ask" to "read": Google's
-//                                    permission stays
+//   name="gmailReplies"              step 3 and the route form: read | draft |
+//                                    ask
+//   data-gmail-draft-note            while "draft" is picked: what the member
+//                                    does with the answer
+//   data-gmail-send-note             while "ask" is picked: what a Send needs
+//   data-gmail-reply-limits          with both: the limits of Google's tools
+//   data-gmail-permission-stays=<draft|ask>   the route leaves this mode, and
+//                                    Google's permission for it stays
 //   data-gmail-sign-in-to-send       instead of Save, Add or data-gmail-save:
-//                                    "ask" is picked, and Google has not given
-//                                    the permission to send. Under the form, a
+//                                    "draft" or "ask" is picked, and Google has
+//                                    not given its permission. Under the form, a
 //                                    Desktop key has the same paste field as
 //                                    the connect form.
-//   data-gmail-no-permission         a sign-in to send came back without it
-//   data-gmail-cannot-send=<id>      a route on "ask" without the permission,
-//                                    with data-gmail-sign-in-to-send
-//   data-gmail-asks-google=<read|ask>   beside the sign-in: what it asks for
+//   data-gmail-no-permission         a sign-in for a mode came back without it
+//   data-gmail-cannot-send=<id>      a route on "draft" or "ask" without the
+//                                    permission, with data-gmail-sign-in-to-send
+//   data-gmail-asks-google=<read|draft|ask|draft ask>   beside the sign-in:
+//                                    what it asks for
 //   data-gmail-connect               Sign in with Google
 //   data-gmail-connect-cancel        closes the form
 //   data-gmail-sign-in-link          Google's sign-in, for a Desktop key
@@ -75,14 +80,17 @@ import { dataList } from "../components/Data.tsx";
 import { getGmailLayout, setGmailLayout } from "../device-settings.ts";
 import {
   GMAIL_APP,
+  gmailAllows,
+  gmailSignInModes,
   type GmailHeldBack,
   type GmailMatch,
+  type GmailReplyMode,
   type GmailRoute,
   type GmailSignInError,
   type GmailStatus,
+  type GmailWriteMode,
 } from "../../shared/gmail.ts";
 import {
-  repliesOf,
   saveGmailChoice,
   takeGmailNote,
   type EmailPick,
@@ -91,7 +99,7 @@ import {
 } from "./gmail-setup.ts";
 import { useSaveCalls, type MadeAgent } from "./gmail-agent.tsx";
 import { GmailSignInFailure, useGmailSignIn } from "./gmail-sign-in.tsx";
-import { CannotSend, NoPermission } from "./gmail-replies.tsx";
+import { CannotSend, NoPermission, REPLIES_LABEL } from "./gmail-replies.tsx";
 import {
   GmailConnectForm,
   GmailNewKeyForm,
@@ -137,9 +145,9 @@ type LastStep =
   | { step: "rest"; choice?: GmailChoice; failure?: SaveFailure }
   // Back from Google: the note waits for the session, which says whose it is.
   | { step: "back" }
-  // Waits until the server gave the mailbox and its routes. `toSend`: the
-  // sign-in asked for the permission to send.
-  | { step: "due"; choice: GmailChoice | null; toSend: boolean }
+  // Waits until the server gave the mailbox and its routes. `replies`: the
+  // mode whose permission the sign-in was for, or "read".
+  | { step: "due"; choice: GmailChoice | null; replies: GmailReplyMode }
   | { step: "saving" };
 
 export function GmailSection({
@@ -168,15 +176,17 @@ export function GmailSection({
   const mayMake = useCan("agentManagement", "write");
   const [held] = useState(getGmailLayout);
   const list = routes.value;
-  // A sign-in asked for the permission to send and came back without it.
-  const [notGiven, setNotGiven] = useState(false);
+  // A sign-in was for the permission of this mode and came back without it.
+  const [notGiven, setNotGiven] = useState<GmailWriteMode | null>(null);
+  const sayIfNotGiven = (now: GmailStatus, mode: GmailReplyMode) =>
+    setNotGiven(mode === "read" || gmailAllows(now, mode) ? null : mode);
   const beginSignIn = () => {
     endBack();
-    setNotGiven(false);
+    setNotGiven(null);
   };
-  const signedInToSend = async (now: GmailStatus) => {
+  const signedInForMode = async (now: GmailStatus, mode: GmailWriteMode) => {
     await routes.read();
-    setNotGiven(!now.canSend);
+    sayIfNotGiven(now, mode);
   };
   const signIn = useGmailSignIn(beginSignIn);
   // The connect form, with the choice that it starts on.
@@ -226,7 +236,8 @@ export function GmailSection({
         routes: wanted,
         names: agents.map((a) => a.name),
         // Without the permission the agent can only read, as the page says.
-        replyMode: gmail?.canSend ? choice.replies : "read",
+        replyMode:
+          gmail && gmailAllows(gmail, choice.replies) ? choice.replies : "read",
       },
       calls,
     );
@@ -263,17 +274,16 @@ export function GmailSection({
       const note = takeGmailNote(userId);
       setLast({
         step: "due",
-        choice: note === "replies" ? null : note,
+        choice: note && "emails" in note ? note : null,
         // A sign-in that failed says why by itself.
-        toSend:
-          (note === "replies" || note?.replies === "ask") && back === "ok",
+        replies: (back === "ok" && note?.replies) || "read",
       });
     }
   }, [last, userId, back]);
 
   useEffect(() => {
     if (last.step !== "due" || gmail === undefined) return;
-    const { choice, toSend } = last;
+    const { choice, replies } = last;
     if (gmail === null) {
       setLast({ step: "rest" });
       // The form again, under the reason.
@@ -283,7 +293,7 @@ export function GmailSection({
     }
     // No rooms: the office has not come yet.
     if (list === null || routes.failed || rooms.length === 0) return;
-    if (toSend) setNotGiven(!gmail.canSend);
+    if (replies !== "read") sayIfNotGiven(gmail, replies);
     const agent = choice?.agent;
     const there =
       agent?.kind === "new"
@@ -328,7 +338,7 @@ export function GmailSection({
           </div>
         </SourceChats>
       )}
-      {notGiven && gmail && !gmail.canSend && (
+      {notGiven && gmail && !gmailAllows(gmail, notGiven) && (
         <SourceChats>
           <div style={{ paddingBottom: 10 }}>
             <NoPermission />
@@ -371,16 +381,17 @@ export function GmailSection({
             open={open}
             setOpen={setOpen}
             saving={saving}
-            below={(r) =>
-              r.replyMode === "ask" &&
-              !r.dead &&
-              !gmail.canSend &&
+            below={({ id, dead, replyMode: mode = "read" }) =>
+              mode !== "read" &&
+              !dead &&
+              !gmailAllows(gmail, mode) &&
               gmail.status.state === "connected" && (
                 <CannotSend
-                  routeId={r.id}
+                  routeId={id}
+                  mode={mode}
                   write={write}
                   onSignIn={beginSignIn}
-                  onSignedIn={signedInToSend}
+                  onSignedIn={signedInForMode}
                 />
               )
             }
@@ -394,7 +405,7 @@ export function GmailSection({
                 calls={calls}
                 reload={routes.read}
                 onSignIn={beginSignIn}
-                onSignedIn={signedInToSend}
+                onSignedIn={signedInForMode}
                 onClose={() => {
                   setDraft(null);
                   setOpen(null);
@@ -414,7 +425,7 @@ export function GmailSection({
                   onSignIn={beginSignIn}
                   onSignedIn={async (choice) => {
                     await routes.read();
-                    setLast({ step: "due", choice, toSend: true });
+                    setLast({ step: "due", choice, replies: choice.replies });
                   }}
                 />
               ) : null
@@ -495,7 +506,7 @@ export function GmailSection({
                 setLast({
                   step: "due",
                   choice,
-                  toSend: choice.replies === "ask",
+                  replies: choice.replies,
                 });
               }}
             />
@@ -551,7 +562,7 @@ function Manage({
     return (
       <div style={full}>
         <GmailNewKeyForm
-          replies={repliesOf(routes.value)}
+          modes={gmailSignInModes(routes.value ?? [])}
           signIn={signIn}
           onCancel={() => {
             signIn.reset();
@@ -582,7 +593,7 @@ function Manage({
               agents: dataList(names),
             })}
         {sentenceGap(language)}
-        {repliesOf(routes.value) === "ask" && (
+        {gmailSignInModes(routes.value ?? []).size > 0 && (
           <>
             {t("integrations.gmail.disconnect.replies")}
             {sentenceGap(language)}
@@ -681,8 +692,8 @@ function Routes({
               agent: agents.find((a) => a.id === r.agentId)?.name ?? null,
               more: [takes(r.match)],
               right: "read",
-              ...(r.replyMode === "ask"
-                ? { rightText: t("integrations.gmail.replies.ask") }
+              ...(r.replyMode
+                ? { rightText: t(REPLIES_LABEL[r.replyMode]) }
                 : {}),
               dead: r.dead,
             }}

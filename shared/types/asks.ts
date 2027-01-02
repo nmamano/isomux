@@ -230,6 +230,29 @@ export interface GmailReplyArgs {
   htmlBody: string;
 }
 
+// The arguments of Google's create_draft tool. It leaves the subject empty when
+// the call gives none.
+export interface GmailDraftArgs {
+  replyToMessageId: string;
+  to: [string];
+  subject: string;
+  body: string;
+  htmlBody: string;
+}
+
+// What a press does with an agent's answer to an email, fixed when it was
+// written, and the connection (its connectedAt) that it belongs to.
+//   no mode - it is sent
+//   draft   - it becomes a draft in Gmail, in the conversation threadId
+export type GmailAnswer =
+  | { mode?: undefined; args: GmailReplyArgs; connectedAt: number }
+  | {
+      mode: "draft";
+      args: GmailDraftArgs;
+      threadId: string;
+      connectedAt: number;
+    };
+
 // An ask: a prompt from an agent to one member, for what the agent
 // needs from them to get unblocked (internal-docs/asks-design.md). Only
 // open entries exist; a reply, a dismiss or the agent's delete removes
@@ -350,10 +373,8 @@ export interface AskEntry {
     // The ask is not a reply but an edit or a delete of the agent's own
     // message (task bf6e1771): `text` is the new text, "" for a delete.
     change?: MessagingChangeDraft;
-    // Gmail: what goes out, fixed when the draft was made, and the connection
-    // (its connectedAt) that it belongs to. Never sent to a client, and not in
-    // the history.
-    email?: { args: GmailReplyArgs; connectedAt: number };
+    // Gmail only. Never sent to a client, and not in the history.
+    email?: GmailAnswer;
     // The app's own question after a Send: `options` are its choices then.
     question?: MessagingQuestion;
     // What the member added to each Send that brought a question, for the

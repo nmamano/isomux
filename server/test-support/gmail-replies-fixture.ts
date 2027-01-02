@@ -4,7 +4,7 @@
 // The agent's queue is a list here. The office's own wiring is in
 // routes-gmail-replies.test.ts.
 
-import type { GmailMatch } from "../../shared/gmail.ts";
+import type { GmailMatch, GmailWriteMode } from "../../shared/gmail.ts";
 import type { AskEntry } from "../../shared/types.ts";
 import { createAskHistory } from "../ask-history.ts";
 import { createAskFilePersistence } from "../ask-persistence.ts";
@@ -25,8 +25,9 @@ import { testMessageLog } from "./message-log-fixture.ts";
 
 const sam: Identity = { ...member, userId: SAM };
 
-// What a member's answer came to: "done", a refusal as "<status> <code>", or
-// "asked" when the ask stays with Google's question.
+// What a member's answer came to: "done", a refusal as "<status> <code>",
+// "asked" when the ask stays with Google's question, or "in gmail <url>" when
+// the answer is a draft there ("in gmail" alone with no url).
 type Answered = string;
 
 interface AnswerOpts {
@@ -35,8 +36,12 @@ interface AnswerOpts {
   language?: string;
 }
 
-// Sam's mailbox, with a route of Primary to the agent "mail" that may answer.
-export async function answering(match: GmailMatch = PRIMARY) {
+// Sam's mailbox, with a route of Primary to the agent "mail" that may answer in
+// this mode.
+export async function answering(
+  mode: GmailWriteMode = "ask",
+  match: GmailMatch = PRIMARY,
+) {
   const bench = new GmailBench();
   const { log, db } = testMessageLog();
   const { google } = bench;
@@ -72,6 +77,9 @@ export async function answering(match: GmailMatch = PRIMARY) {
     ["trips", SAM],
   ]);
 
+  // The member's zone, which a test can set.
+  const zone: { of: string | null } = { of: "America/Los_Angeles" };
+
   const office = (store: ReturnType<typeof createAskStore>) =>
     createGmailReplies({
       routes: bench.routes,
@@ -79,9 +87,11 @@ export async function answering(match: GmailMatch = PRIMARY) {
         const userId = agents.get(id);
         return userId === undefined ? null : { userId, name: `name of ${id}` };
       },
+      timeZoneOf: () => zone.of,
       supervisor: {
         email: (...a) => bench.supervisor.email(...a),
         replyToOf: (...a) => bench.supervisor.replyToOf(...a),
+        draftIn: (...a) => bench.supervisor.draftIn(...a),
         sender: (...a) => bench.supervisor.sender(...a),
         status: (...a) => bench.supervisor.status(...a),
         connectedAt: (...a) => bench.supervisor.connectedAt(...a),
@@ -115,13 +125,15 @@ export async function answering(match: GmailMatch = PRIMARY) {
     askHandlers({ ...t.deps, store: now.store, messaging: now.replies });
   let handlers = handlersOf();
 
-  // A whole sign-in. withoutSend: the member leaves that box empty.
+  // A whole sign-in, for this mode or for what the routes need. withoutSend and
+  // withoutDraft: the member leaves that box empty.
   const signIn = async (
     opts: {
       key?: GoogleClient;
-      ask?: boolean;
+      mode?: GmailWriteMode;
       routeId?: string;
       withoutSend?: boolean;
+      withoutDraft?: boolean;
     } = {},
   ) => {
     const { key, routeId } = opts;
@@ -129,25 +141,25 @@ export async function answering(match: GmailMatch = PRIMARY) {
       ...(key
         ? { clientId: key.id, clientSecret: key.secret, keyType: "web" }
         : {}),
-      ...(opts.ask ? { replies: { mode: "ask", routeId } } : {}),
+      ...(opts.mode ? { replies: { mode: opts.mode, routeId } } : {}),
     });
     if (!started.ok) throw new Error(started.error);
     const result = await bench.supervisor.finish(
       SAM,
-      google.consent(started.res.url, { withoutSend: opts.withoutSend }),
+      google.consent(started.res.url, opts),
     );
     await bench.settle();
     return result;
   };
 
   const key = google.client();
-  const connected = await signIn({ key, ask: true });
+  const connected = await signIn({ key, mode });
   if (!connected.ok) throw new Error(connected.error);
   const made = bench.routes.create(SAM, {
     name: "Primary",
     agentId: "mail",
     match,
-    replyMode: "ask",
+    replyMode: mode,
   });
   if (!made.ok) throw new Error(made.error);
   await bench.check();
@@ -212,10 +224,11 @@ export async function answering(match: GmailMatch = PRIMARY) {
     const r = await call(op, id, text === undefined ? {} : { text }, opts);
     if (r.kind === "error") return `${r.status} ${r.code}`;
     if (r.kind !== "json") return r.kind === "noContent" ? "done" : r.kind;
-    const { status } = r.body as { status?: string };
-    return (r.status ?? 200) === 200 && status === "question"
-      ? "asked"
-      : `json ${r.status} ${JSON.stringify(r.body)}`;
+    const { status, url } = r.body as { status?: string; url?: string };
+    if ((r.status ?? 200) === 200 && status === "question") return "asked";
+    if ((r.status ?? 200) === 200 && status === "drafted")
+      return url === undefined ? "in gmail" : `in gmail ${url}`;
+    return `json ${r.status} ${JSON.stringify(r.body)}`;
   };
   const press = (id: string, text: string, opts?: AnswerOpts) =>
     act("asks.reply", id, text, opts);
@@ -244,6 +257,7 @@ export async function answering(match: GmailMatch = PRIMARY) {
     agents,
     told,
     queue,
+    zone,
     route: made.route.id,
     signIn,
     email,

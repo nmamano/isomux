@@ -1838,6 +1838,8 @@ export const zh: Catalog = {
   "integrations.messages.answer.draft": "草稿在你的收件箱中",
   "integrations.messages.answer.sent": "已自行回复",
   "integrations.messages.answer.approved": "已回复，经你批准",
+  "integrations.messages.answer.inGmail": "你已将回复放入 Gmail",
+  "integrations.messages.answer.maybeInGmail": "回复可能在 Gmail 中",
   "integrations.messages.answer.unknown": "回复可能已发出",
   "integrations.messages.reasonUntil": "{reason}，直到 {time}",
   "integrations.messages.reason.noMention": "没有提及",
@@ -2008,17 +2010,28 @@ export const zh: Catalog = {
   "integrations.gmail.readOnly":
     "Google 只允许 Isomux 读取。它不能发送、更改或删除邮件。",
   "integrations.gmail.replies": "回复",
+  "integrations.gmail.replies.draft": "Gmail 草稿",
   "integrations.gmail.replies.ask": "从收件箱发送",
+  "integrations.gmail.replies.draftNote":
+    "智能体撰写回复，你从收件箱将它放入 Gmail，并在那里发送。",
   "integrations.gmail.replies.note":
-    "智能体撰写回复，你在收件箱中按 Send。然后 Google 会再询问你一次。对方可能会把回复看作新的对话，其中的链接会先打开 Google 的一个页面。",
-  "integrations.gmail.replies.stays":
+    "智能体撰写回复，你在收件箱中按 Send。然后 Google 会再询问你一次。",
+  "integrations.gmail.replies.limits":
+    "对方可能会把回复看作新的对话，其中的链接会先打开 Google 的一个页面。",
+  "integrations.gmail.replies.staysSend":
     "在你断开 Gmail 连接之前，Google 的发送权限会一直保留。",
+  "integrations.gmail.replies.staysDraft":
+    "在你断开 Gmail 连接之前，Google 的创建草稿权限会一直保留。",
   "integrations.gmail.replies.notGiven":
-    "Google 没有允许 Isomux 发送，因此智能体只能读取。请重试，并在 Google 的页面上允许这两项权限。",
+    "Google 没有给予权限，因此智能体只能读取。请重试，并在 Google 的页面上勾选每一项。",
   "integrations.gmail.replies.cannotSend":
-    "回复无法发出：缺少 Google 的发送权限。",
+    "智能体无法回复：缺少 Google 的权限。",
   "integrations.gmail.readAndSend":
     "Google 允许 Isomux 读取和发送。它不能更改或删除邮件。",
+  "integrations.gmail.readAndDraft":
+    "Google 允许 Isomux 读取和创建草稿。它不能发送、更改或删除邮件。",
+  "integrations.gmail.readDraftAndSend":
+    "Google 允许 Isomux 读取、创建草稿和发送。它不能更改或删除邮件。",
   "integrations.gmail.step1": "在 Google 为你的邮箱创建密钥",
   "integrations.gmail.step1.web":
     "这是免费的。在 Google 的页面上，使用此邮箱的账号并选择 Create a new project。添加此返回地址，接受条款，然后按 Continue。",
@@ -3225,6 +3238,8 @@ export const zh: Catalog = {
   "asks.result.apiToken": "API 令牌 {name}",
   "asks.result.commandRun": "已从请示中运行",
   "asks.result.answeredFirst": "{member} 已先回答。你的回答没有发送。",
+  "asks.result.gmailDraft": "草稿已在 Gmail 中。请在那里发送。",
+  "asks.result.gmailDraft.open": "在 Gmail 中打开",
   "asks.viewInInbox": "在收件箱中查看",
   "asks.pinnedMissing": "你无法查看此请示，或它不存在。",
   "asks.stillOpen": "仍待处理",

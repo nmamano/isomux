@@ -12,6 +12,7 @@ import {
   GMAIL_ROUTE_NAME_MAX,
   GMAIL_ROUTES_MAX,
   GMAIL_TABS,
+  gmailAllows,
   normaliseGmailSender,
   type GmailLabel,
   type GmailMatch,
@@ -20,6 +21,7 @@ import {
   type GmailRouteUpdateReq,
   type GmailStatus,
   type GmailTab,
+  type GmailWriteMode,
 } from "../../shared/gmail.ts";
 import {
   newestRouteAgent,
@@ -89,9 +91,9 @@ export function GmailRouteForm({
   made: MadeAgent | null;
   calls: SaveCalls;
   reload: () => Promise<void>;
-  // A sign-in for the permission to send begins, and ended well.
+  // A sign-in for the permission of this mode begins, and ended well.
   onSignIn: () => void;
-  onSignedIn: (gmail: GmailStatus) => Promise<void>;
+  onSignedIn: (gmail: GmailStatus, mode: GmailWriteMode) => Promise<void>;
   onClose: () => void;
 }) {
   const { t, rich } = useI18n();
@@ -145,9 +147,16 @@ export function GmailRouteForm({
     editing ? storedReplies : (draft?.replies ?? "read"),
   );
   // The server said that the permission is missing, whatever the page knew.
-  const [refused, setRefused] = useState(false);
-  const toSend = replies === "ask" && (refused || !gmailStatus?.canSend);
+  const [refused, setRefused] = useState<GmailReplyMode | null>(null);
+  // The mode that needs a sign-in first, or null.
+  const toAllow =
+    replies !== "read" &&
+    (refused === replies || !gmailStatus || !gmailAllows(gmailStatus, replies))
+      ? replies
+      : null;
   const signIn = useGmailSignIn(onSignIn);
+  // The mode that the sign-in is for: the select can change meanwhile.
+  const [asked, setAsked] = useState<GmailWriteMode | null>(null);
 
   const [saving, setSaving] = useState(false);
   const busy = saving || signIn.busy;
@@ -200,14 +209,14 @@ export function GmailRouteForm({
     await reload();
     setSaving(false);
     setFailure(why);
-    if (why === "no_permission") setRefused(true);
+    if (why === "no_permission") setRefused(replies);
     return why === null;
   }
 
   // Saves the form and gives the route's id, or null. While the permission is
-  // missing, a route that is read only stays it: the sign-in switches it.
+  // missing, a route keeps the mode that it has: the sign-in switches it.
   async function store(): Promise<string | null> {
-    const replyMode = toSend ? storedReplies : replies;
+    const replyMode = toAllow ? storedReplies : replies;
     let id = routeId;
     const saved = await attempt(async () => {
       if (!next || !agent.pick) return "failed";
@@ -235,7 +244,7 @@ export function GmailRouteForm({
         name: name.trim(),
         agentId,
         match: next,
-        ...(toSend && replyMode === "read" ? {} : { replyMode }),
+        ...(toAllow && replyMode === "read" ? {} : { replyMode }),
       };
       await apiFetch("PATCH", `/api/gmail/routes/${id}`, update);
       return null;
@@ -244,9 +253,13 @@ export function GmailRouteForm({
   }
 
   async function save() {
-    if (toSend && gmailStatus)
-      await signIn.start(gmailStatus.keyType, null, { route: store });
-    else if ((await store()) !== null) onClose();
+    if (toAllow && gmailStatus) {
+      setAsked(toAllow);
+      await signIn.start(gmailStatus.keyType, null, {
+        route: store,
+        mode: toAllow,
+      });
+    } else if ((await store()) !== null) onClose();
   }
 
   return (
@@ -376,6 +389,7 @@ export function GmailRouteForm({
         <RepliesField
           value={replies}
           stored={storedReplies}
+          signsIn={toAllow !== null}
           onChange={setReplies}
         />
         <FormButtons
@@ -384,13 +398,13 @@ export function GmailRouteForm({
           onCancel={onClose}
           onSave={save}
           saveLabel={t(
-            toSend
+            toAllow
               ? "integrations.gmail.signIn"
               : editing
                 ? "common.save"
                 : "integrations.whatsapp.rows.save",
           )}
-          {...(toSend
+          {...(toAllow
             ? { saveHook: { "data-gmail-sign-in-to-send": "" } }
             : {})}
           start={
@@ -416,7 +430,7 @@ export function GmailRouteForm({
       <GmailPasteAddress
         signIn={signIn}
         connected={async (gmail) => {
-          await onSignedIn(gmail);
+          if (asked) await onSignedIn(gmail, asked);
           onClose();
         }}
       />

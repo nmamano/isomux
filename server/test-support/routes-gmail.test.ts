@@ -18,6 +18,7 @@ import type {
   GmailSetup,
   GmailSignInRes,
   GmailStatus,
+  GmailWriteMode,
 } from "../../shared/gmail.ts";
 import type {
   MessageLogItem,
@@ -33,7 +34,12 @@ import * as managers from "../office-managers.ts";
 import { signOutEnds } from "../office-sign-out.ts";
 import { getUserByName } from "../users.ts";
 import { FakeBackend } from "./fake-backend.ts";
-import { FakeGoogle } from "./gmail-fake-api.ts";
+import {
+  DRAFT_SCOPE,
+  FakeGoogle,
+  READ_SCOPE,
+  SEND_SCOPE,
+} from "./gmail-fake-api.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 
 let server: TestServer | null = null;
@@ -165,9 +171,12 @@ async function office(opts: { busy?: boolean } = {}) {
     return `/api/gmail/callback?${google.consent(url)}`;
   };
   // Another sign-in with the stored key, for this route's answers.
-  const allowReplies = async (routeId: string) => {
+  const allowReplies = async (
+    routeId: string,
+    mode: GmailWriteMode = "ask",
+  ) => {
     const res = await call(srv, "POST", "/api/gmail/sign-in", mia, {
-      replies: { mode: "ask", routeId },
+      replies: { mode, routeId },
     });
     expect(res.status).toBe(200);
     const { url } = res.body as GmailSignInRes;
@@ -537,6 +546,7 @@ describe("gmail: the choice that the agent may answer", () => {
     };
     expect(await patch("bot")).toEqual([400, "invalid_request"]);
     expect(await patch("ask")).toEqual([409, "gmail_no_permission"]);
+    expect(await patch("draft")).toEqual([409, "gmail_no_permission"]);
     expect(await patch("read")).toBe(200);
     for (const replies of [
       "ask",
@@ -553,17 +563,35 @@ describe("gmail: the choice that the agent may answer", () => {
         "invalid_request",
       ]);
     }
+    // For no route yet, as the first sign-in with a choice.
+    for (const [mode, scope] of [
+      ["ask", SEND_SCOPE],
+      ["draft", DRAFT_SCOPE],
+    ] as const) {
+      const begun = await call(o.srv, "POST", "/api/gmail/sign-in", o.mia, {
+        replies: { mode },
+      });
+      const { url } = begun.body as GmailSignInRes;
+      expect(new URL(url).searchParams.get("scope")!.split(" ")).toEqual([
+        READ_SCOPE,
+        scope,
+      ]);
+    }
     const seen = async () => {
       const status = await call(o.srv, "GET", "/api/gmail", o.mia);
       const routes = await call(o.srv, "GET", "/api/gmail/routes", o.mia);
+      const { canSend, canDraft } = status.body as GmailStatus;
       return [
-        (status.body as GmailStatus).canSend,
+        canSend,
+        canDraft,
         (routes.body as GmailRoute[])[0].replyMode ?? "read",
       ];
     };
-    expect(await seen()).toEqual([false, "read"]);
+    expect(await seen()).toEqual([false, false, "read"]);
+    await o.allowReplies(route.id, "draft");
+    expect(await seen()).toEqual([false, true, "draft"]);
     await o.allowReplies(route.id);
-    expect(await seen()).toEqual([true, "ask"]);
+    expect(await seen()).toEqual([true, false, "ask"]);
     const made = await call(o.srv, "POST", "/api/gmail/routes", o.mia, {
       name: "Shop",
       agentId: o.mail.id,
@@ -572,7 +600,7 @@ describe("gmail: the choice that the agent may answer", () => {
     });
     expect((made.body as GmailRoute).replyMode).toBe("ask");
     expect(await patch("read")).toBe(200);
-    expect(await seen()).toEqual([true, "read"]);
+    expect(await seen()).toEqual([true, false, "read"]);
   });
 });
 
@@ -652,6 +680,42 @@ describe("gmail: an agent's answer through the office", () => {
       [o.helper.id]: null,
     });
   });
+});
+
+// What a press can meet is in server/gmail/drafts.test.ts.
+it("gmail: an answer on a route for drafts ends in the member's Gmail, and the log says that it is there, not that it went out", async () => {
+  const o = await office();
+  const route = await o.connect();
+  await o.allowReplies(route.id, "draft");
+  const ends = [];
+  for (const lost of [false, true]) {
+    const mail = await o.email("delivered");
+    const asked = await call(
+      o.srv,
+      "POST",
+      `/api/messaging/routes/${route.id}/messages`,
+      o.standard,
+      { text: "I paid it.", replyTo: mail.id },
+    );
+    const { askId } = asked.body as { askId: string };
+    if (lost)
+      o.google.after = (c) => {
+        if (c.name === "create_draft") throw new TypeError("connection lost");
+      };
+    const answer = async () =>
+      (await o.log()).find((r) => r.messageId === mail.id)?.answer;
+    const before = await answer();
+    const end = await call(o.srv, "POST", `/api/asks/${askId}/reply`, o.mia, {
+      text: "Put in Gmail",
+    });
+    ends.push([before, end.status, lost || end.body, await answer()]);
+  }
+  const [{ viewUrl }] = o.google.box.drafts;
+  expect(ends).toEqual([
+    ["draft", 200, { status: "drafted", url: viewUrl }, "in_gmail"],
+    ["draft", 504, true, "maybe_in_gmail"],
+  ]);
+  expect(o.google.sent.length).toBe(0);
 });
 
 // Tasks 1afcdfba and 2c7d0523. Mail is at Office access, as the connect form
