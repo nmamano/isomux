@@ -50,7 +50,7 @@
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
-        "createAgentManager.kill": "5c12ee2e54b8ad7bf83433abd99dd111cd129bdfd1f947c060da48c0926fdcb8",
+        "createAgentManager.kill": "c1d21bf8989bdbf467b39994a91a031c29c45531a0e3fc704d554e9de856c4ce",
         "createAgentManager.revive": "472107ef7eccb251911d58bc7552c6688267f811ffbb3b54a99721f2bc0b12d8"
       }
     },

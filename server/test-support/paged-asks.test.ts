@@ -84,7 +84,10 @@ const hookOf = (n: number) =>
 // Nil owns the office and manages Asker. Pat and Kim reach Asker's room; Sam
 // reaches no room.
 async function world() {
-  const discord: { url: string; body: { embeds?: { url: string }[] } }[] = [];
+  const discord: {
+    url: string;
+    body: { embeds?: { url: string; title?: string }[] };
+  }[] = [];
   const pushed: { url: string; body: Uint8Array<ArrayBuffer> }[] = [];
   server = await startTestServer({
     fakeBackend: new FakeBackend({
@@ -545,6 +548,82 @@ describe("a paged ask's alarm on Discord and Web Push", () => {
     const resolved = await decrypt(toPat()[1].body, pat);
     expect(resolved.renotify).toBe(false);
     expect(resolved.body).toContain("Asker");
+  });
+
+  // The rules of the last notice are pinned at the engine seam
+  // (page-items.test.ts, "the last notice when the agent leaves"). These two
+  // are the office's own wiring: its access changes, and its room close.
+  // MUTANT of both: office-managers does not hand beforeAgentKill to the page
+  // items.
+  it("the last notice of a removed agent's page goes to who sees the ask when the agent leaves", async () => {
+    const w = await world();
+    for (const [who, n] of [
+      [w.pat, 1],
+      [w.kim, 2],
+      [w.sam, 3],
+    ] as const)
+      await webhook(w, who, n);
+    // An owner reaches every room.
+    expect(updateUserById(w.sam.id, { role: "owner" }).ok).toBe(true);
+    const made = await opened(w, {
+      text: "Restart the box?",
+      member: [w.pat.username, w.kim.username, w.sam.username],
+      page: true,
+    });
+    await waitUntil(() => w.discord.length === 3, "the three pages");
+    expect(w.discord.map((c) => c.url).sort()).toEqual([
+      hookOf(1),
+      hookOf(2),
+      hookOf(3),
+    ]);
+    for (const [method, path, json] of [
+      ["PUT", `/api/users/${w.pat.username}/access`, { allowedRooms: [] }],
+      ["PATCH", `/api/users/${w.sam.username}`, { role: "member" }],
+    ] as const)
+      expect(
+        (await call(w.srv, method, path, w.nil.auth, { json })).status,
+      ).toBe(200);
+    // The enabling condition: only Kim sees the ask now.
+    const seen = await Promise.all(
+      [w.pat, w.kim, w.sam].map(async (who) => (await listed(w, who)).length),
+    );
+    expect(seen).toEqual([0, 1, 0]);
+    const edit = { json: { text: "Restart it now?" } };
+    expect(
+      (await call(w.srv, "PATCH", `${w.base}/${made.id}`, w.agentAuth, edit))
+        .status,
+    ).toBe(200);
+    await w.srv.agentManager.kill(w.asker.id);
+    await waitUntil(() => w.discord.length > 3, "the last notice");
+    await sleep(50);
+    expect(
+      w.discord.slice(3).map((c) => [c.url, c.body.embeds?.[0].title]),
+    ).toEqual([[hookOf(2), "Restart it now?"]]);
+  });
+
+  it("the last notice also goes out when the agent's room closes before its asks do", async () => {
+    const w = await world();
+    await webhook(w, w.pat, 1);
+    const roomId = w.srv.agentManager.createRoom("Side");
+    expect(w.srv.agentManager.placeAgent(w.asker.id, roomId).ok).toBe(true);
+    updateUserById(w.pat.id, { allowedRooms: [roomId] });
+    const made = await opened(w, {
+      text: "Restart the box?",
+      member: w.pat.username,
+      page: true,
+    });
+    await waitUntil(() => w.discord.length === 1, "the page");
+    // The kill waits for the end of the session that this turn leaves.
+    await w.srv.agentManager.sendMessage(w.asker.id, "hello", "Nil");
+    const killed = w.srv.agentManager.kill(w.asker.id);
+    expect(w.srv.agentManager.closeRoom(roomId)).toBe(true);
+    updateUserById(w.pat.id, { allowedRooms: [] });
+    // The enabling condition: the ask is still open.
+    expect(managers.askStore?.get(made.id)?.id).toBe(made.id);
+    await killed;
+    await waitUntil(() => w.discord.length === 2, "the last notice");
+    expect(w.discord[1].url).toBe(hookOf(1));
+    expect(w.discord[1].body.embeds?.[0].title).toBe("Restart the box?");
   });
 });
 
