@@ -709,13 +709,20 @@
         ></video>
         <script>
           // The Spanish and Catalan pages link here with ?lang=es or ?lang=ca:
-          // their readers get the Spanish cut of the video.
+          // their readers get the video with Spanish subtitles, on from the
+          // start.
           (function () {
             var lang = new URLSearchParams(location.search).get("lang");
             if (lang !== "es" && lang !== "ca") return;
-            var video = document.querySelector("video.pitch");
-            video.poster = "/enterprise-pitch-es.jpg";
-            video.src = "/enterprise-pitch-es.mp4";
+            var track = document.createElement("track");
+            track.kind = "subtitles";
+            track.srclang = "es";
+            track.label = "Español";
+            track.src = "/enterprise-pitch-es.vtt";
+            track.default = true;
+            document.querySelector("video.pitch").append(track);
+            // Safari can follow the device's caption setting over "default".
+            track.track.mode = "showing";
           })();
         </script>
         <p class="cta">

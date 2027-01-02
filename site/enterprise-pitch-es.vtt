@@ -1,0 +1,206 @@
+WEBVTT
+
+1
+00:00:00.400 --> 00:00:01.386
+Esta es Maya.
+
+2
+00:00:01.778 --> 00:00:05.100
+Dirige un equipo de QA de 4 personas
+en una tienda online.
+
+3
+00:00:06.400 --> 00:00:09.295
+Cada día llegan quejas y peticiones.
+
+4
+00:00:09.572 --> 00:00:12.000
+Con IA, ingeniería ya las resuelve antes.
+
+5
+00:00:12.400 --> 00:00:14.117
+El resto de la empresa, no.
+
+6
+00:00:14.366 --> 00:00:15.340
+No tiene agentes.
+
+7
+00:00:17.500 --> 00:00:22.225
+Isomux es una oficina donde tu gente
+y los agentes de IA trabajan juntos.
+
+8
+00:00:22.892 --> 00:00:24.791
+IT lo configura para todos.
+
+9
+00:00:25.302 --> 00:00:26.440
+Recibes un enlace.
+
+10
+00:00:26.840 --> 00:00:29.905
+Los agentes tienen un rol claro,
+como el de informes.
+
+11
+00:00:31.872 --> 00:00:34.980 line:19%
+Y si alguien se atasca, IT entra en el mismo chat.
+
+12
+00:00:37.780 --> 00:00:40.438
+Para el equipo de Maya,
+el problema es la cola.
+
+13
+00:00:41.028 --> 00:00:46.100
+Cada arreglo se prueba en cada navegador
+y móvil, y hay 47 esperando.
+
+14
+00:00:47.900 --> 00:00:50.323
+Cada persona dirige
+un equipo de agentes.
+
+15
+00:00:50.814 --> 00:00:54.240
+El agente de Ben le pide al de Ana
+los pasos de acceso.
+
+16
+00:00:56.240 --> 00:00:59.700
+Mucho trabajo está en webs,
+como el panel de la tienda.
+
+17
+00:01:01.600 --> 00:01:03.523
+Los agentes usan un navegador real.
+
+18
+00:01:03.776 --> 00:01:05.843
+Este prueba el carrito en un portátil,
+
+19
+00:01:06.017 --> 00:01:08.500
+luego en móvil,
+y lo devuelve con los pasos.
+
+20
+00:01:12.300 --> 00:01:13.845
+Los agentes se equivocan.
+
+21
+00:01:14.321 --> 00:01:17.135
+Uno, trabajando solo,
+dijo que estaba arreglado.
+
+22
+00:01:17.636 --> 00:01:20.500
+No lo probó en móvil
+y el cliente volvió a llamar.
+
+23
+00:01:22.300 --> 00:01:26.420
+Por eso, en Isomux, un segundo agente
+revisa cada resultado.
+
+24
+00:01:26.820 --> 00:01:28.183
+El tester dice: «hecho».
+
+25
+00:01:28.630 --> 00:01:31.320
+El revisor lo prueba en móvil
+y en portátil.
+
+26
+00:01:31.920 --> 00:01:33.880 line:20%
+Solo entonces se cierra la queja.
+
+27
+00:01:36.580 --> 00:01:41.020
+Con muchos agentes, las preguntas llegan
+de todas partes y algunas se pierden.
+
+28
+00:01:43.020 --> 00:01:46.363
+En Isomux, todas llegan
+a una sola bandeja de entrada.
+
+29
+00:01:46.925 --> 00:01:49.340
+Maya toca una respuesta
+y el trabajo sigue.
+
+30
+00:01:54.020 --> 00:01:55.923
+Los agentes también crean apps.
+
+31
+00:01:56.127 --> 00:01:59.435
+Ana pide un panel de pruebas
+y todo el equipo puede abrirlo.
+
+32
+00:01:59.723 --> 00:02:01.080
+Isomux da el acceso.
+
+33
+00:02:03.180 --> 00:02:05.660
+IT preguntará adónde van los datos.
+
+34
+00:02:06.260 --> 00:02:10.013
+La oficina está en tus servidores,
+con tus cuentas de modelos.
+
+35
+00:02:10.295 --> 00:02:11.520
+Tú das los permisos.
+
+36
+00:02:14.840 --> 00:02:15.977
+4 semanas después.
+
+37
+00:02:16.176 --> 00:02:18.865
+A mano, hay 52 arreglos esperando.
+
+38
+00:02:19.505 --> 00:02:22.740
+Con sus agentes, las mismas
+cuatro personas tienen 3.
+
+39
+00:02:25.140 --> 00:02:29.082
+Un ciclo completo de pruebas cuesta
+unos 6200 dólares a mano.
+
+40
+00:02:29.448 --> 00:02:34.560 line:3%
+Con Isomux, el uso de los modelos cuesta
+unos 750 dólares, más la licencia.
+
+41
+00:02:37.360 --> 00:02:43.540
+Así construimos Isomux: 287 tareas
+en una semana, con un solo ingeniero.
+
+42
+00:02:48.940 --> 00:02:53.808
+Isomux lo crea Nil Mamano,
+ex ingeniero sénior de Google
+
+43
+00:02:54.005 --> 00:02:57.400
+y coautor de Beyond Cracking
+the Coding Interview.
+
+44
+00:02:59.200 --> 00:02:59.905
+Isomux.
+
+45
+00:03:00.331 --> 00:03:04.220
+Una oficina donde tu gente
+y tus agentes de IA trabajan juntos.
