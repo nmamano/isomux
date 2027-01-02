@@ -244,11 +244,18 @@ export interface Shown {
   logo: boolean;
   // Whether Android played its sound.
   sound: boolean;
+  // 4 is "high": Android shows a banner on top of other apps.
+  importance: number;
 }
 
 // Else Android makes the sounds of an app that has many lower, and then mutes them.
 export const everySound = () =>
   device.shell("settings put system notification_cooldown_enabled 0");
+
+// A banner has the same text and the same "Expand" button as the list, and covers the top of
+// the app. With 0 Android shows none, and a channel keeps its importance.
+export const banners = (on: 0 | 1) =>
+  device.shell(`settings put global heads_up_notifications_enabled ${on}`);
 
 // By tag, whether the newest one made a sound. Android writes a line for each one
 // that it plays or mutes: [0|package|id|tag|uid,vibrates,sounds,...
@@ -276,10 +283,12 @@ const records = (dump: string) =>
     .slice(1)
     .flatMap((record) => {
       const head =
-        /^\S+ pkg=com\.isomux\.app .*? id=(-?\d+) tag=(.*?) importance=.*channel=messages .*/.exec(
+        /^\S+ pkg=com\.isomux\.app .*? id=(-?\d+) tag=(.*?) importance=(\d) .*channel=alerts .*/.exec(
           record,
         );
-      return head ? [{ id: head[1], tag: head[2], record }] : [];
+      return head
+        ? [{ id: head[1], tag: head[2], importance: Number(head[3]), record }]
+        : [];
     });
 
 // The offices' notifications that stand on the phone. 2 is their number in the app
@@ -288,7 +297,7 @@ export async function notifications(): Promise<Shown[]> {
   const standing = records(await notificationDump());
   const played = await sounds();
   const shown = new Map<string, Shown>();
-  for (const { id, tag, record } of standing) {
+  for (const { id, tag, importance, record } of standing) {
     if (id !== "2") continue;
     const extra = (name: string) =>
       new RegExp(`android\\.${name}=\\w+ \\((.*)\\)`).exec(record)?.[1];
@@ -299,10 +308,20 @@ export async function notifications(): Promise<Shown[]> {
       office: extra("subText") ?? null,
       logo: extra("largeIcon") !== undefined,
       sound: played.get(tag) ?? false,
+      importance,
     });
   }
   return [...shown.values()];
 }
+
+// The notification of a call as Android holds it, with its channel. 1 is its number in the
+// app (CallService).
+export const callNotification = async () =>
+  (await notificationDump())
+    .split("NotificationRecord(")
+    .find((it) =>
+      /^\S+ pkg=com\.isomux\.app .*? id=1 .*channel=calls /.test(it),
+    );
 
 // Nothing stands, also no empty header of the bundle.
 export const noNotification = async () =>
@@ -315,8 +334,12 @@ export const openNotificationSettings = () =>
   );
 
 export const lockScreen = () => device.shell("input keyevent KEYCODE_SLEEP");
+export const wakeScreen = () => device.shell("input keyevent KEYCODE_WAKEUP");
 export const unlockScreen = () =>
   device.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+// Without one, a locked phone wakes with the app in front. An emulator can have none.
+export const hasLockScreen = (has: boolean) =>
+  device.shell(`locksettings set-disabled ${!has}`);
 
 // ----- a link of isomux.com -----
 

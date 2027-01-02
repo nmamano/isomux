@@ -27,7 +27,12 @@ final class PushNotifications {
     static final String REOPEN = "reopen";
     static final String CHANNEL_NAME = "channel";
 
-    private static final String CHANNEL = "messages";
+    /**
+     * Android never raises what a channel that exists may do. So this one has another id than the
+     * first one, which showed no banner.
+     */
+    private static final String CHANNEL = "alerts";
+    private static final String OLD_CHANNEL = "messages";
     private static final int NOTIFICATION = 2;
     private static final int HEADER = 3;
     /**
@@ -176,9 +181,13 @@ final class PushNotifications {
     }
 
     private static void makeChannel(Context context) {
-        NotificationManagerCompat.from(context).createNotificationChannel(
-            new NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+        NotificationManagerCompat phone = NotificationManagerCompat.from(context);
+        phone.deleteNotificationChannel(OLD_CHANNEL);
+        // HIGH: a banner over what is on the screen.
+        phone.createNotificationChannel(
+            new NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
                 .setName(PushStore.text(context, CHANNEL_NAME))
+                .setVibrationEnabled(true)
                 .build()
         );
     }

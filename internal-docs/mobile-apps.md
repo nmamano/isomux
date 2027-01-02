@@ -65,7 +65,7 @@ Wall Game carries its pages because it has one server and one version. We have n
 
 Measured on a real iPhone, 2026-12-29: 6 minutes 21 seconds behind the lock, to the end of the call, of which 93 seconds with the phone's own voice, the fallback for Google's. The person and the agent heard each other, the microphone was never muted, and three new voice sessions opened. Behind the lock, iOS lets the page's timers run once a second, so an answer starts up to 1 second later. A longer locked call is not measured.
 
-**Android: yes, with a microphone service.** The app starts it with the call, while it is open, and Android shows a notification as long as it runs.
+**Android: yes, with a microphone service.** The app starts it with the call, while it is open, and Android shows a notification as long as it runs. Its importance is normal, with no sound: with less, a phone with Android's first settings leaves it out on the lock screen (emulator, Android 16), where the person ends the call.
 
 **CallKit is not needed** to keep a call going. It gives the system's call screen, and calls that an agent starts. Developers [report](https://developer.apple.com/forums/thread/685268) that it takes the microphone from the web page (unchecked), so it would come with a native call.
 
@@ -161,6 +161,7 @@ This is Android's side. The iPhone's differences are under "Notifications on the
 **A message** goes to `PushMessages`, which only Android's Play services can call. The app finds the registration by the id (`wp:<id>`), opens the text ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), and gets what a browser gets (`PushPayload` in `server/web-push-delivery.ts`): `{title, body, tag?, url, renotify}`.
 
 - For an id that it does not have, it shows nothing. A message of a known office that does not open, or has no title, shows "New message in Isomux".
+- It shows as a banner over what is on the screen (importance "high"), and it vibrates. The app cannot change that on a phone that has the channel already, so a new choice needs a new channel id. Whether it shows on the lock screen, and with its text, is the phone's own setting.
 - It makes no sound when there is a `tag` and `renotify` is false. A new one takes the place of the old one with the same id and `tag`; an office never reaches another office's.
 - With several offices in the app, the app adds the office's name from its own list, never from the message.
 - `url` is a path. The page resolves it against its own origin; any other origin opens "/". The app does the same when it opens an office from a notification. For a page that does not take `open`, the app loads the path itself, always behind the office's own address, so it leads to no other place. When another office is open, the app changes to the office of the notification.

@@ -62,8 +62,10 @@ public class CallService extends Service {
             onEnd.run();
             return START_NOT_STICKY;
         }
+        // Not LOW: Android leaves those out on the lock screen, and then nobody can end the call there.
         NotificationManagerCompat.from(this).createNotificationChannel(
-            new NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
+            new NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setSound(null, null)
                 .setName(intent.getStringExtra(CHANNEL_NAME))
                 .build()
         );

@@ -11,7 +11,9 @@ import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import {
   allow,
+  banners,
   browserInFront,
+  callNotification,
   clearApp,
   closeApp,
   closeNotifications,
@@ -21,6 +23,7 @@ import {
   goBack,
   google,
   goHome,
+  hasLockScreen,
   inFront,
   keepsScreenOn,
   keptPhotos,
@@ -54,6 +57,7 @@ import {
   turnVoiceEngine,
   unlockScreen,
   voiceEngine,
+  wakeScreen,
   warmBrowser,
 } from "./android-app.ts";
 import { MAX_UPLOAD_BYTES } from "../../shared/types/chat.ts";
@@ -533,10 +537,22 @@ async function tellsTheAppOfACall() {
   await tap("Call");
   await serviceIs("microphone");
   await barsAre(page, "#336699");
-  await lockScreen();
-  await wait(5_000);
-  assert.equal(await service(), "microphone");
-  await unlockScreen();
+  assert.match((await callNotification()) ?? "", /mId='calls'[^}]*mSound=null/);
+  try {
+    await hasLockScreen(true);
+    await lockScreen();
+    await wait(5_000);
+    assert.equal(await service(), "microphone");
+    // The person can end the call there: Android leaves out what it takes for silent.
+    await wakeScreen();
+    await until("the call on the lock screen", async () =>
+      (await nativeScreen()).includes("Call with Ana"),
+    );
+    await shot("5-locked");
+  } finally {
+    await unlockScreen();
+    await hasLockScreen(false);
+  }
   await goHome();
   await until("the home screen", async () => !(await inFront()));
   await openNotifications();
@@ -1175,6 +1191,7 @@ async function showsNotifications() {
       office: "Older office",
       logo: true,
       sound: true,
+      importance: 4,
     },
   );
   await tapNotification("First");
@@ -1863,6 +1880,7 @@ async function signsInWithTheCompany() {
 }
 
 await warmBrowser();
+await banners(0);
 // Each one starts from a fresh install, also after a red one.
 for (const scenario of [
   wrongAddresses,
@@ -1901,4 +1919,5 @@ for (const scenario of [
     await shot(`failed-${scenario.name}`);
   }
 }
+await banners(1);
 await disconnect();
