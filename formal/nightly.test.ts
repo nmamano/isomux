@@ -1,19 +1,36 @@
 // The pure parts of the nightly re-run of the formal models (formal/nightly.ts):
 // what to run, how a finished desktop job reads, what the next state is and
 // which task it files.
-import { describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  attempts,
   collect,
+  type Desktop,
+  enoughRam,
   freeThreads,
   type Job,
   driftText,
+  night,
   noVerdictText,
   OPEN_TASK_TITLE,
   type NightlyState,
   parseJobResults,
   plan,
   redText,
+  refusal,
   staleText,
+  startJob,
   TASK_KINDS,
   taskAction,
   taskTitle,
@@ -75,18 +92,18 @@ describe("plan", () => {
 describe("parseJobResults", () => {
   const meta = "started=2026-12-05T09:00:00Z threads=8 mem=8G\n";
 
-  it("reads an active unit as running, whatever the files say", () => {
-    expect(
-      parseJobResults(meta + "exit=0\n", { "results/sudo.exit": "0\n" }, true),
-    ).toEqual({
+  // A stop can itself write a code such as 143 for the model that ran.
+  it("reads an active unit as running and a unit gone with no exit line as lost, where only a green model has a verdict", () => {
+    const files = { "results/sudo.exit": "0\n", "results/turns.exit": "143\n" };
+    const results = { sudo: "green", turns: "noverdict" } as const;
+    expect(parseJobResults(meta + "exit=0\n", files, true)).toEqual({
       kind: "running",
+      results,
     });
-  });
-
-  it("reads a stopped unit with no exit line as lost", () => {
-    expect(
-      parseJobResults(meta, { "results/sudo.exit": "0\n" }, false),
-    ).toEqual({ kind: "lost" });
+    expect(parseJobResults(meta, files, false)).toEqual({
+      kind: "lost",
+      results,
+    });
   });
 
   it("reads each model's exit code: 0 green, 124 no verdict, any other red", () => {
@@ -123,7 +140,7 @@ describe("collect", () => {
 
   it("does nothing without a job", () => {
     const state = base();
-    expect(collect(state, { kind: "lost" }, T0)).toEqual({
+    expect(collect(state, { kind: "lost", results: {} }, T0)).toEqual({
       state,
       tasks: [],
       stopJob: false,
@@ -189,40 +206,40 @@ describe("collect", () => {
     expect(second.tasks).toEqual([{ model: "update", kind: "noverdict" }]);
   });
 
-  it("drops a lost job without a task and without counting a night", () => {
-    const state: NightlyState = {
-      lastGreen: { turns: "a".repeat(40) },
-      noVerdict: { sudo: 1 },
-      job: job(["sudo"]),
-    };
-    const out = collect(state, { kind: "lost" }, T0 + HOUR);
-    expect(out).toEqual({
-      state: { lastGreen: { turns: "a".repeat(40) }, noVerdict: { sudo: 1 } },
-      tasks: [],
-      stopJob: false,
-    });
-  });
-
   it("leaves a job that runs under 20 hours alone", () => {
     const state = base(job(["sudo"]));
-    expect(collect(state, { kind: "running" }, T0 + 19 * HOUR)).toEqual({
-      state,
-      tasks: [],
-      stopJob: false,
-    });
+    expect(
+      collect(
+        state,
+        { kind: "running", results: { sudo: "green" } },
+        T0 + 19 * HOUR,
+      ),
+    ).toEqual({ state, tasks: [], stopJob: false });
   });
 
-  it("stops a job that runs over 20 hours and counts a night without a verdict for each model", () => {
-    const state: NightlyState = {
-      lastGreen: {},
-      noVerdict: { sudo: 1 },
-      job: job(["sudo", "turns"]),
-    };
-    const out = collect(state, { kind: "running" }, T0 + 21 * HOUR);
-    expect(out.stopJob).toBe(true);
-    expect(out.state.job).toBeUndefined();
-    expect(out.tasks).toEqual([{ model: "sudo", kind: "noverdict" }]);
-  });
+  for (const [what, kind, hours, stopJob] of [
+    ["stops a job that runs over 20 hours", "running", 21, true],
+    ["drops a lost job", "lost", 1, false],
+  ] as const)
+    it(`${what}, keeps its green models and counts a night without a verdict for the others`, () => {
+      const j = job(["sudo", "turns", "update", "usage"]);
+      const out = collect(
+        { lastGreen: {}, noVerdict: { sudo: 1, turns: 1, update: 1 }, job: j },
+        { kind, results: { sudo: "green", turns: "noverdict" } },
+        T0 + hours * HOUR,
+      );
+      expect(out).toEqual({
+        state: {
+          lastGreen: { sudo: j.sha },
+          noVerdict: { sudo: 0, turns: 2, update: 2, usage: 1 },
+        },
+        tasks: [
+          { model: "turns", kind: "noverdict" },
+          { model: "update", kind: "noverdict" },
+        ],
+        stopJob,
+      });
+    });
 });
 
 describe("task titles", () => {
@@ -504,15 +521,355 @@ describe("freeThreads", () => {
     expect(freeThreads("", [])).toBe(0);
   });
 
-  it("is 0 when the job's 8 GB would take the WSL under its 6 GB floor", () => {
-    const ok = status("budget=max 12 threads. x.", 14);
-    expect(freeThreads(ok, [])).toBe(12);
-    expect(freeThreads(status("budget=max 12 threads. x.", 13), [])).toBe(0);
-    expect(
-      freeThreads(
-        status("budget=max 12 threads. x.").replace(/wsl_free_ram_gb=.*\n/, ""),
-        [],
-      ),
-    ).toBe(0);
+  it("does not look at the free RAM", () => {
+    expect(freeThreads(status("budget=max 12 threads. x.", 1), [])).toBe(12);
+  });
+});
+
+describe("enoughRam", () => {
+  it("keeps 6 GB free with the job's memory taken, and is false without a RAM line", () => {
+    const ram = (gb: number) => `wsl_free_ram_gb=${gb} of 24\nbudget=WAIT: x\n`;
+    expect(enoughRam(ram(14), 8)).toBe(true);
+    expect(enoughRam(ram(13), 8)).toBe(false);
+    expect(enoughRam(ram(10), 4)).toBe(true);
+    expect(enoughRam(ram(9), 4)).toBe(false);
+    expect(enoughRam("budget=max 12 threads. x.\n", 4)).toBe(false);
+  });
+});
+
+describe("attempts", () => {
+  it("tries all models at the size of the largest, then leaves out those that need more", () => {
+    expect(attempts(["turns", "sign-in", "provisioning", "usage"])).toEqual([
+      { memGb: 8, models: ["turns", "sign-in", "provisioning", "usage"] },
+      { memGb: 6, models: ["turns", "provisioning", "usage"] },
+      { memGb: 4, models: ["turns", "usage"] },
+    ]);
+  });
+
+  it("has no attempt without a model of its size", () => {
+    expect(attempts(["sign-in", "turns"]).map((a) => a.memGb)).toEqual([8, 4]);
+    expect(attempts(["sign-in"])).toEqual([{ memGb: 8, models: ["sign-in"] }]);
+    expect(attempts(["server-code-chat"])).toEqual([
+      { memGb: 4, models: ["server-code-chat"] },
+    ]);
+  });
+});
+
+// What desktop-run prints when it gives up.
+const refused = (why: string) => ({
+  status: 75,
+  stdout: "",
+  stderr: `desktop-run: waits (until 03:14:10): an older reason\ndesktop-run: NOT STARTED: ${why}\n`,
+});
+
+describe("refusal", () => {
+  it("is desktop-run's last reason, on one line", () => {
+    expect(refusal(75, refused("memory: 6G of 12G held").stderr)).toBe(
+      "memory: 6G of 12G held",
+    );
+    const two = refusal(75, refused("first\nsecond").stderr);
+    expect(two).toContain("first");
+    expect(two).toContain("second");
+    expect(two).not.toContain("\n");
+  });
+
+  it("is some text for exit 75 without a reason", () => {
+    expect(refusal(75, "")).toBeTruthy();
+  });
+
+  it("is undefined for every other end: the job may have started", () => {
+    const { stderr } = refused("x");
+    for (const status of [0, 1, 64, 255, null])
+      expect(refusal(status, stderr)).toBeUndefined();
+  });
+});
+
+describe("startJob", () => {
+  type Reply = ReturnType<Desktop["run"]>;
+  const SHA = "c".repeat(40);
+  const ID = "20270102T110000Z-isomux-formal-cccccccc";
+  const started: Reply = {
+    status: 0,
+    stdout: `started job-${ID}\nfolder: ~/jobs/${ID} (log, cmd, meta)\n`,
+    stderr: "",
+  };
+  const statusText = (ramGb: number, budget = "budget=max 20 threads. x.") =>
+    `wsl_free_ram_gb=${ramGb} of 24\n${budget}\n`;
+
+  // Each call of status() and run() takes the next entry; the last status
+  // entry stays. A run() with no reply left fails the test.
+  function desktop(
+    replies: Reply[],
+    { statuses = [statusText(20)], metas = [] as string[] } = {},
+  ) {
+    const steps: string[] = [];
+    const runs: { wait?: string; threads: number; mem: string; cmd: string }[] =
+      [];
+    let reads = 0;
+    const fake: Desktop = {
+      status: () => statuses[Math.min(reads++, statuses.length - 1)],
+      jobMetas: () => metas,
+      copy() {
+        steps.push("copy");
+        return "/home/x/stage/formal/nightly-run.sh";
+      },
+      run(args) {
+        steps.push("run");
+        const rest = [...args];
+        const wait = rest[0] === "--wait" ? rest.splice(0, 2)[1] : undefined;
+        const [name, threads, mem, dashes, ...cmd] = rest;
+        expect(name).toMatch(/^[a-z0-9-]{1,40}$/);
+        expect(dashes).toBe("--");
+        runs.push({ wait, threads: Number(threads), mem, cmd: cmd.join(" ") });
+        const reply = replies.shift();
+        if (!reply) throw new Error("one call of desktop-run too many");
+        return reply;
+      },
+      dropCopy() {
+        steps.push("drop");
+      },
+    };
+    return { fake, steps, runs };
+  }
+  const cmd = (memGb: number, models: string) =>
+    `env FORMAL_MEM_GB=${memGb} bash /home/x/stage/formal/nightly-run.sh ${models}`;
+
+  it("starts all models at the largest size, with desktop-run's own wait", () => {
+    const d = desktop([started]);
+    expect(startJob(d.fake, ["turns", "sign-in"], SHA, T0)).toEqual({
+      job: { id: ID, sha: SHA, models: ["turns", "sign-in"], startedAt: T0 },
+      waiting: [],
+    });
+    expect(d.runs).toEqual([
+      { wait: undefined, threads: 8, mem: "8G", cmd: cmd(8, "turns sign-in") },
+    ]);
+    expect(d.steps).toEqual(["copy", "run"]);
+  });
+
+  it("after a refusal starts the models that fit in less, without a second wait and on a new reading of the desktop", () => {
+    const d = desktop([refused("memory: 6G of 12G held"), started], {
+      statuses: [statusText(20), statusText(20, "budget=max 6 threads. x.")],
+    });
+    const out = startJob(d.fake, ["turns", "sign-in"], SHA, T0);
+    expect(out.job?.models).toEqual(["turns"]);
+    expect(out.waiting).toEqual(["sign-in"]);
+    expect(out.reason).toBe("memory: 6G of 12G held");
+    expect(d.runs).toEqual([
+      { wait: undefined, threads: 8, mem: "8G", cmd: cmd(8, "turns sign-in") },
+      { wait: "0", threads: 6, mem: "4G", cmd: cmd(4, "turns") },
+    ]);
+    // The job runs from the copy.
+    expect(d.steps).toEqual(["copy", "run", "run"]);
+  });
+
+  it("gives the wait to the first call when the free RAM rules out the larger size", () => {
+    const d = desktop([started], { statuses: [statusText(11)] });
+    const out = startJob(d.fake, ["turns", "sign-in"], SHA, T0);
+    expect(out.waiting).toEqual(["sign-in"]);
+    expect(out.reason).toBeTruthy();
+    expect(d.runs.map((r) => [r.wait, r.mem])).toEqual([[undefined, "4G"]]);
+  });
+
+  it("asks for 4 threads and leaves the decision to desktop-run when fewer look free", () => {
+    for (const [budget, metas] of [
+      ["budget=max 12 threads. x.", ["threads=6 mem=4G", "threads=4 mem=4G"]],
+      ["budget=WAIT: Windows CPU 90%.", []],
+    ] as [string, string[]][]) {
+      const d = desktop([started], {
+        statuses: [statusText(20, budget)],
+        metas,
+      });
+      expect(startJob(d.fake, ["turns"], SHA, T0).job?.id).toBe(ID);
+      expect(d.runs.map((r) => r.threads)).toEqual([4]);
+    }
+  });
+
+  it("deletes the copy when every call was refused, and only reports a failed delete", () => {
+    const replies = () => [refused("first"), refused("last")];
+    const d = desktop(replies());
+    expect(startJob(d.fake, ["turns", "sign-in"], SHA, T0)).toEqual({
+      waiting: ["turns", "sign-in"],
+      reason: "last",
+    });
+    expect(d.steps).toEqual(["copy", "run", "run", "drop"]);
+
+    const broken = desktop(replies());
+    broken.fake.dropCopy = () => {
+      throw new Error("ssh gone");
+    };
+    const out = startJob(broken.fake, ["turns", "sign-in"], SHA, T0);
+    expect(out.waiting).toEqual(["turns", "sign-in"]);
+    expect(out.leftover).toContain("ssh gone");
+  });
+
+  it("copies nothing when the free RAM rules out every size", () => {
+    const d = desktop([], { statuses: [statusText(9)] });
+    const out = startJob(d.fake, ["turns", "sign-in"], SHA, T0);
+    expect(out.job).toBeUndefined();
+    expect(out.waiting).toEqual(["turns", "sign-in"]);
+    expect(out.reason).toBeTruthy();
+    expect(d.steps).toEqual([]);
+  });
+
+  it("throws on any other failure, tries no smaller job and keeps the copy", () => {
+    for (const reply of [
+      { status: 255, stdout: "", stderr: "ssh dropped" },
+      { status: null, stdout: "", stderr: "killed here" },
+      { status: 0, stdout: "no id here", stderr: "" },
+    ]) {
+      const d = desktop([reply, started]);
+      expect(() => startJob(d.fake, ["turns", "sign-in"], SHA, T0)).toThrow(
+        reply.stderr || reply.stdout,
+      );
+      expect(d.steps).toEqual(["copy", "run"]);
+    }
+  });
+});
+
+describe("night", () => {
+  const collected = (): NightlyState => ({
+    lastGreen: { sudo: "b".repeat(40) },
+    noVerdict: {},
+  });
+  // What the night did, in order; a saved state as it was at that moment.
+  function steps(over: Partial<Parameters<typeof night>[0]> = {}) {
+    const log: unknown[] = [];
+    return {
+      log,
+      steps: {
+        async collect(save: (s: NightlyState) => void, out: string[]) {
+          const state = collected();
+          out.push("sudo: green");
+          save(state);
+          return state;
+        },
+        async launch(state: NightlyState, out: string[]) {
+          log.push("launch");
+          state.skipped = 1;
+          out.push("turns waits");
+        },
+        save: (state: NightlyState) => void log.push(structuredClone(state)),
+        print: (lines: string[]) => void log.push([...lines]),
+        ...over,
+      },
+    };
+  }
+
+  it("saves what was collected before the launch, and the launch after it", async () => {
+    const n = steps();
+    await night(n.steps);
+    expect(n.log).toEqual([
+      collected(),
+      "launch",
+      { ...collected(), skipped: 1 },
+      ["sudo: green", "turns waits"],
+    ]);
+  });
+
+  it("saves and prints what it has when the launch throws, and passes the error on", async () => {
+    const n = steps({
+      async launch(state, out) {
+        state.skipped = 3;
+        out.push("turns waits");
+        throw new Error("the board is gone");
+      },
+    });
+    await expect(night(n.steps)).rejects.toThrow("the board is gone");
+    expect(n.log).toEqual([
+      collected(),
+      { ...collected(), skipped: 3 },
+      ["sudo: green", "turns waits"],
+    ]);
+  });
+
+  it("saves nothing when the previous job could not be read", async () => {
+    const n = steps({
+      async collect(_save, out) {
+        out.push("half");
+        throw new Error("no ssh");
+      },
+    });
+    await expect(night(n.steps)).rejects.toThrow("no ssh");
+    expect(n.log).toEqual([["half"]]);
+  });
+
+  it("prints also when the last save fails", async () => {
+    let saves = 0;
+    const n = steps({
+      save() {
+        if (++saves > 1) throw new Error("disk full");
+      },
+    });
+    await expect(night(n.steps)).rejects.toThrow("disk full");
+    expect(n.log).toEqual(["launch", ["sudo: green", "turns waits"]]);
+  });
+});
+
+// The script runs in a small stand-in of the repository, where each check
+// prints the limits that it gets.
+describe("nightly-run.sh", () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "nightly-run-"));
+    for (const d of ["formal/turns", "formal/server-code", "node_modules"])
+      mkdirSync(join(dir, d), { recursive: true });
+    copyFileSync(
+      join(import.meta.dir, "nightly-run.sh"),
+      join(dir, "formal/nightly-run.sh"),
+    );
+    writeFileSync(join(dir, "package.json"), "{}");
+    writeFileSync(
+      join(dir, "formal/turns/check.sh"),
+      'echo "heap=$TLC_HEAP tamarin=$TAMARIN_RTS"\n',
+    );
+    writeFileSync(
+      join(dir, "formal/server-code/run.ts"),
+      'console.log("args=" + process.argv.slice(2).join(" "));\n',
+    );
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  function limits(memGb: number | undefined) {
+    const { FORMAL_MEM_GB: _, ...env } = process.env;
+    const r = spawnSync(
+      "bash",
+      [join(dir, "formal/nightly-run.sh"), "turns", "server-code-x"],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...env,
+          HOME: dir,
+          OMP_NUM_THREADS: "8",
+          ...(memGb === undefined ? {} : { FORMAL_MEM_GB: String(memGb) }),
+        },
+      },
+    );
+    expect(r.status).toBe(0);
+    const text = ["turns", "server-code-x"]
+      .map((m) => readFileSync(join(dir, `results/${m}.log`), "utf8"))
+      .join("\n");
+    const number = (re: RegExp) => {
+      const m = re.exec(text);
+      if (!m) throw new Error(`no ${re} in:\n${text}`);
+      return Number(m[1]);
+    };
+    return {
+      heap: number(/heap=(\d+)g/),
+      tamarin: number(/tamarin=.*-M(\d+)g/),
+      jobs: number(/--jobs (\d+)/),
+    };
+  }
+
+  it("keeps every check inside the job's memory, 8 GB when no size is given", () => {
+    const at = new Map([4, 6, 8].map((gb) => [gb, limits(gb)]));
+    for (const [gb, l] of at) {
+      expect(l.heap).toBeLessThan(gb);
+      expect(l.tamarin).toBeLessThan(gb);
+      expect(l.jobs).toBeLessThanOrEqual(gb);
+    }
+    // A larger job also uses its memory.
+    expect(at.get(8)!.heap).toBeGreaterThan(at.get(4)!.heap);
+    expect(limits(undefined)).toEqual(at.get(8)!);
   });
 });

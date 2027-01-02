@@ -8,7 +8,8 @@
 //
 // 1. collect the previous desktop job; 2. list the models whose copied code
 // moved (drift); 3. start one desktop-run job that re-runs the models whose
-// inputs changed since their last green run. A model of server-code/ runs the
+// inputs changed since their last green run, or a smaller job without the
+// models that the desktop has no room for. A model of server-code/ runs the
 // server's functions; it is stale when a text that it looks for is gone, and
 // then it is not re-run. Each night files at most one task per kind (drift,
 // stale, red, no verdict, no room) that names every model, or adds a dated line
@@ -40,16 +41,18 @@ export interface Job {
 export interface NightlyState {
   lastGreen: Record<string, string>; // model -> main sha of its last green run
   noVerdict: Record<string, number>; // model -> nights in a row without a verdict
-  skipped?: number; // nights in a row the desktop had no room for the job
+  skipped?: number; // nights in a row that a model waited for room
   job?: Job;
 }
 
 export type Verdict = "green" | "red" | "noverdict";
 
-export type JobResults =
-  | { kind: "running" }
-  | { kind: "lost" }
-  | { kind: "done"; results: Record<string, Verdict> };
+// lost: the unit is gone with no exit line. The results are those of the
+// models that ended, whatever the kind.
+export interface JobResults {
+  kind: "running" | "lost" | "done";
+  results: Record<string, Verdict>;
+}
 
 // One task a night per kind, whatever the number of models: "noroom" is the
 // run as a whole, when the desktop has no room for the job.
@@ -119,14 +122,20 @@ export function plan(
 const TIMED_OUT = 124;
 
 // The state of a job from its meta file, its results/<model>.exit files and
-// whether its unit is active.
+// whether its unit is active. lost: the kernel can end a job over its memory
+// with no exit line. A failed model of an unfinished job has no verdict,
+// because the end of the job can itself write an exit code.
 export function parseJobResults(
   metaText: string,
   files: Record<string, string>,
   unitActive: boolean,
 ): JobResults {
-  if (unitActive) return { kind: "running" };
-  if (!/^exit=\d+$/m.test(metaText)) return { kind: "lost" };
+  const kind = unitActive
+    ? "running"
+    : /^exit=\d+$/m.test(metaText)
+      ? "done"
+      : "lost";
+  const failed: Verdict = kind === "done" ? "red" : "noverdict";
   const results: Record<string, Verdict> = {};
   for (const [name, text] of Object.entries(files)) {
     const m = /^results\/([^/]+)\.exit$/.exec(name);
@@ -139,9 +148,9 @@ export function parseJobResults(
           ? "green"
           : code === TIMED_OUT
             ? "noverdict"
-            : "red";
+            : failed;
   }
-  return { kind: "done", results };
+  return { kind, results };
 }
 
 export function taskTitle(kind: TaskKind): string {
@@ -301,12 +310,17 @@ export function noVerdictText(
   };
 }
 
-// The desktop-run job: at most 8 threads, at least 4, and 8 GB
-// (formal/nightly-run.sh sizes the checks to the threads it gets).
+// The desktop-run job: 4 to 8 threads, and the memory of its largest model
+// (formal/nightly-run.sh sizes the checks to both).
 const JOB_THREADS = 8;
 const MIN_THREADS = 4;
-const JOB_MEM = "8G";
-// Nights in a row with no room on the desktop before a task is filed.
+const DEFAULT_MEM_GB = 4;
+// The models that need more.
+const MODEL_MEM_GB: Record<string, number> = {
+  "sign-in": 8, // Tamarin: a peak of 6.3 GB (2027-01-02)
+  provisioning: 6, // ran with a 4 GB heap (2027-01-01)
+};
+// Nights in a row that a model waited for room before a task is filed.
 const SKIPPED_NIGHTS = 3;
 
 export interface Collected {
@@ -320,12 +334,10 @@ export const STALE_MS = 20 * 60 * 60 * 1000;
 // Nights in a row without a verdict before a task is filed.
 const NO_VERDICT_NIGHTS = 2;
 
-// The state after the previous job's results: a green model records the
-// job's sha, a red one files a task, a model without a verdict counts a night
-// (a task on the second night in a row), a lost job is planned again, and a
-// job that still runs after 20 h is stopped and counts as a night without a
-// verdict for each of its models. A stopped unit writes no exit line, so its
-// finished models are not read: they run again the next night.
+// The state after the previous job's results: a green model records the job's
+// sha, a red one files a task, a model without a verdict counts a night (a
+// task on the second night in a row). A job that still runs after 20 h is
+// stopped. The green models of a stopped or lost job count.
 export function collect(
   state: NightlyState,
   results: JobResults,
@@ -341,13 +353,10 @@ export function collect(
     lastGreen: { ...state.lastGreen },
     noVerdict: { ...state.noVerdict },
   };
-  if (results.kind === "lost")
-    return { state: next, tasks: [], stopJob: false };
   const stopJob = results.kind === "running";
-  const verdicts = results.kind === "done" ? results.results : {};
   const tasks: Collected["tasks"] = [];
   for (const model of job.models) {
-    const v = verdicts[model] ?? "noverdict";
+    const v = results.results[model] ?? "noverdict";
     if (v === "green") {
       next.lastGreen[model] = job.sha;
       next.noVerdict[model] = 0;
@@ -363,27 +372,170 @@ export function collect(
   return { state: next, tasks, stopJob };
 }
 
-// The WSL's available RAM must stay at 6 GB or more with the job's 8 GB
+// The WSL's available RAM must stay at 6 GB or more with the job's memory
 // taken (DESKTOP-COMPUTE.md, rule 1).
-const MIN_FREE_RAM_GB = 8 + 6;
+const RAM_FLOOR_GB = 6;
 
-// The threads a new job may take: the budget desktop-status prints, less
-// the threads of the desktop-run jobs that run now (the first line of each
-// one's meta file). 0 when the desktop says to wait, gives no budget, or has
-// too little free RAM for the job.
+// The threads that look free: the budget desktop-status prints, less the
+// threads of the desktop-run jobs that run now (the first line of each one's
+// meta file). 0 when the desktop says to wait or gives no budget. It only
+// sizes the job: desktop-run decides if the job starts.
 export function freeThreads(
   statusText: string,
   runningMetas: string[],
 ): number {
   const max = /^budget=max (\d+) threads/m.exec(statusText);
-  const ram = /^wsl_free_ram_gb=(\d+)/m.exec(statusText);
-  if (!max || !ram || Number(ram[1]) < MIN_FREE_RAM_GB) return 0;
+  if (!max) return 0;
   let used = 0;
   for (const meta of runningMetas) {
     const t = /\bthreads=(\d+)/.exec(meta);
     used += t ? Number(t[1]) : JOB_THREADS;
   }
   return Math.max(0, Number(max[1]) - used);
+}
+
+// Whether the WSL keeps its free RAM floor with a job of this size. No RAM
+// line in the text: false.
+export function enoughRam(statusText: string, memGb: number): boolean {
+  const ram = /^wsl_free_ram_gb=(\d+)/m.exec(statusText);
+  return ram !== null && Number(ram[1]) >= memGb + RAM_FLOOR_GB;
+}
+
+export interface Attempt {
+  memGb: number;
+  models: string[];
+}
+
+// The jobs to try, largest first: all models at the size of the largest one,
+// then without the models that need more than the next size.
+export function attempts(models: string[]): Attempt[] {
+  const mem = (m: string) => MODEL_MEM_GB[m] ?? DEFAULT_MEM_GB;
+  const sizes = [...new Set(models.map(mem))].sort((a, b) => b - a);
+  return sizes.map((memGb) => ({
+    memGb,
+    models: models.filter((m) => mem(m) <= memGb),
+  }));
+}
+
+// Why desktop-run started nothing (one line), or undefined when its exit code
+// does not say so: after any other code the job may have started.
+export function refusal(
+  status: number | null,
+  stderr: string,
+): string | undefined {
+  if (status !== 75) return undefined;
+  const why = /NOT STARTED:([^]*)/.exec(stderr)?.[1] ?? stderr;
+  return why.replace(/\s+/g, " ").trim() || "desktop-run gave no reason";
+}
+
+export interface Desktop {
+  status(): string; // what desktop-status prints
+  jobMetas(): string[]; // the first meta line of each job that runs
+  copy(): string; // puts main on the desktop; the path of its nightly-run.sh
+  run(args: string[]): {
+    status: number | null;
+    stdout: string;
+    stderr: string;
+  }; // desktop-run
+  dropCopy(): void;
+}
+
+export interface Started {
+  job?: Job;
+  waiting: string[]; // the planned models that the job does not run
+  reason?: string; // why they wait: the last refusal
+  leftover?: string; // why the copy could not be deleted
+}
+
+// Starts the first attempt that gets room. Throws on a real error.
+export function startJob(
+  desktop: Desktop,
+  models: string[],
+  sha: string,
+  now: number,
+): Started {
+  let reason: string | undefined;
+  let script: string | undefined;
+  for (const { memGb, models: fit } of attempts(models)) {
+    const status = desktop.status();
+    if (!enoughRam(status, memGb)) {
+      reason = `${memGb}G would leave the desktop under ${RAM_FLOOR_GB}G of free memory, or it did not answer`;
+      continue;
+    }
+    const free = freeThreads(status, desktop.jobMetas());
+    const threads = Math.min(JOB_THREADS, Math.max(MIN_THREADS, free));
+    // Only the first call waits in line (10 minutes): the schedule's run has
+    // a limit of 30.
+    const wait = script === undefined ? [] : ["--wait", "0"];
+    script ??= desktop.copy();
+    const run = desktop.run([
+      ...wait,
+      `isomux-formal-${sha.slice(0, 8)}`,
+      String(threads),
+      `${memGb}G`,
+      "--",
+      "env",
+      `FORMAL_MEM_GB=${memGb}`,
+      "bash",
+      script,
+      ...fit,
+    ]);
+    const refused = refusal(run.status, run.stderr);
+    if (refused !== undefined) {
+      reason = refused;
+      continue;
+    }
+    const id = /started job-(\S+)/.exec(run.stdout)?.[1];
+    if (run.status !== 0 || !id)
+      throw new Error(
+        `desktop-run failed (exit ${run.status}): ${run.stdout}${run.stderr}`,
+      );
+    return {
+      job: { id, sha, models: fit, startedAt: now },
+      waiting: models.filter((m) => !fit.includes(m)),
+      ...(reason === undefined ? {} : { reason }),
+    };
+  }
+  const none: Started = { waiting: models, reason };
+  if (script !== undefined)
+    try {
+      desktop.dropCopy();
+    } catch (err) {
+      none.leftover = (err as Error).message;
+    }
+  return none;
+}
+
+export interface NightSteps {
+  // Reads the previous job. It saves the new state before it cleans up.
+  collect(
+    save: (state: NightlyState) => void,
+    out: string[],
+  ): Promise<NightlyState>;
+  // The checks and the new job; it changes the state.
+  launch(state: NightlyState, out: string[]): Promise<void>;
+  save(state: NightlyState): void;
+  print(lines: string[]): void;
+}
+
+// The order of a night: what was collected is saved, and the lines are
+// printed, also when a later step throws.
+export async function night(steps: NightSteps): Promise<void> {
+  const out: string[] = [];
+  let state: NightlyState | undefined;
+  try {
+    state = await steps.collect((s) => {
+      state = s;
+      steps.save(s);
+    }, out);
+    await steps.launch(state, out);
+  } finally {
+    try {
+      if (state) steps.save(state);
+    } finally {
+      steps.print(out);
+    }
+  }
 }
 
 // --- The run ---------------------------------------------------------------
@@ -560,12 +712,16 @@ function describeDrift(items: DriftItem[]): string[] {
   );
 }
 
+// The copy of main on the desktop, from the home folder.
+const stageDir = (sha: string) => `isomux-formal/${sha.slice(0, 12)}`;
+
 // Reads the previous job on the desktop, applies collect() and files its
-// tasks. Returns the new state.
+// tasks. Saves and returns the new state.
 async function collectJob(
   opts: Options,
   state: NightlyState,
   board: Board,
+  save: (state: NightlyState) => void,
   out: string[],
 ): Promise<NightlyState> {
   const job = state.job;
@@ -603,12 +759,13 @@ for f in ${dir}/results/*.log; do [ -e "$f" ] || continue; echo "@@file results/
     out.push(`job ${job.id} ran over 20 h: stopped`);
   }
   if (results.kind === "lost")
-    out.push(`job ${job.id} was lost (no exit line, unit gone): planned again`);
-  if (results.kind === "done")
-    for (const model of job.models)
-      out.push(
-        `${model}: ${results.results[model] ?? "noverdict"} at ${job.sha.slice(0, 9)}`,
-      );
+    out.push(
+      `job ${job.id} was lost (no exit line, unit gone): only its green models count`,
+    );
+  for (const model of job.models)
+    out.push(
+      `${model}: ${results.results[model] ?? "noverdict"} at ${job.sha.slice(0, 9)}`,
+    );
   const red: RedEntry[] = c.tasks
     .filter((t) => t.kind === "red")
     .map((t) => ({
@@ -625,14 +782,18 @@ for f in ${dir}/results/*.log; do [ -e "$f" ] || continue; echo "@@file results/
     out.push(
       `no verdict: ${await board.file("noverdict", noVerdictText(noVerdict, job.id, job.sha, today()))}`,
     );
+  save(c.state);
   if (!opts.dryRun) {
-    // A red job's folder stays for its task; jobs-prune removes it later.
-    const keep =
-      results.kind === "done" && c.tasks.some((t) => t.kind === "red");
-    ssh(
-      opts.desktop,
-      `${keep ? "" : `rm -rf ${dir}; `}rm -rf ~/isomux-formal/${job.sha.slice(0, 12)}`,
-    );
+    // The folder that a task names stays; jobs-prune removes it later.
+    const keep = c.tasks.length > 0;
+    try {
+      ssh(
+        opts.desktop,
+        `${keep ? "" : `rm -rf ${dir}; `}rm -rf ~/${stageDir(job.sha)}`,
+      );
+    } catch (err) {
+      out.push(`clean-up of job ${job.id} failed: ${(err as Error).message}`);
+    }
   }
   return c.state;
 }
@@ -763,98 +924,108 @@ async function start(
     [...modelNames(), ...code.keys()],
   );
   if (models.length === 0) {
+    state.skipped = 0;
     out.push("no model to re-run");
     return;
   }
-  const status = spawnSync(join(opts.infra, "desktop-status"), {
-    encoding: "utf8",
-  });
-  const metas = ssh(
-    opts.desktop,
-    `for u in $(systemctl --user list-units 'job-*' --state=active --no-legend --plain | awk '{print $1}'); do id=\${u#job-}; id=\${id%.service}; head -1 ~/jobs/$id/meta 2>/dev/null || echo unknown; done`,
-  )
-    .split("\n")
-    .filter((l) => l.trim() !== "");
-  const free = freeThreads(status.stdout ?? "", metas);
-  if (free < MIN_THREADS) {
-    const budget = (status.stdout ?? "").match(/budget=.*/)?.[0] ?? "no answer";
-    const nights = (state.skipped ?? 0) + 1;
-    if (!opts.dryRun) state.skipped = nights;
-    out.push(
-      `desktop not free (${budget}; ${metas.length} job(s) run, ${free} threads free), night ${nights} in a row: ${models.join(" ")} wait`,
-    );
-    if (nights >= SKIPPED_NIGHTS) {
-      const body = [
-        filedBy(today()),
-        "",
-        `The desktop had fewer than ${MIN_THREADS} free threads at the nightly launch on ${nights} nights in a row (desktop-status budget less the running desktop-run jobs), so no model was re-run. Waiting: ${models.join(" ")}.`,
-      ].join("\n");
-      out.push(
-        await board.file("noroom", {
-          body,
-          addition: () =>
-            `${today()}: no room again (${nights} nights in a row)`,
-        }),
-      );
-    }
-    return;
-  }
-  const threads = Math.min(JOB_THREADS, free);
   if (opts.dryRun) {
-    out.push(`would re-run: ${models.join(" ")}`);
+    const sizes = attempts(models).map((a) => `${a.memGb}G`);
+    out.push(`would re-run (${sizes.join(", else ")}): ${models.join(" ")}`);
     return;
   }
-  const stage = `isomux-formal/${head.slice(0, 12)}`;
-  const tar = execFileSync(
-    "git",
-    ["-C", ROOT, "archive", "--format=tar", head],
-    { maxBuffer: 1024 * 1024 * 1024 },
+  const started = startJob(
+    sshDesktop(opts, stageDir(head), head),
+    models,
+    head,
+    Date.now(),
   );
-  const put = spawnSync(
-    "ssh",
-    [
-      "-o",
-      "BatchMode=yes",
-      opts.desktop,
-      `rm -rf ~/${stage} && mkdir -p ~/${stage} && tar -x -C ~/${stage}`,
-    ],
-    { input: tar },
-  );
-  if (put.status !== 0)
-    throw new Error(`copy to the desktop failed: ${String(put.stderr)}`);
-  const home = ssh(opts.desktop, "echo $HOME").trim();
-  const run = spawnSync(
-    join(opts.infra, "desktop-run"),
-    [
-      `isomux-formal-${head.slice(0, 8)}`,
-      String(threads),
-      JOB_MEM,
-      "--",
-      "bash",
-      `${home}/${stage}/formal/nightly-run.sh`,
-      ...models,
-    ],
-    { encoding: "utf8" },
-  );
-  const id = /started job-(\S+)/.exec(run.stdout ?? "")?.[1];
-  if (run.status !== 0 || !id)
-    throw new Error(`desktop-run failed: ${run.stdout}${run.stderr}`);
-  state.job = { id, sha: head, models, startedAt: Date.now() };
-  state.skipped = 0;
-  out.push(`started ${id} (${threads} threads): ${models.join(" ")}`);
+  const { job, waiting, reason, leftover } = started;
+  state.skipped = waiting.length > 0 ? (state.skipped ?? 0) + 1 : 0;
+  if (job) {
+    state.job = job;
+    out.push(`started ${job.id}: ${job.models.join(" ")}`);
+  }
+  if (waiting.length > 0)
+    out.push(
+      `not run, night ${state.skipped} in a row: ${waiting.join(" ")}. The desktop had no room: ${reason}`,
+    );
+  if (leftover !== undefined)
+    out.push(`the copy on the desktop was not deleted: ${leftover}`);
+  if (state.skipped >= SKIPPED_NIGHTS) {
+    const line = `no room for ${waiting.join(" ")} on ${state.skipped} nights in a row. Last reason: ${reason}`;
+    out.push(
+      await board.file("noroom", {
+        body: `${filedBy(today())}\n\nThe nightly found ${line}`,
+        addition: () => `${today()}: ${line}`,
+      }),
+    );
+  }
+}
+
+function sshDesktop(opts: Options, stage: string, head: string): Desktop {
+  return {
+    status: () =>
+      spawnSync(join(opts.infra, "desktop-status"), { encoding: "utf8" })
+        .stdout ?? "",
+    jobMetas: () =>
+      ssh(
+        opts.desktop,
+        `for u in $(systemctl --user list-units 'job-*' --state=active --no-legend --plain | awk '{print $1}'); do id=\${u#job-}; id=\${id%.service}; head -1 ~/jobs/$id/meta 2>/dev/null || echo unknown; done`,
+      )
+        .split("\n")
+        .filter((l) => l.trim() !== ""),
+    copy() {
+      const tar = execFileSync(
+        "git",
+        ["-C", ROOT, "archive", "--format=tar", head],
+        { maxBuffer: 1024 * 1024 * 1024 },
+      );
+      const put = spawnSync(
+        "ssh",
+        [
+          "-o",
+          "BatchMode=yes",
+          opts.desktop,
+          `rm -rf ~/${stage} && mkdir -p ~/${stage} && tar -x -C ~/${stage}`,
+        ],
+        { input: tar },
+      );
+      if (put.status !== 0)
+        throw new Error(`copy to the desktop failed: ${String(put.stderr)}`);
+      const home = ssh(opts.desktop, "echo $HOME").trim();
+      return `${home}/${stage}/formal/nightly-run.sh`;
+    },
+    run(args) {
+      const r = spawnSync(join(opts.infra, "desktop-run"), args, {
+        encoding: "utf8",
+      });
+      return {
+        status: r.status,
+        stdout: r.stdout ?? "",
+        stderr: r.stderr ?? String(r.error ?? ""),
+      };
+    },
+    dropCopy: () => void ssh(opts.desktop, `rm -rf ~/${stage}`),
+  };
 }
 
 async function main(args: string[]): Promise<void> {
   const opts = parseArgs(args);
   const head = git("rev-parse", "HEAD");
-  const out: string[] = [];
   const board = new Board(opts.room, opts.noTasks);
-  const state = await collectJob(opts, loadState(opts.stateFile), board, out);
-  await driftTasks(opts, head, board, out);
-  const code = await codeModels(board, out);
-  await start(opts, state, head, code, board, out);
-  if (!opts.dryRun) saveState(opts.stateFile, state);
-  console.log(out.join("\n"));
+  await night({
+    collect: (save, out) =>
+      collectJob(opts, loadState(opts.stateFile), board, save, out),
+    async launch(state, out) {
+      await driftTasks(opts, head, board, out);
+      const code = await codeModels(board, out);
+      await start(opts, state, head, code, board, out);
+    },
+    save: (state) => {
+      if (!opts.dryRun) saveState(opts.stateFile, state);
+    },
+    print: (lines) => console.log(lines.join("\n")),
+  });
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

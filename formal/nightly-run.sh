@@ -8,25 +8,31 @@
 #   formal/nightly-run.sh <model>...
 #
 # The job has 4 to 8 threads (desktop-run sets OMP_NUM_THREADS to them) and
-# 8 GB: each check gets the threads less 2 as TLC workers and a 5 GB heap,
-# and Tamarin half the threads under a 7 GB heap cap.
+# FORMAL_MEM_GB of memory (4, 6 or 8; default 8). Each check gets the threads
+# less 2 as TLC workers and a heap of 3, 4 or 5 GB. Tamarin gets half the
+# threads and a heap cap of 1 GB less than the job.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 
 threads=${OMP_NUM_THREADS:-8}
-export TLC_WORKERS=$((threads > 4 ? threads - 2 : 2)) TLC_HEAP=5g TLC_JOBS=1
-export TAMARIN_RTS="-N$((threads / 2)) -M7g"
+mem=${FORMAL_MEM_GB:-8}
+export TLC_WORKERS=$((threads > 4 ? threads - 2 : 2)) TLC_HEAP=$((mem / 2 + 1))g TLC_JOBS=1
+export TAMARIN_RTS="-N$((threads / 2)) -M$((mem - 1))g"
+# A run of a server-code model takes up to about 1 GB.
+code_jobs=$((threads < mem ? threads : mem))
 
 # Seconds per model; the default is 1 hour. sign-in took 41 min on 4 threads
-# (Tamarin -N4, 4 TLC workers) on a busy desktop (2026-12-09). messaging
-# took 1 h 44 min with 6 workers (2026-12-08). provisioning took 4 h 49 min
+# (Tamarin -N4, 4 TLC workers) on a busy desktop (2026-12-09). messaging's
+# 214 checks add up to 5 h with 4 workers (2027-01-01). provisioning took 4 h 49 min
 # on 8 threads (6 TLC workers) beside the nightly job (2026-12-10).
 # push-gate took 57 min with 6 workers, 23 min of it frozen by CI runs
-# (2026-12-31).
+# (2026-12-31). With a 3 GB heap beside other jobs, apps took 62 min, authority
+# 1 h 55 min and os-users 1 h 17 min (2027-01-02); os-users had passed 90 min
+# the night before. CI pauses of the job count in the limit.
 declare -A limit=(
-  [provisioning]=36000 [companion]=7200 [authority]=7200 [turns]=5400
-  [sign-in]=7200 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
+  [provisioning]=36000 [companion]=7200 [authority]=10800 [apps]=7200 [turns]=5400
+  [sign-in]=7200 [secret-proxy]=5400 [os-users]=10800 [messaging]=21600
   [push-gate]=7200
 )
 
@@ -63,7 +69,7 @@ for model in "$@"; do
   start=$(date +%s)
   check=(bash "$here/$model/check.sh")
   if [ -n "$code_model" ]; then
-    check=(bun "$here/server-code/run.ts" "$code_model" --jobs "$threads" --seconds 900)
+    check=(bun "$here/server-code/run.ts" "$code_model" --jobs "$code_jobs" --seconds 900)
   fi
   TLC_DISK_MB=${disk_mb[$model]:-20000} timeout --kill-after=60 "${limit[$model]:-3600}" "${check[@]}" \
     >"results/$model.log" 2>&1
