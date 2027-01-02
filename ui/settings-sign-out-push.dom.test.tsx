@@ -21,7 +21,8 @@ import type { SignOutAnswer } from "./test-support/app-push.ts";
 
 setUpDomTestFile();
 
-const { act, fireEvent, render } = await import("@testing-library/react");
+const { act, fireEvent, render, waitFor } =
+  await import("@testing-library/react");
 const { UserSettingsView } = await import("./components/UserSettingsView.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { NoConnectionError, setApiShim } = await import("./api.ts");
@@ -92,8 +93,8 @@ beforeEach(() => {
   });
 });
 
-/** Presses Sign out with this answer of the office. Whether the page says why
- * it failed, and that the notifications are off now. */
+/** Presses Sign out with this answer of the office, and waits for the end.
+ * Whether the page says why it failed, and that the notifications are off now. */
 async function signOut(how: SignOutAnswer = "ok") {
   answer = how;
   events.length = 0;
@@ -106,26 +107,37 @@ async function signOut(how: SignOutAnswer = "ok") {
       }),
     ),
   );
-  const button = view
-    .getAllByRole("button")
-    .find((el) => el.textContent?.trim() === t("common.signOut"));
-  expect(button).toBeDefined();
-  // Sign out asks first (task c6589760): the first click only arms it.
-  await act(async () => {
-    fireEvent.click(button!);
-  });
-  expect(events).toEqual([]);
-  await act(async () => {
-    fireEvent.click(button!);
-    await new Promise((done) => setTimeout(done, 5));
-  });
-  const text = view.container.textContent!;
   const error = signOutError(how);
-  view.unmount();
-  return {
-    why: error !== null && text.includes(errorText(t, error)),
-    off: text.includes(t("settings.signOutNotificationsOff")),
-  };
+  const says = (text: string) => view.container.textContent!.includes(text);
+  // The page speaks only after the last step. It says nothing after "ok": then
+  // the last step is the unsubscribe, or the request with no subscription.
+  const hasEnded = () =>
+    error ? says(errorText(t, error)) : events.length >= (hasSub ? 2 : 1);
+  try {
+    const button = view
+      .getAllByRole("button")
+      .find((el) => el.textContent?.trim() === t("common.signOut"));
+    expect(button).toBeDefined();
+    // Sign out asks first (task c6589760): the first click only arms it.
+    await act(async () => {
+      fireEvent.click(button!);
+    });
+    expect(events).toEqual([]);
+    await act(async () => {
+      fireEvent.click(button!);
+    });
+    // With no end in time, the caller's expectations say what is missing.
+    await waitFor(() => expect(hasEnded()).toBe(true), {
+      timeout: 4000,
+      interval: 5,
+    }).catch(() => {});
+    return {
+      why: error !== null && says(errorText(t, error)),
+      off: says(t("settings.signOutNotificationsOff")),
+    };
+  } finally {
+    view.unmount();
+  }
 }
 
 describe("sign out and this device's pushes", () => {
@@ -172,39 +184,45 @@ describe("sign out and this device's pushes", () => {
   });
 
   // A dead network can hold a request for minutes, and the device rings on.
-  // Quarantine, task 7f8ee061: a fixed wait of 5 ms is too short on a busy box.
-  it.skip("gives up on an office that does not answer, and unsubscribes", async () => {
+  it("gives up on an office that does not answer, and unsubscribes", async () => {
     setApiShim(null);
     const limit = new AbortController();
     const limits: number[] = [];
+    const sent = Promise.withResolvers<RequestInit>();
+    const silence = Promise.withResolvers<never>();
     const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       limits.push(ms);
       return limit.signal;
     });
-    const fetched = spyOn(globalThis, "fetch").mockImplementation(
-      ((path: string, init: RequestInit) =>
-        new Promise((_, reject) => {
-          events.push([
-            `${init.method} ${path}`,
-            JSON.parse(init.body as string),
-          ]);
-          init.signal?.addEventListener("abort", () =>
-            reject(init.signal!.reason as Error),
-          );
-        })) as unknown as typeof fetch,
-    );
+    const fetched = spyOn(globalThis, "fetch").mockImplementation(((
+      path: string,
+      init: RequestInit,
+    ) => {
+      events.push([`${init.method} ${path}`, JSON.parse(init.body as string)]);
+      init.signal?.addEventListener("abort", () =>
+        silence.reject(init.signal!.reason),
+      );
+      sent.resolve(init);
+      return silence.promise;
+    }) as unknown as typeof fetch);
+    const out = signOutHere(ANA);
     try {
-      const out = signOutHere(ANA);
-      await new Promise((done) => setTimeout(done, 5));
+      // Or the end, of a sign-out that sends nothing.
+      await Promise.race([sent.promise, out]);
       expect(events).toEqual([NAMED]);
       expect(limits).toHaveLength(1);
       expect(limits[0]).toBeLessThanOrEqual(15_000);
       limit.abort(new DOMException("too long", "TimeoutError"));
+      expect((await sent.promise).signal?.aborted).toBe(true);
       const end = await out;
       expect(end).toMatchObject({ ok: false, isOffHere: true });
       expect(!end.ok && end.error instanceof NoConnectionError).toBe(true);
       expect(events).toEqual([NAMED, "unsubscribe"]);
     } finally {
+      // A failed expectation must not leave the sign-out open for the next test.
+      silence.promise.catch(() => {});
+      silence.reject(new Error("the test ended"));
+      await out;
       fetched.mockRestore();
       timeout.mockRestore();
     }
