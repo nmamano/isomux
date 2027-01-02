@@ -759,14 +759,19 @@ for (const { file, form, fields } of [
           el.hasAttribute(name),
         ),
       }));
-      const ours = tags.findIndex((tag) => tag.src === "/contact-form.js");
-      expect(tags[ours]).toEqual({ src: "/contact-form.js", late: [] });
+      // The site image gives each file that a page names a ?v=<version>.
+      const script = /^\/contact-form\.js(\?v=\w+)?$/;
+      const ours = tags.findIndex((tag) => script.test(tag.src));
+      expect(tags[ours]).toEqual({
+        src: expect.stringMatching(script),
+        late: [],
+      });
       expect(
         tags.findIndex((tag) =>
           tag.src.startsWith("https://challenges.cloudflare.com/"),
         ),
       ).toBeGreaterThan(ours);
-      expect(html.indexOf('src="/contact-form.js"')).toBeGreaterThan(
+      expect(html.indexOf(`src="${tags[ours].src}"`)).toBeGreaterThan(
         html.indexOf("</form>"),
       );
     });
