@@ -95,6 +95,22 @@ describe("site image inputs", () => {
     expect([...files, ...packages].filter((path) => !copied(path))).toEqual([]);
   });
 
+  // Without --in-place the steps work on a copy, and the image would get a site
+  // that is not built and has no versions.
+  it("the workflow builds, versions and tests the site in place before it keys the image", () => {
+    const workflow = Bun.YAML.parse(
+      read(".github/workflows/site-image.yml"),
+    ) as { jobs: { image: { steps: { id?: string; run?: string }[] } } };
+    const { steps } = workflow.jobs.image;
+    const tests = steps.findIndex(({ run }) =>
+      /^bun run test:site-image --in-place$/.test(run?.trim() ?? ""),
+    );
+    expect(tests).toBeGreaterThan(-1);
+    expect(tests).toBeLessThan(steps.findIndex(({ id }) => id === "key"));
+    // One list of the site tests, in the script: a second one goes out of step.
+    expect(steps.filter(({ run }) => run?.includes("bun test"))).toEqual([]);
+  });
+
   it("the image key hashes every COPY source and the two build files", () => {
     const sources = copySources();
     expect(sources).toContain(ROUTES_FILE);

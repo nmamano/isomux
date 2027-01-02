@@ -1,9 +1,9 @@
 // Gives each script, style, picture and clip a page names a new URL when its
 // content changes: src="/x.js" becomes src="/x.js?v=<assetVersion>" in every
 // .html of the site, so a browser never shows an old picture in a new page.
-// The image workflow runs it after the site build; the site host caches a
-// matching ?v= as immutable. Only the image gets it: it rewrites the tracked
-// pages in place, so a local build serves the plain names.
+// scripts/site-image-tests.ts runs it after the site build, for the image and,
+// on a copy, in CI; the site host caches a matching ?v= as immutable. It
+// rewrites the tracked pages in place, so a local build serves the plain names.
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { assetVersion } from "./server.ts";

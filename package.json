@@ -21,6 +21,7 @@
     "lint:fix": "bash scripts/box-slot.sh bun run scripts/lint.ts --fix",
     "lint:web": "bash scripts/box-slot.sh bun scripts/lint.ts --web",
     "test": "bun test",
+    "test:site-image": "bun scripts/site-image-tests.ts",
     "test:install-fetch": "ISOMUX_TEST_INSTALL_FETCH=1 bun test deploy/install-docs.test.ts",
     "test:live": "ISOMUX_TEST_LIVE=1 bun test",
     "test:conformance": "bun scripts/conformance/run.ts",

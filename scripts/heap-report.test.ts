@@ -538,9 +538,9 @@ describe("the CI stages", () => {
       }).toEqual({ stage: stage.name, report: undefined });
   });
 
-  // The live stage runs files of the bun test stage again, for longer. Its
-  // times must not replace that stage's in the gate's cost line.
-  it("only the bun test stage hands on the file for the test times, not the OpenCode live stage", () => {
+  // The live stage and the site image stage run files of the bun test stage
+  // again. Their times must not replace that stage's in the gate's cost line.
+  it("only the bun test stage hands on the file for the test times, not a stage that runs its files again", () => {
     const timesIn = (name: string) => {
       const stage = stages.find((s) => s.name === name)!;
       return {
@@ -550,6 +550,7 @@ describe("the CI stages", () => {
     };
     expect(timesIn("bun test")).toBe("/r/file-times");
     expect(timesIn("opencode live")).toBe("");
+    expect(timesIn("site image")).toBe("");
   });
 
   it("a stage's peak RSS is its largest process, a grandchild too, also when the stage fails", async () => {

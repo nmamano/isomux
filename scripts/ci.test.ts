@@ -214,6 +214,8 @@ it("selects real ceilings only for the test stages and applies them by default",
   expect(ceilingFor("audit")).toBeGreaterThan(0);
   // ShellCheck downloads its binary on a fresh machine.
   expect(ceilingFor("shellcheck")).toBeGreaterThan(0);
+  // A site test that hangs must not hold CI open.
+  expect(ceilingFor("site image")).toBeGreaterThan(0);
   expect(ceilingFor("lint")).toBeUndefined();
   const root = mkdtempSync(join(tmpdir(), "isomux-ci-default-"));
   roots.push(root);
@@ -271,7 +273,7 @@ it("overlaps independent CI stages and keeps later checks after a failure", asyn
 
   // These start with the independent stages (no stage had completed when they
   // started); their place among them is not pinned.
-  const unpinned = ["install smoke", "audit", "shellcheck"];
+  const unpinned = ["install smoke", "audit", "shellcheck", "site image"];
   expect(calls.filter((name) => !unpinned.includes(name))).toEqual([
     "format:check",
     "lint",
@@ -311,7 +313,7 @@ it("skips bun test, not the OpenCode live tier, when the UI build fails", async 
   );
 
   // These need neither the UI build nor Docker.
-  const unpinned = ["audit", "shellcheck"];
+  const unpinned = ["audit", "shellcheck", "site image"];
   expect(calls.filter((name) => !unpinned.includes(name))).toEqual([
     "format:check",
     "lint",
@@ -441,6 +443,32 @@ it("reports a failed install smoke as a failed stage", async () => {
       .filter((result) => result.status === "failed")
       .map((result) => result.name),
   ).toEqual(["install smoke"]);
+});
+
+// Task 01ad00bb: a page that fails the site tests only with versions in its
+// addresses passed CI, and then stopped the deploy of the website.
+it("reports a failed site image stage, which works on a copy, as a failed stage", async () => {
+  const results = await runPipeline(
+    async (name) => {
+      const failed = name === "site image";
+      return {
+        name,
+        log: `${name}.log`,
+        seconds: 0,
+        status: failed ? "failed" : "passed",
+        exitCode: failed ? 1 : 0,
+      };
+    },
+    () => "unused.log",
+    false,
+  );
+  expect(ciVerdict(results).failed.map((result) => result.name)).toEqual([
+    "site image",
+  ]);
+  const command = stages.find((stage) => stage.name === "site image")?.command;
+  expect(command).toBeDefined();
+  // The other stages read the checkout that --in-place writes to.
+  expect(command).not.toContain("--in-place");
 });
 
 it("skips the install smoke, without failing, when Docker is absent", async () => {

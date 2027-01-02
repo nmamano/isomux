@@ -194,7 +194,7 @@ Keep these consistent across all surfaces below.
 - **Sidebar nav:** every doc page renders a sidebar listing all pages, with the current one highlighted (sticky on desktop; above the content on screens up to 900px wide, folded under a Docs menu summary that opens it).
 - **Build:** `bun run build:docs`. The renderer rewrites local `.md` links to clean `/docs/<slug>` URLs (links to `features.md` → `/docs`), auto-generates an "On this page" TOC from H2/H3 headings, and writes Markdown variants under `site/_agent/docs/` for content negotiation. Trusted-source-only - no HTML sanitization (see the comment at the top of the script if outside contributions to `docs/` are ever accepted).
 - **Update when:** any feature is added, removed, or changed that's covered by a page above. Change `features.md` only under the rule in its entry above.
-- **Deploy note:** built by `bun run build:docs` in `.github/workflows/site-image.yml` and served by `site-host/server.ts` with `site-routes.json`'s `cleanUrls: true`.
+- **Deploy note:** built by `scripts/site-image-tests.ts` in `.github/workflows/site-image.yml` and served by `site-host/server.ts` with `site-routes.json`'s `cleanUrls: true`.
 
 ## 4b. Machine-readable site resources
 

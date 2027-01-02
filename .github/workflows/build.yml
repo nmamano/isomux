@@ -111,6 +111,12 @@ jobs:
         timeout-minutes: 5
         run: bun run test:opencode:ci
 
+      # The "site image" stage of `bun run ci`: what the Site image workflow
+      # does before it builds the image, which pull requests do not run.
+      - name: Test the site as the site image has it
+        timeout-minutes: 5
+        run: bun run test:site-image
+
   # The control-plane web app (`bun run ci:web`) is part of the local pre-push
   # gate (`bun run ci`), so it must be enforced here too - otherwise the hook
   # checks something GitHub never does and the two gates drift. Its own job so

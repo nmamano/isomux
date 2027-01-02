@@ -36,6 +36,7 @@ export type StageName =
   | "build:ui"
   | "bun test"
   | "opencode live"
+  | "site image"
   | "ci:web"
   | "container"
   | "install smoke"
@@ -116,6 +117,11 @@ export const stages: Stage[] = [
   // slow-plugin cases (2026-11-22, task 2131541a). It runs beside bun test,
   // off the critical path.
   { name: "opencode live", command: ["bun", "run", "test:opencode:ci"] },
+  // The steps of the "Site image" workflow before it builds the image, on a copy
+  // of the checkout. "bun test" runs the same tests without the versions that
+  // the image puts in the pages: a test that failed only with them passed CI
+  // and stopped the deploy of isomux.com (task 01ad00bb).
+  { name: "site image", command: ["bun", "run", "test:site-image"] },
   {
     name: "ci:web",
     command: ["bun", "run", "ci:web"],
@@ -175,11 +181,16 @@ const AUDIT_CEILING_MS = 120_000;
 // scripts/shellcheck.ts took 11 s, plus 2 MB from GitHub on the first run in a
 // checkout (2026-12-29). Its own limits end a download that stalls in 100 s.
 const SHELLCHECK_CEILING_MS = 240_000;
+// `bun run test:site-image` took 6.2 to 6.8 s on the CI remote, capped at 4
+// threads (2027-01-02, load average 11), and 23 s on a busy 24 GB Linux box.
+// The limit only stops a step that hangs.
+const SITE_IMAGE_CEILING_MS = 120_000;
 export function ceilingFor(name: StageName): number | undefined {
   if (name === "bun test") return BUN_TEST_CEILING_MS;
   if (name === "opencode live") return OPENCODE_LIVE_CEILING_MS;
   if (name === "install smoke") return INSTALL_SMOKE_CEILING_MS;
   if (name === "shellcheck") return SHELLCHECK_CEILING_MS;
+  if (name === "site image") return SITE_IMAGE_CEILING_MS;
   if (name === "audit") return AUDIT_CEILING_MS;
   return undefined;
 }
@@ -470,17 +481,18 @@ function definition(name: StageName): Stage {
 
 /**
  * The extra environment of one stage: for a heap stage, the heap report to
- * `reportPath` after the inherited NODE_OPTIONS; for the OpenCode live stage,
- * no FILE_TIMES_ENV. Undefined for other stages.
+ * `reportPath` after the inherited NODE_OPTIONS; for the OpenCode live and the
+ * site image stages, no FILE_TIMES_ENV. Undefined for other stages.
  */
 export function stageEnv(
   stage: Stage,
   reportPath: string,
   inherited = process.env.NODE_OPTIONS,
 ): Record<string, string> | undefined {
-  // It runs files of the bun test stage again, with their live cases: those
-  // times are not that stage's (scripts/test-cost.ts).
-  if (stage.name === "opencode live") return { [FILE_TIMES_ENV]: "" };
+  // They run files of the bun test stage again: those times are not that
+  // stage's (scripts/test-cost.ts).
+  if (stage.name === "opencode live" || stage.name === "site image")
+    return { [FILE_TIMES_ENV]: "" };
   return stage.heap ? heapEnv(reportPath, inherited) : undefined;
 }
 
@@ -647,6 +659,8 @@ export async function runPipeline(
   // Only this stage builds the UI/extension archive; tests wait for its result.
   const build = stage("build:ui");
   const web = stage("ci:web");
+  // It builds its own copy of the site.
+  const siteImage = stage("site image");
   // ci:remote and GitHub always have Docker; only a local run can lack it.
   const container = docker
     ? stage("container")
@@ -675,6 +689,7 @@ export async function runPipeline(
     build,
     tests,
     openCode,
+    siteImage,
     web,
     container,
     installSmoke,
