@@ -96,7 +96,9 @@ describe("ClaudeAccountClient", () => {
       bin,
       `#!${process.execPath}
 process.on("SIGTERM", () => setTimeout(() => process.exit(0), 400));
-require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+// The rename makes the file appear with the pid already in it.
+require("fs").writeFileSync(${JSON.stringify(`${pidFile}.new`)}, String(process.pid));
+require("fs").renameSync(${JSON.stringify(`${pidFile}.new`)}, ${JSON.stringify(pidFile)});
 process.stdin.resume();
 setInterval(() => {}, 1000);
 `,
