@@ -38,6 +38,7 @@ import type { GmailStatus } from "../../shared/gmail.ts";
 import type {
   LogEntry,
   AgentInfo,
+  AgentReach,
   AgentChoiceInteraction,
   KilledAgentSummary,
   RoomWire,
@@ -149,6 +150,7 @@ export interface EventPayloads {
     agentId: string;
     changes: Partial<AgentInfo> & { oldRoomId?: string; newRoomId?: string };
   };
+  agent_reach: { reach: AgentReach };
   interaction_added: { interaction: AgentChoiceInteraction };
   interaction_removed: { interactionId: string; agentId: string };
   killed_agent_added: { agent: KilledAgentSummary };
@@ -360,6 +362,10 @@ export const EVENT_REGISTRY = {
       oldPath: ["changes", "oldRoomId"],
       newPath: ["changes", "newRoomId"],
     },
+  },
+  agent_reach: {
+    audience: "recipient-scoped",
+    projectionKey: { kind: "connectionId" },
   },
   interaction_added: {
     audience: "room-ACL",

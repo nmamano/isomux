@@ -86,8 +86,8 @@
         "createSessionProjection.roomChatIdsOfRecord": "ea81bf49ae017dc9660a3dacd6b9e2a0826a5e9a7202f1d14cf10411a5922512",
         "createSessionProjection.openNewRoomChatsRead": "c79728960b712e3133bd86c3ecd8a4271be2a2d6ec50a05cdd563b60f67b9dd5",
         "createSessionProjection.roomChatSummaries": "a7f222f86be1a4b15bfb2da58f5743fbab10039c4bc0aa6ccf426f984ce3564d",
-        "createSessionProjection.sendProjectedFullState": "7fa3896483e41b0ab4aea460b7f05393b15d643c228eac219425c4a80aea5773",
-        "createSessionProjection.onUserAccessChanged": "185e2805e2b311b80139967bf04e44333985fdc581a4293b169a4b0221e07e77"
+        "createSessionProjection.sendProjectedFullState": "f034133e19b8536b249f9c66e5340a353c9400daab5bded6d5e5b1cd4a451d47",
+        "createSessionProjection.onUserAccessChanged": "e966c986a809ce252a3ffe653e3a992da81ca0377ae053d2825c94e9b56163f7"
       }
     },
     {
@@ -105,7 +105,7 @@
     {
       "path": "server/events/registry.ts",
       "symbols": {
-        "EVENT_REGISTRY": "1680e82eb859c715564dc9ccf8eafad193f19be41553deefc0d59092f23ba6dd"
+        "EVENT_REGISTRY": "1e408016ef7abbc401ee2d026eebce61b69791b2330f771b951d1d72d57750dd"
       }
     },
     {
@@ -117,7 +117,7 @@
     {
       "path": "server/ws-push-area.ts",
       "symbols": {
-        "WS_PUSH_AREA": "76184e84201b04d689d54147dd68df9bb6d925eaa4a220b6910ebca0705b3f56",
+        "WS_PUSH_AREA": "afbd9c7239510b617a67314a0b670446547e3960b6217eda7d538e10693fa73f",
         "pushAllowedForPack": "845145a77ec8d73d7beb6a33eedafc76dad98436c3f3c4344bb8669b6678a7d4"
       }
     },

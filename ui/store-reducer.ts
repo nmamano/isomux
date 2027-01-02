@@ -346,6 +346,7 @@ function reduceAction(state: AppState, action: Action): AppState {
         interactions: action.interactions ?? [],
         unavailableEngines: action.unavailableEngines ?? {},
         unavailableFeatures: action.unavailableFeatures ?? {},
+        agentReach: action.agentReach ?? {},
         currentRoomId,
         logs:
           holding && focusedId
@@ -489,6 +490,8 @@ function reduceAction(state: AppState, action: Action): AppState {
           state.focusedAgentId === action.agentId ? null : state.focusedAgentId,
       };
     }
+    case "agent_reach":
+      return { ...state, agentReach: action.reach };
     case "agent_updated": {
       const newAgents = state.agents.map((a) =>
         a.id === action.agentId ? { ...a, ...action.changes } : a,

@@ -12,6 +12,7 @@ import type {
   LogEntry,
   ServerMessage,
 } from "../shared/types.ts";
+import { movesAgentReach } from "./agent-write-reach.ts";
 import { apiTokenPageKey } from "./api-token-refusal-notice.ts";
 import { setApiTokenStreamSinks } from "./api-tokens.ts";
 import type { SessionLookup } from "./auth.ts";
@@ -94,6 +95,8 @@ export interface EventFanoutDeps {
   ) => boolean;
   restartLogReplays: (agentId: string) => void;
   forgetAgentLogs: (agentId: string) => void;
+  // What each agent takes from the members (agent-write-reach.ts).
+  agentReach: { refresh: () => void };
   // An agent's or a room's instructions changed (task 33891b5b): a rule ask
   // may wait for a line in them.
   instructionsChanged: () => void;
@@ -129,6 +132,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
     liveLogAllowed,
     restartLogReplays,
     forgetAgentLogs,
+    agentReach,
     instructionsChanged,
     whenSudoAnswered,
     agentLive,
@@ -510,6 +514,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
       // routeAgentEvent bridge inside emitAgentEvent (agent_removed left the
       // bridge - carried roomId → room-ACL).
       emitAgentEvent(event);
+      if (movesAgentReach(event)) agentReach.refresh();
       turnEndWatch?.observe(event);
       if (movesOutages(event)) openCodeOutages?.check();
       // Any mutation of the global rooms list also refreshes the owner-only

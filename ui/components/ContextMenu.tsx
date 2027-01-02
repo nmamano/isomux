@@ -24,7 +24,7 @@ import {
   roomSlotCount,
 } from "../../shared/desks.ts";
 import { ownDisabledLook } from "./dialog-styles.ts";
-import { useCan } from "../hooks/useCan.ts";
+import { useAgentWrite } from "../hooks/useCan.ts";
 
 interface ContextMenuProps {
   x: number;
@@ -57,7 +57,7 @@ export function ContextMenu({
   const alternateEngines = alternateEngineOptions(agent.agentType);
   // A new conversation and a resume are commands to the agent, as the chat's
   // End is.
-  const canWrite = useCan("agents", "write");
+  const canWrite = useAgentWrite(agent.id) === "all";
   const room = rooms.find((r) => r.id === agent.roomId);
   // The first free front desk of the agent's room, for "Move to front".
   const takenDesks = new Set(

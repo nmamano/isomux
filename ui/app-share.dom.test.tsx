@@ -113,6 +113,8 @@ function office(
   const flush = () => act(async () => {});
   return {
     shell,
+    dispatch: (action: Parameters<typeof store.dispatch>[0]) =>
+      act(() => store.dispatch(action)),
     opened,
     find,
     flush,
@@ -361,6 +363,23 @@ it("groups the agents by room, also those that a search finds", async () => {
   expect(groups()).toEqual(all);
   await app.pick("kim");
   expect(app.opened).toEqual(["kim"]);
+});
+
+// Task 68ca98ce: the draft of an agent outside the member's access is not
+// shown, and one that takes replies only takes no file.
+it("offers only the agents that take what is shared", async () => {
+  const areas = { agents: "write" };
+  const app = office(["Ana", "Ben", "Cleo"], {
+    role: "member",
+    pack: { areas },
+  } as never);
+  app.dispatch({ type: "agent_reach", reach: { ana: "none", ben: "reply" } });
+  await app.say({ type: "share", id: "s1", text: "Hi" });
+  expect(app.agents()).toEqual(["ben", "cleo"]);
+  fireEvent.keyDown(window, { key: "Escape" });
+  await app.flush();
+  await app.say({ type: "share", id: "s2", text: "Hi", files: [file("a")] });
+  expect(app.agents()).toEqual(["cleo"]);
 });
 
 it("offers no agent to a member who may not write to one", async () => {

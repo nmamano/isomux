@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { useAgentLog } from "./agent-log.ts";
-import { useCan } from "./hooks/useCan.ts";
+import { takesMessage, useAgentWrite, useCan } from "./hooks/useCan.ts";
 import { useLoadRest } from "./log-view/load-rest.ts";
 import type { AppView, AppWidgetStatus } from "../shared/contract-shapes.ts";
 import type { AgentInfo, LogEntry, Attachment } from "../shared/types.ts";
@@ -155,6 +155,13 @@ export const CHAT_PANEL_CSS = `
 /* A phone on its side: the messages come first (chatPanelClass). */
 .app-widget-panel-low .app-widget-compose { padding:8px 12px; }
 .app-widget-panel-low .app-widget-compose textarea { min-height:0; height:40px; padding-block:8px; }
+/* The reason takes two lines there. */
+.app-widget-panel-low .app-widget-compose textarea[data-write-reason] { height:63px; }
+/* Where the browser can, the box is as high as the reason, which leaves the
+   messages more room than the fixed heights. */
+@supports (field-sizing:content) {
+  .app-widget-panel .app-widget-compose textarea[data-write-reason] { height:auto; field-sizing:content; }
+}
 .app-widget-panel-short .app-widget-header,.app-widget-panel-short .app-widget-notice { display:none; }
 .app-widget-queue-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
 .app-widget-queue { display:inline-block; padding:3px 10px; border:1px solid var(--accent); border-radius:999px; color:var(--accent-text); font-size:13px; font-weight:600; }
@@ -1208,9 +1215,12 @@ export function WidgetChat({
   const logRef = useRef<HTMLDivElement>(null);
   const rest = useLoadRest(logRef, agent.id, logs);
   const canChats = useCan("logs", "read");
-  // Without it the server refuses every send: the box and its buttons are off,
-  // and the draft stays, not shown.
-  const canWrite = useCan("agents", "write");
+  // Without canSend the server refuses every send: the box and its buttons are
+  // off, and the draft stays, not shown. Without canWrite it takes a message,
+  // but no new image and no Send now.
+  const write = useAgentWrite(agent.id);
+  const canSend = takesMessage(write);
+  const canWrite = write === "all";
   const wasOpen = useRef(false);
   const scrollToEnd = () => end.current?.scrollIntoView?.({ block: "end" });
   // On a touch screen, focus would raise the keyboard over the app at each
@@ -1347,7 +1357,7 @@ export function WidgetChat({
     name: string;
     src?: string;
     status?: string;
-  }[] = !canWrite
+  }[] = !canSend
     ? []
     : attachmentsDraft
       ? attachmentsDraft.items.map((item) => ({
@@ -1401,11 +1411,11 @@ export function WidgetChat({
     keepListening?: boolean;
     sendNow?: boolean;
   }) => {
-    if (!canWrite) return false;
+    if (!canSend) return false;
     const sentText = opts?.text ?? text;
     if (draft.key !== key || pendingImages || sendingRef.current) return false;
     if (!sentText.trim() && attachments.length === 0) {
-      if (opts?.sendNow && queued > 0) sendQueueNow(agent.id);
+      if (canWrite && opts?.sendNow && queued > 0) sendQueueNow(agent.id);
       return false;
     }
     if (!connected) return false;
@@ -1484,7 +1494,7 @@ export function WidgetChat({
       const ta = textarea.current;
       if (ta) ta.scrollTop = ta.scrollHeight;
     },
-    pushToTalk: open && canWrite,
+    pushToTalk: open && canSend,
   });
   // A closed panel stops the mic, and so does a box that goes off. Stop, not
   // discard: the last words still reach the draft, which the app page keeps for
@@ -1494,8 +1504,8 @@ export function WidgetChat({
     stopVoice.current = voice.stop;
   });
   useEffect(() => {
-    if (!open || !canWrite) stopVoice.current();
-  }, [open, canWrite]);
+    if (!open || !canSend) stopVoice.current();
+  }, [open, canSend]);
   return (
     <div
       className="app-widget-chat-content"
@@ -1671,16 +1681,21 @@ export function WidgetChat({
         <textarea
           ref={textarea}
           aria-label={t("logView.composer.typeShort")}
+          data-write-reason={write === "outside" ? "outside" : undefined}
+          // The reason takes up to four lines in a narrow panel.
+          rows={write === "outside" ? 4 : undefined}
           placeholder={
-            canWrite
+            canSend
               ? t("logView.composer.typeShort")
-              : // With no chats either, the chat's own line says so.
-                canChats
-                ? t("logView.composer.readOnly")
-                : ""
+              : write === "outside"
+                ? t("logView.composer.outside")
+                : // With no chats either, the chat's own line says so.
+                  canChats
+                  ? t("logView.composer.readOnly")
+                  : ""
           }
-          value={canWrite ? text : ""}
-          disabled={!canWrite}
+          value={canSend ? text : ""}
+          disabled={!canSend}
           onChange={(event) => {
             update(voice.reconcileEdit(event.target.value));
           }}
@@ -1711,7 +1726,7 @@ export function WidgetChat({
               <button
                 type="button"
                 className="app-widget-mic"
-                disabled={!canWrite}
+                disabled={!canSend}
                 data-mic-setup={voice.setUp ? "" : undefined}
                 aria-pressed={voice.setUp ? undefined : voice.listening}
                 aria-busy={voice.transcribing || undefined}
@@ -1748,7 +1763,7 @@ export function WidgetChat({
             <button
               type="submit"
               disabled={
-                !canWrite ||
+                !canSend ||
                 !connected ||
                 sending ||
                 pendingImages ||

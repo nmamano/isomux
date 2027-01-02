@@ -1,6 +1,7 @@
 // The small chat (the app page's, and the Inbox's) of a member who reads
-// agents but may not write to them (task 2389f055): the server refuses every
-// send, so the message box and its buttons are off.
+// agents but may not write to them (task 2389f055), or not to this one (task
+// 68ca98ce): the server refuses every send, so the message box and its buttons
+// are off. An agent that takes replies only gets the message, and no new file.
 
 import { afterAll, beforeEach, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -10,6 +11,7 @@ const { WidgetChat } = await import("./AppWidgetPage.tsx");
 const { setApiShim } = await import("./api.ts");
 const { asMember, onLanguage, selfUserRecord } =
   await import("./test-support/language-fixture.tsx");
+const { translatorFor } = await import("../shared/i18n/translate.ts");
 const { MEMBER_PACK_PRESETS } = await import("../shared/pack-fit.ts");
 type AgentInfo = import("../shared/types.ts").AgentInfo;
 type AppState = import("./store.tsx").AppState;
@@ -37,6 +39,8 @@ const member = (level: "readOnly" | "workWithAgents"): Partial<AppState> => {
 };
 const WRITES = member("workWithAgents");
 const READS = member("readOnly");
+const OUTSIDE: Partial<AppState> = { ...WRITES, agentReach: { one: "none" } };
+const REPLIES: Partial<AppState> = { ...WRITES, agentReach: { one: "reply" } };
 // Nobody who can write sees a flash of a box that is off.
 const NOT_LOADED: Partial<AppState> = { ...WRITES, users: new Map() };
 
@@ -96,6 +100,58 @@ it("the box and every button of it are off in their places, and a line in the bo
   expect([writes.hint, reads.hint]).toEqual([1, 0]);
 });
 
+it("an agent outside the member's access says so in the box, and one that takes replies has only the files and Send now off", () => {
+  const { t } = translatorFor("en");
+  const seen = [WRITES, REPLIES, OUTSIDE, READS].map((who) => {
+    const { container, unmount } = render(chat(who));
+    const sendNow = [...container.querySelectorAll("button")].filter(
+      (b) => b.title === t("logView.queue.flushHint"),
+    );
+    const why = [...container.querySelectorAll("[data-write-reason]")];
+    // With words to send, so that Send itself shows.
+    fireEvent.change(box(container), { target: { value: "hello" } });
+    const shown = {
+      box: !box(container).disabled,
+      names: buttons(container).map((b) => b.textContent),
+      on: buttons(container)
+        .filter((b) => !b.disabled)
+        .map((b) => b.textContent),
+      sendNow: sendNow.map((b) => !b.disabled),
+      // One reason, and it is the box's own line.
+      why: why.map((e) => e === box(container)),
+      line: box(container).placeholder,
+    };
+    unmount();
+    return shown;
+  });
+  const [writes, replies, outside, reads] = seen;
+  const attach = t("appWidget.attach");
+  expect(writes.on).toContain(attach);
+  expect(writes.on).toContain(t("common.send"));
+  expect(writes.on).toContain(t("logView.queue.flushNow"));
+  const { names, line } = writes;
+  expect(replies).toEqual({
+    box: true,
+    names,
+    on: writes.on.filter(
+      (name) => name !== attach && name !== t("logView.queue.flushNow"),
+    ),
+    sendNow: [false],
+    why: [],
+    line,
+  });
+  expect(outside).toEqual({
+    box: false,
+    names,
+    on: [],
+    sendNow: [false],
+    why: [true],
+    line: outside.line,
+  });
+  expect([writes.sendNow, writes.why, reads.why]).toEqual([[true], [], []]);
+  expect(["", line, reads.line]).not.toContain(outside.line);
+});
+
 it("nothing is sent or uploaded, and a draft is not shown but comes back when the member may write", async () => {
   const uploads = spyOn(globalThis, "fetch").mockImplementation((async () =>
     Response.json({
@@ -146,7 +202,18 @@ it("nothing is sent or uploaded, and a draft is not shown but comes back when th
     expect(uploads).toHaveBeenCalledTimes(1);
     expect(posts).toEqual([]);
 
-    view.rerender(chat(WRITES));
+    view.rerender(chat(OUTSIDE));
+    expect([box(container).value, pictures(container)]).toEqual(["", 0]);
+    await act(async () => {
+      fireEvent.submit(form(container));
+    });
+    expect(posts).toEqual([]);
+
+    // The picture that is there already goes with a reply; a new one does not.
+    view.rerender(chat(REPLIES));
+    await drop();
+    await paste();
+    expect(uploads).toHaveBeenCalledTimes(1);
     expect([box(container).value, pictures(container)]).toEqual([
       "my words",
       1,

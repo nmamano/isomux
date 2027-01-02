@@ -4256,6 +4256,8 @@ Cosas que puedes hacer por él:
   "logView.composer.queueLong":
     "Escribe para poner en cola - se envía cuando acabe el turno actual · {modifier}Enter para enviarlo ahora",
   "logView.composer.readOnly": "Puedes leer este chat, pero no escribir en él.",
+  "logView.composer.outside":
+    "Este agente tiene acceso a cosas que tú no. Puedes escribirle después de que te pregunte algo.",
   "logView.composer.readOnlyShort": "Solo lectura",
   "logView.composer.editing": "Editando el mensaje de arriba...",
   "logView.composer.queue": "Poner el mensaje en cola",

@@ -7,7 +7,7 @@ import type {
 } from "../../shared/types.ts";
 import { apiFetch } from "../api.ts";
 import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
-import { useCan } from "../hooks/useCan.ts";
+import { useAgentWrite } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import type { AppState } from "../store.tsx";
 import { ChatSignInCard } from "./ChatSignInCard.tsx";
@@ -68,7 +68,7 @@ export function TurnFollowUps({
   providerAccounts: ProviderAccountWire[];
   onEditAgent: (section?: AgentSettingsSection) => void;
 }) {
-  const canWrite = useCan("agents", "write");
+  const canWrite = useAgentWrite(agent.id) === "all";
   const isOwner =
     agent.userId !== null && sessionContext?.userId === agent.userId;
   const providerLogin = entry.metadata?.providerLogin;

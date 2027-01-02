@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AgentChoiceInteraction } from "../../shared/types.ts";
 import { apiFetch } from "../api.ts";
-import { useCan } from "../hooks/useCan.ts";
+import { useAgentWrite } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import { choiceCardText } from "../../shared/i18n/log-message.ts";
 
@@ -11,7 +11,7 @@ export function ChoiceInteractionCard({
   interaction: AgentChoiceInteraction;
 }) {
   const i18n = useI18n();
-  const canWrite = useCan("agents", "write");
+  const canWrite = useAgentWrite(interaction.agentId) === "all";
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const text = choiceCardText(i18n, interaction);

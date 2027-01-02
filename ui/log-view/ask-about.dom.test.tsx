@@ -284,6 +284,26 @@ it("is off for a member who may not write to agents, and the answer stays on", (
   view.unmount();
 });
 
+// Task 68ca98ce: a reply is what the button starts.
+it("is on for an agent that takes replies only, and off for one outside the member's access", () => {
+  const worker = {
+    ...selfUserRecord(null),
+    role: "member" as const,
+    pack: MEMBER_PACK_PRESETS.workWithAgents,
+  };
+  const off = (["reply", "none"] as const).map((to) => {
+    const { view } = mount("", {
+      ...asMember().state,
+      users: new Map([[worker.name.toLowerCase(), worker]]),
+      agentReach: { [AGENT.id]: to },
+    });
+    const { disabled } = aboutButton(view.container, "ask00001");
+    view.unmount();
+    return disabled;
+  });
+  expect(off).toEqual([false, true]);
+});
+
 // Task 9fca01c0: the button is a button in the card's bottom row, after the
 // prompt's images and commands, not a link under the prompt.
 const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING;

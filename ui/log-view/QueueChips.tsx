@@ -1,7 +1,7 @@
 // The queued messages above the chat's composer.
 import type { QueuedMessage } from "../../shared/types.ts";
 import { apiFetch } from "../api.ts";
-import { useCan } from "../hooks/useCan.ts";
+import { takesMessage, useAgentWrite } from "../hooks/useCan.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
@@ -16,6 +16,7 @@ import { fillTakenBackAnswer, givesAnswerBack } from "./ask-take-back.ts";
 import { SenderDevice, messagingSenderLabel } from "./message-sender.tsx";
 import { QueueChipText } from "./QueueChipText.tsx";
 import { sendQueueNow } from "./send-now.ts";
+import { offUnless } from "./composer-off.ts";
 
 // Above a phone's keyboard the list gives way down to about one message, with
 // the header (20) and the gap (6) on top of it.
@@ -33,7 +34,8 @@ export function QueueChips({
 }) {
   const i18n = useI18n();
   const dispatch = useDispatch();
-  const canWrite = useCan("agents", "write");
+  const write = useAgentWrite(agentId);
+  const canSend = takesMessage(write);
   // A removed message's text is lost: the x asks first, except on an answer
   // to an ask, which it gives back. Before the early return, so the hooks
   // keep their order.
@@ -41,7 +43,7 @@ export function QueueChips({
   if (queue.length === 0) return null;
   return (
     <div
-      data-composer-off={canWrite ? undefined : ""}
+      data-composer-off={canSend ? undefined : ""}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -72,7 +74,7 @@ export function QueueChips({
           {i18n.t("logView.queue.count", { count: queue.length })}
         </span>
         <button
-          disabled={!canWrite}
+          {...offUnless(write === "all")}
           onClick={() => sendQueueNow(agentId)}
           style={{
             padding: "2px 10px",
@@ -202,7 +204,7 @@ export function QueueChips({
               </div>
               <button
                 {...(givesBack ? {} : removeStep.bind(msg.id))}
-                disabled={!canWrite}
+                disabled={!canSend}
                 onClick={() => {
                   const remove = () => {
                     apiFetch("DELETE", `/api/agents/${agentId}/queue/${msg.id}`)

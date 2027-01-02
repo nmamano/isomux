@@ -75,7 +75,7 @@ ${emitThemesCss()}
   ::placeholder { color: var(--text-hint); opacity: 1; }
   /* A composer that is off: its buttons are icons and small tools, which
      disabledLook alone leaves close to their normal look. */
-  [data-composer-off] button:disabled, [data-composer-off] [data-composer-prompt] { opacity: 0.5; }
+  [data-composer-off] button:disabled, button[data-composer-off]:disabled, [data-composer-off] [data-composer-prompt] { opacity: 0.5; }
   /* On the narrowest phones the call button leaves the composer's hint less
      than a word of room. A field that is off keeps its line: it says why. */
   @media (max-width: 359px) {

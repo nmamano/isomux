@@ -24,6 +24,7 @@ export type WsPushArea =
 
 export const WS_PUSH_AREA = {
   agent_added: "agents",
+  agent_reach: "agents",
   agent_removed: "agents",
   agent_updated: "agents",
   all_rooms_list: "none-for-packs",

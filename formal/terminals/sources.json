@@ -39,13 +39,13 @@
     {
       "path": "server/events/registry.ts",
       "symbols": {
-        "EVENT_REGISTRY": "1680e82eb859c715564dc9ccf8eafad193f19be41553deefc0d59092f23ba6dd"
+        "EVENT_REGISTRY": "1e408016ef7abbc401ee2d026eebce61b69791b2330f771b951d1d72d57750dd"
       }
     },
     {
       "path": "server/ws-push-area.ts",
       "symbols": {
-        "WS_PUSH_AREA": "76184e84201b04d689d54147dd68df9bb6d925eaa4a220b6910ebca0705b3f56",
+        "WS_PUSH_AREA": "afbd9c7239510b617a67314a0b670446547e3960b6217eda7d538e10693fa73f",
         "pushAllowedForPack": "845145a77ec8d73d7beb6a33eedafc76dad98436c3f3c4344bb8669b6678a7d4"
       }
     },

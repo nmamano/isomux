@@ -1779,6 +1779,7 @@ const {
   pushTaskDeltaToEachWs,
   pushTasksToEachWs,
   pushWebhookDeltaToEachWs,
+  agentReach,
   replayFrames,
   openLog,
   closeLog,
@@ -1801,8 +1802,7 @@ const {
   emitPrivateUserRecord,
   emitUserUpdated,
   emitUsersList,
-  textIsPlain: (identity, agentId) =>
-    textIsPlain(identity, agentId, buildLiveGuardDeps()),
+  guardDeps: buildLiveGuardDeps,
   officeSend,
   officeSendBackground,
   officeSendLazy,
@@ -1840,6 +1840,7 @@ const { wireEventSinks } = createEventFanout({
   liveLogAllowed,
   restartLogReplays,
   forgetAgentLogs,
+  agentReach,
   instructionsChanged: () => stepsChanged(),
   whenSudoAnswered: (agentId, then) =>
     sudoRequests ? sudoRequests.whenAnswered(agentId, then) : then(),
@@ -4059,8 +4060,7 @@ function buildExecutorDeps(
           ),
         now: () => Date.now(),
       },
-      recordMemberHeardFrom: (userId, agentId) =>
-        agentManager.recordMemberHeardFrom(userId, agentId),
+      recordMemberHeardFrom: agentReach.recordHeardFrom,
       isOfficeOwner: askAudience.isOfficeOwner,
       canReadAgentLogs: (identity, agentId) =>
         guardAllows(

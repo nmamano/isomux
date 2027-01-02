@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type ReactElement,
 } from "react";
-import { LOBBY_ROOM_ID, type AgentInfo } from "../../shared/types.ts";
+import { LOBBY_ROOM_ID } from "../../shared/types.ts";
 import { groupAgentsByRoom } from "../agent-groups.ts";
 import {
   cancelShare,
@@ -19,7 +19,7 @@ import {
 } from "../app-share.ts";
 import { sidebarSearch } from "../chat-sidebar.ts";
 import { claimEscape } from "../escape-layer.ts";
-import { useCan } from "../hooks/useCan.ts";
+import { agentWriteOf, useCan } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { useAppState, useDispatch, useRoomList } from "../store.tsx";
@@ -53,10 +53,19 @@ function Sheet({
   onOpenAgent: (agentId: string) => void;
 }) {
   const { t } = useI18n();
-  const { office, agents: all } = useAppState();
+  const { office, agents: all, agentReach } = useAppState();
   const { rooms } = useRoomList();
   const writes = useCan("agents", "write");
-  const agents = writes ? all : NO_AGENTS;
+  // The agents that take what is shared: a reply goes with no new file.
+  const hasFiles = share.files.length > 0;
+  const agents = useMemo(
+    () =>
+      all.filter(({ id }) => {
+        const write = agentWriteOf(writes, agentReach, id);
+        return write === "all" || (write === "reply" && !hasFiles);
+      }),
+    [all, writes, agentReach, hasFiles],
+  );
   const dispatch = useDispatch();
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -206,8 +215,6 @@ function Sheet({
     </div>
   );
 }
-
-const NO_AGENTS: AgentInfo[] = [];
 
 // The padding beside a row, for its tint. The list reaches out by it, so that
 // the faces and the room names stand under the title.

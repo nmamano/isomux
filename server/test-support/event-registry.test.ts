@@ -36,6 +36,7 @@ const SPEC_AUDIENCES: Record<string, AudienceStrategy> = {
   agent_added: "room-ACL",
   agent_removed: "room-ACL",
   agent_updated: "room-ACL",
+  agent_reach: "recipient-scoped",
   interaction_added: "room-ACL",
   interaction_removed: "room-ACL",
   killed_agent_added: "room-ACL",

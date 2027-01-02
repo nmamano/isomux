@@ -7,7 +7,7 @@ import type {
   ApiTokenAccess,
   ApiTokenArea,
 } from "../../shared/api-token-limits.ts";
-import type { UserRecord } from "../../shared/types.ts";
+import type { AgentReach, UserRecord } from "../../shared/types.ts";
 import { useAppState } from "../store.tsx";
 import { useSelfUser } from "./useSelfUser.ts";
 
@@ -44,4 +44,32 @@ export function createsRooms(
 
 export function useCreatesRooms(): boolean {
   return createsRooms(useSelfUser());
+}
+
+// What the signed-in member may send an agent: everything; only a reply (a
+// message, a stop, a waiting message taken back); nothing, because the agent
+// is outside their access; or nothing to any agent.
+export type AgentWrite = "all" | "reply" | "outside" | "off";
+
+// `mayWrite`: the member may write to agents at all. No answer of the server
+// for the agent counts as "all", so nothing is off while it loads.
+export function agentWriteOf(
+  mayWrite: boolean,
+  reach: AgentReach,
+  agentId: string,
+): AgentWrite {
+  if (!mayWrite) return "off";
+  const answer = reach[agentId];
+  if (answer === undefined) return "all";
+  return answer === "reply" ? "reply" : "outside";
+}
+
+export function useAgentWrite(agentId: string): AgentWrite {
+  const mayWrite = useCan("agents", "write");
+  return agentWriteOf(mayWrite, useAppState().agentReach, agentId);
+}
+
+// Whether a message reaches the agent.
+export function takesMessage(write: AgentWrite): boolean {
+  return write === "all" || write === "reply";
 }

@@ -4114,6 +4114,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.composer.queueLong":
     "Type to queue - sends when current turn ends · {modifier}Enter to send now",
   "logView.composer.readOnly": "You can read this chat, but not write in it.",
+  "logView.composer.outside":
+    "This agent has access that you don't. You can write to it after it asks you something.",
   "logView.composer.readOnlyShort": "Read only",
   "logView.composer.editing": "Editing message above...",
   "logView.composer.queue": "Queue message",

@@ -50,6 +50,13 @@ import type {
 } from "./users.ts";
 import type { WebhookWire } from "./webhooks.ts";
 
+// What the caller, a member with a permission pack, may write to an agent that
+// their pack does not reach: replies only (after it opened an ask to them), or
+// nothing.
+export type AgentWriteReach = "reply" | "none";
+// By agent id. An agent that is not in it takes every write.
+export type AgentReach = Readonly<Record<string, AgentWriteReach>>;
+
 export type ServerMessage =
   | { type: "api_token_log_entry"; tokenId: string; entry: ApiTokenLogEntry }
   | {
@@ -67,6 +74,8 @@ export type ServerMessage =
       // older servers, where every engine is available.
       unavailableEngines?: UnavailableEngines;
       unavailableFeatures?: UnavailableFeatures;
+      // Absent when no agent is in it, and on older servers.
+      agentReach?: AgentReach;
       // Each room chat the caller reaches (the lobby and every open room
       // they can access), by room id. Absent on older servers and for a
       // member pack without the membersChat area.
@@ -90,6 +99,9 @@ export type ServerMessage =
   // so a session outside the room never learns the id existed.
   | { type: "agent_removed"; agentId: string; roomId: string }
   | { type: "agent_updated"; agentId: string; changes: Partial<AgentInfo> }
+  // The whole map, when it is not the one this socket got last (an ask, or a
+  // change of an agent's access, room or manager).
+  | { type: "agent_reach"; reach: AgentReach }
   | { type: "interaction_added"; interaction: AgentChoiceInteraction }
   | { type: "interaction_removed"; interactionId: string; agentId: string }
   // Killed-agent chip lifecycle. ACL-filtered server-side: both variants

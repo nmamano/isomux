@@ -3787,6 +3787,8 @@ export const zh: Catalog = {
   "logView.composer.queueLong":
     "输入消息以加入队列，当前轮次结束后发送 · 按 {modifier}Enter 立即发送",
   "logView.composer.readOnly": "你可以阅读此聊天，但不能在其中发消息。",
+  "logView.composer.outside":
+    "此智能体拥有你没有的访问权限。它向你提问后，你才能给它发消息。",
   "logView.composer.readOnlyShort": "只读",
   "logView.composer.editing": "正在编辑上方消息…",
   "logView.composer.queue": "将消息加入队列",

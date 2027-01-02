@@ -150,7 +150,8 @@ it("Kill Agent asks first: the first click keeps the menu and sends nothing; the
 });
 
 // Task 2389f055: a new conversation and a resume need agents at write, as the
-// chat's own End does.
+// chat's own End does, and an agent that takes more than a reply (task
+// 68ca98ce).
 it("a new conversation and a resume are off for a member who may not write to agents", async () => {
   const posts: string[] = [];
   const sessions = ["s1", "s2"].map((sessionId, i) => ({
@@ -166,11 +167,18 @@ it("a new conversation and a resume are off for a member who may not write to ag
   });
   const { t } = translatorFor("en");
   const seen: Record<string, unknown> = {};
-  for (const level of ["workWithAgents", "readOnly"] as const) {
+  for (const [level, agentReach] of [
+    ["workWithAgents", {}],
+    ["replies", { [agent.id]: "reply" }],
+    ["outside", { [agent.id]: "none" }],
+    ["readOnly", {}],
+  ] as const) {
     const user = {
       ...selfUserRecord("en"),
       role: "member" as const,
-      pack: MEMBER_PACK_PRESETS[level],
+      pack: MEMBER_PACK_PRESETS[
+        level === "readOnly" ? "readOnly" : "workWithAgents"
+      ],
     };
     const view = render(
       onLanguage(
@@ -187,6 +195,7 @@ it("a new conversation and a resume are off for a member who may not write to ag
           users: new Map([[user.name.toLowerCase(), user]]),
           rooms: [room],
           agents: [agent],
+          agentReach,
           sessionsList: new Map([
             [agent.id, { sessions, currentSessionId: "s2" }],
           ]) as never,
@@ -222,6 +231,10 @@ it("a new conversation and a resume are off for a member who may not write to ag
       "/api/agents/a1/new-conversation",
       "/api/agents/a1/resume",
     ],
+    replies: [[true], [true, true], [true]],
+    "replies posts": [],
+    outside: [[true], [true, true], [true]],
+    "outside posts": [],
     readOnly: [[true], [true, true], [true]],
     "readOnly posts": [],
   });

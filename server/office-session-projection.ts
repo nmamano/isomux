@@ -40,6 +40,9 @@ import { cronjobVisibleTo } from "./cronjob-visibility.ts";
 import { type CronjobChange, cronjobDeltaFor } from "./events/cronjob-delta.ts";
 import { taskDeltaFor } from "./events/task-delta.ts";
 import { type WebhookChange, webhookDeltaFor } from "./events/webhook-delta.ts";
+import { createAgentReachPush } from "./agent-write-reach.ts";
+import { textIsPlain } from "./identity/agent-fit.ts";
+import type { GuardDeps } from "./identity/guards.ts";
 import type { Identity } from "./identity/index.ts";
 import type { UserSendAcceptance } from "./internal-types.ts";
 import type { OfficeWsData } from "./isomux-office.ts";
@@ -89,9 +92,7 @@ export interface SessionProjectionDeps {
   emitPrivateUserRecord: (user: UserRecord) => void;
   emitUserUpdated: (user: UserRecord, prevName?: string) => void;
   emitUsersList: AccessPolicy["emitUsersList"];
-  // Whether text `identity` sends the agent reaches it with no data mark
-  // (server/identity/agent-fit.ts textIsPlain).
-  textIsPlain: (identity: Identity, agentId: string) => boolean;
+  guardDeps: () => GuardDeps;
   officeSend: (
     ws: ServerWebSocket<OfficeWsData>,
     kind: WsPushKind,
@@ -132,7 +133,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     emitPrivateUserRecord,
     emitUserUpdated,
     emitUsersList,
-    textIsPlain,
+    guardDeps,
     officeSend,
     officeSendBackground,
     officeSendLazy,
@@ -145,6 +146,26 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     webhookViewerForSession,
     wsPushAllowed,
   } = deps;
+
+  // Whether text `identity` sends the agent reaches it with no data mark.
+  const isPlain = (identity: Identity, agentId: string) =>
+    textIsPlain(identity, agentId, guardDeps());
+
+  const agentReach = createAgentReachPush({
+    browsers,
+    guardDeps,
+    userById: getUserById,
+    visibleAgentIds: (session) => {
+      const proj = visibleRoomProjection(session);
+      return agentManager
+        .getAllAgents()
+        .filter((agent) => projectAgentForSession(session, agent, proj))
+        .map((agent) => agent.id);
+    },
+    recordMemberHeardFrom: (userId, agentId) =>
+      agentManager.recordMemberHeardFrom(userId, agentId),
+    officeSend,
+  });
 
   interface VisibleRoomProjection {
     rooms: RoomWire[];
@@ -371,6 +392,10 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           : { opencode: "needs_linux" },
         unavailableFeatures:
           appHostingUnsupported() === null ? {} : { apps: "needs_linux" },
+        ...agentReach.forFullState(
+          ws,
+          agents.map((agent) => agent.id),
+        ),
         // Every office session is a person, who holds chat:room.
         ...(can("membersChat")
           ? { roomChats: roomChatSummaries(session) }
@@ -1005,7 +1030,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     // as a token does.
     if (identity.scope !== "api")
       return send(
-        identity.memberPack && !textIsPlain(identity, entry.agentId)
+        identity.memberPack && !isPlain(identity, entry.agentId)
           ? memberReplyDevice(opts.device)
           : opts.device,
       );
@@ -1030,7 +1055,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           formatApiTokenDevice(
             now.identity.apiTokenName ?? "unknown",
             now.identity.apiTokenId ?? "reply unavailable: missing token id",
-            !textIsPlain(now.identity, entry.agentId),
+            !isPlain(now.identity, entry.agentId),
           ),
         );
       },
@@ -1184,6 +1209,8 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   // board and cronjobs push already converge them (no full_state log replay).
   function onUserAccessChanged(userId: string, changed: UserAccessChange) {
     openNewRoomChatsRead(userId, changed);
+    // The rooms of an agent's manager count for every member with a pack.
+    agentReach.refresh();
     // A pack change: the member's pages reload (close code 4003, ui/ws.ts), so
     // the fresh connect gets the filtered snapshot and nothing the pack now
     // hides stays in the browser.
@@ -1483,6 +1510,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     pushTaskDeltaToEachWs,
     pushTasksToEachWs,
     pushWebhookDeltaToEachWs,
+    agentReach,
     replayFrames,
     openLog,
     closeLog,

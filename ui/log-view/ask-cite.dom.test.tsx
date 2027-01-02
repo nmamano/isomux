@@ -399,10 +399,14 @@ it("hides the pill when a scroller around the card scrolls", async () => {
   expect(window.getSelection()?.isCollapsed).toBe(false);
 });
 
-// Task 2389f055: the chat draft of a member who may not write to agents is not
-// shown and never sent.
-it("offers no Cite to a member who may not write to agents", async () => {
+// Task 2389f055: the chat draft of a member who may not write to agents, or not
+// to this one (task 68ca98ce), is not shown and never sent.
+it("offers no Cite to a member who may not write to the agent", async () => {
   const { view } = await mount([ASK]);
+  const reach = (to: "reply" | "none") =>
+    act(async () =>
+      send({ type: "agent_reach", reach: { [ASK.agentId]: to } }),
+    );
   const signIn = (level: "workWithAgents" | "readOnly") =>
     act(async () =>
       send({
@@ -416,6 +420,11 @@ it("offers no Cite to a member who may not write to agents", async () => {
       }),
     );
   await signIn("workWithAgents");
+  await reach("reply");
+  await selectInPrompt(view, ASK.id, "First point here.");
+  await reach("none");
+  await waitFor(() => expect(pills(view).length).toBe(0));
+  await reach("reply");
   await selectInPrompt(view, ASK.id, "First point here.");
   await signIn("readOnly");
   await waitFor(() => expect(pills(view).length).toBe(0));

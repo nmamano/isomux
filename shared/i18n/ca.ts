@@ -4256,6 +4256,8 @@ Coses que pots fer per ell:
   "logView.composer.queueLong":
     "Escriu per posar en cua - s'envia quan acabi el torn actual · {modifier}Enter per enviar-lo ara",
   "logView.composer.readOnly": "Pots llegir aquest xat, però no escriure-hi.",
+  "logView.composer.outside":
+    "Aquest agent té accés a coses que tu no. Pots escriure-li després que et pregunti alguna cosa.",
   "logView.composer.readOnlyShort": "Només lectura",
   "logView.composer.editing": "Editant el missatge de dalt...",
   "logView.composer.queue": "Posa el missatge en cua",

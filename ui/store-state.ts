@@ -45,6 +45,7 @@ import type {
   ProviderAccountWire,
   MembersChatMessage,
   UnavailableEngines,
+  AgentReach,
   UnavailableFeatures,
   AskAutomateAnswer,
   AskTag,
@@ -474,6 +475,9 @@ export interface AppState {
   unavailableEngines: UnavailableEngines;
   // Office features the host cannot run (full_state). The Apps view explains.
   unavailableFeatures: UnavailableFeatures;
+  // The agents that take no write of this member, or only a reply
+  // (full_state, agent_reach). useAgentWrite reads it.
+  agentReach: AgentReach;
 }
 
 // One chat's load (task 9ebe887d slice 2). loading: a replay is in flight,
@@ -499,6 +503,7 @@ export type Action =
       interactions?: AgentChoiceInteraction[];
       unavailableEngines?: UnavailableEngines;
       unavailableFeatures?: UnavailableFeatures;
+      agentReach?: AgentReach;
       roomChats?: Record<string, MembersChatSummary>;
       memberDms?: MemberDmSummary[];
       floors?: Floor[];
@@ -513,6 +518,7 @@ export type Action =
   | { type: "agent_added"; agent: AgentInfo }
   | { type: "agent_removed"; agentId: string; roomId: string }
   | { type: "agent_updated"; agentId: string; changes: Partial<AgentInfo> }
+  | { type: "agent_reach"; reach: AgentReach }
   | { type: "interaction_added"; interaction: AgentChoiceInteraction }
   | { type: "interaction_removed"; interactionId: string; agentId: string }
   | { type: "killed_agent_added"; agent: KilledAgentSummary }
@@ -920,4 +926,5 @@ export const initialState: AppState = {
   messagesChanged: 0,
   unavailableEngines: {},
   unavailableFeatures: {},
+  agentReach: {},
 };
