@@ -2,7 +2,7 @@
 // slice 2): links that the member made for others, a request that was allowed
 // and writes after it, an open read, and the jobs of a changed standing.
 //
-// The credentials of the member are in company-sign-in-ways.test.ts. Zero LLM.
+// The credentials of the member are in access-ends-rights.test.ts. Zero LLM.
 
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";

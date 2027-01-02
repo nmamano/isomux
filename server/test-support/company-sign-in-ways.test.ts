@@ -1,22 +1,14 @@
-// Company sign-in, the ways in during a pause (task ab6183d8, part 2, slice 2).
-//
-// What this freezes, for each way in that has a credential of its own:
-//   - it works while the member is open, through the office's real route or
-//     socket;
-//   - on a hold and at a refusal it does not, what is open closes, and a device
-//     is never told to forget its pairing;
-//   - after a hold the same credential works again, with nothing made anew;
-//   - after a refusal and a new sign-in, a credential of a device works again,
-//     and a session or a code does not.
-// WAYS names every way in of rules.ts, so a new one without a case fails the
-// type check. Zero LLM.
+// Company sign-in, the ways in during a pause (task ab6183d8, part 2, slice 2):
+// how the office refuses. An API token hears why, what is open closes, and a
+// device is never told to forget its pairing. That each way in is refused and
+// what works again after the pause: access-ends-rights.test.ts, for every kind
+// of access. Zero LLM.
 
-import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, expect, it } from "bun:test";
 import { officeAuditStore } from "../audit-store.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
-import type { WayIn } from "../company-sign-in/rules.ts";
 import {
   COMPUTER,
   EXTENSION,
@@ -31,7 +23,6 @@ import {
 } from "./access-makers.ts";
 import { spawnAgent } from "./app-host-test-kit.ts";
 import {
-  Browser,
   api,
   connectedOffice,
   idOf,
@@ -47,15 +38,10 @@ import { mintAgentToken } from "../identity/tokens.ts";
 type Office = Awaited<ReturnType<typeof connectedOffice>>;
 interface Way {
   name: string;
-  owner?: true;
-  // One use spends it.
-  once?: true;
   // Anna makes it, while she is open.
   make(o: Office): Promise<Credential>;
   onHold: unknown;
   refused: unknown;
-  // After a refusal and a new sign-in.
-  after: unknown;
   // How an open connection ends.
   ends?: unknown;
 }
@@ -66,148 +52,121 @@ afterEach(async () => {
   await resetCompanyFixture();
 });
 
-// The session of the same way in, or the file that has its cases.
-const WAYS: Record<WayIn, Way[] | string> = {
-  session: "company-sign-in-check.test.ts and company-sign-in-pause.test.ts",
-  terminal: "its frames come over the socket of a session",
-  "sign-in-link": "company-sign-in-pause.test.ts",
-  "device-link": "company-sign-in.test.ts",
-  "confirm-link": "company-sign-in-pause.test.ts",
-  "email-code": "company-sign-in.test.ts",
-  "app-session": [
-    {
-      name: "an app session",
-      make: appSession,
-      onHold: 302,
-      refused: 302,
-      after: 302,
-      ends: true,
-    },
-  ],
-  "api-token": [
-    {
-      name: "an API token",
-      make: apiToken,
-      onHold: [401, "says why"],
-      refused: [401, "says why"],
-      after: "open",
-      ends: 1008,
-    },
-  ],
-  pairing: [
-    {
-      name: "a paired browser",
-      make: (o) => pairing(o, EXTENSION),
-      onHold: 1008,
-      refused: 1008,
-      after: "open",
-      ends: 1000,
-    },
-    {
-      name: "a paired computer",
-      make: (o) => pairing(o, COMPUTER),
-      onHold: 1008,
-      refused: 1008,
-      after: "open",
-      ends: 1008,
-    },
-  ],
+// An office has one move at a time: its code, or the new office that paired.
+const waysWith = (theMove: Way): Way[] => [
+  {
+    name: "an app session",
+    make: appSession,
+    onHold: 302,
+    refused: 302,
+    ends: true,
+  },
+  {
+    name: "an API token",
+    make: apiToken,
+    onHold: [401, "says why"],
+    refused: [401, "says why"],
+    ends: 1008,
+  },
+  {
+    name: "a paired browser",
+    make: (o) => pairing(o, EXTENSION),
+    onHold: 1008,
+    refused: 1008,
+    ends: 1000,
+  },
+  {
+    name: "a paired computer",
+    make: (o) => pairing(o, COMPUTER),
+    onHold: 1008,
+    refused: 1008,
+    ends: 1008,
+  },
   // At a refusal the code is gone, as any wrong one.
-  "pairing-code": [
-    {
-      name: "the pairing code of a browser",
-      once: true,
-      make: (o) => pairingCode(o, EXTENSION),
-      onHold: 1008,
-      refused: "refused 4003",
-      after: "refused 4003",
-    },
-    {
-      name: "the pairing code of a computer",
-      once: true,
-      make: (o) => pairingCode(o, COMPUTER),
-      onHold: 1008,
-      refused: "refused 4003",
-      after: "refused 4003",
-    },
-  ],
-  "move-code": [
-    {
-      name: "an office move code",
-      owner: true,
-      make: (o) => moveCode(o.srv, o.sessions.Anna),
-      onHold: 403,
-      refused: 403,
-      after: 403,
-    },
-    {
-      name: "a new office that paired",
-      owner: true,
-      make: (o) => pairedMove(o.srv, o.sessions.Anna),
-      onHold: 401,
-      refused: 401,
-      after: 401,
-    },
-  ],
-  schedule: "company-sign-in-work.test.ts",
-  "scheduled-message": "company-sign-in-work.test.ts",
-  webhook: "company-sign-in-work.test.ts",
-  "chat-bridge": "company-sign-in-work.test.ts",
-  push: "company-sign-in-work.test.ts",
+  {
+    name: "the pairing code of a browser",
+    make: (o) => pairingCode(o, EXTENSION),
+    onHold: 1008,
+    refused: "refused 4003",
+  },
+  {
+    name: "the pairing code of a computer",
+    make: (o) => pairingCode(o, COMPUTER),
+    onHold: 1008,
+    refused: "refused 4003",
+  },
+  theMove,
+];
+const CODE: Way = {
+  name: "an office move code",
+  make: (o) => moveCode(o.srv, o.sessions.Anna),
+  onHold: 403,
+  refused: 403,
+};
+const PAIRED: Way = {
+  name: "a new office that paired",
+  make: (o) => pairedMove(o.srv, o.sessions.Anna),
+  onHold: 401,
+  refused: 401,
 };
 
-async function annasOffice(way: Way): Promise<Office> {
+// Anna is an owner: only an owner moves the office.
+async function annasOffice(): Promise<Office> {
   const o = await connectedOffice(["Anna"], newProvider(), {
     server: { startServer: { rescue: { move: move() } } },
   });
-  if (way.owner)
-    await ok(
-      api(o.srv, "/api/users/Anna", {
-        method: "PATCH",
-        session: o.owner.rawSessionId,
-        body: { role: "owner" },
-      }),
-    );
+  await ok(
+    api(o.srv, "/api/users/Anna", {
+      method: "PATCH",
+      session: o.owner.rawSessionId,
+      body: { role: "owner", allowedRooms: [] },
+    }),
+  );
   startOfficeCompanyChecks();
   await companyCheckTurn();
   return o;
 }
-// One that works, and an open connection with it.
-async function made(o: Office, way: Way) {
-  const first = await way.make(o);
-  expect(await first.use()).toBe("open");
-  const it = way.once ? await way.make(o) : first;
-  const ended = await it.connect?.();
-  expect(ended !== undefined).toBe(way.ends !== undefined);
-  return { it, ended };
+// Each way with an open connection; the answer: how each refuses after `pause`.
+async function answers(o: Office, ways: Way[], pause: () => Promise<void>) {
+  const made: [Way, Credential, (() => Promise<unknown>) | undefined][] = [];
+  for (const way of ways) {
+    const it = await way.make(o);
+    made.push([way, it, await it.connect?.()]);
+  }
+  await pause();
+  const said: unknown[] = [];
+  for (const [{ name }, it, ended] of made)
+    said.push([name, await it.use(), await ended?.()]);
+  return said;
 }
 
-const cases = Object.values(WAYS).flatMap((ways) =>
-  typeof ways === "string" ? [] : ways.map((way) => [way.name, way] as const),
-);
+it("on a hold each way is refused, and no device is told to forget its pairing", async () => {
+  const o = await annasOffice();
+  const ways = waysWith(CODE);
+  // The codes live for some minutes only.
+  o.p.faults = { down: "all" };
+  await turnAfter(24 * 60 - 2);
+  const said = await answers(o, ways, () => turnAfter(3));
+  expect(companyStanding(idOf("Anna"))).toBe("hold");
+  expect(said).toEqual(ways.map((w) => [w.name, w.onHold, w.ends]));
+});
 
-describe("on a hold", () => {
-  it.each(cases)("%s waits, and works again after it", async (_name, way) => {
-    const o = await annasOffice(way);
-    // The codes live for some minutes only.
-    o.p.faults = { down: "all" };
-    await turnAfter(24 * 60 - 2);
-    const { it, ended } = await made(o, way);
-    await turnAfter(3);
-    expect(companyStanding(idOf("Anna"))).toBe("hold");
-    if (ended) expect(await ended()).toEqual(way.ends);
-    expect(await it.use()).toEqual(way.onHold);
-    o.p.faults = {};
-    await turnAfter(1.1);
-    expect(companyStanding(idOf("Anna"))).toBe("open");
-    expect(await it.use()).toBe("open");
+it("at a refusal each way is refused at once, and only the codes read as unknown", async () => {
+  const o = await annasOffice();
+  const ways = waysWith(PAIRED);
+  await turnAfter(16);
+  later(14);
+  const said = await answers(o, ways, async () => {
+    o.p.endRefreshTokensOf("anna");
+    await turnAfter(2);
   });
+  expect(companyStanding(idOf("Anna"))).toBe("refused");
+  expect(said).toEqual(ways.map((w) => [w.name, w.refused, w.ends]));
 });
 
 it("a refusal cancels the move with a line in the audit log", async () => {
-  const [way] = WAYS["move-code"] as Way[];
-  const o = await annasOffice(way);
-  await way.make(o);
+  const o = await annasOffice();
+  await moveCode(o.srv, o.sessions.Anna);
   const lines = () =>
     officeAuditStore().list({ operation: "office.cancelMove", limit: 10 })
       .items;
@@ -253,22 +212,4 @@ it("an agent of a paused member hears why it can pair no device for them", async
   o.p.faults = {};
   await turnAfter(2);
   expect(await make(token)).toEqual(all("made"));
-});
-
-describe("at a refusal", () => {
-  it.each(cases)("%s closes at once", async (_name, way) => {
-    const o = await annasOffice(way);
-    await turnAfter(16);
-    later(14);
-    const { it, ended } = await made(o, way);
-    o.p.endRefreshTokensOf("anna");
-    await turnAfter(2);
-    expect(companyStanding(idOf("Anna"))).toBe("refused");
-    if (ended) expect(await ended()).toEqual(way.ends);
-    expect(await it.use()).toEqual(way.refused);
-    const b = new Browser(o.srv);
-    await b.signIn(o.p);
-    expect(b.user()).toBe("Anna");
-    expect(await it.use()).toEqual(way.after);
-  });
 });

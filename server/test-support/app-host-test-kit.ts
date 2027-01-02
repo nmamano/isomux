@@ -528,7 +528,11 @@ export async function secondOwner(name = "Olive"): Promise<{
 
 // Every check of an app's sandbox (app-isolation.ts) passes, and the fake
 // supervisor proves it. No sandbox is made.
-export function anySandbox(srv: TestServer): void {
+export function anySandbox(
+  srv: Pick<TestServer, "workDir"> & {
+    appSupervisor: Pick<TestServer["appSupervisor"], "isolationActive">;
+  },
+): void {
   setIsolationHost({
     platform: "linux",
     inContainer: false,

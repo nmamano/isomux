@@ -1,6 +1,6 @@
 // Test helper: things that give access to an office, each made through the
 // office's own routes and tried through its own doors. Shared by the tests of
-// what ends them (access-ends.test.ts, company-sign-in-ways.test.ts,
+// what ends them (access-ends-rig.ts, company-sign-in-ways.test.ts,
 // company-sign-in-work.test.ts). `use` reads the office at each call, so it
 // follows a restart.
 
@@ -176,10 +176,13 @@ export async function pairingCode(
 
 // ---- A token, and an app ----
 
-export async function apiToken(o: AnnasOffice): Promise<Credential> {
-  const { token } = await ok(
+export async function apiToken(
+  o: AnnasOffice,
+): Promise<Credential & { id: string; token: string }> {
+  const made = await ok(
     asAnna(o, "POST", "/api/me/api-tokens", { name: "CI", expiresInDays: 30 }),
   );
+  const { token } = made;
   const get = async (bearer: string) => {
     const res = await fetch(`${o.srv.baseUrl}/api/me/api-token-inbox/drain`, {
       method: "POST",
@@ -188,6 +191,8 @@ export async function apiToken(o: AnnasOffice): Promise<Credential> {
     return { status: res.status, text: await res.text() };
   };
   return {
+    id: String((made.apiToken as { id: string }).id),
+    token: String(token),
     use: async () => {
       const { status, text } = await get(String(token));
       if (status === 200) return "open";
@@ -380,7 +385,13 @@ export function telegramGroup(
   o: AnnasOffice,
   userId: string,
   agentId: string,
-): { say(text: string): void; restore(): void } {
+): {
+  chat: string;
+  // A line in the group, or in a group that nobody let in.
+  say(text: string, from?: { from: "another group" }): void;
+  polls(): number;
+  restore(): void;
+} {
   const chat = -1001234567890;
   writeBot(o.srv.stateRoot, userId, {
     id: "555000111",
@@ -403,7 +414,9 @@ export function telegramGroup(
   managers.telegramSupervisor.boot();
   let n = 0;
   return {
-    say(text) {
+    chat: String(chat),
+    polls: telegram.polls,
+    say(text, from) {
       n += 1;
       telegram.queue([
         {
@@ -411,7 +424,11 @@ export function telegramGroup(
           message: {
             message_id: n,
             date: 1,
-            chat: { id: chat, type: "supergroup", title: "Family" },
+            chat: {
+              id: from ? chat - 1 : chat,
+              type: "supergroup",
+              title: "Family",
+            },
             from: { id: 1, is_bot: false, first_name: "Dmitri" },
             text,
           },
