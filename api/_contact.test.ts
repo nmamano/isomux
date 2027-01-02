@@ -1,5 +1,5 @@
-// The enterprise contact form's endpoint. GET hands the page the Turnstile site
-// key; POST checks the request in layers (rate limit, size, honeypot and fill
+// The endpoint of the contact forms on /enterprise and /small-business. GET
+// hands the page the Turnstile site key; POST checks the request in layers (rate limit, size, honeypot and fill
 // time, fields, configuration, Turnstile) and sends one mail through Resend.
 // These tests run the real handler with a stubbed global fetch that answers for
 // Cloudflare's siteverify and Resend and records every call.
@@ -13,7 +13,7 @@ import {
   it,
   setSystemTime,
 } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import chat from "./chat.ts";
 import handler, { CONTACT_LIMITS, FREE_MAIL_DOMAINS } from "./contact.ts";
@@ -247,6 +247,151 @@ describe("POST /api/contact sends one mail", () => {
     delete process.env.TURNSTILE_SITE_KEY;
     expect((await post(valid())).status).toBe(200);
     expect(urls()).toEqual([SITEVERIFY, RESEND]);
+  });
+});
+
+/** What /small-business posts, with a personal address: most small shops
+ * have one. */
+function smallBusiness(
+  over: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    form: "small-business",
+    name: "Ana Baker",
+    email: "ana.bakery@gmail.com",
+    message: "We bake bread and miss phone orders.",
+    website: "",
+    startedAt: Date.now() - 10_000,
+    turnstileToken: "token-1",
+    ...over,
+  };
+}
+
+describe("POST /api/contact tells its forms apart", () => {
+  it("mails the small business form under its own mark, with the name and no company", async () => {
+    siteverify = verified({ action: "small-business-contact" });
+    const res = noStore(
+      await post(smallBusiness({ company: "Stray Company" })),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(urls()).toEqual([SITEVERIFY, RESEND]);
+    const mail = resendBody();
+    expect(list(mail.to)).toEqual(["llc@isomux.com"]);
+    expect(list(mail.reply_to)).toEqual(["ana.bakery@gmail.com"]);
+    expect(mail.subject).toBe("[Small business form] Ana Baker");
+    for (const value of [
+      "isomux.com/small-business",
+      "Ana Baker",
+      "ana.bakery@gmail.com",
+      "We bake bread and miss phone orders.",
+    ])
+      expect(mail.text).toContain(value);
+    expect(mail.text).not.toContain("isomux.com/enterprise");
+    expect(mail.text).not.toContain("Stray Company");
+  });
+
+  it("mails a form named enterprise as it mails a page cached before forms had names", async () => {
+    expect((await post(valid())).status).toBe(200);
+    const unnamed = resendBody();
+    calls = [];
+    expect((await post(valid({ form: "enterprise" }))).status).toBe(200);
+    expect(resendBody()).toEqual(unnamed);
+    expect(unnamed.text).toContain("isomux.com/enterprise");
+  });
+
+  it("keeps the subject on one line when the name holds control characters", async () => {
+    siteverify = verified({ action: "small-business-contact" });
+    const name = "Ana\r\nBcc: victim@example.com\u0000Baker";
+    expect((await post(smallBusiness({ name }))).status).toBe(200);
+    expect(resendBody().subject).toBe(
+      "[Small business form] Ana Bcc: victim@example.com Baker",
+    );
+  });
+
+  it("accepts a name at its limit, without the space around it", async () => {
+    siteverify = verified({ action: "small-business-contact" });
+    const name = "n".repeat(CONTACT_LIMITS.maxCompanyChars);
+    expect((await post(smallBusiness({ name: `  ${name}  ` }))).status).toBe(
+      200,
+    );
+    expect(resendBody().subject).toBe(`[Small business form] ${name}`);
+  });
+
+  const refused: [string, Record<string, unknown>][] = [
+    ["name", { name: undefined }],
+    ["name", { name: undefined, company: "Acme Corp" }],
+    ["name", { name: "   " }],
+    ["name", { name: 7 }],
+    ["name", { name: "n".repeat(CONTACT_LIMITS.maxCompanyChars + 1) }],
+    ["email", { email: "no-at.example" }],
+    ["message", { message: " " }],
+  ];
+  for (const [field, over] of refused)
+    it(
+      `names ${field} on the small business form for ${JSON.stringify(over)}`.slice(
+        0,
+        120,
+      ),
+      async () => {
+        expect(await errorOf(await post(smallBusiness(over)))).toEqual({
+          status: 400,
+          code: "invalid_request",
+          field,
+        });
+        expect(calls).toHaveLength(0);
+      },
+    );
+
+  // Every object has the keys "toString" and "__proto__", and an array of one
+  // name turns into that name when it is used as a key.
+  for (const form of [
+    "other",
+    "",
+    null,
+    7,
+    "toString",
+    "__proto__",
+    ["enterprise"],
+  ])
+    it(`refuses the form ${JSON.stringify(form)}`, async () => {
+      expect(
+        await errorOf(await post(valid({ form, name: "Ana Baker" }))),
+      ).toEqual({ status: 400, code: "invalid_request", field: "form" });
+      expect(calls).toHaveLength(0);
+    });
+
+  it("takes no bot check of one form for the other", async () => {
+    const crossed: [Record<string, unknown>, string][] = [
+      [valid(), "small-business-contact"],
+      [valid({ form: "enterprise" }), "small-business-contact"],
+      [smallBusiness(), "enterprise-contact"],
+    ];
+    for (const [body, action] of crossed) {
+      calls = [];
+      siteverify = verified({ action });
+      expect(await errorOf(await post(body))).toMatchObject({
+        status: 403,
+        code: "verification_failed",
+      });
+      expect(urls()).toEqual([SITEVERIFY]);
+    }
+  });
+
+  it("drops a bot before it reads the form", async () => {
+    const res = noStore(
+      await post(valid({ form: "other", website: "https://spam.example" })),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("counts both forms in one rate limit", async () => {
+    const bot = { website: "x" };
+    for (const body of [valid(bot), smallBusiness(bot), valid(bot)])
+      expect((await post(body)).status).toBe(200);
+    expect((await post(smallBusiness(bot))).status).toBe(429);
   });
 });
 
@@ -533,7 +678,9 @@ describe("GET /api/contact hands the page its configuration", () => {
   });
 });
 
-describe("the enterprise page form", () => {
+/** A page of site/ as a document that runs and loads nothing; an empty one
+ * when the page is not there. */
+function openPage(file: string): { window: Window; html: string } {
   const window = new Window({
     settings: {
       disableJavaScriptEvaluation: true,
@@ -541,51 +688,99 @@ describe("the enterprise page form", () => {
       disableJavaScriptFileLoading: true,
     },
   });
-  window.document.write(readFileSync("site/enterprise.html", "utf8"));
+  const html = existsSync(file) ? readFileSync(file, "utf8") : "";
+  window.document.write(html);
+  return { window, html };
+}
+
+for (const { file, form, fields } of [
+  {
+    file: "site/enterprise.html",
+    form: "enterprise",
+    fields: ["company", "email", "message"],
+  },
+  {
+    file: "site/small-business.html",
+    form: "small-business",
+    fields: ["email", "message", "name"],
+  },
+])
+  describe(`the form of ${file}`, () => {
+    const { window, html } = openPage(file);
+    const doc = window.document;
+    afterAll(() => window.happyDOM.close());
+    const formElement = () => doc.querySelector("form.contact-form");
+    const control = (name: string) =>
+      formElement()?.querySelector(`[name="${name}"]`) ?? null;
+
+    it("has a control for each field the API reads, and no other", () => {
+      expect(formElement()?.getAttribute("data-form")).toBe(form);
+      for (const name of fields)
+        expect({
+          name,
+          tag: control(name)?.tagName,
+          required: control(name)?.hasAttribute("required"),
+        }).toEqual({
+          name,
+          tag: name === "message" ? "TEXTAREA" : "INPUT",
+          required: true,
+        });
+      expect(control("email")?.getAttribute("type")).toBe("email");
+      // The fields the API reads, plus the honeypot; Turnstile adds its own
+      // input only when its script runs, which this document does not do.
+      const names = Array.from(
+        formElement()!.querySelectorAll("[name]"),
+        (el) => el.getAttribute("name"),
+      ).sort();
+      expect(names).toEqual([...fields, "website"].sort());
+    });
+
+    it("hides the honeypot from people and assistive tech", () => {
+      const honeypot = control("website");
+      expect(honeypot?.getAttribute("tabindex")).toBe("-1");
+      expect(honeypot!.getAttribute("autocomplete")).toBe("off");
+      expect(honeypot!.closest('[aria-hidden="true"]')).not.toBeNull();
+      expect(honeypot!.hasAttribute("required")).toBe(false);
+    });
+
+    it("links the privacy policy and the mail address in the form's section", () => {
+      const section = formElement()?.closest("section");
+      for (const href of ["/hosted-privacy", "mailto:llc@isomux.com"])
+        expect({
+          href,
+          links: section?.querySelectorAll(`a[href="${href}"]`).length,
+        }).toEqual({ href, links: 1 });
+    });
+
+    it("runs the form's script after the form and before Turnstile, which calls it", () => {
+      const tags = Array.from(doc.querySelectorAll("script[src]"), (el) => ({
+        src: el.getAttribute("src")!,
+        late: ["defer", "async", "type"].filter((name) =>
+          el.hasAttribute(name),
+        ),
+      }));
+      const ours = tags.findIndex((tag) => tag.src === "/contact-form.js");
+      expect(tags[ours]).toEqual({ src: "/contact-form.js", late: [] });
+      expect(
+        tags.findIndex((tag) =>
+          tag.src.startsWith("https://challenges.cloudflare.com/"),
+        ),
+      ).toBeGreaterThan(ours);
+      expect(html.indexOf('src="/contact-form.js"')).toBeGreaterThan(
+        html.indexOf("</form>"),
+      );
+    });
+  });
+
+describe("the enterprise page", () => {
+  const { window } = openPage("site/enterprise.html");
   const doc = window.document;
   afterAll(() => window.happyDOM.close());
-  const section = () => doc.getElementById("contact");
-  const control = (name: string) =>
-    section()?.querySelector(`form [name="${name}"]`) ?? null;
 
-  it("has a control for each field the API reads, and no other", () => {
-    expect(section()).not.toBeNull();
-    expect(control("email")?.getAttribute("type")).toBe("email");
-    expect(control("company")?.tagName).toBe("INPUT");
-    expect(control("message")?.tagName).toBe("TEXTAREA");
-    for (const name of ["email", "company", "message"])
-      expect({
-        name,
-        required: control(name)?.hasAttribute("required"),
-      }).toEqual({ name, required: true });
-    // The fields the API reads, plus the honeypot; Turnstile adds its own
-    // input only when its script runs, which this document does not do.
-    const names = Array.from(section()!.querySelectorAll("form [name]"), (el) =>
-      el.getAttribute("name"),
-    ).sort();
-    expect(names).toEqual(["company", "email", "message", "website"]);
-  });
-
-  it("hides the honeypot from people and assistive tech", () => {
-    const honeypot = control("website");
-    expect(honeypot).not.toBeNull();
-    expect(honeypot!.getAttribute("tabindex")).toBe("-1");
-    expect(honeypot!.getAttribute("autocomplete")).toBe("off");
-    expect(honeypot!.closest('[aria-hidden="true"]')).not.toBeNull();
-    expect(honeypot!.hasAttribute("required")).toBe(false);
-  });
-
-  it("links the privacy policy from the form, and the page links the form", () => {
-    expect(
-      section()!.querySelector('a[href="/hosted-privacy"]'),
-    ).not.toBeNull();
+  it("links its form", () => {
     expect(doc.querySelectorAll('a[href="#contact"]').length).toBeGreaterThan(
       0,
     );
-    // The mail address stays as the fallback.
-    expect(
-      section()!.querySelector('a[href="mailto:llc@isomux.com"]'),
-    ).not.toBeNull();
   });
 
   it("loads only scripts the page's CSP admits, and the CSP admits Turnstile's frame", () => {

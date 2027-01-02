@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import chat, { ISOMUX_KNOWLEDGE } from "./chat.ts";
 import notFound from "./not-found.ts";
 import middleware, { negotiate } from "../middleware.ts";
@@ -203,6 +203,7 @@ describe("isomux.com agent readiness", () => {
     "site/contact.html",
     "site/compare.html",
     "site/blog.html",
+    "site/small-business.html",
   ]) {
     it(`links ${file} from the sitemap, llms.txt, and every site footer`, async () => {
       const page = await Bun.file(file).text();
@@ -214,6 +215,14 @@ describe("isomux.com agent readiness", () => {
       expect(STATIC_PATHS).toContain(path);
       expect(await Bun.file("site/llms.txt").text()).toContain(canonical![1]);
 
+      // A page in a language directory links the copy in its own language, when
+      // there is one.
+      const pathFrom = (html: string) => {
+        const language = html.match(/^site\/(es|ca|zh)\//)?.[1];
+        const copy = `/${language}${path}`;
+        return language && existsSync(`site${copy}.html`) ? copy : path;
+      };
+
       const footerPages: string[] = [];
       for (const html of sitePages("site")) {
         const text = await Bun.file(html).text();
@@ -222,7 +231,8 @@ describe("isomux.com agent readiness", () => {
         );
         if (!footer?.[1].includes('class="footer-columns"')) continue;
         footerPages.push(html);
-        expect(footer[1], html).toContain(`href="${path}"`);
+        expect(footer[1], html).toContain(`href="${pathFrom(html)}"`);
+        expect(STATIC_PATHS, html).toContain(pathFrom(html));
       }
       expect(footerPages).toContain("site/index.html");
       expect(footerPages).toContain("site/es/index.html");

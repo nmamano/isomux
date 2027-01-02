@@ -1,0 +1,39 @@
+/* A video before and after the press (youtube.js): one box, so nothing moves. */
+.yt {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0d1117;
+  cursor: pointer;
+}
+.yt img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.yt svg {
+  position: absolute;
+  /* Below the faces in the pictures. */
+  top: 74%;
+  left: 50%;
+  width: 76px;
+  height: 76px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #16803f;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  transition: background 0.15s;
+}
+.yt:hover svg {
+  background: #116932;
+}
+.yt:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}

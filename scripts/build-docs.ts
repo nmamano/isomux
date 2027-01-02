@@ -41,7 +41,7 @@ const LANDING_SLUG = "features";
 const SITE_ORIGIN = "https://isomux.com";
 
 // Sitemap entries that aren't generated from docs/. The Spanish, Catalan and Simplified Chinese
-// copies of the landing and hosted pages are listed as their own URLs; each
+// copies of the landing, hosted and small business pages are listed as their own URLs; each
 // page declares its own language versions through its rel=alternate hreflang
 // links, which is what tells a crawler they are one page in four languages.
 // The docs and the legal pages exist in English only and appear once.
@@ -55,6 +55,10 @@ export const STATIC_PATHS = [
   "/blog",
   "/compare",
   "/enterprise",
+  "/small-business",
+  "/es/small-business",
+  "/ca/small-business",
+  "/zh/small-business",
   "/ai-instructions",
   "/contact",
   "/hosted",

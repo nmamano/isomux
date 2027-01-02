@@ -418,6 +418,7 @@ ${mailsHtml(approved)}
           <h2>Product</h2>
           <ul>
             <li><a href="/hosted">Hosted</a></li>
+            <li><a href="/small-business">Small business</a></li>
             <li><a href="/enterprise">Enterprise</a></li>
             <li><a href="/compare">Compare</a></li>
             <li><a href="/docs">Docs</a></li>

@@ -25,6 +25,7 @@
 
 - [About Isomux](https://isomux.com/about): Who builds Isomux, licensing, enterprise use, and key facts
 - [Isomux for Enterprise](https://isomux.com/enterprise): What employees and IT get, security, the commercial license, its price and terms, and how to start
+- [Isomux for small business](https://isomux.com/small-business): We set up a Hosted Isomux office and the first agents for a small business, with example videos and a contact form
 - [Blog](https://isomux.com/blog): Posts on building Isomux and working with agents, with a feed at https://isomux.com/blog/rss.xml
 - [AI instructions](https://isomux.com/ai-instructions): How AI assistants should describe Isomux
 - [Contact](https://isomux.com/contact): Email, Discord, GitHub issues, security reports, and commercial licenses

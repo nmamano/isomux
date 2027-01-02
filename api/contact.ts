@@ -1,9 +1,9 @@
-// The enterprise contact form (site/enterprise.html#contact). GET hands the
-// page its Turnstile site key. POST checks the request in layers and mails it
-// to llc@isomux.com through Resend: a per-IP rate limit, a size cap, a
-// honeypot and a minimum fill time (dropped silently, so a bot learns
-// nothing), the fields, then Cloudflare Turnstile. Nothing is stored: the mail
-// is the only copy.
+// The contact forms of /enterprise and /small-business (site/contact-form.js).
+// GET hands the page its Turnstile site key. POST checks the request in layers
+// and mails it to llc@isomux.com through Resend: a per-IP rate limit over both
+// forms, a size cap, a honeypot and a minimum fill time (dropped silently, so a
+// bot learns nothing), the fields, then Cloudflare Turnstile. Nothing is
+// stored: the mail is the only copy.
 import {
   clientIp,
   createRateLimiter,
@@ -16,13 +16,15 @@ export const CONTACT_LIMITS = {
   /** A form sent sooner than this after the page loaded is a bot's. */
   minFillMs: 3_000,
   maxEmailChars: 254,
+  /** The company, or the name on the small business form. */
   maxCompanyChars: 200,
   maxMessageChars: 5_000,
   /** Each call to Cloudflare or Resend. */
   upstreamTimeoutMs: 10_000,
 };
 
-/** Personal mail providers: allowed, and marked in the subject for triage. */
+/** Personal mail providers: allowed, and marked in the subject of an
+ * enterprise message for triage. */
 export const FREE_MAIL_DOMAINS: ReadonlySet<string> = new Set([
   "gmail.com",
   "googlemail.com",
@@ -51,14 +53,49 @@ export const FREE_MAIL_DOMAINS: ReadonlySet<string> = new Set([
   "126.com",
 ]);
 
-/** The Turnstile action the page renders its widget with. */
-const ACTION = "enterprise-contact";
+interface ContactForm {
+  /** The Turnstile action the page renders its widget with. */
+  action: string;
+  page: string;
+  subjectPrefix: string;
+  /** The field that says who writes. */
+  sender: { field: string; label: string; inError: string };
+  marksFreeMail: boolean;
+}
+
+/** By the `form` field of the body. A Map, so "toString" names no form. */
+const FORMS: ReadonlyMap<unknown, ContactForm> = new Map([
+  [
+    "enterprise",
+    {
+      action: "enterprise-contact",
+      page: "isomux.com/enterprise",
+      subjectPrefix: "[Enterprise form] ",
+      sender: {
+        field: "company",
+        label: "Company",
+        inError: "the company name",
+      },
+      marksFreeMail: true,
+    },
+  ],
+  [
+    "small-business",
+    {
+      action: "small-business-contact",
+      page: "isomux.com/small-business",
+      subjectPrefix: "[Small business form] ",
+      sender: { field: "name", label: "Name", inError: "your name" },
+      // Most small shops have a personal address, so it says nothing.
+      marksFreeMail: false,
+    },
+  ],
+]);
 const HOSTNAMES = new Set(["isomux.com", "www.isomux.com"]);
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const RESEND = "https://api.resend.com/emails";
 const FROM = "Isomux website <hello@isomux.com>";
 const TO = "llc@isomux.com";
-const SUBJECT_PREFIX = "[Enterprise form] ";
 
 const limiter = createRateLimiter([
   { name: "10min", quota: 3, windowMs: 10 * 60 * 1000 },
@@ -185,18 +222,26 @@ async function send(req: Request, ip: string): Promise<Response> {
   )
     return ok();
 
-  const { email, company, message, turnstileToken } = fields;
+  // A page cached before the forms had names posts none: the enterprise form.
+  const form = FORMS.get(
+    fields.form === undefined ? "enterprise" : fields.form,
+  );
+  if (!form) return invalid("form", "Unknown form.");
+
+  const { email, message, turnstileToken } = fields;
   if (
     typeof email !== "string" ||
     email.length > CONTACT_LIMITS.maxEmailChars ||
     !EMAIL.test(email)
   )
     return invalid("email", "Enter one valid email address.");
-  const companyName = typeof company === "string" ? company.trim() : "";
-  if (!companyName || companyName.length > CONTACT_LIMITS.maxCompanyChars)
+  const { sender } = form;
+  const senderValue = fields[sender.field];
+  const senderName = typeof senderValue === "string" ? senderValue.trim() : "";
+  if (!senderName || senderName.length > CONTACT_LIMITS.maxCompanyChars)
     return invalid(
-      "company",
-      `Enter the company name, up to ${CONTACT_LIMITS.maxCompanyChars} characters.`,
+      sender.field,
+      `Enter ${sender.inError}, up to ${CONTACT_LIMITS.maxCompanyChars} characters.`,
     );
   const text = typeof message === "string" ? message.trim() : "";
   if (!text || text.length > CONTACT_LIMITS.maxMessageChars)
@@ -235,15 +280,17 @@ async function send(req: Request, ip: string): Promise<Response> {
     verdict.success !== true ||
     typeof verdict.hostname !== "string" ||
     !HOSTNAMES.has(verdict.hostname) ||
-    verdict.action !== ACTION
+    verdict.action !== form.action
   )
     return verificationFailed();
 
   const domain = email.slice(email.indexOf("@") + 1).toLowerCase();
   const subject =
-    SUBJECT_PREFIX +
-    (FREE_MAIL_DOMAINS.has(domain) ? "[free mail] " : "") +
-    oneLine(companyName);
+    form.subjectPrefix +
+    (form.marksFreeMail && FREE_MAIL_DOMAINS.has(domain)
+      ? "[free mail] "
+      : "") +
+    oneLine(senderName);
   try {
     const res = await globalThis.fetch(RESEND, {
       method: "POST",
@@ -256,7 +303,7 @@ async function send(req: Request, ip: string): Promise<Response> {
         to: [TO],
         reply_to: email,
         subject,
-        text: `From the contact form on isomux.com/enterprise.\n\nEmail: ${email}\nCompany: ${companyName}\n\n${text}\n`,
+        text: `From the contact form on ${form.page}.\n\nEmail: ${email}\n${sender.label}: ${senderName}\n\n${text}\n`,
       }),
       signal: AbortSignal.timeout(CONTACT_LIMITS.upstreamTimeoutMs),
     });

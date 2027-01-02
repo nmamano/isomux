@@ -82,6 +82,7 @@
       })();
     </script>
     <link rel="stylesheet" href="/footer.css" />
+    <link rel="stylesheet" href="/youtube.css" />
     <style>
       @font-face {
         font-family: "Space Grotesk";
@@ -505,6 +506,26 @@
         }
       }
 
+      /* ---- The video ---- */
+      .story {
+        display: grid;
+        grid-template-columns: 340px minmax(0, 380px);
+        align-items: center;
+        justify-content: center;
+        gap: 40px;
+      }
+      .story h2 {
+        text-align: left;
+      }
+      .story p {
+        color: var(--text-dim);
+        font-size: 1.1rem;
+      }
+      .story .invented {
+        margin-top: 10px;
+        font-size: 0.9rem;
+      }
+
       /* ---- Questions ---- */
       .faq {
         max-width: 768px;
@@ -680,6 +701,13 @@
           border: 2px solid var(--accent);
           border-radius: 8px;
         }
+        .story {
+          grid-template-columns: minmax(0, 420px);
+          gap: 14px;
+        }
+        .story p {
+          font-size: 1rem;
+        }
         .faq h3 {
           margin-top: 18px;
         }
@@ -824,6 +852,35 @@
           <p>8 vCPU、24 GB RAM、300 GB SSD，适合内存需求较高的工作。</p>
           <b aria-hidden="true">&rarr;</b>
         </a>
+      </div>
+    </section>
+
+    <!-- The founders video -->
+    <section class="story">
+      <button
+        type="button"
+        class="yt"
+        data-video="founders"
+        aria-label="播放视频：两位创始人、一个 bug 和周五的期限"
+      >
+        <img
+          src="/videos/founders.webp"
+          width="864"
+          height="1080"
+          loading="lazy"
+          alt=""
+        />
+        <svg viewBox="0 0 76 76" aria-hidden="true">
+          <path d="M31 24v28l23-14z" fill="#fff" />
+        </svg>
+      </button>
+      <div>
+        <h2>两位创始人、一个 bug 和周五的期限</h2>
+        <p>
+          Maya 负责销售，Leo 写代码。一家诊所报告了一个 bug，这一次，Maya
+          去问了智能体。
+        </p>
+        <p class="invented">公司和人物均为虚构。视频为英语。</p>
       </div>
     </section>
 
@@ -1018,6 +1075,7 @@
           <h2>产品</h2>
           <ul>
             <li><a href="/zh/hosted">托管</a></li>
+            <li><a href="/zh/small-business">小型企业</a></li>
             <li><a href="/enterprise">企业</a></li>
             <li><a href="/compare">对比</a></li>
             <li><a href="/docs">文档</a></li>
@@ -1067,6 +1125,7 @@
 
     <script defer src="/analytics.js"></script>
     <script defer src="/landing.js"></script>
+    <script defer src="/youtube.js"></script>
     <script defer src="/theme-toggle.js"></script>
 
     <!-- Chat widget -->

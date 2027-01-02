@@ -1972,9 +1972,10 @@ can hold an office name or an invite link.
 - **The signed-in dashboard is `/` too.** It reports only because its links stay
   inside the app. A link there to `<name>.isomux.app` would send the office
   name as an outbound click.
-- **isomux.com.** `site/enterprise.html` sends `enterprise_contact_sent`, with
-  no parameters, when the server accepts the contact form. The enterprise pages
-  on cloud.isomux.com send nothing.
+- **isomux.com.** `site/contact-form.js` sends `enterprise_contact_sent` or
+  `small_business_contact_sent`, with no parameters, when the server accepts the
+  contact form of that page. The enterprise pages on cloud.isomux.com send
+  nothing.
 
 ## Critical-issue status pages
 

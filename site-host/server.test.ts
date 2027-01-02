@@ -69,9 +69,10 @@ const FILE = "public, max-age=3600, s-maxage=86400";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const ANALYTICS_CSP = " https://va.vercel-scripts.com";
 // site-routes.json changed after the recording: the main rule (not /demo, which
-// alone frames nilmamano.com) admits Cloudflare Turnstile for the enterprise
-// contact form.
+// alone frames nilmamano.com) admits Cloudflare Turnstile for the contact
+// forms, and the player that site/youtube.js opens on a press.
 const TURNSTILE = " https://challenges.cloudflare.com";
+const YOUTUBE = " https://www.youtube-nocookie.com";
 // Both rules admit the images gtag.js loads from Google Tag Manager.
 const TAG_MANAGER_IMAGES = " https://www.googletagmanager.com";
 function cspSinceRecording(value: string): string {
@@ -80,7 +81,7 @@ function cspSinceRecording(value: string): string {
     .replace(/(img-src [^;]*)/, `$1${TAG_MANAGER_IMAGES}`);
   if (!csp.includes("frame-ancestors 'self';")) return csp;
   return csp
-    .replace("frame-src 'self';", `frame-src 'self'${TURNSTILE};`)
+    .replace("frame-src 'self';", `frame-src 'self'${TURNSTILE}${YOUTUBE};`)
     .replace(/(script-src [^;]*)/, `$1${TURNSTILE}`);
 }
 // Vercel platform headers the site host does not send.

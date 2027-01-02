@@ -1,5 +1,6 @@
-// The eight public pages: site/index.html and site/hosted.html in English, and
-// their Spanish, Catalan and Simplified Chinese copies under site/es, site/ca and site/zh.
+// The public pages in four languages: site/index.html, site/hosted.html and
+// site/small-business.html in English, and their Spanish, Catalan and Simplified
+// Chinese copies under site/es, site/ca and site/zh.
 //
 // The copies are full static files, not a template render, so nothing but a
 // check like this stops them drifting from the English: a link that stayed
@@ -38,7 +39,7 @@ const ORIGIN = "https://isomux.com";
 
 type Row = {
   lang: string;
-  family: "index" | "hosted";
+  family: "index" | "hosted" | "small-business";
   file: string;
   url: string;
   self: string;
@@ -101,6 +102,34 @@ const PAGES: Row[] = [
     url: "https://isomux.com/ca/hosted",
     self: "/ca/hosted",
   },
+  {
+    lang: "en",
+    family: "small-business",
+    file: "small-business.html",
+    url: "https://isomux.com/small-business",
+    self: "/small-business",
+  },
+  {
+    lang: "es",
+    family: "small-business",
+    file: "es/small-business.html",
+    url: "https://isomux.com/es/small-business",
+    self: "/es/small-business",
+  },
+  {
+    lang: "ca",
+    family: "small-business",
+    file: "ca/small-business.html",
+    url: "https://isomux.com/ca/small-business",
+    self: "/ca/small-business",
+  },
+  {
+    lang: "zh",
+    family: "small-business",
+    file: "zh/small-business.html",
+    url: "https://isomux.com/zh/small-business",
+    self: "/zh/small-business",
+  },
 ];
 
 // What each family's five alternate links must say, on all four of its pages.
@@ -118,6 +147,13 @@ const ALTERNATES: Record<Row["family"], Record<string, string>> = {
     ca: "https://isomux.com/ca/hosted",
     zh: "https://isomux.com/zh/hosted",
     "x-default": "https://isomux.com/hosted",
+  },
+  "small-business": {
+    en: "https://isomux.com/small-business",
+    es: "https://isomux.com/es/small-business",
+    ca: "https://isomux.com/ca/small-business",
+    zh: "https://isomux.com/zh/small-business",
+    "x-default": "https://isomux.com/small-business",
   },
 };
 
@@ -233,7 +269,7 @@ function storefrontLinks(html: string): StorefrontLink[] {
 
 /** What the menu must list on `row`: every other language, in table order. */
 function expectedSwitch(row: Row): SwitchItem[] {
-  const suffix = row.family === "hosted" ? "/hosted" : "";
+  const suffix = row.family === "index" ? "" : `/${row.family}`;
   return SUPPORTED_LANGUAGES.filter(({ code }) => code !== row.lang).map(
     ({ code, label }) => ({
       href: SITE_LANGUAGE_PATH[code] + suffix || "/",
@@ -310,6 +346,38 @@ function sectionText(html: string): SemanticText[][] {
   );
 }
 
+/** The title, then the description, in search results and link previews. */
+const PREVIEW_TEXTS = {
+  title: ["og:title", "twitter:title"],
+  description: ["description", "og:description", "twitter:description"],
+};
+
+/**
+ * The words of a page above its footer: the head's title and descriptions, each
+ * run of text between two tags, and the labels that only a screen reader says.
+ * A tag inside a sentence cuts it in two.
+ */
+function words(html: string): string[] {
+  const page = withoutComments(html);
+  const body = page
+    .slice(page.indexOf("<body"), page.indexOf("<footer"))
+    .replace(/<(svg|script|style)\b[\s\S]*?<\/\1\s*>/gi, "");
+  const labels = [...body.matchAll(OPEN_TAG)].flatMap((m) => {
+    const { alt, placeholder, "aria-label": label } = attributesOf(m[2] ?? "");
+    return [alt, placeholder, label];
+  });
+  return [
+    ...insidesOf(page, "title"),
+    ...Object.values(PREVIEW_TEXTS)
+      .flat()
+      .flatMap((key) => metaContents(page, key)),
+    ...body.split(/<[^>]+>/),
+    ...labels,
+  ]
+    .map((text) => (text ?? "").trim())
+    .filter((text) => /\p{L}/u.test(text));
+}
+
 function read(row: Row): string {
   return readFileSync(join(SITE, row.file), "utf8");
 }
@@ -362,7 +430,7 @@ function servesAFile(pathname: string): boolean {
 describe("public site in four languages", () => {
   it("SITE_LANGUAGE_PATH matches the paths the pages are actually served at", () => {
     for (const { code } of SUPPORTED_LANGUAGES) {
-      for (const suffix of ["", "/hosted"]) {
+      for (const suffix of ["", "/hosted", "/small-business"]) {
         const path = SITE_LANGUAGE_PATH[code] + suffix || "/";
         const file = servedFile(path);
         expect(file, path).not.toBeNull();
@@ -457,6 +525,43 @@ describe("public site in four languages", () => {
           [description],
         ]);
         expect(description).toStartWith(lines[0]);
+      });
+    }
+
+    if (row.family === "small-business") {
+      it(`${name} has one title and one description, the same in search results and link previews`, () => {
+        const html = read(row);
+        const titles = [
+          insidesOf(html, "title").map(shownText),
+          ...PREVIEW_TEXTS.title.map((key) => metaContents(html, key)),
+        ];
+        const [title] = titles[0];
+        expect(title).toBeTruthy();
+        expect(titles).toStrictEqual([[title], [title], [title]]);
+        const descriptions = PREVIEW_TEXTS.description.map((key) =>
+          metaContents(html, key),
+        );
+        const [description] = descriptions[0];
+        expect(description).toBeTruthy();
+        expect(descriptions).toStrictEqual([
+          [description],
+          [description],
+          [description],
+        ]);
+      });
+    }
+
+    if (row.family === "small-business" && row.lang !== "en") {
+      // The check of the sections, below, sees no hero, form label or button.
+      it(`${name} leaves no English words above its footer`, () => {
+        const english = words(read({ ...row, file: "small-business.html" }));
+        const translated = words(read(row));
+        // Proves the reader sees more than the head.
+        expect(english.length).toBeGreaterThan(15);
+        expect(translated.length).toBeGreaterThan(15);
+        expect(translated.filter((text) => english.includes(text))).toEqual([
+          "llc@isomux.com",
+        ]);
       });
     }
 

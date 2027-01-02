@@ -967,6 +967,7 @@
         <form
           class="contact-form"
           id="contact-form"
+          data-form="enterprise"
           action="/api/contact"
           method="post"
           novalidate
@@ -1050,6 +1051,7 @@
           <h2>Product</h2>
           <ul>
             <li><a href="/hosted">Hosted</a></li>
+            <li><a href="/small-business">Small business</a></li>
             <li><a href="/enterprise">Enterprise</a></li>
             <li><a href="/compare">Compare</a></li>
             <li><a href="/docs">Docs</a></li>
@@ -1097,130 +1099,7 @@
       </div>
     </footer>
 
-    <script>
-      // The contact form: GET /api/contact gives the Turnstile site key, the
-      // invisible widget gets a token on Send, and the form posts as JSON. If
-      // either is missing, the form gives way to the mail address.
-      (function () {
-        var form = document.getElementById("contact-form");
-        var status = document.getElementById("contact-status");
-        var button = form.querySelector("button");
-        var startedAt = null;
-        var widget = null;
-        var siteKey = null;
-        var turnstileReady = false;
-        var MAIL = "Write to llc@isomux.com instead.";
-
-        function unavailable() {
-          button.disabled = true;
-          status.textContent = "The form is not available right now. " + MAIL;
-        }
-        function render() {
-          if (!siteKey || !turnstileReady || widget !== null) return;
-          try {
-            widget = window.turnstile.render("#contact-turnstile", {
-              sitekey: siteKey,
-              action: "enterprise-contact",
-              execution: "execute",
-              callback: post,
-              "error-callback": function () {
-                status.textContent = "The bot check failed. " + MAIL;
-                button.disabled = false;
-                return true;
-              },
-            });
-            button.disabled = false;
-          } catch (e) {
-            unavailable();
-          }
-        }
-        window.onContactTurnstile = function () {
-          turnstileReady = true;
-          render();
-        };
-        window.onContactTurnstileError = unavailable;
-        fetch("/api/contact")
-          .then(function (res) {
-            if (!res.ok) throw new Error(String(res.status));
-            return res.json();
-          })
-          .then(function (config) {
-            siteKey = config.turnstileSiteKey;
-            // The server's time: it measures the fill time on its own clock.
-            startedAt = config.startedAt;
-            if (!siteKey) throw new Error("no site key");
-            render();
-          })
-          .catch(unavailable);
-
-        function post(token) {
-          var data = new FormData(form);
-          var body = {
-            email: String(data.get("email") || "").trim(),
-            company: String(data.get("company") || ""),
-            message: String(data.get("message") || ""),
-            website: String(data.get("website") || ""),
-            startedAt: startedAt,
-            turnstileToken: token,
-          };
-          fetch("/api/contact", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          })
-            .then(function (res) {
-              return res.json().then(
-                function (json) {
-                  return { ok: res.ok, json: json };
-                },
-                function () {
-                  return { ok: false, json: null };
-                },
-              );
-            })
-            .then(function (result) {
-              if (result.ok) {
-                // A sent form, with nothing of what was typed in it.
-                // site/analytics.js defines gtag on isomux.com only.
-                if (typeof window.gtag === "function") {
-                  window.gtag("event", "enterprise_contact_sent");
-                }
-                form.replaceChildren(status);
-                status.textContent =
-                  "Thanks, we got your message. We reply to " +
-                  body.email +
-                  ".";
-                return;
-              }
-              var error = (result.json && result.json.error) || {};
-              var field = error.field && form.elements[error.field];
-              if (field) field.focus();
-              status.textContent =
-                (error.message ? error.message + " " : "Could not send. ") +
-                (field ? "" : MAIL);
-              button.disabled = false;
-              window.turnstile.reset(widget);
-            })
-            .catch(function () {
-              status.textContent = "Could not send. " + MAIL;
-              button.disabled = false;
-              window.turnstile.reset(widget);
-            });
-        }
-
-        form.addEventListener("submit", function (event) {
-          event.preventDefault();
-          if (!form.checkValidity()) {
-            form.reportValidity();
-            return;
-          }
-          if (widget === null) return;
-          button.disabled = true;
-          status.textContent = "Sending...";
-          window.turnstile.execute(widget);
-        });
-      })();
-    </script>
+    <script src="/contact-form.js"></script>
     <script
       src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&amp;onload=onContactTurnstile"
       onerror="onContactTurnstileError()"

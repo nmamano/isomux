@@ -88,6 +88,7 @@
       })();
     </script>
     <link rel="stylesheet" href="/footer.css" />
+    <link rel="stylesheet" href="/youtube.css" />
     <style>
       @font-face {
         font-family: "Space Grotesk";
@@ -511,6 +512,26 @@
         }
       }
 
+      /* ---- The video ---- */
+      .story {
+        display: grid;
+        grid-template-columns: 340px minmax(0, 380px);
+        align-items: center;
+        justify-content: center;
+        gap: 40px;
+      }
+      .story h2 {
+        text-align: left;
+      }
+      .story p {
+        color: var(--text-dim);
+        font-size: 1.1rem;
+      }
+      .story .invented {
+        margin-top: 10px;
+        font-size: 0.9rem;
+      }
+
       /* ---- Questions ---- */
       .faq {
         max-width: 768px;
@@ -686,6 +707,13 @@
           border: 2px solid var(--accent);
           border-radius: 8px;
         }
+        .story {
+          grid-template-columns: minmax(0, 420px);
+          gap: 14px;
+        }
+        .story p {
+          font-size: 1rem;
+        }
         .faq h3 {
           margin-top: 18px;
         }
@@ -837,6 +865,37 @@
           </p>
           <b aria-hidden="true">&rarr;</b>
         </a>
+      </div>
+    </section>
+
+    <!-- The founders video -->
+    <section class="story">
+      <button
+        type="button"
+        class="yt"
+        data-video="founders"
+        aria-label="Mira el vídeo: Dos fundadors, un error i una entrega divendres"
+      >
+        <img
+          src="/videos/founders.webp"
+          width="864"
+          height="1080"
+          loading="lazy"
+          alt=""
+        />
+        <svg viewBox="0 0 76 76" aria-hidden="true">
+          <path d="M31 24v28l23-14z" fill="#fff" />
+        </svg>
+      </button>
+      <div>
+        <h2>Dos fundadors, un error i una entrega divendres</h2>
+        <p>
+          La Maya ven i en Leo escriu el codi. Una clínica avisa d'un error, i
+          aquesta vegada la Maya recorre a un agent.
+        </p>
+        <p class="invented">
+          L'empresa i les persones són fictícies. El vídeo és en anglès.
+        </p>
       </div>
     </section>
 
@@ -1062,6 +1121,7 @@
           <h2>Producte</h2>
           <ul>
             <li><a href="/ca/hosted">Hosted</a></li>
+            <li><a href="/ca/small-business">Petits negocis</a></li>
             <li><a href="/enterprise?lang=ca">Empreses</a></li>
             <li><a href="/compare">Comparativa</a></li>
             <li><a href="/docs">Documentació</a></li>
@@ -1111,6 +1171,7 @@
 
     <script defer src="/analytics.js"></script>
     <script defer src="/landing.js"></script>
+    <script defer src="/youtube.js"></script>
     <script defer src="/theme-toggle.js"></script>
 
     <!-- Chat widget -->

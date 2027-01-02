@@ -189,6 +189,7 @@ Each selected guide includes prerequisites, owner creation, provider connection,
 ## Hosted Isomux
 Pick a name and get an always-on Isomux office at \`yourname.isomux.app\`. Entry has 4 vCPU, 8 GB RAM, and a 100 GB SSD for $9/month. Poweruser has 8 vCPU, 24 GB RAM, and a 300 GB SSD for $19/month. Sign up at cloud.isomux.com. Details are at isomux.com/hosted. Do not quote prices, provisioning times, launch dates, or promises beyond what those pages say.
 Hosted customers sign in at the Hosted Isomux dashboard and open their office from there. Hosted customers cannot change the URL or disable external access through access settings.
+For the owner of a small business who wants help to start, we set up the Hosted office and the first agents: point them to the form at isomux.com/small-business. Do not quote a price or a time for this help.
 
 ## Full Feature List
 

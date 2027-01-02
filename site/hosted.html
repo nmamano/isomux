@@ -88,6 +88,7 @@
       })();
     </script>
     <link rel="stylesheet" href="/footer.css" />
+    <link rel="stylesheet" href="/youtube.css" />
     <style>
       @font-face {
         font-family: "Space Grotesk";
@@ -511,6 +512,26 @@
         }
       }
 
+      /* ---- The video ---- */
+      .story {
+        display: grid;
+        grid-template-columns: 340px minmax(0, 380px);
+        align-items: center;
+        justify-content: center;
+        gap: 40px;
+      }
+      .story h2 {
+        text-align: left;
+      }
+      .story p {
+        color: var(--text-dim);
+        font-size: 1.1rem;
+      }
+      .story .invented {
+        margin-top: 10px;
+        font-size: 0.9rem;
+      }
+
       /* ---- Questions ---- */
       .faq {
         max-width: 768px;
@@ -676,6 +697,13 @@
           border: 2px solid var(--accent);
           border-radius: 8px;
         }
+        .story {
+          grid-template-columns: minmax(0, 420px);
+          gap: 14px;
+        }
+        .story p {
+          font-size: 1rem;
+        }
         .faq h3 {
           margin-top: 18px;
         }
@@ -811,6 +839,35 @@
           <p>8 vCPU, 24 GB RAM, 300 GB SSD; for memory-hungry workloads.</p>
           <b aria-hidden="true">&rarr;</b>
         </a>
+      </div>
+    </section>
+
+    <!-- The founders video -->
+    <section class="story">
+      <button
+        type="button"
+        class="yt"
+        data-video="founders"
+        aria-label="Play the video: Two founders, one bug, a Friday deadline"
+      >
+        <img
+          src="/videos/founders.webp"
+          width="864"
+          height="1080"
+          loading="lazy"
+          alt=""
+        />
+        <svg viewBox="0 0 76 76" aria-hidden="true">
+          <path d="M31 24v28l23-14z" fill="#fff" />
+        </svg>
+      </button>
+      <div>
+        <h2>Two founders, one bug, a Friday deadline</h2>
+        <p>
+          Maya sells, Leo writes the code. A clinic reports a bug, and this time
+          Maya asks an agent.
+        </p>
+        <p class="invented">The company and the people are fictional.</p>
       </div>
     </section>
 
@@ -1023,6 +1080,7 @@
           <h2>Product</h2>
           <ul>
             <li><a href="/hosted">Hosted</a></li>
+            <li><a href="/small-business">Small business</a></li>
             <li><a href="/enterprise">Enterprise</a></li>
             <li><a href="/compare">Compare</a></li>
             <li><a href="/docs">Docs</a></li>
@@ -1072,6 +1130,7 @@
 
     <script defer src="/analytics.js"></script>
     <script defer src="/landing.js"></script>
+    <script defer src="/youtube.js"></script>
     <script defer src="/theme-toggle.js"></script>
 
     <!-- Chat widget -->

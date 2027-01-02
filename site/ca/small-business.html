@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="ca">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="canonical" href="https://isomux.com/ca/small-business" />
+    <link
+      rel="alternate"
+      hreflang="en"
+      href="https://isomux.com/small-business"
+    />
+    <link
+      rel="alternate"
+      hreflang="es"
+      href="https://isomux.com/es/small-business"
+    />
+    <link
+      rel="alternate"
+      hreflang="ca"
+      href="https://isomux.com/ca/small-business"
+    />
+    <link
+      rel="alternate"
+      hreflang="zh"
+      href="https://isomux.com/zh/small-business"
+    />
+    <link
+      rel="alternate"
+      hreflang="x-default"
+      href="https://isomux.com/small-business"
+    />
+    <title>Isomux per a petits negocis</title>
+    <meta
+      name="description"
+      content="Agents d'IA que t'ajuden a portar el teu negoci. Muntem la teva oficina en línia i els teus primers agents. Tu demanes el que necessites, amb paraules senzilles."
+    />
+
+    <link rel="icon" href="/favicon.png" sizes="192x192" type="image/png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://isomux.com/ca/small-business" />
+    <meta property="og:title" content="Isomux per a petits negocis" />
+    <meta
+      property="og:description"
+      content="Agents d'IA que t'ajuden a portar el teu negoci. Muntem la teva oficina en línia i els teus primers agents. Tu demanes el que necessites, amb paraules senzilles."
+    />
+    <meta property="og:image" content="https://isomux.com/link-preview-2.jpg" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1260" />
+    <meta property="og:site_name" content="Isomux" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://isomux.com/ca/small-business" />
+    <meta name="twitter:title" content="Isomux per a petits negocis" />
+    <meta
+      name="twitter:description"
+      content="Agents d'IA que t'ajuden a portar el teu negoci. Muntem la teva oficina en línia i els teus primers agents. Tu demanes el que necessites, amb paraules senzilles."
+    />
+    <meta
+      name="twitter:image"
+      content="https://isomux.com/link-preview-2.jpg"
+    />
+    <meta
+      name="theme-color"
+      content="#0d1117"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta
+      name="theme-color"
+      content="#f4f6f9"
+      media="(prefers-color-scheme: light)"
+    />
+
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("isomux-theme");
+          if (saved) {
+            document.documentElement.setAttribute("data-theme", saved);
+            var lightIds = ["light", "solarized-light"];
+            document.documentElement.setAttribute(
+              "data-theme-mode",
+              lightIds.indexOf(saved) >= 0 ? "light" : "dark",
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="/footer.css" />
+    <link rel="stylesheet" href="/youtube.css" />
+    <style>
+      @font-face {
+        font-family: "Space Grotesk";
+        font-weight: 600 700;
+        font-display: block;
+        src: url(/fonts/space-grotesk.woff2) format("woff2");
+      }
+      @font-face {
+        font-family: "Inter";
+        font-weight: 400 700;
+        font-display: block;
+        src: url(/demo/assets/fonts/inter/inter-normal-latin.woff2)
+          format("woff2");
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      /* The top bar covers the top of the page: a jump stops below it. */
+      html {
+        scroll-padding-top: 60px;
+      }
+
+      /* The palette is kept identical to site/hosted.html. */
+      :root {
+        --bg: #0a0e16;
+        --bg-surface: #161b22;
+        --bg-card: #1c2128;
+        --text: #f0f3f6;
+        --text-dim: #bcc5d0;
+        --accent: #50b86c;
+        --accent-hover: #3da85a;
+        --border: #30363d;
+        --max-width: 1100px;
+        color-scheme: dark;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f4f6f9;
+          --bg-surface: #ffffff;
+          --bg-card: #eef1f5;
+          --text: #1a2030;
+          --text-dim: #5a6a80;
+          --accent: #16803f;
+          --accent-hover: #116932;
+          --border: #d8dde6;
+          color-scheme: light;
+        }
+      }
+
+      :root[data-theme-mode="dark"] {
+        --bg: #0a0e16;
+        --bg-surface: #161b22;
+        --bg-card: #1c2128;
+        --text: #f0f3f6;
+        --text-dim: #bcc5d0;
+        --accent: #50b86c;
+        --accent-hover: #3da85a;
+        --border: #30363d;
+        color-scheme: dark;
+      }
+      :root[data-theme-mode="light"] {
+        --bg: #f4f6f9;
+        --bg-surface: #ffffff;
+        --bg-card: #eef1f5;
+        --text: #1a2030;
+        --text-dim: #5a6a80;
+        --accent: #16803f;
+        --accent-hover: #116932;
+        --border: #d8dde6;
+        color-scheme: light;
+      }
+
+      /* In the top bar, which stays in view. */
+      .theme-toggle {
+        position: fixed;
+        top: 8px;
+        right: 16px;
+        z-index: 91;
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
+        color: var(--text-dim);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition:
+          background 0.15s,
+          transform 0.15s;
+      }
+      .theme-toggle:hover {
+        background: var(--bg-card);
+        transform: scale(1.06);
+      }
+      .theme-toggle svg {
+        width: 18px;
+        height: 18px;
+      }
+
+      body {
+        font-family:
+          "Inter",
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Helvetica,
+          Arial,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+
+      h1,
+      h2,
+      h3 {
+        font-family:
+          "Space Grotesk",
+          -apple-system,
+          sans-serif;
+      }
+
+      /* ---- Top bar ---- */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 90;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 54px;
+        /* Right: room for the theme button. */
+        padding: 0 66px 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg);
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        height: 38px;
+        color: var(--text);
+        font:
+          700 1.35rem/1 "Space Grotesk",
+          sans-serif;
+        letter-spacing: -0.01em;
+      }
+      .brand:hover {
+        text-decoration: none;
+      }
+      .brand svg {
+        width: 1.2em;
+        height: 1.2em;
+      }
+
+      /* ---- Hero ---- */
+      .hero {
+        max-width: var(--max-width);
+        margin: 0 auto;
+        padding: 20px 24px 12px;
+        text-align: center;
+      }
+      .hero h1 {
+        margin-bottom: 14px;
+        font-size: 2.7rem;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+      }
+      .hero .tagline {
+        color: var(--text-dim);
+        font-size: 1.15rem;
+        text-wrap: balance;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        font-size: 0.9rem;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        transition: background 0.15s;
+      }
+
+      .btn-secondary {
+        height: 36px;
+        padding: 0 14px;
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
+        color: var(--text);
+      }
+      .btn-secondary:hover {
+        border-color: var(--accent);
+        background: var(--bg-card);
+        text-decoration: none;
+      }
+
+      /* ---- Sections ---- */
+      section {
+        max-width: var(--max-width);
+        margin: 0 auto;
+        padding: 44px 24px;
+      }
+      section h2 {
+        margin-bottom: 10px;
+        text-align: center;
+        text-wrap: balance;
+        font-size: 2.1rem;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+      }
+
+      /* ---- This page only ---- */
+      .hero h1 {
+        text-wrap: balance;
+      }
+      .btn-primary {
+        height: 44px;
+        padding: 0 22px;
+        background: #16803f;
+        color: #fff;
+        font-size: 1rem;
+      }
+      .btn-primary:hover {
+        background: #116932;
+        text-decoration: none;
+      }
+      .cta {
+        margin-top: 18px;
+      }
+      /* ---- The videos ---- */
+      .videos {
+        position: relative;
+        max-width: 960px;
+        padding-top: 22px;
+        padding-bottom: 20px;
+      }
+      /* One row that scrolls, two videos at a time (site/youtube.js moves it
+         with the arrows). 6px on each side for the focus rings. */
+      .video-row {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: calc((100% - 32px) / 2);
+        gap: 32px;
+        max-width: 804px;
+        margin: 0 auto;
+        padding: 6px;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x mandatory;
+        scroll-padding: 0 6px;
+        scrollbar-width: none;
+      }
+      .video-row::-webkit-scrollbar {
+        display: none;
+      }
+      .video-row > div {
+        scroll-snap-align: start;
+      }
+      .video-nav {
+        display: flex;
+        justify-content: center;
+        gap: 20px;
+        margin-top: 12px;
+      }
+      .video-nav[hidden] {
+        display: none;
+      }
+      .video-nav button {
+        width: 42px;
+        height: 42px;
+        padding: 10px;
+        border: 1px solid var(--text-dim);
+        border-radius: 50%;
+        background: var(--bg-surface);
+        color: var(--text);
+        cursor: pointer;
+      }
+      .video-nav button:hover {
+        border-color: var(--accent);
+      }
+      .video-nav button[aria-disabled="true"] {
+        border-color: var(--border);
+        color: var(--border);
+        cursor: default;
+      }
+      .video-nav svg {
+        display: block;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      /* Room for an arrow at each side, at the middle of the pictures. */
+      @media (min-width: 960px) {
+        .video-nav button {
+          position: absolute;
+          top: 244px;
+          left: 20px;
+        }
+        .video-nav button:last-child {
+          left: auto;
+          right: 20px;
+        }
+      }
+      .videos h2 {
+        margin: 14px 0 4px;
+        text-align: left;
+        font-family: inherit;
+        font-size: 1.2rem;
+        line-height: 1.3;
+        letter-spacing: 0;
+      }
+      .videos p {
+        color: var(--text-dim);
+        line-height: 1.45;
+      }
+      .videos .invented {
+        margin-top: 20px;
+        text-wrap: balance;
+        font-size: 0.9rem;
+        text-align: center;
+      }
+
+      /* ---- Contact form ---- */
+      #contact {
+        max-width: 768px;
+      }
+      .contact-form {
+        display: grid;
+        gap: 14px;
+        margin: 20px 0 12px;
+      }
+      .contact-form label {
+        display: grid;
+        gap: 4px;
+        font-weight: 600;
+        font-size: 0.95rem;
+      }
+      .contact-form input,
+      .contact-form textarea {
+        font: inherit;
+        font-weight: 400;
+        color: var(--text);
+        background: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        width: 100%;
+      }
+      .contact-form textarea {
+        min-height: 140px;
+        resize: vertical;
+      }
+      .contact-form input:focus,
+      .contact-form textarea:focus {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      .contact-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .contact-form button {
+        justify-self: start;
+        border: 0;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .contact-form button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      /* The honeypot: off screen, for bots that fill every field. */
+      .contact-hp {
+        position: absolute;
+        left: -10000px;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+      }
+      #contact-turnstile:empty {
+        display: none;
+      }
+      /* Rendered while empty, so a screen reader announces its first text. */
+      .contact-status:empty {
+        margin: 0;
+      }
+      .contact-note {
+        color: var(--text-dim);
+        font-size: 0.9rem;
+      }
+
+      /* ---- Responsive ---- */
+      @media (max-width: 700px) {
+        .topbar {
+          height: 50px;
+          padding-left: 16px;
+        }
+        .theme-toggle {
+          top: 6px;
+        }
+        .hero {
+          padding: 16px 16px 0;
+        }
+        .hero h1 {
+          margin-bottom: 6px;
+          font-size: 1.85rem;
+        }
+        /* Two lines from 360px. */
+        .hero .tagline {
+          font-size: min(1rem, 4.15vw);
+          line-height: 1.5;
+        }
+        section {
+          padding: 20px 16px;
+        }
+        section h2 {
+          margin-bottom: 6px;
+          font-size: min(1.65rem, 7vw);
+        }
+        .contact-row {
+          grid-template-columns: 1fr;
+        }
+        .video-row {
+          grid-auto-columns: 100%;
+          max-width: 432px;
+        }
+        .videos h2 {
+          margin: 10px 0 2px;
+          font-size: 1.1rem;
+        }
+      }
+      /* The name and the button stay on one line from 320px, also
+         with larger text. */
+      @media (max-width: 480px) {
+        .topbar .brand {
+          gap: 7px;
+          font-size: min(1.35rem, 3.4vw);
+          white-space: nowrap;
+        }
+        .topbar .btn {
+          padding: 0 9px;
+          font-size: min(0.82rem, 3.3vw);
+          white-space: nowrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/ca">
+        <svg aria-hidden="true" viewBox="0 0 32 32">
+          <polygon points="2,10 16,18 16,30 2,22" fill="#209050" />
+          <polygon points="30,10 16,18 16,30 30,22" fill="#186840" />
+          <polygon points="16,8 24,12.5 16,17 8,12.5" fill="#0d1117" />
+          <text
+            x="16"
+            y="14.5"
+            text-anchor="middle"
+            font-size="6"
+            font-family="monospace"
+            font-weight="bold"
+            fill="#E6F5EC"
+          >
+            &gt;_
+          </text>
+          <polygon points="16,2 2,10 8,12.5 16,8" fill="#3AC874" />
+          <polygon points="16,2 30,10 24,12.5 16,8" fill="#4BE88A" />
+          <polygon points="2,10 16,18 16,17 8,12.5" fill="#30B76A" />
+          <polygon points="30,10 16,18 16,17 24,12.5" fill="#41D57E" />
+        </svg>
+        Isomux per a petits negocis
+      </a>
+      <a class="btn btn-secondary" href="#contact">Contacte</a>
+    </header>
+
+    <main>
+      <div class="hero">
+        <h1>Agents d'IA que t'ajuden a portar el teu negoci</h1>
+        <p class="tagline">
+          Muntem la teva oficina en línia i els teus primers agents. Tu demanes
+          el que necessites, amb paraules senzilles.
+        </p>
+        <p class="cta">
+          <a class="btn btn-primary" href="#contact">Parla'ns del teu negoci</a>
+        </p>
+      </div>
+
+      <section class="videos">
+        <div class="video-row" role="region" aria-label="Vídeos">
+          <div>
+            <button
+              type="button"
+              class="yt"
+              data-video="bakery"
+              aria-label="Mira el vídeo: Una fleca familiar deixa de perdre encàrrecs de pastissos"
+            >
+              <img src="/videos/bakery.webp" width="864" height="1080" alt="" />
+              <svg viewBox="0 0 76 76" aria-hidden="true">
+                <path d="M31 24v28l23-14z" fill="#fff" />
+              </svg>
+            </button>
+            <h2>Una fleca familiar deixa de perdre encàrrecs de pastissos</h2>
+            <p>
+              Els encàrrecs arribaven per telèfon, al taulell i per missatge.
+              Ara tota la família té una sola llista.
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              class="yt"
+              data-video="hvac"
+              aria-label="Mira el vídeo: La propietària d'una empresa de climatització deixa de fer de guàrdia de trànsit"
+            >
+              <img src="/videos/hvac.webp" width="864" height="1080" alt="" />
+              <svg viewBox="0 0 76 76" aria-hidden="true">
+                <path d="M31 24v28l23-14z" fill="#fff" />
+              </svg>
+            </button>
+            <h2>
+              La propietària d'una empresa de climatització deixa de fer de
+              guàrdia de trànsit
+            </h2>
+            <p>
+              L'Ana té cinc furgonetes i el pla canvia a totes hores. Ara un
+              agent diu a cada tècnic quina és la parada següent.
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              class="yt"
+              data-video="creator"
+              aria-label="Mira el vídeo: Una creadora de vídeos de cuina troba 3.000 dòlars que no havia facturat mai"
+            >
+              <img
+                src="/videos/creator.webp"
+                width="864"
+                height="1080"
+                alt=""
+              />
+              <svg viewBox="0 0 76 76" aria-hidden="true">
+                <path d="M31 24v28l23-14z" fill="#fff" />
+              </svg>
+            </button>
+            <h2>
+              Una creadora de vídeos de cuina troba 3.000 dòlars que no havia
+              facturat mai
+            </h2>
+            <p>
+              Cada patrocinador té les seves dates i normes. Ara ella i el seu
+              editor tenen una sola llista.
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              class="yt"
+              data-video="founders"
+              aria-label="Mira el vídeo: Dos fundadors, un error i una entrega divendres"
+            >
+              <img
+                src="/videos/founders.webp"
+                width="864"
+                height="1080"
+                alt=""
+              />
+              <svg viewBox="0 0 76 76" aria-hidden="true">
+                <path d="M31 24v28l23-14z" fill="#fff" />
+              </svg>
+            </button>
+            <h2>Dos fundadors, un error i una entrega divendres</h2>
+            <p>
+              La Maya ven i en Leo escriu el codi. Una clínica avisa d'un error,
+              i aquesta vegada la Maya recorre a un agent.
+            </p>
+          </div>
+        </div>
+        <div class="video-nav" hidden>
+          <button type="button" data-turn="-1" aria-label="Vídeos anteriors">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15 5l-7 7 7 7" />
+            </svg>
+          </button>
+          <button type="button" data-turn="1" aria-label="Vídeos següents">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+        <p class="invented">
+          Els negocis i les persones dels vídeos són ficticis. Els vídeos són en
+          anglès.
+        </p>
+      </section>
+
+      <section id="contact">
+        <h2>Parla'ns del teu negoci</h2>
+        <form
+          class="contact-form"
+          id="contact-form"
+          data-form="small-business"
+          action="/api/contact"
+          method="post"
+          novalidate
+        >
+          <div class="contact-row">
+            <label
+              >El teu nom
+              <input
+                type="text"
+                name="name"
+                autocomplete="name"
+                maxlength="200"
+                required
+            /></label>
+            <label
+              >Correu electrònic
+              <input
+                type="email"
+                name="email"
+                autocomplete="email"
+                maxlength="254"
+                required
+            /></label>
+          </div>
+          <label
+            >A què et dediques i què et pren massa temps?
+            <textarea name="message" maxlength="5000" required></textarea>
+          </label>
+          <div class="contact-hp" aria-hidden="true">
+            <label
+              >Deixa això buit
+              <input
+                type="text"
+                name="website"
+                tabindex="-1"
+                autocomplete="off"
+            /></label>
+          </div>
+          <div id="contact-turnstile"></div>
+          <button type="submit" class="btn btn-primary" disabled>Envia</button>
+          <p
+            class="contact-status"
+            id="contact-status"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </form>
+        <p class="contact-note">
+          Fem servir aquestes dades només per respondre't (<a
+            href="/hosted-privacy"
+            >política de privacitat</a
+          >, en anglès). També pots escriure a
+          <a href="mailto:llc@isomux.com">llc@isomux.com</a>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-brand">
+        <a class="footer-name" href="/ca">Isomux</a>
+        <details class="lang-switch">
+          <summary lang="ca">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20" />
+              <path
+                d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+              /></svg
+            >Català<svg
+              class="lang-chevron"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m18 15-6-6-6 6" />
+            </svg>
+          </summary>
+          <div class="lang-menu">
+            <a href="/small-business" hreflang="en" lang="en">English</a>
+            <a href="/es/small-business" hreflang="es" lang="es">Español</a>
+            <a href="/zh/small-business" hreflang="zh" lang="zh">简体中文</a>
+          </div>
+        </details>
+      </div>
+      <div class="footer-columns">
+        <div class="footer-column">
+          <h2>Producte</h2>
+          <ul>
+            <li><a href="/ca/hosted">Hosted</a></li>
+            <li><a href="/ca/small-business">Petits negocis</a></li>
+            <li><a href="/enterprise?lang=ca">Empreses</a></li>
+            <li><a href="/compare">Comparativa</a></li>
+            <li><a href="/docs">Documentació</a></li>
+            <li><a href="/docs/use-cases">Casos d'ús</a></li>
+            <li>
+              <a
+                href="https://github.com/nmamano/isomux"
+                target="_blank"
+                rel="noopener"
+                >GitHub</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://www.reddit.com/r/isomux/"
+                target="_blank"
+                rel="noopener"
+                >Reddit</a
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="footer-column">
+          <h2>Empresa</h2>
+          <ul>
+            <li><a href="/about">Quant a</a></li>
+            <li><a href="/contact">Contacte</a></li>
+            <li><a href="/ai-instructions">Instruccions per a IA</a></li>
+            <li><a href="/blog">Blog</a></li>
+            <li>
+              <a href="https://nilmamano.com" target="_blank" rel="noopener"
+                >nilmamano.com</a
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="footer-column">
+          <h2>Legal</h2>
+          <ul>
+            <li><a href="/hosted-terms">Termes</a></li>
+            <li><a href="/hosted-privacy">Privacitat</a></li>
+            <li><a href="/hosted-refund">Reemborsaments</a></li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/contact-form.js"></script>
+    <script
+      src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&amp;onload=onContactTurnstile"
+      onerror="onContactTurnstileError()"
+      async
+      defer
+    ></script>
+    <script defer src="/analytics.js"></script>
+    <script defer src="/youtube.js"></script>
+    <script defer src="/theme-toggle.js"></script>
+  </body>
+</html>
