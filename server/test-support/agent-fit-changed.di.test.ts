@@ -5,6 +5,8 @@
 // change (getAgent already shows the new state, since the routes module
 // re-reads the agent), and on nothing else.
 //
+// Task d2621657: its beforeAgentKill hook, which reads the agent as it leaves.
+//
 // Seam: createAgentManager with a FakeBackend and no restoreAgents.
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -38,7 +40,9 @@ interface Seen {
   agent: { userId: string | null; access: string; roomId: string } | null;
 }
 
-async function setup(opts: { throws?: boolean } = {}) {
+async function setup(
+  opts: { throws?: boolean; beforeAgentKill?: (agentId: string) => void } = {},
+) {
   const room = `room-fit-${Math.random().toString(36).slice(2)}`;
   const alice = member(`FitAlice${room.slice(-6)}`);
   const bob = member(`FitBob${room.slice(-6)}`);
@@ -55,6 +59,7 @@ async function setup(opts: { throws?: boolean } = {}) {
       ],
     }),
     initialRooms: [],
+    beforeAgentKill: opts.beforeAgentKill,
     onAgentFitChanged: (agentId) => {
       const info = mgr.getAgent(agentId);
       seen.push({
@@ -179,5 +184,35 @@ describe("onAgentFitChanged", () => {
     // The hook ran (and threw) on both.
     expect(seen.some((s) => s.agent?.userId === bob)).toBe(true);
     expect(seen.some((s) => s.agent === null)).toBe(true);
+  });
+});
+
+describe("beforeAgentKill", () => {
+  // MUTANTS: the hook after agents.delete; an await between the two; no catch
+  // around the hook.
+  it("runs once on a kill, while the agent is in its room, and nothing runs between it and the removal; a throw does not stop the kill", async () => {
+    const calls: (string | undefined)[] = [];
+    let after: unknown = "not read";
+    const w = await setup({
+      beforeAgentKill: (agentId) => {
+        calls.push(w.mgr.getAgent(agentId)?.roomId);
+        queueMicrotask(() => (after = w.mgr.getAgent(agentId)));
+        throw new Error("hook failed");
+      },
+    });
+    // A session and its consumer, so the kill has something to wait for.
+    await w.mgr.sendMessage(w.id, "hello", "Alice");
+    const roomB = `${w.room}-b`;
+    expect(w.mgr.placeAgent(w.id, roomB).ok).toBe(true);
+    expect(calls).toEqual([]);
+    await w.mgr.kill(w.id);
+    expect(calls).toEqual([roomB]);
+    expect(after).toBeUndefined();
+    expect(w.mgr.getKilledAgentSummaries().some((a) => a.id === w.id)).toBe(
+      true,
+    );
+    // No agent, no leaving.
+    await w.mgr.kill(w.id);
+    expect(calls).toHaveLength(1);
   });
 });

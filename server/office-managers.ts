@@ -750,6 +750,8 @@ export function createManagers(
         }
       }
     },
+    // Its paged asks close after it is gone.
+    beforeAgentKill: (agentId) => pageItems.agentLeaving(agentId),
     resolveBackend: startOpts.resolveBackend,
     canAccess,
     isLobbyRoom,

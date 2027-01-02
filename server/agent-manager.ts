@@ -585,6 +585,9 @@ export interface ManagerDeps {
   // path: a messaging route to it may stop fitting. Runs after the change, so
   // getAgent shows the new state. A throw is caught.
   onAgentFitChanged?: (agentId: string) => void;
+  // An agent is about to be killed: getAgent still has it, in its room. A
+  // throw is caught.
+  beforeAgentKill?: (agentId: string) => void;
   // The office's room access rule and lobby test (isomux-office.ts). Without
   // them no user reaches any room.
   canAccess?: (user: UserRecord, roomId: string) => boolean;
@@ -8667,6 +8670,11 @@ export function createAgentManager(deps: ManagerDeps) {
     // A wait for the shared server would hold back the other agents' turns.
     for (const attempt of managed.attempts)
       endAttempt(managed, attempt, "ended");
+    try {
+      deps.beforeAgentKill?.(agentId);
+    } catch (err) {
+      console.error("[agents] beforeAgentKill threw", err);
+    }
     // Remove from the map so the consumer's outer `agents.has(agentId)` guard exits.
     agents.delete(agentId);
     const endKill = endingKills.begin(agentId);
@@ -11127,6 +11135,7 @@ export function createProductionAgentManager(overrides?: {
   onAccessChanged?: ManagerDeps["onAccessChanged"];
   openCodeOutages?: ManagerDeps["openCodeOutages"];
   onAgentFitChanged?: ManagerDeps["onAgentFitChanged"];
+  beforeAgentKill?: ManagerDeps["beforeAgentKill"];
   canAccess?: ManagerDeps["canAccess"];
   isLobbyRoom?: ManagerDeps["isLobbyRoom"];
   appOwnerUserId?: ManagerDeps["appOwnerUserId"];
@@ -11166,6 +11175,7 @@ export function createProductionAgentManager(overrides?: {
     onAccessChanged: overrides?.onAccessChanged,
     openCodeOutages: overrides?.openCodeOutages,
     onAgentFitChanged: overrides?.onAgentFitChanged,
+    beforeAgentKill: overrides?.beforeAgentKill,
     canAccess: overrides?.canAccess,
     isLobbyRoom: overrides?.isLobbyRoom,
     appOwnerUserId: overrides?.appOwnerUserId,

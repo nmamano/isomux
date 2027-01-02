@@ -442,7 +442,7 @@ export function createWebPushDelivery(
           roomName: entry.roomId === null ? null : deps.roomName(entry.roomId),
         }),
       kind === "resolved"
-        ? // It repeats only a title that the phone has already.
+        ? // Built for a recipient who saw the ask at its end.
           { waits: () => pagesOn(userId), isEnd: true }
         : {
             waits: () =>

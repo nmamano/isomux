@@ -3,6 +3,7 @@
 //   does not keep it;
 // - a row that is done stays in its place until the page opens again;
 // - Skip and Turn on act on the row they are in;
+// - the row of an app that was public in the old office says so;
 // - a webhook that is turned on shows its new address and secret;
 // - an MCP server is saved with what the copy knows of it;
 // - an owner sees how much each other member has left;
@@ -20,6 +21,7 @@ const { expectMasked } = await import("../test-support/masked.ts");
 const { settingsReportsApi } =
   await import("../test-support/settings-reports-fixture.ts");
 const { setApiShim, ApiError } = await import("../api.ts");
+const { en } = await import("../../shared/i18n/en.ts");
 const { CopySetupPane, heldRows } = await import("./CopySetupPane.tsx");
 const { UserSettingsView } = await import("./UserSettingsView.tsx");
 import type { CopyRow, CopySetupRes } from "../../shared/office-copy.ts";
@@ -213,6 +215,25 @@ it("Turn on turns on the row's schedule, and Skip closes the row it is in", asyn
     },
   ]);
   expect(p.rows().map((r) => r.done)).toEqual([true, true]);
+});
+
+it("only the row of an app that was public says that it is private here", async () => {
+  const app = (id: string, more: Partial<CopyRow>): CopyRow => ({
+    ...job,
+    id,
+    kind: "app",
+    ...more,
+  });
+  answer = {
+    ...EMPTY,
+    rows: [app("was", { wasPublic: true }), app("not", {})],
+  };
+  const { view } = await open();
+  const says = (id: string) =>
+    view.container
+      .querySelector(`[data-row-id="${id}"]`)
+      ?.textContent?.includes(en["copySetup.hint.appWasPublic"]);
+  expect([says("was"), says("not")]).toEqual([true, false]);
 });
 
 it("a webhook that is turned on shows its new address and secret in its row, until the page opens again", async () => {

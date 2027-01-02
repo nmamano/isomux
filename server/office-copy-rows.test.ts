@@ -167,6 +167,33 @@ it("a row says what its control needs", () => {
   });
 });
 
+// FILE has no mark: a copy made before there was one.
+it("an app's row says that it was public, and ends as any app's when the app runs", () => {
+  const file: CopySetupFile = {
+    ...FILE,
+    paused: {
+      ...FILE.paused,
+      apps: [
+        { name: "hello", createdAt: 5 },
+        { name: "shop", createdAt: 6, public: true },
+      ],
+    },
+  };
+  const [hello] = START.apps;
+  const shop = { ...hello, id: "shop", createdAt: 6 };
+  const { open } = copyRows(file, { ...START, apps: [hello, shop] });
+  expect(
+    open
+      .filter((r) => r.kind === "app")
+      .map((r) => [r.target, r.wasPublic === true]),
+  ).toEqual([
+    ["hello", false],
+    ["shop", true],
+  ]);
+  const runs = { ...START, apps: [hello, { ...shop, on: true }] };
+  expect(ids(file, runs)).toEqual({ open: ALL, done: ["app:shop"] });
+});
+
 // [what happened, the row it ends, this office after it]
 const ENDS: [string, string, Partial<CopyLive>][] = [
   [

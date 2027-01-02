@@ -7,14 +7,16 @@
 // (askVisibleTo, read at each list and get), so a recipient who loses the
 // room gets no further send. At the close, the source keeps one "resolved"
 // item per recipient in memory until Discord records its notice done: a
-// restart before that loses the paged ask's "resolved" message. The close
-// snapshot takes the agent's name and room from the last item built for the
-// ask, because an agent's removal closes its asks after the agent is gone.
+// restart before that loses the paged ask's "resolved" message.
+//
+// An agent's removal closes its asks some time after the agent is gone. The
+// "resolved" message then goes to who saw the ask when its agent left, with
+// the text, the name and the room of then (agentLeaving).
 
 import type { AskEntry, PagerDelivery, PagerEntry } from "../shared/types.ts";
 import { stripColorMarkup } from "../shared/color-markup.ts";
 import { askSubjectLine } from "../ui/members-chat/one-line-text.ts";
-import { type AskStore } from "./asks.ts";
+import { askAgentId, type AskStore } from "./asks.ts";
 import { askVisibleTo, type AskAudienceDeps } from "./ask-audience.ts";
 import { PAGER_BODY_MAX, PAGER_TITLE_MAX } from "./pager-compat.ts";
 import { pagerLink } from "./pager-delivery.ts";
@@ -38,7 +40,10 @@ export interface PageItem {
 }
 
 export interface PageItemSourceDeps {
-  asks: Pick<AskStore, "listAll" | "get" | "recordPageDelivery">;
+  asks: Pick<
+    AskStore,
+    "listAll" | "listForAgent" | "get" | "recordPageDelivery"
+  >;
   audience: AskAudienceDeps;
   // The agent's name now, or null when it is gone.
   agentName: (agentId: string) => string | null;
@@ -53,6 +58,9 @@ export interface PageItemSource {
   // "closed" the source keeps a resolved snapshot per recipient until its
   // "resolved" notice is recorded done.
   askItems(entry: AskEntry, event: "created" | "acked" | "closed"): PageItem[];
+  // The agent is about to leave the office (ManagerDeps.beforeAgentKill): the
+  // source keeps what the "resolved" items of its paged asks will need.
+  agentLeaving(agentId: string): void;
 }
 
 // One pager entry as an item.
@@ -118,12 +126,23 @@ interface SourceLabel {
   roomId: string | null;
 }
 
+// A paged ask as it was when its agent left the office.
+interface LeftAsk {
+  prompt: string;
+  label: SourceLabel;
+  // The recipients who saw it.
+  userIds: ReadonlySet<string>;
+}
+
 export function createPageItemSource(deps: PageItemSourceDeps): PageItemSource {
   // The name and room last built for each open paged ask.
   const labels = new Map<string, SourceLabel>();
   // Closed paged asks' "resolved" items, by item id, until Discord records
   // the notice done.
   const closed = new Map<string, PageItem>();
+  // By ask id, until the ask closes. A revive can keep the asks: the record
+  // counts only while the agent is gone, and the next leaving replaces it.
+  const left = new Map<string, LeftAsk>();
 
   const labelOf = (entry: AskEntry): SourceLabel => {
     const last = labels.get(entry.id);
@@ -213,21 +232,25 @@ export function createPageItemSource(deps: PageItemSourceDeps): PageItemSource {
       if (event !== "closed") return openItems(entry);
       const page = entry.page;
       if (!page) return [];
-      const label = labelOf(entry);
+      const agentId = askAgentId(entry);
+      const agentGone =
+        agentId !== null && deps.audience.agentRoomId(agentId) === null;
+      // With the agent gone, the record alone decides, and no record means
+      // nobody. Else the recipients who see the ask now.
+      const record = agentGone ? left.get(entry.id) : undefined;
+      left.delete(entry.id);
+      const label = record?.label ?? labelOf(entry);
+      const shown = record ? { ...entry, prompt: record.prompt } : entry;
+      const sees = (userId: string) =>
+        agentGone
+          ? record?.userIds.has(userId) === true
+          : askVisibleTo(entry, userId, deps.audience);
       labels.delete(entry.id);
-      // While the agent is here, a recipient who no longer sees the ask
-      // hears nothing more of it. After the agent's removal nobody sees it,
-      // and every recipient gets the "resolved" message. An ask with no
-      // agent goes to its one member, who always sees it.
-      const agentHere = deps.audience.agentRoomId(entry.agentId) !== null;
       const items = Object.entries(page.delivery)
-        .filter(
-          ([userId]) =>
-            !agentHere || askVisibleTo(entry, userId, deps.audience),
-        )
+        .filter(([userId]) => sees(userId))
         .map(([userId, delivery]) =>
           itemOf(
-            entry,
+            shown,
             userId,
             { ...delivery, resolvedNotice: "pending" },
             "resolved",
@@ -236,6 +259,21 @@ export function createPageItemSource(deps: PageItemSourceDeps): PageItemSource {
         );
       for (const item of items) closed.set(item.id, item);
       return items.map((item) => ({ ...item }));
+    },
+
+    agentLeaving(agentId) {
+      for (const entry of deps.asks.listForAgent(agentId)) {
+        if (!entry.page) continue;
+        left.set(entry.id, {
+          prompt: entry.prompt,
+          label: labelOf(entry),
+          userIds: new Set(
+            Object.keys(entry.page.delivery).filter((userId) =>
+              askVisibleTo(entry, userId, deps.audience),
+            ),
+          ),
+        });
+      }
     },
   };
 }

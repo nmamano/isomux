@@ -3,8 +3,8 @@
 // and what Discord and Web Push send for a paged ask: the first send to each
 // recipient on their own settings, the link to the ask, repeats per
 // recipient, an ack that stops them, a lost room that stops one recipient's,
-// and the one "resolved" message at the close, also when the agent is
-// already gone or the close lands during the first send.
+// and the one "resolved" message at the close, also when the close lands
+// during the first send, and who gets it when the agent leaves the office.
 //
 // Seam: the real ask store, page item source and both engines;
 // fetch, the clock and the timers are fakes. The onPage wiring here mirrors
@@ -32,6 +32,7 @@ import {
 import type { PagerMemberSettings } from "./pager-settings.ts";
 import {
   createWebPushDelivery,
+  type PushPayload,
   type WebPushDeliveryService,
 } from "./web-push-delivery.ts";
 import {
@@ -131,7 +132,7 @@ afterEach(() => {
 
 // Agent Bot ("a1") in room Ops ("room-a"). Members u1 and u2 reach it; u1
 // repeats every 5 minutes, u2 every 30, each on their own webhook. u3 reaches
-// it too and is never a recipient.
+// it too and is never a recipient. Nobody reaches room Lab ("room-b").
 function world() {
   const dir = mkdtempSync(join(tmpdir(), "page-items-"));
   dirs.push(dir);
@@ -143,11 +144,13 @@ function world() {
   ]);
   const agentRooms = new Map([["a1", "room-a"]]);
   const agentNames = new Map([["a1", "Bot"]]);
+  // "<userId>:<roomId>" of each room a member hides.
+  const hidden = new Set<string>();
   const audience: AskAudienceDeps = {
     isOfficeOwner: () => false,
     agentRoomId: (id) => agentRooms.get(id) ?? null,
     canSeeRoom: (userId, roomId) => access.get(userId)?.has(roomId) ?? false,
-    roomHidden: () => false,
+    roomHidden: (userId, roomId) => hidden.has(`${userId}:${roomId}`),
     roomMemberIds: (roomId) =>
       [...access].filter(([, rooms]) => rooms.has(roomId)).map(([u]) => u),
   };
@@ -167,6 +170,14 @@ function world() {
   };
   const discordCalls: DiscordCall[] = [];
   const pushCalls: { url: string; body: Uint8Array<ArrayBuffer> }[] = [];
+  // What the phones were handed.
+  const phoneCalls: {
+    userId: string;
+    payload: PushPayload;
+    isEnd: boolean;
+    // Whether a phone that did not fetch it yet still gets it.
+    waits: () => boolean;
+  }[] = [];
   // hold() parks every Discord request until release() runs.
   let gate: Promise<void> | null = null;
   const hold = () => {
@@ -199,12 +210,15 @@ function world() {
     now: time.now,
     onPage,
   });
-  source = createPageItemSource({
-    asks,
-    audience,
-    agentName: (id) => agentNames.get(id) ?? null,
-  });
-  const roomName = (id: string) => (id === "room-a" ? "Ops" : null);
+  const newSource = () =>
+    createPageItemSource({
+      asks,
+      audience,
+      agentName: (id) => agentNames.get(id) ?? null,
+    });
+  source = newSource();
+  const roomName = (id: string) =>
+    ({ "room-a": "Ops", "room-b": "Lab" })[id] ?? null;
   discord = createPagerDelivery({
     store: source,
     settings: (userId) => settings[userId] ?? { repeatMinutes: null, ...RINGS },
@@ -226,7 +240,15 @@ function world() {
   push = createWebPushDelivery({
     store: pushStore,
     phones: {
-      add: () => false,
+      add: (userId, item) => {
+        phoneCalls.push({
+          userId,
+          payload: item.payload,
+          isEnd: item.isEnd === true,
+          waits: item.waits,
+        });
+        return true;
+      },
       test: () => Promise.resolve(null),
       flush: () => Promise.resolve(),
       stop: () => {},
@@ -281,13 +303,26 @@ function world() {
       .sort((a, b) => a.targetUserId.localeCompare(b.targetUserId));
   const callsTo = (userId: "u1" | "u2") =>
     discordCalls.filter((c) => c.url === HOOK[userId]);
+  // The office kills Bot: the source hears of it first
+  // (ManagerDeps.beforeAgentKill), then the agent is gone, and its asks close
+  // only after that (server/office-event-fanout.ts, agent_removed).
+  const leave = () => {
+    source!.agentLeaving("a1");
+    agentRooms.delete("a1");
+    agentNames.delete("a1");
+  };
   return {
     time,
     access,
+    hidden,
+    settings,
     agentRooms,
     agentNames,
     asks,
     source,
+    newSource,
+    leave,
+    phoneCalls,
     pushStore,
     discordCalls,
     pushCalls,
@@ -511,10 +546,7 @@ describe("Discord delivery of a paged ask", () => {
   it("an ask closed by its agent's removal, after the agent left the office, still sends the resolved message with the agent's name", async () => {
     const w = world();
     await opened(w);
-    // The office removes the agent's asks after the agent is gone
-    // (server/office-event-fanout.ts, agent_removed).
-    w.agentRooms.delete("a1");
-    w.agentNames.delete("a1");
+    w.leave();
     expect(w.asks.removeAgent("a1")).toBe(1);
     await w.time.advance(MIN);
     for (const userId of ["u1", "u2"] as const) {
@@ -619,8 +651,7 @@ describe("Web Push delivery of a paged ask", () => {
     const dev = await devices(w);
     w.open();
     await w.time.advance(0);
-    w.agentRooms.delete("a1");
-    w.agentNames.delete("a1");
+    w.leave();
     w.asks.removeAgent("a1");
     await w.time.advance(0);
     for (const userId of ["u1", "u2"] as const) {
@@ -630,6 +661,254 @@ describe("Web Push delivery of a paged ask", () => {
       expect(last.renotify).toBe(false);
       expect(last.body).toContain("Bot");
     }
+  });
+});
+
+// The last notice of a page whose agent leaves the office goes to the
+// recipients who see the ask when the agent leaves, with the ask's text, the
+// agent's name and its room of that moment.
+describe("the last notice when the agent leaves", () => {
+  // An open page for u1 and u2, each with a webhook and a device, whose first
+  // sends are done.
+  async function paged(w: World, over: Parameters<World["open"]>[0] = {}) {
+    const dev = {
+      u1: await browserDevice(1),
+      u2: await browserDevice(2),
+    };
+    for (const userId of ["u1", "u2"] as const)
+      await w.pushStore.upsert(userId, dev[userId].input);
+    const ask = w.open(over);
+    await w.time.advance(0);
+    // The enabling condition: each one got the page on each channel.
+    expect([w.discordCalls, w.pushCalls, w.phoneCalls].map(sizeOf)).toEqual([
+      2, 2, 2,
+    ]);
+    return { ask, dev };
+  }
+  const sizeOf = (list: unknown[]) => list.length;
+
+  // Closes Bot's asks, one of them, and returns what each recipient got of it
+  // on each channel: Discord's text and footer, and the title a device and a
+  // phone show.
+  async function lastNotices(
+    w: World,
+    dev: Record<"u1" | "u2", Awaited<ReturnType<typeof browserDevice>>>,
+    close = () => w.asks.removeAgent("a1") === 1,
+  ) {
+    const from = {
+      discord: w.discordCalls.length,
+      push: w.pushCalls.length,
+      phone: w.phoneCalls.length,
+    };
+    expect(close()).toBe(true);
+    await w.time.advance(MIN);
+    const got = async (userId: "u1" | "u2") => {
+      const discord = w.discordCalls
+        .slice(from.discord)
+        .filter((c) => c.url === HOOK[userId])
+        .map((c) => [c.body.content, c.body.embeds?.[0].footer?.text]);
+      const push: string[] = [];
+      for (const c of w.pushCalls.slice(from.push))
+        if (c.url === dev[userId].input.endpoint)
+          push.push(String((await decrypt(c.body, dev[userId])).title));
+      const phone = w.phoneCalls
+        .slice(from.phone)
+        .filter((c) => c.userId === userId)
+        .map((c) => [c.payload.title, c.isEnd]);
+      return { discord, push, phone };
+    };
+    return { u1: await got("u1"), u2: await got("u2") };
+  }
+  const notice = (title: string, footer: string) => ({
+    discord: [[en("pager.discord.resolved", { title }), footer]],
+    push: [en("pager.discord.resolved", { title })],
+    phone: [[en("pager.discord.resolved", { title }), true]],
+  });
+  const nothing = { discord: [], push: [], phone: [] };
+
+  // MUTANTS: the close takes every recipient of the page; the record takes
+  // every recipient; the record asks canSeeRoom alone (dies on the hidden
+  // room).
+  for (const { name, over, cut } of [
+    {
+      name: "does not reach the room",
+      over: {},
+      cut: (w: World) => w.access.get("u2")!.delete("room-a"),
+    },
+    {
+      name: "hides the room of a room ask",
+      over: { otherMemberUserIds: undefined, room: true as const },
+      cut: (w: World) => w.hidden.add("u2:room-a"),
+    },
+  ])
+    it(`goes to a recipient who sees the ask then, not to one who ${name}`, async () => {
+      const w = world();
+      const { ask, dev } = await paged(w, over);
+      cut(w);
+      w.asks.edit(ask.id, "Restart it now?");
+      w.leave();
+      expect(await lastNotices(w, dev)).toEqual({
+        u1: notice("Restart it now?", "Ops · Bot"),
+        u2: nothing,
+      });
+      expect(w.source.list()).toEqual([]);
+    });
+
+  // MUTANT: the record takes the room of the last item built.
+  it("reads the room the agent is in when it leaves, also right after a move", async () => {
+    const w = world();
+    const { dev } = await paged(w);
+    w.access.get("u1")!.add("room-b");
+    w.agentRooms.set("a1", "room-b");
+    w.agentNames.set("a1", "Rover");
+    w.leave();
+    expect(await lastNotices(w, dev)).toEqual({
+      u1: notice("Restart the box?", "Lab · Rover"),
+      u2: nothing,
+    });
+  });
+
+  // The setting counts at the send, not when the agent leaves.
+  // MUTANTS: Discord, or push, sends with Pages off; Discord keeps the notice
+  // for later; a phone gets it whatever the setting is by then.
+  it("goes to nobody who turned Pages off, and not later either", async () => {
+    const w = world();
+    const { dev } = await paged(w);
+    w.leave();
+    w.settings.u2.pagesRing = false;
+    expect(await lastNotices(w, dev)).toEqual({
+      u1: notice("Restart the box?", "Ops · Bot"),
+      u2: nothing,
+    });
+    expect(w.source.list()).toEqual([]);
+
+    // One that an iPhone did not fetch yet.
+    const last = w.phoneCalls.at(-1)!;
+    expect([last.userId, last.isEnd, last.waits()]).toEqual(["u1", true, true]);
+    w.settings.u1.pagesRing = false;
+    expect(last.waits()).toBe(false);
+  });
+
+  // As when the office closes the empty room before the asks close.
+  // MUTANT: the close asks canSeeRoom with the record's room.
+  it("still goes to them when nobody reaches the room at the close", async () => {
+    const w = world();
+    const { dev } = await paged(w);
+    w.leave();
+    for (const rooms of w.access.values()) rooms.delete("room-a");
+    expect(await lastNotices(w, dev)).toEqual({
+      u1: notice("Restart the box?", "Ops · Bot"),
+      u2: notice("Restart the box?", "Ops · Bot"),
+    });
+  });
+
+  // An app, or an edit in flight, can still change the ask then.
+  // MUTANT: the notice takes the prompt of the close.
+  it("has the text of then, not of an edit between the leaving and the close", async () => {
+    const w = world();
+    const { ask, dev } = await paged(w);
+    w.leave();
+    expect(w.asks.edit(ask.id, "Restart it now?")?.prompt).toBe(
+      "Restart it now?",
+    );
+    expect(await lastNotices(w, dev)).toEqual({
+      u1: notice("Restart the box?", "Ops · Bot"),
+      u2: notice("Restart the box?", "Ops · Bot"),
+    });
+  });
+
+  // A revive keeps the asks when it comes before they close.
+  describe("after a leaving that a revive undid", () => {
+    async function revived(w: World) {
+      const { ask, dev } = await paged(w);
+      w.leave();
+      w.agentRooms.set("a1", "room-a");
+      w.agentNames.set("a1", "Bot");
+      w.access.get("u2")!.delete("room-a");
+      w.asks.edit(ask.id, "Restart it now?");
+      return { ask, dev };
+    }
+
+    // MUTANT: agentLeaving keeps the record it has.
+    it("the next leaving counts", async () => {
+      const w = world();
+      const { dev } = await revived(w);
+      w.leave();
+      expect(await lastNotices(w, dev)).toEqual({
+        u1: notice("Restart it now?", "Ops · Bot"),
+        u2: nothing,
+      });
+    });
+
+    // MUTANT: a record wins also while the agent is here.
+    it("a close while the agent is here reads the ask as it is", async () => {
+      const w = world();
+      const { ask, dev } = await revived(w);
+      const reply = () =>
+        w.asks.remove(ask.id, { outcome: "replied", byUserId: "u1" }) !== null;
+      expect(await lastNotices(w, dev, reply)).toEqual({
+        u1: notice("Restart it now?", "Ops · Bot"),
+        u2: nothing,
+      });
+    });
+  });
+
+  // MUTANT: a close with no record takes every recipient.
+  it("goes to nobody when the source did not hear that the agent leaves", async () => {
+    const w = world();
+    const { dev } = await paged(w);
+    w.agentRooms.delete("a1");
+    w.agentNames.delete("a1");
+    expect(await lastNotices(w, dev)).toEqual({ u1: nothing, u2: nothing });
+  });
+
+  // An app's page for one member outlives its agent, as an ask with no agent.
+  // MUTANT: the record counts for an ask that has no agent any more.
+  it("an app's page that outlives the agent ends for its member, with its text of the close", async () => {
+    const w = world();
+    const { ask, dev } = await paged(w);
+    const app = w.open({
+      otherMemberUserIds: undefined,
+      app: { name: "uptime", createdAt: 7 },
+      page: { recipients: ["u1"] },
+    });
+    await w.time.advance(0);
+    w.leave();
+    // Bot's own page closes, the app's stays.
+    expect(w.asks.removeAgent("a1")).toBe(1);
+    await w.time.advance(MIN);
+    expect(w.asks.get(ask.id)).toBeNull();
+    expect(w.asks.get(app.id)?.agentId).toBe("");
+    w.asks.reraise(app.id, "Site is back?", { app: "uptime" });
+    const withdraw = () =>
+      w.asks.remove(app.id, { outcome: "withdrawn", app: "uptime" }) !== null;
+    const { u1, u2 } = await lastNotices(w, dev, withdraw);
+    expect(u1.discord.map(([content]) => content)).toEqual([
+      en("pager.discord.resolved", { title: "Site is back?" }),
+    ]);
+    expect(u2).toEqual(nothing);
+  });
+
+  // After a restart no item was built yet.
+  // MUTANT: the record takes only asks that have a label; the item takes the
+  // send record of the leaving.
+  it("needs no earlier item, and takes the send record of the close", () => {
+    const w = world();
+    const ask = w.open();
+    const source = w.newSource();
+    source.agentLeaving("a1");
+    w.agentRooms.delete("a1");
+    w.agentNames.delete("a1");
+    const sent: PagerDelivery = { state: "delivered", sends: 3 };
+    const entry = w.asks.recordPageDelivery(ask.id, "u1", sent)!;
+    expect(
+      source
+        .askItems(entry, "closed")
+        .map((i) => [i.targetUserId, i.sourceName, i.roomId, i.delivery.sends]),
+    ).toEqual([
+      ["u1", "Bot", "room-a", 3],
+      ["u2", "Bot", "room-a", 0],
+    ]);
   });
 });
 

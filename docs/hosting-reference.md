@@ -163,7 +163,7 @@ Folders outside the office user's home that agents, apps or schedules use move t
 A copy gives a new machine the office's work while this office stays open: its members, agents with their chats, apps, schedules and tasks. In Settings → Housekeeping → Move office, get a copy code instead of a move code, and paste it on the new office. The new machine has the same needs as for a move. The old office makes a backup, and the new office copies that.
 
 - **Not copied:** secrets, sign-ins, bots, and what is outside the office's data folder, such as agents' project folders. On the new office, Settings → Finish the copy asks for each one; every member sees their own.
-- **Turned off:** schedules, apps, webhooks and company sign-in, so nothing runs in both offices by itself.
+- **Turned off:** schedules, apps, webhooks and company sign-in, so nothing runs in both offices by itself. A public app is private there until an office owner makes it public again.
 - **Kept:** the secrets and sign-ins that you entered in the new office before the copy, except OpenCode's.
 
 ## Enterprise Contract
