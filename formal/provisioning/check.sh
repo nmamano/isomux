@@ -19,7 +19,7 @@
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 4g),
-# TLC_CACHE (default ~/.cache/isomux-tla), TLC_DISK_MB (default 20000: a run
+# TLC_CACHE (default ~/.cache/isomux-tla), TLC_DISK_MB (default 60000: a run
 # whose state files pass it is stopped and fails), TLC_KEEP (1 keeps every
 # log, so a reader can check that a violation tells the intended story). The
 # log of each failed run stays in $TLC_CACHE/logs.
@@ -32,7 +32,7 @@ cache=${TLC_CACHE:-$HOME/.cache/isomux-tla}
 jar=$cache/tla2tools-$TLA_VERSION.jar
 workers=${TLC_WORKERS:-4}
 heap=${TLC_HEAP:-4g}
-disk_mb=${TLC_DISK_MB:-20000}
+disk_mb=${TLC_DISK_MB:-60000}
 
 command -v java >/dev/null || { echo "check.sh: java is not installed" >&2; exit 2; }
 
@@ -56,19 +56,24 @@ mkdir -p "$logs"
 
 # tlc <cfg file> <log file> [<TLC option>...]: runs TLC with deadlock
 # checking off (a finished order is a state with nothing left to do), echoes
-# its exit code. Stops the run when its state files pass $disk_mb.
+# its exit code. Stops the run when its state files pass $disk_mb. TLC appends
+# to the log: with its own offset it could write over the "stopped" line.
 tlc() {
-  local cfg=$1 log=$2 meta code=0 pid
+  local cfg=$1 log=$2 meta code=0 pid stopped=0
   shift 2
+  : >"$log"
   meta=$(mktemp -d "$work/states-XXXX")
   (cd "$work" && exec java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$meta" \
     -cp "$jar" tlc2.TLC -workers "$workers" -deadlock -metadir "$meta/s" "$@" \
-    -config "$cfg" MC.tla) >"$log" 2>&1 &
+    -config "$cfg" MC.tla) >>"$log" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$(du -sm "$meta" 2>/dev/null | cut -f1)" -gt "$disk_mb" ]; then
       kill "$pid" 2>/dev/null || true
-      echo "check.sh: stopped, state files over $disk_mb MB" >>"$log"
+      if [ "$stopped" = 0 ]; then
+        echo "check.sh: stopped, state files over $disk_mb MB" >>"$log"
+        stopped=1
+      fi
     fi
     sleep 5
   done
@@ -76,6 +81,12 @@ tlc() {
   rm -rf "$meta"
   echo "$code"
 }
+
+# capped <exit code> <log file>: the disk cap stopped this TLC run. Exit 143
+# alone can be a TERM from outside, and the line alone a run that ended by
+# itself just before the kill.
+capped() { [ "$1" = 143 ] && grep -q '^check\.sh: stopped, ' "$2"; }
+cap_text="stopped at the disk cap of $disk_mb MB (TLC_DISK_MB)"
 
 # The spec's temporal properties; every other name is an invariant.
 temporal() {
@@ -112,7 +123,7 @@ failed=0
 # run <label> <base> <property> <mutants> <want: holds|violated>
 run() {
   local label=$1 base=$2 prop=$3 mutants=$4 want=$5
-  local cfg="$work/$label.cfg" log="$work/$label.log" code pattern
+  local cfg="$work/$label.cfg" log="$work/$label.log" code pattern end
   if ! derive "$base" "$cfg" "$mutants" "$prop"; then
     echo "FAIL  $label: $label.cfg lacks its Mutants line or $prop"
     failed=1
@@ -122,6 +133,8 @@ run() {
   if temporal "$prop" && [ "$want" = holds ]; then opts=(-lncheck final); fi
   code=$(tlc "$cfg" "$log" "${opts[@]}")
   if [ "${TLC_KEEP:-0}" = 1 ]; then cp "$log" "$logs/provisioning-$label.log"; fi
+  end="TLC exit $code"
+  if capped "$code" "$log"; then end+=", $cap_text"; fi
   if temporal "$prop"; then
     pattern="^Error: Temporal properties were violated"
   else
@@ -132,13 +145,13 @@ run() {
       echo "ok    $label: $prop holds; $(summary "$log")"
       return
     fi
-    echo "FAIL  $label: $prop should hold, TLC exit $code; log in $logs/provisioning-$label.log"
+    echo "FAIL  $label: $prop should hold, $end; log in $logs/provisioning-$label.log"
   else
     if [ "$code" != 0 ] && grep -q "$pattern" "$log"; then
       echo "ok    $label: $prop violated, as expected"
       return
     fi
-    echo "FAIL  $label: expected $prop violated, TLC exit $code; log in $logs/provisioning-$label.log"
+    echo "FAIL  $label: expected $prop violated, $end; log in $logs/provisioning-$label.log"
   fi
   grep -m1 -E "^Error:" "$log" || true
   cp "$log" "$logs/provisioning-$label.log"
@@ -174,6 +187,9 @@ group() {
       return
     fi
     bad=$(sed -nE 's/^Error: Invariant (\S+) is violated.*/\1/p' "$log" | head -1)
+    if [ -z "$bad" ] && capped "$code" "$log"; then
+      echo "check.sh: $name $cap_text; each of its checks runs alone"
+    fi
   fi
   for entry in "$@"; do
     IFS=: read -r label prop <<<"$entry"

@@ -15,7 +15,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 
 threads=${OMP_NUM_THREADS:-8}
-export TLC_WORKERS=$((threads > 4 ? threads - 2 : 2)) TLC_HEAP=5g TLC_JOBS=1 TLC_DISK_MB=20000
+export TLC_WORKERS=$((threads > 4 ? threads - 2 : 2)) TLC_HEAP=5g TLC_JOBS=1
 export TAMARIN_RTS="-N$((threads / 2)) -M7g"
 
 # Seconds per model; the default is 1 hour. sign-in took 41 min on 4 threads
@@ -29,6 +29,10 @@ declare -A limit=(
   [sign-in]=7200 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
   [push-gate]=7200
 )
+
+# The cap on TLC's state files in MB per model; the default is 20000.
+# provisioning's M2-alone reached 20000 with no violation (2027-01-01).
+declare -A disk_mb=([provisioning]=60000)
 
 # The checks run with the bun that package.json pins, from the toolchain that
 # scripts/ci-remote.sh keeps on the box: another bun can build other bytes
@@ -61,7 +65,7 @@ for model in "$@"; do
   if [ -n "$code_model" ]; then
     check=(bun "$here/server-code/run.ts" "$code_model" --jobs "$threads" --seconds 900)
   fi
-  timeout --kill-after=60 "${limit[$model]:-3600}" "${check[@]}" \
+  TLC_DISK_MB=${disk_mb[$model]:-20000} timeout --kill-after=60 "${limit[$model]:-3600}" "${check[@]}" \
     >"results/$model.log" 2>&1
   code=$?
   # timeout(1) exits 137 when it had to kill the check after its TERM.
