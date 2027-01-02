@@ -415,6 +415,9 @@ export type ClientCommand =
       // How long ago the last input on this page was. A visible page only:
       // without it the member is not at the office here.
       inputAgoMs?: number;
+      // The same on a hidden page: its pings say nothing, so an input since
+      // the last one is told here. It does not put the member at the office.
+      hiddenInputAgoMs?: number;
       // The 1:1 chat that shows: the other member's id.
       chatMemberId?: string | null;
       // The agent the member is in a call with, also on a hidden page.

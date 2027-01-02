@@ -9,6 +9,7 @@ import {
 } from "../shared/log-stream.ts";
 import type { ServerMessage, ClientCommand } from "../shared/types.ts";
 import { inputAgoMs, keepLastInput, watchMemberInput } from "./member-input.ts";
+import { PAGE_PING_MS } from "../shared/member-input.ts";
 import { ACCESS_CHANGED_CLOSE_CODE } from "../shared/pack-fit.ts";
 
 type MessageHandler = (msg: ServerMessage) => void;
@@ -40,7 +41,6 @@ let listenersDocument: Document | null = null;
 // Bad-wifi case: TCP thinks the socket is alive but no data is flowing.
 // onclose can take 30s+ to fire. A periodic ping with a short pong grace
 // detects that faster and triggers a reconnect.
-const HEARTBEAT_INTERVAL_MS = 25_000;
 const PONG_GRACE_MS = 5_000;
 
 // A socket opened while the network is down can stay in CONNECTING long after
@@ -129,7 +129,7 @@ function startHeartbeat() {
       pongTimer = null;
       forceReconnect();
     }, PONG_GRACE_MS);
-  }, HEARTBEAT_INTERVAL_MS);
+  }, PAGE_PING_MS);
 }
 
 function forceReconnect() {

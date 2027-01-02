@@ -90,6 +90,7 @@ import {
   moveLobbyPresence,
   presencePageFromWire,
   noteInput,
+  noteInputBeforeHide,
   presenceTabFromWire,
   presenceWhereFromWire,
   notePresenceActivity,
@@ -6851,6 +6852,7 @@ async function handleInboundMessage(
         }
         // The browser's zone becomes the member's (task 2f7ee072).
         noteZone(session.userId, cmd.timeZone);
+        noteInputBeforeHide(session.userId, cmd.hiddenInputAgoMs);
         const changed = setPresence({
           connectionId: ws.data.connectionId,
           userId: session.userId,

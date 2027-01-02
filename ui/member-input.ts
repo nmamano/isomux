@@ -1,6 +1,7 @@
 // When the member last did something on this page. The office hears it with
 // each presence_update and ping (server/presence.ts), and keeps a phone silent
-// by it. A hidden page says nothing.
+// by it. A page that is hidden tells its last input once more, in the
+// presence_update, and then nothing.
 
 import { useSyncExternalStore } from "react";
 import { SEEN_ACTIVE_MS } from "../shared/member-input.ts";
@@ -19,6 +20,7 @@ export const INPUT_EVENTS = [
 // nobody pressed is no input.
 const KEPT_KEY = "isomux-last-input";
 
+// 0: none yet, on a page that opened hidden.
 let lastInput = 0;
 // Counts the inputs that came after SEEN_ACTIVE_MS with none.
 let woke = 0;
@@ -49,11 +51,13 @@ function takeKept(): number | null {
   }
 }
 
-// Called where the page connects. Opening the page is an input.
+// Called where the page connects. Opening the page is an input, unless it
+// opens hidden.
 export function watchMemberInput(): void {
   if (typeof document === "undefined" || listening === document) return;
   listening = document;
-  lastInput = takeKept() ?? Date.now();
+  lastInput =
+    takeKept() ?? (document.visibilityState === "hidden" ? 0 : Date.now());
   // Captured, so a handler that stops the event hides nothing.
   for (const type of INPUT_EVENTS)
     window.addEventListener(type, onInput, { capture: true, passive: true });
@@ -74,6 +78,17 @@ export function inputAgoMs(): number | undefined {
   watchMemberInput();
   return typeof document === "undefined" ||
     document.visibilityState === "hidden"
+    ? undefined
+    : Math.max(0, Date.now() - lastInput);
+}
+
+// How long ago the last input on a hidden page was, before it was hidden.
+// Undefined on a visible page, and on one that was hidden since it opened.
+export function hiddenInputAgoMs(): number | undefined {
+  watchMemberInput();
+  return typeof document === "undefined" ||
+    document.visibilityState !== "hidden" ||
+    lastInput === 0
     ? undefined
     : Math.max(0, Date.now() - lastInput);
 }

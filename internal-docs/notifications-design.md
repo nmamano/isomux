@@ -31,7 +31,11 @@ In memory, in `server/presence.ts`, and never sent to other members.
 - Each `presence_update` and ping of a visible page says how long ago the last input was (`inputAgoMs`, `ui/member-input.ts`). No `inputAgoMs` means hidden. The page also says at once when input starts again after 5 quiet minutes. A reload that nobody pressed is no input.
 - At the office: a visible page with input in the last 5 minutes, on a connection that sent a frame in the last 60 seconds.
 - In a chat: at the office with that chat in view, or in a call with that agent, also on a hidden page.
-- An answer is silent in that agent's chat, with both values. With `once` it is also silent at the office: the setting says "while you are away". Neither counts as the first ring.
+- With `every` an answer in that agent's chat is silent.
+- With `once` an answer that comes while the member is at the office, also in that agent's chat, waits (`server/web-push-delivery.ts`). With no input after it, one ring goes out about 5 and a half minutes after the last input, for the newest answer that may still ring, and it is the first ring. An answer in a call with that agent never rings later.
+- The wait is 5 minutes and one ping of the page longer, so that an input just before the end is known. A page that is hidden or cut in that time changes nothing. A restart loses the ring.
+- A page that is hidden tells its last input once more (`hiddenInputAgoMs`). The hide itself is no input: a phone that turns its screen off looks the same as a member who does it. So an answer that the member read with no touch still rings.
+- An input counts from when its frame arrives. A frame that the network holds back can make an input look newer than the answer, and that answer does not ring.
 - 1:1 messages do not use the read marks: a chat left open on an empty desk marks each message read after half a second.
 - The first rings of `once` are in memory, so a restart lets one more ring. One that no device took does not count.
 

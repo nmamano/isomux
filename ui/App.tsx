@@ -87,7 +87,7 @@ import {
 import { presenceTabId } from "./presence-tab.ts";
 import { usePageVisible } from "./page-visible.ts";
 import { settingsTargetOf } from "./settings-parts.ts";
-import { inputAgoMs, useInputWoke } from "./member-input.ts";
+import { hiddenInputAgoMs, inputAgoMs, useInputWoke } from "./member-input.ts";
 import { useActiveCall } from "./voice-call/active-call.ts";
 import { languageSeed } from "./preference-form.ts";
 import { useSelfUser } from "./hooks/useSelfUser.ts";
@@ -1222,6 +1222,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       // Survives a reload, so the server drops this tab's old ghost at once.
       tab: presenceTabId(),
       inputAgoMs: pageVisible ? inputAgoMs() : undefined,
+      hiddenInputAgoMs: pageVisible ? undefined : hiddenInputAgoMs(),
       chatMemberId: pageVisible ? chatMemberId : null,
       callAgentId,
     });

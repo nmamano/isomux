@@ -27,8 +27,9 @@
 // talks to the receptionist, and a push reaches every phone. One tag per
 // agent, so the next turn end of that agent replaces the last one. None while
 // the member uses that chat or is in a call with the agent. With answerRings
-// "once" also none while they use any page of the office, and after a ring
-// none of any agent until they do (internal-docs/notifications-design.md).
+// "once" an answer waits while they use any page of the office, and rings
+// later when they do nothing there after it. After a ring none of any agent
+// until they use the office (internal-docs/notifications-design.md).
 //
 // A permission wait is no turn end (server/turn-end-watch.ts).
 //
@@ -74,6 +75,7 @@ import type {
 import type { ChatInView } from "./presence.ts";
 import type { PushDeviceRecord, WebPushStore } from "./web-push-store.ts";
 import { ASK_RING_QUIET_MS } from "./ask-rings.ts";
+import { PAGE_PING_MS, SEEN_ACTIVE_MS } from "../shared/member-input.ts";
 import { encryptPushPayload, vapidAuthorization } from "./web-push-crypto.ts";
 
 const WEB_PUSH_SEND_TIMEOUT_MS = 10_000;
@@ -84,6 +86,10 @@ export const NEW_DEVICE_MS = 10 * 60_000;
 export const TEST_WAITS_MS = [5_000, 10_000, 20_000] as const;
 // How long a push service keeps a message for a device that is offline.
 const TTL_SECONDS = 24 * 60 * 60;
+// From the member's last input to the ring of an answer that waits: they are no
+// longer at the office, and a page that still shows had the time to tell of a
+// newer input, with 5 seconds for a slow ping.
+const ANSWER_WAIT_MS = SEEN_ACTIVE_MS + PAGE_PING_MS + 5_000;
 // The payload must fit one 4096-byte record (server/web-push-crypto.ts).
 const PAYLOAD_MAX_BYTES = 3000;
 // setTimeout overflows above 2^31-1 ms; a longer wait re-arms in steps.
@@ -112,6 +118,7 @@ export interface WebPushDeliveryDeps {
   // Where the member is (server/presence.ts).
   atOffice: (userId: string, now: number) => boolean;
   inChat: (userId: string, chat: ChatInView, now: number) => boolean;
+  inCall: (userId: string, agentId: string, now: number) => boolean;
   lastUse: (userId: string) => number | null;
   lastChatUse: (userId: string, memberId: string) => number | null;
   // Company sign-in paused this member: they count as one with no devices.
@@ -183,6 +190,13 @@ export interface PushPayload {
   // open. The service worker closes the other rings. Left out when the
   // payload would be too large.
   open?: string[];
+}
+
+// An answer that came while the member was at the office.
+interface WaitingAnswer {
+  agent: { id: string; name: string };
+  roomId: string;
+  at: number;
 }
 
 type MessageKind = "page" | "repeat" | "resolved";
@@ -276,6 +290,12 @@ export function createWebPushDelivery(
   const inflight = new Set<Promise<unknown>>();
   // The waits of the tests: each timer with the end of its wait.
   const waits = new Map<Handle, () => void>();
+  // By member, with "once": the answers that wait, the oldest first. In memory:
+  // a restart loses them.
+  const waiting = new Map<
+    string,
+    { timer: Handle; answers: WaitingAnswer[] }
+  >();
   let stopped = false;
 
   const log = (what: string) => console.error(`[web-push] ${what}`);
@@ -558,6 +578,49 @@ export function createWebPushDelivery(
     timers.set(entry.id, schedule(fire, due - deps.now()));
   };
 
+  const ringAnswer = (
+    userId: string,
+    { agent, roomId }: Pick<WaitingAnswer, "agent" | "roomId">,
+    now: number,
+  ) => track(sendFirst(userId, now, () => sendTurnEnd(userId, agent, roomId)));
+
+  // When the member's answers may ring, if no newer input comes.
+  const waitEnd = (userId: string, answers: readonly WaitingAnswer[]) =>
+    (deps.lastUse(userId) ?? answers[answers.length - 1].at) + ANSWER_WAIT_MS;
+
+  const waitWith = (userId: string, answers: WaitingAnswer[]) => {
+    const timer = schedule(
+      () => {
+        waiting.delete(userId);
+        guard(() => endWait(userId, answers));
+      },
+      waitEnd(userId, answers) - deps.now(),
+    );
+    waiting.set(userId, { timer, answers });
+  };
+
+  // answerRings is not read again: with each of its values an answer rings,
+  // and Off is the room's push level.
+  const endWait = (userId: string, all: readonly WaitingAnswer[]) => {
+    const now = deps.now();
+    const usedAt = deps.lastUse(userId);
+    // An input after an answer: the member was back.
+    const answers = all.filter(({ at }) => usedAt === null || usedAt <= at);
+    if (answers.length === 0) return;
+    // An input from before the answer, told after it.
+    if (now < waitEnd(userId, answers)) {
+      waitWith(userId, answers);
+      return;
+    }
+    // Another answer rang meanwhile.
+    if (held(userId, usedAt, now)) return;
+    const newest = answers.findLast(
+      ({ roomId }) =>
+        deps.roomAudience(roomId).includes(userId) && turnEndOn(userId, roomId),
+    );
+    if (newest) ringAnswer(userId, newest, now);
+  };
+
   return {
     onRaised(entry, kind) {
       guard(() => {
@@ -622,18 +685,25 @@ export function createWebPushDelivery(
         for (const userId of agent.memberIds) {
           if (!audience.includes(userId) || !turnEndOn(userId, roomId))
             continue;
-          if (deps.inChat(userId, { agentId: agent.id }, now)) continue;
-          const send = () => sendTurnEnd(userId, agent, roomId);
           if (settingOr(deps.answerRings, userId, "every") === "every") {
-            track(send());
+            if (!deps.inChat(userId, { agentId: agent.id }, now))
+              track(sendTurnEnd(userId, agent, roomId));
             continue;
           }
+          // In a call the member hears the answer.
           if (
-            deps.atOffice(userId, now) ||
+            deps.inCall(userId, agent.id, now) ||
             held(userId, deps.lastUse(userId), now)
           )
             continue;
-          track(sendFirst(userId, now, send));
+          if (!deps.atOffice(userId, now)) {
+            ringAnswer(userId, { agent, roomId }, now);
+            continue;
+          }
+          const answer = { agent, roomId, at: now };
+          const open = waiting.get(userId);
+          if (open) open.answers.push(answer);
+          else waitWith(userId, [answer]);
         }
       });
     },
@@ -703,6 +773,9 @@ export function createWebPushDelivery(
         end();
       }
       waits.clear();
+      for (const { timer } of waiting.values())
+        deps.scheduler.clearTimeout(timer);
+      waiting.clear();
       lastPushAt.clear();
     },
   };

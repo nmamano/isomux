@@ -23,7 +23,7 @@ import {
 import type { PresenceInfo } from "../../shared/types.ts";
 import { getUserByName } from "../users.ts";
 import { sweepStaleGhosts } from "../isomux-office.ts";
-import { PRESENCE_STALE_MS, atOffice, inChat } from "../presence.ts";
+import { PRESENCE_STALE_MS, atOffice, inChat, lastUse } from "../presence.ts";
 
 let server: TestServer | null = null;
 
@@ -710,5 +710,39 @@ describe("presence - what a member does on the page", () => {
     expect(atOffice(id, now)).toBe(true);
     expect(inChat(id, { memberId: peer }, now)).toBe(true);
     expect(inChat(id, { agentId: "agent-on-the-phone" }, now)).toBe(true);
+  });
+
+  // Task 6ecb3e7b: the page's pings say nothing once it is hidden, so an input
+  // since the last one comes with the hide.
+  it("keeps the last input before a hide, and the member is away at once", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    const mine = await connectSettled(server, owner.rawSessionId);
+    const id = getUserByName("Morgan")!.id;
+    // The pong says that the server read the frame before the ping.
+    const say = async (frame: object) => {
+      const seen = new Set(bag(mine));
+      mine.send({
+        type: "presence_update",
+        currentRoomId: null,
+        focusedAgentId: null,
+        viewMode: "office",
+        ...frame,
+      } as never);
+      mine.send({ type: "ping" } as never);
+      await waitForMessageWhere(mine, (m) => m.type === "pong" && !seen.has(m));
+    };
+    const start = Date.now();
+    await say({ inputAgoMs: 60_000 });
+    expect(atOffice(id, Date.now())).toBe(true);
+    expect(lastUse(id)).toBeLessThan(start);
+    await say({ hiddenInputAgoMs: 0 });
+    expect(lastUse(id)).toBeGreaterThanOrEqual(start);
+    expect(atOffice(id, Date.now())).toBe(false);
+    // An older one, or none, moves nothing back.
+    const last = lastUse(id);
+    await say({ hiddenInputAgoMs: 30_000 });
+    await say({});
+    expect(lastUse(id)).toBe(last);
   });
 });

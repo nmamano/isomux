@@ -118,6 +118,36 @@ it("a hidden page says that nobody is there, and the return counts as an input",
   expect(told()[1].inputAgoMs).toBe(0);
 });
 
+// Task 6ecb3e7b: no ping tells of an input just before the hide.
+it("a hidden page says when the last input before the hide was, apart from a visible one's", async () => {
+  await boot();
+  await later(MIN);
+  await press();
+  await later(10_000);
+  expect(told().map((u) => u.hiddenInputAgoMs)).toEqual(
+    told().map(() => undefined),
+  );
+  commands.length = 0;
+  await show(false);
+  expect(told().map((u) => u.hiddenInputAgoMs)).toEqual([10_000]);
+  await show(true);
+  expect(told().at(-1)?.hiddenInputAgoMs).toBeUndefined();
+});
+
+it("a page that was hidden since it opened says nothing of an input", async () => {
+  cleanup();
+  runTestFileResets();
+  hidden = true;
+  await boot();
+  expect(told()).not.toHaveLength(0);
+  expect(told().at(-1)?.hiddenInputAgoMs).toBeUndefined();
+  // Shown and hidden again, it does.
+  await show(true);
+  await later(1_000);
+  await show(false);
+  expect(told().at(-1)?.hiddenInputAgoMs).toBe(1_000);
+});
+
 it("a reload that nobody pressed is no input, and the next one is", async () => {
   await boot();
   await press();

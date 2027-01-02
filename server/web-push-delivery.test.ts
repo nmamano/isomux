@@ -7,11 +7,13 @@
 // stops on ack; a resolve sends one replacing "Resolved" message; a boot
 // arms repeats one interval out without sending; 404/410 drop the device,
 // but not in its first minutes, and other failures stay on it. What rings is the
-// member's choice, and where they are decides with it (task 04db1d0c).
+// member's choice, and where they are decides with it (task 04db1d0c). An
+// answer while the member is at the office rings later, when they did not come
+// back (task 6ecb3e7b): these tests run on the real server/presence.ts.
 //
 // Seam: injected fetch, clock and timers; the real store on a temp file.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, beforeEach } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -35,6 +37,8 @@ import type {
   MessageRingMode,
 } from "../shared/contract-shapes.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
+import { PAGE_PING_MS, SEEN_ACTIVE_MS } from "../shared/member-input.ts";
+import * as presence from "./presence.ts";
 import { browserDevice, decrypt } from "./test-support/web-push-receiver.ts";
 import { pagerPageItem } from "./page-items.ts";
 import {
@@ -91,6 +95,12 @@ function fakeTime(start = 1_000_000) {
     pending: () => timers.size,
     setDrain(fn: () => Promise<void>) {
       drain = fn;
+    },
+    // Straight to this time, when no timer is due until then: no real wait.
+    jump(at: number): boolean {
+      if ([...timers.values()].some((v) => v.at <= at)) return false;
+      t = at;
+      return true;
     },
     async advance(ms: number) {
       const end = t + ms;
@@ -172,6 +182,11 @@ async function setup(
     // The iPhones (server/phone-notifications.ts).
     addToPhones?: WebPushDeliveryDeps["phones"]["add"];
     member?: MemberNow;
+    // Instead of what `member` says.
+    where?: Pick<
+      WebPushDeliveryDeps,
+      "atOffice" | "inChat" | "inCall" | "lastUse" | "lastChatUse"
+    >;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "web-push-delivery-"));
@@ -216,9 +231,11 @@ async function setup(
       member.chats.has(
         `${userId} ${"agentId" in chat ? chat.agentId : chat.memberId}`,
       ),
+    inCall: () => false,
     lastUse: (userId) => member.used.get(userId) ?? null,
     lastChatUse: (userId, memberId) =>
       member.used.get(`${userId} ${memberId}`) ?? null,
+    ...opts.where,
     roomAudience: (roomId) => opts.audience?.[roomId] ?? [],
     isLobby: (roomId) => roomId === LOBBY_ROOM_ID,
     paused: (userId) => opts.paused?.has(userId) === true,
@@ -689,18 +706,14 @@ describe("web push delivery: an agent's answer", () => {
     };
   }
 
-  it.each(["every", "once"] as const)(
-    "%s: is silent in the chat that the member uses, and another agent's rings",
-    async (mode) => {
-      const w = await away(mode);
-      w.member.chats.add("u-morgan a1");
-      w.answer("a1");
-      expect(await w.rang()).toEqual([]);
-      // The silent one is not "the first".
-      w.answer("a2");
-      expect(await w.rang()).toEqual(["a2"]);
-    },
-  );
+  it("every: is silent in the chat that the member uses, and another agent's rings", async () => {
+    const w = await away("every");
+    w.member.chats.add("u-morgan a1");
+    w.answer("a1");
+    expect(await w.rang()).toEqual([]);
+    w.answer("a2");
+    expect(await w.rang()).toEqual(["a2"]);
+  });
 
   it("every: each answer rings, also while the member uses another page", async () => {
     const w = await away("every");
@@ -788,6 +801,367 @@ describe("web push delivery: an agent's answer", () => {
       w.dev.input.endpoint,
       mia.input.endpoint,
     ]);
+  });
+});
+
+// Task 6ecb3e7b: a member who walks away from an open page still counts as at
+// the office for 5 minutes.
+describe("web push delivery: an answer while the member is at the office", () => {
+  beforeEach(() => presence._testClearPresence());
+
+  // Morgan has one device, and both rooms at Push. Each page of theirs pings as
+  // ui/ws.ts does, so the office hears of an input with the next ping.
+  async function desk(
+    opts: Parameters<typeof setup>[0] & { mode?: AnswerRingMode } = {},
+  ) {
+    const ctx = await setup({
+      pushRooms: { "u-morgan": ["room-a", "room-b"], "u-mia": ["room-a"] },
+      audience: {
+        "room-a": ["u-morgan", "u-mia"],
+        "room-b": ["u-morgan"],
+      },
+      where: presence,
+      ...opts,
+    });
+    ctx.member.choices.answers = opts.mode ?? "once";
+    const dev = await browserDevice(1);
+    await ctx.store.upsert("u-morgan", dev.input);
+    const { time } = ctx;
+    const pages: { ping: () => void }[] = [];
+    // The pings are out of step with the first input, as they can be.
+    let nextPing = time.now() + 20_000;
+    return {
+      ...ctx,
+      dev,
+      // A page with an input right now.
+      open(over: Partial<presence.PresenceState> = {}) {
+        const connectionId = `c${pages.length}`;
+        let input = time.now();
+        const update = (more: Partial<presence.PresenceState>) =>
+          presence.setPresence({
+            connectionId,
+            userId: "u-morgan",
+            username: "Morgan",
+            device: null,
+            avatarColor: "#123456",
+            avatarVariant: "classic",
+            currentRoomId: "room-a",
+            focusedAgentId: null,
+            viewMode: "office",
+            page: null,
+            lastSeenAt: time.now(),
+            lastInputAt: input,
+            ...over,
+            ...more,
+          });
+        update({});
+        let sends = true;
+        let visible = true;
+        pages.push({
+          ping() {
+            if (!sends) return;
+            presence.notePresenceActivity(connectionId, time.now());
+            if (visible) presence.notePresenceInput(connectionId, input);
+          },
+        });
+        return {
+          input: () => (input = time.now()),
+          hide() {
+            visible = false;
+            update({
+              currentRoomId: null,
+              focusedAgentId: null,
+              lastInputAt: null,
+            });
+          },
+          close() {
+            sends = false;
+            presence.removePresence(connectionId);
+          },
+          goSilent: () => (sends = false),
+        };
+      },
+      async pass(ms: number) {
+        const end = time.now() + ms;
+        const to = async (at: number) => {
+          if (!time.jump(at)) await time.advance(at - time.now());
+        };
+        await ctx.service.flush();
+        while (nextPing <= end) {
+          await to(nextPing);
+          for (const p of pages) p.ping();
+          nextPing += PAGE_PING_MS;
+        }
+        await to(end);
+      },
+      answer: (id: string, roomId = "room-a", memberIds = ["u-morgan"]) =>
+        ctx.service.onTurnEnd({ id, name: id, roomId, memberIds }),
+      // The agents whose answers rang since the last question, in order.
+      async rang() {
+        await ctx.service.flush();
+        return Promise.all(
+          ctx.calls
+            .splice(0)
+            .filter((c) => c.url === dev.input.endpoint)
+            .map(async (c) =>
+              (await decrypt(c.body, dev)).tag?.replace("turn-end:", ""),
+            ),
+        );
+      },
+    };
+  }
+
+  // After the last input: no ring yet, as the office may not have heard of a
+  // newer one, and the time by which it rang.
+  const SILENT_MS = SEEN_ACTIVE_MS + PAGE_PING_MS;
+  const RUNG_MS = SEEN_ACTIVE_MS + MIN;
+  const OWN_CHAT = { viewMode: "log", focusedAgentId: "a1" } as const;
+
+  it.each([
+    ["in that agent's own chat", OWN_CHAT],
+    ["on another page", {}],
+  ])(
+    "%s: rings once when the 5 minutes end, on the iPhones too, and is the first",
+    async (_where, view) => {
+      const kept: (() => boolean)[] = [];
+      const w = await desk({
+        addToPhones: (_userId, item) => kept.push(item.waits) > 0,
+      });
+      w.open(view);
+      await w.pass(10_000);
+      w.answer("a1");
+      await w.pass(SILENT_MS - 10_000);
+      expect(await w.rang()).toEqual([]);
+      await w.pass(RUNG_MS - SILENT_MS);
+      expect(await w.rang()).toEqual(["a1"]);
+      expect(kept.map((waits) => waits())).toEqual([true]);
+      w.answer("a2");
+      await w.pass(2 * RUNG_MS);
+      expect(await w.rang()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["on the same page", 0, 15_000],
+    ["on another page", 1, 15_000],
+    // The office hears of it only after the 5 minutes, with a ping.
+    ["at 4:56", 0, SEEN_ACTIVE_MS - 4_000],
+  ])(
+    "an input after the answer (%s) means no ring, and the next answer has its own",
+    async (_which, page, at) => {
+      const w = await desk();
+      const pages = [w.open(OWN_CHAT), w.open()];
+      await w.pass(10_000);
+      w.answer("a1");
+      await w.pass(at - 10_000);
+      pages[page].input();
+      await w.pass(RUNG_MS);
+      expect(await w.rang()).toEqual([]);
+      w.answer("a2");
+      // Away by now, and nothing rang before it.
+      expect(await w.rang()).toEqual(["a2"]);
+    },
+  );
+
+  it("an input before the answer that the office hears of after it only moves the ring", async () => {
+    const w = await desk();
+    const laptop = w.open();
+    // The ping at 20 s said nothing of this one.
+    await w.pass(44_000);
+    laptop.input();
+    await w.pass(500);
+    w.answer("a1");
+    await w.pass(SILENT_MS - 500);
+    expect(await w.rang()).toEqual([]);
+    await w.pass(RUNG_MS - SILENT_MS);
+    expect(await w.rang()).toEqual(["a1"]);
+  });
+
+  describe("several answers", () => {
+    const losses = {
+      "no access to its room": (rooms: World) =>
+        (rooms.audience["room-b"] = []),
+      "its room not at Push": (rooms: World) =>
+        (rooms.pushRooms["u-morgan"] = ["room-a"]),
+    };
+    const world = () => ({
+      pushRooms: { "u-morgan": ["room-a", "room-b"] } as Record<
+        string,
+        string[]
+      >,
+      audience: { "room-a": ["u-morgan"], "room-b": ["u-morgan"] } as Record<
+        string,
+        string[]
+      >,
+    });
+    type World = ReturnType<typeof world>;
+
+    it("ring once, the newest", async () => {
+      const w = await desk();
+      w.open();
+      for (const id of ["a1", "a2", "a3"]) {
+        await w.pass(5_000);
+        w.answer(id, id === "a2" ? "room-b" : "room-a");
+      }
+      await w.pass(2 * RUNG_MS);
+      expect(await w.rang()).toEqual(["a3"]);
+    });
+
+    it.each(Object.entries(losses))(
+      "%s any more: the one before it rings",
+      async (_loss, lose) => {
+        const rooms = world();
+        const w = await desk(rooms);
+        w.open();
+        await w.pass(5_000);
+        w.answer("a1");
+        await w.pass(5_000);
+        w.answer("b1", "room-b");
+        await w.pass(MIN);
+        lose(rooms);
+        await w.pass(RUNG_MS);
+        expect(await w.rang()).toEqual(["a1"]);
+      },
+    );
+
+    it("the one before it does not ring when the member was back after it", async () => {
+      const rooms = world();
+      const w = await desk(rooms);
+      const laptop = w.open();
+      await w.pass(5_000);
+      w.answer("a1");
+      await w.pass(5_000);
+      laptop.input();
+      await w.pass(5_000);
+      w.answer("b1", "room-b");
+      rooms.audience["room-b"] = [];
+      await w.pass(RUNG_MS);
+      expect(await w.rang()).toEqual([]);
+      // Nothing rang, so the next answer is the first.
+      w.answer("a2");
+      expect(await w.rang()).toEqual(["a2"]);
+    });
+  });
+
+  it.each(["hide", "close", "goSilent"] as const)(
+    "the page is gone inside the 5 minutes (%s): the ring comes no sooner",
+    async (gone) => {
+      const w = await desk();
+      const laptop = w.open(OWN_CHAT);
+      await w.pass(10_000);
+      w.answer("a1");
+      await w.pass(MIN);
+      laptop[gone]();
+      await w.pass(SILENT_MS - MIN - 10_000);
+      expect(await w.rang()).toEqual([]);
+      await w.pass(RUNG_MS - SILENT_MS);
+      expect(await w.rang()).toEqual(["a1"]);
+    },
+  );
+
+  it("an answer on the page that is hidden now rings at once, and then the one that waited does not", async () => {
+    const w = await desk();
+    const laptop = w.open(OWN_CHAT);
+    await w.pass(10_000);
+    w.answer("a1");
+    await w.pass(MIN);
+    laptop.hide();
+    w.answer("a2");
+    expect(await w.rang()).toEqual(["a2"]);
+    await w.pass(2 * RUNG_MS);
+    expect(await w.rang()).toEqual([]);
+  });
+
+  it("an answer in a call with that agent never rings, another agent's does", async () => {
+    const w = await desk();
+    w.open({ ...OWN_CHAT, callAgentId: "a1" });
+    await w.pass(5_000);
+    w.answer("a2");
+    await w.pass(5_000);
+    w.answer("a1");
+    await w.pass(RUNG_MS);
+    expect(await w.rang()).toEqual(["a2"]);
+  });
+
+  it("every: nothing waits, and a change to it in between loses no ring", async () => {
+    const every = await desk({ mode: "every" });
+    every.open(OWN_CHAT);
+    every.answer("a1");
+    every.answer("a2");
+    await every.pass(2 * RUNG_MS);
+    expect(await every.rang()).toEqual(["a2"]);
+    presence._testClearPresence();
+
+    const w = await desk();
+    w.open();
+    w.answer("a1");
+    await w.pass(MIN);
+    w.member.choices.answers = "every";
+    await w.pass(RUNG_MS);
+    expect(await w.rang()).toEqual(["a1"]);
+  });
+
+  it("each member has their own wait", async () => {
+    const w = await desk();
+    const mia = await browserDevice(2);
+    await w.store.upsert("u-mia", mia.input);
+    const morgans = w.open();
+    w.open({ userId: "u-mia", username: "Mia" });
+    await w.pass(5_000);
+    w.answer("a1", "room-a", ["u-morgan", "u-mia"]);
+    await w.pass(5_000);
+    morgans.input();
+    await w.pass(RUNG_MS);
+    expect(w.calls.map((c) => c.url)).toEqual([mia.input.endpoint]);
+  });
+
+  it("a later ring that no device took silences nothing", async () => {
+    let status = 503;
+    const w = await desk({ status: () => status });
+    w.open();
+    w.answer("a1");
+    await w.pass(RUNG_MS);
+    expect(await w.rang()).toEqual(["a1"]);
+    status = 201;
+    w.answer("a2");
+    expect(await w.rang()).toEqual(["a2"]);
+  });
+
+  // A throw in a timer ends the server.
+  it("a failure when the wait ends stays in it, and the next answer rings", async () => {
+    let broken = false;
+    const w = await desk({
+      audience: {
+        get "room-a"() {
+          if (broken) throw new Error("the rooms cannot be read");
+          return ["u-morgan"];
+        },
+      },
+    });
+    const laptop = w.open();
+    w.answer("a1");
+    await w.pass(MIN);
+    expect(w.time.pending()).toBe(1);
+    broken = true;
+    await w.pass(RUNG_MS);
+    expect(w.time.pending()).toBe(0);
+    broken = false;
+    // The next one waits again.
+    laptop.input();
+    await w.pass(MIN);
+    w.answer("a2");
+    await w.pass(RUNG_MS);
+    expect(await w.rang()).toEqual(["a2"]);
+  });
+
+  it("the stop of the office ends the wait", async () => {
+    const w = await desk();
+    w.open();
+    w.answer("a1");
+    await w.pass(MIN);
+    expect(w.time.pending()).toBe(1);
+    w.service.stop();
+    expect(w.time.pending()).toBe(0);
   });
 });
 

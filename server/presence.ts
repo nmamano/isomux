@@ -354,10 +354,19 @@ const chatKey = (userId: string, memberId: string) => `${userId}\0${memberId}`;
 function noteUse(p: PresenceState): void {
   const at = p.lastInputAt ?? null;
   if (at === null) return;
-  const note = (key: string) =>
-    uses.set(key, Math.max(uses.get(key) ?? at, at));
-  note(p.userId);
-  if (p.chatMemberId) note(chatKey(p.userId, p.chatMemberId));
+  noteUseAt(p.userId, at);
+  if (p.chatMemberId) noteUseAt(chatKey(p.userId, p.chatMemberId), at);
+}
+
+function noteUseAt(key: string, at: number): void {
+  uses.set(key, Math.max(uses.get(key) ?? at, at));
+}
+
+// The last input on a page that is hidden now (hiddenInputAgoMs). It moves
+// lastUse only: the member is not at the office by it.
+export function noteInputBeforeHide(userId: string, agoMs: unknown): void {
+  const at = inputAtFromWire(agoMs, Date.now());
+  if (at !== null) noteUseAt(userId, at);
 }
 
 // Asked now, not read from `stale`: the sweep comes later.
@@ -377,19 +386,24 @@ export function atOffice(userId: string, now: number): boolean {
   return listAllPresence().some((p) => p.userId === userId && inUse(p, now));
 }
 
+// Whether the member is in a call with the agent, also on a hidden page.
+export function inCall(userId: string, agentId: string, now: number): boolean {
+  return listAllPresence().some(
+    (p) => p.userId === userId && p.callAgentId === agentId && sends(p, now),
+  );
+}
+
 // Whether the member uses this chat now, or is in a call with the agent.
 export function inChat(userId: string, chat: ChatInView, now: number): boolean {
-  return listAllPresence().some((p) => {
-    if (p.userId !== userId) return false;
-    if ("memberId" in chat)
-      return p.chatMemberId === chat.memberId && inUse(p, now);
-    return (
-      (p.callAgentId === chat.agentId && sends(p, now)) ||
-      (p.viewMode === "log" &&
-        p.focusedAgentId === chat.agentId &&
-        inUse(p, now))
-    );
-  });
+  if ("agentId" in chat && inCall(userId, chat.agentId, now)) return true;
+  return listAllPresence().some(
+    (p) =>
+      p.userId === userId &&
+      inUse(p, now) &&
+      ("memberId" in chat
+        ? p.chatMemberId === chat.memberId
+        : p.viewMode === "log" && p.focusedAgentId === chat.agentId),
+  );
 }
 
 // The member's newest input on any page, also of a connection that is gone.

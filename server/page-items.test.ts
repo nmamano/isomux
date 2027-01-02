@@ -262,6 +262,7 @@ function world() {
     messageRings: () => "every",
     atOffice: () => false,
     inChat: () => false,
+    inCall: () => false,
     lastUse: () => null,
     lastChatUse: () => null,
     roomAudience: () => [],

@@ -119,7 +119,7 @@ import {
 import { createMessagingDelivery } from "./messaging/delivery.ts";
 import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
-import { atOffice, inChat, lastChatUse, lastUse } from "./presence.ts";
+import { atOffice, inCall, inChat, lastChatUse, lastUse } from "./presence.ts";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
 import { appHostingUnsupportedReason } from "./app-hosting.ts";
 import {
@@ -1292,6 +1292,7 @@ export function createManagers(
     messageRings: (userId) => pagerSettings.get(userId).messageRings,
     atOffice,
     inChat,
+    inCall,
     lastUse,
     lastChatUse,
     roomAudience: (roomId) =>
