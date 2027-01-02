@@ -9,13 +9,13 @@ import { ALL_ROUTES } from "./routes/table.ts";
 describe("app short URL eligibility", () => {
   it("reserves every routable top-level office name, including UI paths and built assets", () => {
     const paths = ALL_ROUTES.map((route) => route.path);
-    // Runtime comparisons and path constants outside the route table. The
-    // transpiler drops comments and types, so only code literals remain; a new
-    // path in any of these dispatchers fails this test until registration also
-    // reserves its name.
-    // Add new dispatchers here when they declare paths outside the route table.
-    const transpiler = new Bun.Transpiler({ loader: "ts" });
-    const scanned = new Set<string>();
+    // Paths outside the route table: what the dispatchers compare, what the UI
+    // reads from the address bar, and what a notification links to. The
+    // transpiler drops comments and types, so only code remains; a new path in
+    // any of these files fails this test until registration also reserves its
+    // name.
+    // Add a file here when it declares paths outside the route table.
+    const scanned = new Map<string, string[]>();
     for (const file of [
       "office-front-door.ts",
       "auth-middleware.ts",
@@ -29,19 +29,37 @@ describe("app short URL eligibility", () => {
       // The office page list: a page name missing from the reserved set would
       // be a not-found page for every member (task 38f33af3).
       "../shared/office-links.ts",
+      // The links a notification carries, and the chat addresses they open
+      // (task d521c86b).
+      "web-push-delivery.ts",
+      "ask-rings.ts",
+      "page-items.ts",
+      "../ui/human-chat.ts",
+      "../ui/App.tsx",
     ]) {
-      const js = transpiler.transformSync(
-        readFileSync(new URL(file, import.meta.url), "utf8"),
-      );
-      for (const m of js.matchAll(/(["'`])(\/[^"'`$\\\n]*)\1/g))
-        scanned.add(m[2]);
+      const js = new Bun.Transpiler({
+        loader: file.endsWith(".tsx") ? "tsx" : "ts",
+      }).transformSync(readFileSync(new URL(file, import.meta.url), "utf8"));
+      scanned.set(file, [
+        // A whole string.
+        ...[...js.matchAll(/(["'`])(\/[^"'`$\\\n]*)\1/g)].map((m) => m[2]),
+        // A template with a full first part: `/chats/${id}`.
+        ...[...js.matchAll(/`(\/[^"'`$\\\n/]+\/)[^`$]*\$\{/g)].map((m) => m[1]),
+        // A regular expression on a path: /^\/chats\/([^/]+)$/.
+        ...[...js.matchAll(/\/\^\\(\/[a-z0-9-]+)(?=\\\/|\$|\/)/g)].map(
+          (m) => m[1],
+        ),
+      ]);
     }
-    // The scan finds literals at all: /backup (office-front-door.ts) and /inbox
-    // (ui/routes.ts) are in no route table entry.
-    const segments = [...scanned].map((path) => path.split("/")[1]);
-    expect(segments).toContain("backup");
-    expect(segments).toContain("inbox");
-    paths.push(...scanned);
+    // Each form of the scan finds something. The names are in no route table
+    // entry.
+    const segmentsIn = (file: string) =>
+      scanned.get(file)!.map((path) => path.split("/")[1]);
+    expect(segmentsIn("office-front-door.ts")).toContain("backup");
+    expect(segmentsIn("../ui/routes.ts")).toContain("inbox");
+    expect(segmentsIn("web-push-delivery.ts")).toContain("chats");
+    expect(segmentsIn("../ui/human-chat.ts")).toContain("chats");
+    paths.push(...[...scanned.values()].flat());
     const assets = readdirSync(new URL("../ui/dist/", import.meta.url));
     expect(assets.length).toBeGreaterThan(0);
     paths.push(...assets.map((name) => `/${name}`));

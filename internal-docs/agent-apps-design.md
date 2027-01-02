@@ -274,10 +274,8 @@ post, which links here rather than repeating any of it.
 | Description length | 200 | |
 
 Reserved names, which an app may not claim because the office answers to them or
-will: `www`, `api`, `apps`, `office`, `isomux`, `admin`, `mail`, `smtp`, `ns1`,
-`ns2`, `localhost`, `auth`, `login`, `static`, `assets`, `files`, `health`,
-`status`, `ws`, `docs`, `cdn`. Cheap to extend now and impossible later, since
-every addition is a name somebody might already be using.
+will, are `RESERVED_APP_NAMES`. An app that already has a name that becomes
+reserved keeps the name and its own address, and loses its short address.
 
 **The registry fails loud, never empty.** Every public operation, reads
 included, starts from a validated snapshot, so a malformed `apps.json` raises
