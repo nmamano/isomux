@@ -559,7 +559,9 @@ describe("public site in four languages", () => {
         // Proves the reader sees more than the head.
         expect(english.length).toBeGreaterThan(15);
         expect(translated.length).toBeGreaterThan(15);
+        // The two names that stay: Chinese has its own for Hosted.
         expect(translated.filter((text) => english.includes(text))).toEqual([
+          ...(row.lang === "zh" ? [] : ["Hosted Isomux"]),
           "llc@isomux.com",
         ]);
       });
