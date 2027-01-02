@@ -50,13 +50,17 @@ export type RouteTokenArea =
   // reply: a replies-only token may call this route on an agent (:id) that
   // wrote to it. Only on agents write routes.
   // sessionLevel: a member's own browser session needs only this level. Only on
-  // routes that reach nothing but the caller's own, such as their devices; an
-  // API token still needs `level`, since whoever holds it is not the member.
+  // routes that reach nothing but the caller's own, such as their devices (or
+  // another member's for an owner, whom no pack limits); an API token still
+  // needs `level`, since whoever holds it is not the member.
+  // sessionFields: the body fields that sessionLevel covers, on a route that
+  // also takes others. A body with any other field needs `level`, whole.
   | {
       area: ApiTokenArea;
       level: ApiTokenAccess;
       reply?: true;
       sessionLevel?: "read";
+      sessionFields?: readonly string[];
     }
   | "always";
 

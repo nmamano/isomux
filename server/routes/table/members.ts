@@ -210,7 +210,20 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     auth: cap("integration:manage", "integrationSelfOrOwner"),
     // A save re-arms the member's open pages. A paged ask's delivery records
     // reach no client, so nothing emits.
-    tokenArea: { area: "pager", level: "write" },
+    // What rings is the member's own phone, as pushDevices below. The Discord
+    // fields send office content to another service, so they need write.
+    tokenArea: {
+      area: "pager",
+      level: "write",
+      sessionLevel: "read",
+      sessionFields: [
+        "pagesRing",
+        "repeatMinutes",
+        "askRings",
+        "messageRings",
+        "answerRings",
+      ] satisfies (keyof PagerSettingsReq)[],
+    },
     emits: [],
   }),
   defineRoute<void, PagerTestRes>({

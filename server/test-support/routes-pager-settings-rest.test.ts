@@ -5,7 +5,9 @@
 // an office owner, the owner's API token and privileged agent change any
 // member's, and a member's privileged agent its member's (task 7a3b4114, the
 // secrets gate); no ordinary agent token does (the guard, identity by
-// identity, is walked in routes-table-env.test.ts); only Discord webhook URLs save;
+// identity, is walked in routes-table-env.test.ts); a member whose permission
+// pack reads pager chooses what rings from their own session, and changes no
+// Discord field (task e721e228); only Discord webhook URLs save;
 // the URL leaves the server only in its masked form (responses, socket
 // events, the agent's env); a raised page reaches the webhook with the
 // mention and a link to the page; ack stops it.
@@ -19,6 +21,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
+import { MEMBER_PACK_PRESETS, type MemberPack } from "../../shared/pack-fit.ts";
 import type { PagerEntry } from "../../shared/types.ts";
 import type {
   ApiTokenCreateRes,
@@ -204,6 +207,145 @@ describe("pager settings REST: access", () => {
         body: { webhookUrl },
       });
       expect(r.status).toBe(422);
+    }
+  });
+});
+
+// What rings is the member's own phone; the Discord address sends office
+// content to another service (Nil, 2027-01-01).
+describe("pager settings REST: a member with a permission pack", () => {
+  const RINGS = [
+    { pagesRing: false },
+    { repeatMinutes: 60 },
+    { repeatMinutes: null },
+    { askRings: "urgent" },
+    { messageRings: "off" },
+    { answerRings: "once" },
+    {
+      pagesRing: true,
+      repeatMinutes: 15,
+      askRings: "every",
+      messageRings: "once",
+      answerRings: "every",
+    },
+  ];
+  const OTHER_URL = URL_.replace(TOKEN, "another-token-0000");
+  const LOCKED: unknown[] = [
+    { webhookUrl: OTHER_URL },
+    { webhookUrl: null },
+    { discordUserId: "998877665544332211" },
+    { discordUserId: null },
+    { askRings: "off", webhookUrl: null },
+    { discordUserId: null, pagesRing: false },
+    // Only the listed fields are open, so a new one starts locked.
+    { askRings: "off", notASetting: 1 },
+    [],
+    null,
+    undefined,
+  ];
+
+  async function packed() {
+    const o = await office();
+    const { srv, morgan, mia } = o;
+    const path = `/api/users/${mia.username}/pager-settings`;
+    const session = { rawSessionId: mia.rawSessionId };
+    const patch = (who: object, body: unknown, at = path) =>
+      api(srv, at, { ...who, method: "PATCH", body });
+    const stored = async () => (await api(srv, path, session)).body;
+    const setPack = async (pack: MemberPack | null) => {
+      const res = await api(srv, `/api/users/${mia.username}/access`, {
+        method: "PUT",
+        rawSessionId: morgan.rawSessionId,
+        body: { allowedRooms: [], pack },
+      });
+      expect(res.status).toBe(200);
+    };
+    const mint = async (limits?: unknown) => {
+      const res = await api(srv, "/api/me/api-tokens", {
+        method: "POST",
+        ...session,
+        body: { name: "Phone", expiresInDays: 30, limits },
+      });
+      expect(res.status).toBe(201);
+      return { bearer: (res.body as ApiTokenCreateRes).token };
+    };
+    // An owner sets the member's address beside a ring, in one request.
+    const set = await patch(
+      { rawSessionId: morgan.rawSessionId },
+      { webhookUrl: URL_, discordUserId: DISCORD_ID, askRings: "once" },
+    );
+    expect(set.status).toBe(200);
+    expect(await stored()).toMatchObject({ discordUserId: DISCORD_ID });
+    return { ...o, path, session, patch, stored, setPack, mint };
+  }
+
+  it("at each built-in level they save every ring field, and a request with anything else saves nothing", async () => {
+    const { srv, path, session, patch, stored, setPack, sent } = await packed();
+    for (const [name, pack] of Object.entries(MEMBER_PACK_PRESETS)) {
+      await setPack(pack);
+      let now = (await stored()) as PagerSettingsRes;
+      for (const body of RINGS) {
+        const res = await patch(session, body);
+        now = { ...now, ...body } as PagerSettingsRes;
+        expect([name, body, res.status]).toEqual([name, body, 200]);
+        expect(res.body).toEqual(now);
+        expect(await stored()).toEqual(now);
+      }
+      for (const body of LOCKED) {
+        const res = await patch(session, body);
+        expect([name, body, res.status]).toEqual([name, body, 403]);
+        expect((res.body as { error: unknown }).error).toMatchObject({
+          area: "pager",
+          level: "write",
+        });
+        // What to grant, and nothing else of the route.
+        expect(res.text).not.toContain("session");
+        expect([name, body, await stored()]).toEqual([name, body, now]);
+      }
+      // The level passes; the setting itself is not valid.
+      for (const body of [{}, { askRings: "loud" }])
+        expect((await patch(session, body)).status).toBe(422);
+      const tested = await api(srv, `${path}/test`, {
+        method: "POST",
+        ...session,
+      });
+      expect([name, tested.status]).toEqual([name, 403]);
+    }
+    expect(sent).toHaveLength(0);
+  });
+
+  it("their API token, another member's settings and a pack with no pager stay closed; a pack at pager write opens all", async () => {
+    const { morgan, session, patch, stored, setPack, mint, settingsPath, srv } =
+      await packed();
+    const ring = { askRings: "off" };
+    const full = await mint();
+    const reads = await mint({ areas: { pager: "read" } });
+    const before = await stored();
+
+    // No pack: the token's own limits still count.
+    expect((await patch(reads, ring)).status).toBe(403);
+    for (const pack of Object.values(MEMBER_PACK_PRESETS)) {
+      await setPack(pack);
+      for (const token of [full, reads])
+        expect((await patch(token, ring)).status).toBe(403);
+      expect((await patch(session, ring, settingsPath)).status).toBe(403);
+    }
+    expect(
+      (await api(srv, settingsPath, { rawSessionId: morgan.rawSessionId }))
+        .body,
+    ).toMatchObject({ askRings: "once" });
+    await setPack({ areas: { tasks: "read" }, agentCeiling: "chat" });
+    expect((await patch(session, ring)).status).toBe(403);
+
+    await setPack({
+      areas: { pager: "write" },
+      agentCeiling: "chat",
+    });
+    expect(await stored()).toEqual(before);
+    for (const who of [session, full]) {
+      const body = { askRings: "every", discordUserId: null };
+      expect((await patch(who, body)).body).toMatchObject(body);
+      await patch(who, { askRings: "once", discordUserId: DISCORD_ID });
     }
   });
 });

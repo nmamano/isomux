@@ -112,20 +112,41 @@ it("every files route a member reaches on an agent checks that the agent fits", 
     });
 });
 
-it("only a member's own devices need less from their session than from a token", () => {
+it("only a member's own devices, and what rings on them, need less from their session than from a token", () => {
   // sessionLevel opens a write to a member whose pack only reads the area.
-  // Anything added here must touch nothing but the caller's own.
+  // Anything added here must touch nothing but the caller's own, and send no
+  // office content to another service (the Discord address of a member's pages).
+  const device = {
+    area: "pager",
+    level: "write",
+    sessionLevel: "read",
+  } as const;
   expect(
     API_ROUTES.flatMap(({ opId, tokenArea }) =>
       typeof tokenArea === "object" && tokenArea.sessionLevel
         ? [[opId, tokenArea]]
         : [],
     ),
-  ).toEqual(
-    ["pushDevices.add", "pushDevices.remove", "pushDevices.test"].map(
-      (opId) => [opId, { area: "pager", level: "write", sessionLevel: "read" }],
-    ),
-  );
+  ).toEqual([
+    [
+      "pagerSettings.update",
+      {
+        area: "pager",
+        level: "write",
+        sessionLevel: "read",
+        sessionFields: [
+          "pagesRing",
+          "repeatMinutes",
+          "askRings",
+          "messageRings",
+          "answerRings",
+        ],
+      },
+    ],
+    ["pushDevices.add", device],
+    ["pushDevices.remove", device],
+    ["pushDevices.test", device],
+  ]);
 });
 
 it("the routes every pack lets a member call are their own pages", () => {

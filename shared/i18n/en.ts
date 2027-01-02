@@ -6492,6 +6492,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "notifications.discord": "Also to Discord",
   "notifications.discordSetUp": "Set up",
   "notifications.discordChange": "Change",
+  "notifications.discordLocked": "An office owner can set this up.",
+  "notifications.discordLockedOn": "Set up. An office owner can change it.",
   "notifications.asks": "Inbox asks",
   "notifications.asksHint":
     "An agent asks you something or waits for your permission. Rings after 2 minutes, if you have not seen it.",

@@ -6,8 +6,8 @@
 // Pins: each menu saves alone and at once; "Off" of agents' answers is no room
 // at Push, so the menu and the room switches are one setting; the saved
 // Discord address shows only masked; an owner on a member gets the member's
-// pages and asks and nothing else; a pack at pager read changes nothing here
-// but the rooms, which are the member's own view.
+// pages and asks and nothing else; a pack at pager read changes everything
+// here but the Discord address, which is one line with no control.
 //
 // Seam: the real reducer under the page, and a fake office that answers a
 // write as the server does: the settings in the response, the record as a
@@ -566,37 +566,64 @@ describe("who sees what", () => {
     ).toEqual(all.filter((id) => id !== "rings-messages"));
   });
 
-  test("a pack at pager read shows every value and changes none, but the rooms are the member's own", async () => {
-    fake.settings = {
-      ...fake.settings,
-      webhookUrlMasked: MASKED,
-      discordUserId: "4242",
-      askRings: "urgent",
-    };
-    const fields = ["pager-webhook", "pager-user-id"];
-    const buttons = ["pager-save", "pager-test", "pager-webhook-remove"];
-    for (const level of ["write", "read"] as const) {
-      const view = await open({ record: pack({ pager: level }) });
-      await click(view.getByTestId("pager-discord-open"));
-      const off = (ids: string[]) =>
-        ids.filter((id) => (view.getByTestId(id) as HTMLInputElement).disabled);
-      expect([level, off([...MENUS, ...fields])]).toEqual([
-        level,
-        level === "write" ? [] : [...MENUS, ...fields],
-      ]);
-      expect([
-        level,
-        buttons.filter((id) => view.queryByTestId(id) !== null),
-      ]).toEqual([level, level === "write" ? buttons : []]);
-      expect(select(view, "rings-asks").value).toBe("urgent");
-      expect(
-        (view.getByTestId("pager-user-id") as HTMLInputElement).value,
-      ).toBe("4242");
+  // Task e721e228: what rings is the member's own phone; the address sends
+  // office content to another service.
+  test("a pack at pager read chooses what rings, and has a line in place of the Discord form", async () => {
+    const record = pack({ pager: "read" });
+    const lines: string[] = [];
+    for (const webhookUrlMasked of [null, MASKED]) {
+      fake.settings = {
+        ...fake.settings,
+        webhookUrlMasked,
+        discordUserId: webhookUrlMasked && "4242",
+      };
+      const view = await open({ record });
+      const row = view.getByTestId("pager-discord");
+      expect(row.querySelectorAll("button, input").length).toBe(0);
+      const line = view.getByTestId("pager-discord-locked");
+      expect(row.contains(line)).toBe(true);
+      lines.push(line.textContent ?? "");
+      expect(view.queryByTestId("pager-webhook")).toBeNull();
+      expect(row.textContent).not.toContain("WXYZ");
       cleanup();
     }
-    const view = await open({ record: pack({ pager: "read" }) });
+    // The line says whether an address is saved.
+    expect(lines.map((text) => text.trim() !== "")).toEqual([true, true]);
+    expect(lines[0]).not.toBe(lines[1]);
+
+    const view = await open({ record });
+    for (const [id, value, change] of [
+      ["rings-pages", "off", { pagesRing: false }],
+      ["rings-asks", "every", { askRings: "every" }],
+      ["rings-messages", "off", { messageRings: "off" }],
+    ] as const) {
+      expect([id, select(view, id).disabled]).toEqual([id, false]);
+      await choose(view, id, value);
+      expect(fake.writes.at(-1)).toEqual(["PATCH", PATH, change]);
+      expect([id, select(view, id).value]).toEqual([id, value]);
+    }
     await click(roomSwitch(view, "a"));
     expect(fake.record.pushRooms).toEqual(["a"]);
+    expect(select(view, "rings-answers").disabled).toBe(false);
+    await choose(view, "rings-answers", "once");
+    expect(fake.settings.answerRings).toBe("once");
+    cleanup();
+
+    // The next visit holds the line of the last answer while it loads.
+    setApiShim(() => new Promise(() => {}));
+    const loading = await open({ record });
+    expect(loading.getByTestId("pager-discord-locked").textContent).toBe(
+      lines[1],
+    );
+    expect(loading.queryByTestId("pager-discord-open")).toBeNull();
+  });
+
+  test("a pack at pager write has the Discord form and no line", async () => {
+    const view = await open({ record: pack({ pager: "write" }) });
+    expect(view.queryByTestId("pager-discord-locked")).toBeNull();
+    await click(view.getByTestId("pager-discord-open"));
+    for (const id of ["pager-webhook", "pager-user-id"])
+      expect((view.getByTestId(id) as HTMLInputElement).disabled).toBe(false);
   });
 });
 

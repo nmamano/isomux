@@ -24,7 +24,6 @@ import {
   dialogInput,
   dialogLabel,
   dialogSaveBtn,
-  disabledFieldLook,
 } from "./dialog-styles.ts";
 import { HelpTip } from "../integrations/kit.tsx";
 import { MaskedInput } from "./MaskedInput.tsx";
@@ -42,15 +41,12 @@ export function DiscordPagesForm({
   path,
   saved,
   onSaved,
-  writes,
   member,
 }: {
   // Of the member's pager settings.
   path: string;
   saved: PagerSettingsRes;
   onSaved: (next: PagerSettingsRes) => void;
-  // A pack at pager read shows the values, not their changes.
-  writes: boolean;
   // The member's name when an owner sets another member's.
   member?: string;
 }) {
@@ -119,10 +115,6 @@ export function DiscordPagesForm({
           };
     });
 
-  const fieldLook = {
-    ...dialogInput,
-    ...(writes ? null : disabledFieldLook),
-  };
   return (
     <div style={{ marginTop: 12 }}>
       <label style={dialogLabel} htmlFor="pager-webhook">
@@ -133,13 +125,12 @@ export function DiscordPagesForm({
         id="pager-webhook"
         data-testid="pager-webhook"
         value={url}
-        disabled={!writes}
-        placeholder={writes ? "https://discord.com/api/webhooks/…" : undefined}
+        placeholder="https://discord.com/api/webhooks/…"
         onChange={(e) => {
           setUrl(e.target.value);
           setStatus(null);
         }}
-        style={fieldLook}
+        style={dialogInput}
       />
       {saved.webhookUrlMasked === null ? (
         <p
@@ -160,29 +151,27 @@ export function DiscordPagesForm({
             {t("pager.settings.webhookSaved")}
           </span>
           <code style={maskedUrl}>{saved.webhookUrlMasked}</code>
-          {writes && (
-            <button
-              data-testid="pager-webhook-remove"
-              {...removeStep.bind("webhook")}
-              onClick={() =>
-                removeStep.confirm(
-                  "webhook",
-                  () => void save({ webhookUrl: null }),
-                )
-              }
-              disabled={busy}
-              style={{
-                ...cardActionBtn,
-                ...(removeStep.armed === "webhook" ? armedConfirmLook : null),
-              }}
-            >
-              {t(
-                removeStep.armed === "webhook"
-                  ? "common.confirmQuestion"
-                  : "pager.settings.webhookRemove",
-              )}
-            </button>
-          )}
+          <button
+            data-testid="pager-webhook-remove"
+            {...removeStep.bind("webhook")}
+            onClick={() =>
+              removeStep.confirm(
+                "webhook",
+                () => void save({ webhookUrl: null }),
+              )
+            }
+            disabled={busy}
+            style={{
+              ...cardActionBtn,
+              ...(removeStep.armed === "webhook" ? armedConfirmLook : null),
+            }}
+          >
+            {t(
+              removeStep.armed === "webhook"
+                ? "common.confirmQuestion"
+                : "pager.settings.webhookRemove",
+            )}
+          </button>
         </div>
       )}
 
@@ -204,47 +193,44 @@ export function DiscordPagesForm({
         inputMode="numeric"
         autoComplete="off"
         value={userId}
-        disabled={!writes}
         onChange={(e) => {
           setUserId(e.target.value);
           setStatus(null);
         }}
-        style={fieldLook}
+        style={dialogInput}
       />
 
-      {writes && (
-        <div style={{ ...currentRow, gap: 10, marginTop: 14 }}>
-          <button
-            data-testid="pager-save"
-            onClick={() => void save(change)}
-            disabled={busy || !dirty}
-            style={dialogSaveBtn}
+      <div style={{ ...currentRow, gap: 10, marginTop: 14 }}>
+        <button
+          data-testid="pager-save"
+          onClick={() => void save(change)}
+          disabled={busy || !dirty}
+          style={dialogSaveBtn}
+        >
+          {busy ? t("common.saving") : t("common.save")}
+        </button>
+        <button
+          data-testid="pager-test"
+          onClick={() => void test()}
+          disabled={busy || dirty || !saved.webhookUrlMasked}
+          style={cardActionBtn}
+        >
+          {t("pager.settings.test")}
+        </button>
+        {status && (
+          <span
+            role="status"
+            data-testid="pager-status"
+            data-ok={status.ok}
+            style={{
+              fontSize: 11,
+              color: status.ok ? "var(--text-muted)" : "var(--red-text)",
+            }}
           >
-            {busy ? t("common.saving") : t("common.save")}
-          </button>
-          <button
-            data-testid="pager-test"
-            onClick={() => void test()}
-            disabled={busy || dirty || !saved.webhookUrlMasked}
-            style={cardActionBtn}
-          >
-            {t("pager.settings.test")}
-          </button>
-          {status && (
-            <span
-              role="status"
-              data-testid="pager-status"
-              data-ok={status.ok}
-              style={{
-                fontSize: 11,
-                color: status.ok ? "var(--text-muted)" : "var(--red-text)",
-              }}
-            >
-              {status.text}
-            </span>
-          )}
-        </div>
-      )}
+            {status.text}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

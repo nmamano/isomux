@@ -5945,6 +5945,8 @@ export const zh: Catalog = {
   "notifications.discord": "也发送到 Discord",
   "notifications.discordSetUp": "设置",
   "notifications.discordChange": "更改",
+  "notifications.discordLocked": "办公室所有者可以设置。",
+  "notifications.discordLockedOn": "已设置。办公室所有者可以更改。",
   "notifications.asks": "收件箱请示",
   "notifications.asksHint":
     "智能体向你请示或等待你的许可。如果你没有看到，2 分钟后响铃。",

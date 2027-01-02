@@ -4,6 +4,8 @@ What rings a member's devices, and the page that sets it: Settings > You > Notif
 
 One choice per kind for the member, the same on each device that is on. A device is only on or off, and only the device itself can turn on.
 
+Each member who can read `pager` chooses what rings and manages their devices, whatever their permission pack: it is their own phone. The Discord address and its test need `pager` write, because Discord gets office content (`RouteTokenArea.sessionFields`). An API token needs write for all of it.
+
 ## What rings
 
 The values are in `pager-settings.json`, per member (`server/pager-settings.ts`). A value this release does not know reads as the default. Each row also has Off.

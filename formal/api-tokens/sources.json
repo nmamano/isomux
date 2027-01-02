@@ -68,7 +68,7 @@
     {
       "path": "server/routes/executor.ts",
       "symbols": {
-        "authorizeRoute": "927481a98ca8306047e1baad480d36c270e354d5fcd31819cc34035a16686b48",
+        "authorizeRoute": "855974cdce3f9584bc50425ae5db819303c6875c18e86745746fdce507ed07a0",
         "executeRoute": "43b1f43b7cfbbed46989a0b1505cf8fec64e1703abe1d86592e63540a479b9ac"
       }
     },

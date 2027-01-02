@@ -57,7 +57,9 @@ export function NotificationsPane({
   const { t, rich } = useI18n();
   const { sessionContext } = useAppState();
   const own = member === undefined;
-  const writes = useCan("pager", "write");
+  // What rings is the member's own. The Discord address sends office content to
+  // another service, so it needs write.
+  const setsDiscord = useCan("pager", "write");
   const readsMessages = useCan("directMessages", "read");
   const readsChanges = useCan("environment", "read");
   const changes = useIntegrationChanges(
@@ -137,7 +139,6 @@ export function NotificationsPane({
         hint={t(
           own ? "notifications.pagesHint" : "notifications.pagesHintTheirs",
         )}
-        disabled={!writes}
         id="rings-pages"
         value={
           saved &&
@@ -166,31 +167,43 @@ export function NotificationsPane({
           )
         }
       >
-        <div data-testid="pager-discord" style={ruledRow}>
-          <span style={rowName}>{t("notifications.discord")}</span>
-          <button
-            type="button"
-            data-testid="pager-discord-open"
-            aria-expanded={discordOpen}
-            disabled={!saved}
-            onClick={() => setDiscordOpen(!discordOpen)}
-            style={cardActionBtn}
-          >
-            {t(
-              discordOpen
-                ? "common.close"
-                : webhook
-                  ? "notifications.discordChange"
-                  : "notifications.discordSetUp",
+        <div data-testid="pager-discord" style={discordRow}>
+          <span style={rowName}>
+            {t("notifications.discord")}
+            {!setsDiscord && (
+              <span data-testid="pager-discord-locked" style={lockedLine}>
+                {t(
+                  webhook
+                    ? "notifications.discordLockedOn"
+                    : "notifications.discordLocked",
+                )}
+              </span>
             )}
-          </button>
+          </span>
+          {setsDiscord && (
+            <button
+              type="button"
+              data-testid="pager-discord-open"
+              aria-expanded={discordOpen}
+              disabled={!saved}
+              onClick={() => setDiscordOpen(!discordOpen)}
+              style={cardActionBtn}
+            >
+              {t(
+                discordOpen
+                  ? "common.close"
+                  : webhook
+                    ? "notifications.discordChange"
+                    : "notifications.discordSetUp",
+              )}
+            </button>
+          )}
         </div>
-        {discordOpen && saved && (
+        {setsDiscord && discordOpen && saved && (
           <DiscordPagesForm
             path={path}
             saved={saved}
             onSaved={adopt}
-            writes={writes}
             member={member}
           />
         )}
@@ -201,7 +214,6 @@ export function NotificationsPane({
         hint={t(
           own ? "notifications.asksHint" : "notifications.asksHintTheirs",
         )}
-        disabled={!writes}
         id="rings-asks"
         value={saved && saved.askRings}
         options={[
@@ -222,7 +234,6 @@ export function NotificationsPane({
         <Kind
           title={t("notifications.messages")}
           hint={t("notifications.messagesHint")}
-          disabled={!writes}
           id="rings-messages"
           value={saved && saved.messageRings}
           options={[["every", t("notifications.messagesEvery")], first, off]}
@@ -236,7 +247,6 @@ export function NotificationsPane({
       {own && (
         <Answers
           saved={saved}
-          disabled={!writes}
           options={[["every", t("notifications.answersEvery")], first, off]}
           onSave={(answerRings) => save({ answerRings })}
         />
@@ -256,12 +266,10 @@ export function NotificationsPane({
 // setting.
 function Answers({
   saved,
-  disabled,
   options,
   onSave,
 }: {
   saved: PagerSettingsRes | null;
-  disabled: boolean;
   options: readonly Option[];
   onSave: (value: PagerSettingsRes["answerRings"]) => Promise<void>;
 }) {
@@ -306,7 +314,6 @@ function Answers({
       title={t("notifications.answers")}
       hint={t("notifications.answersHint")}
       id="rings-answers"
-      disabled={disabled}
       value={saved && (isOff ? OFF : saved.answerRings)}
       options={options}
       onceNote={t("notifications.answersThen")}
@@ -352,7 +359,6 @@ function Kind({
   value,
   options,
   onceNote,
-  disabled,
   onChange,
   children,
 }: {
@@ -363,7 +369,6 @@ function Kind({
   options: readonly Option[];
   // What "once" does, while it is chosen.
   onceNote?: string;
-  disabled: boolean;
   onChange: (value: string) => Promise<void>;
   children?: ReactNode;
 }) {
@@ -399,13 +404,13 @@ function Kind({
         aria-label={title}
         aria-busy={loading}
         value={shown}
-        disabled={disabled || loading || chosen !== null}
+        disabled={loading || chosen !== null}
         onChange={(e) => void choose(e.target.value)}
         style={{
           ...dialogInput,
           fontSize: 13,
           cursor: "pointer",
-          ...(disabled || loading ? disabledFieldLook : null),
+          ...(loading ? disabledFieldLook : null),
         }}
       >
         {/* Nothing chosen until the settings arrive. */}
@@ -475,9 +480,18 @@ const ruledRow: React.CSSProperties = {
   borderTop: "1px solid var(--border-subtle)",
 };
 
+// One height for the button and for the two lines in its place: the page learns
+// the member's pack after it draws.
+const discordRow: React.CSSProperties = { ...ruledRow, minHeight: 42 };
+
 const rowName: React.CSSProperties = {
   minWidth: 0,
   overflowWrap: "anywhere",
   fontSize: 13,
   color: "var(--text-primary)",
+};
+
+const lockedLine: React.CSSProperties = {
+  ...dialogHint,
+  display: "block",
 };

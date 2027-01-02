@@ -503,14 +503,28 @@ export function routeLimitsOf(
   };
 }
 
-// What the route asks of this caller (RouteTokenArea.sessionLevel).
+// Whether the body is an object with no field outside `fields`.
+function holdsOnly(body: unknown, fields: readonly string[]): boolean {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    !Array.isArray(body) &&
+    Object.keys(body).every((key) => fields.includes(key))
+  );
+}
+
+// What the route asks of this caller for this body (RouteTokenArea.sessionLevel
+// and sessionFields).
 function tokenAreaFor(
   identity: Identity,
   tokenArea: RouteTokenArea | undefined,
+  body: unknown,
 ): RouteTokenArea | undefined {
   if (typeof tokenArea !== "object") return tokenArea;
-  const { sessionLevel, ...area } = tokenArea;
-  return sessionLevel !== undefined && identity.scope === "user"
+  const { sessionLevel, sessionFields, ...area } = tokenArea;
+  return sessionLevel !== undefined &&
+    identity.scope === "user" &&
+    (sessionFields === undefined || holdsOnly(body, sessionFields))
     ? { ...area, level: sessionLevel }
     : area;
 }
@@ -533,7 +547,7 @@ export function authorizeRoute(
   // once that agent wrote to it: every other agent write is an order. It
   // writes in no full-access area and manages no agent either
   // (server/policy/rules/route.cedar).
-  const tokenArea = tokenAreaFor(identity, route.tokenArea);
+  const tokenArea = tokenAreaFor(identity, route.tokenArea, body);
   const limits = decide(
     routeRequest(
       "route.call",

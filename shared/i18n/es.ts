@@ -6678,6 +6678,9 @@ Cosas que puedes hacer por él:
   "notifications.discord": "También a Discord",
   "notifications.discordSetUp": "Configurar",
   "notifications.discordChange": "Cambiar",
+  "notifications.discordLocked": "Un propietario puede configurarlo.",
+  "notifications.discordLockedOn":
+    "Configurado. Un propietario puede cambiarlo.",
   "notifications.asks": "Peticiones de la bandeja de entrada",
   "notifications.asksHint":
     "Un agente te pide algo o espera tu permiso. Suena a los 2 minutos, si no lo has visto.",

@@ -6683,6 +6683,8 @@ Coses que pots fer per ell:
   "notifications.discord": "També a Discord",
   "notifications.discordSetUp": "Configura",
   "notifications.discordChange": "Canvia",
+  "notifications.discordLocked": "Un propietari ho pot configurar.",
+  "notifications.discordLockedOn": "Configurat. Un propietari ho pot canviar.",
   "notifications.asks": "Peticions de la safata d'entrada",
   "notifications.asksHint":
     "Un agent et demana alguna cosa o espera el teu permís. Sona al cap de 2 minuts, si no ho has vist.",
