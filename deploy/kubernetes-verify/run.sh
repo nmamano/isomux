@@ -36,6 +36,19 @@ node_ip() {
   docker inspect -f "{{(index .NetworkSettings.Networks \"k3d-$CLUSTER\").IPAddress}}" "k3d-$CLUSTER-server-0"
 }
 
+# Streams $IMAGE from this machine's Docker into the node. Not `k3d image
+# import`: its default mode exits 0 when the import in the node failed, and
+# its direct mode hangs when the stream is cut short.
+import_image() {
+  local node=k3d-$CLUSTER-server-0
+  if ! docker save "$IMAGE" | docker exec -i "$node" ctr -n k8s.io image import - ||
+    ! docker exec "$node" crictl inspecti -q "$IMAGE" >/dev/null; then
+    # scripts/install-smoke/run.sh reads the start of this line.
+    echo "image import failed: $IMAGE is not in the node $node" >&2
+    return 1
+  fi
+}
+
 certificates() {
   mkdir -p "$work"
   [[ -f $work/ca.pem ]] && return
@@ -89,7 +102,7 @@ up)
       echo "$IMAGE" > "$work/pulled"
     fi
   else
-    k3d image import --cluster "$CLUSTER" "$IMAGE"
+    import_image
   fi
   kubectl create namespace isomux --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n isomux create secret tls isomux-tls --cert "$work/tls.pem" --key "$work/tls.key" \

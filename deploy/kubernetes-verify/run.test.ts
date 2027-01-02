@@ -14,6 +14,7 @@ import { join } from "node:path";
 const SCRIPT = new URL("./run.sh", import.meta.url).pathname;
 const RELEASED = readFileSync(SCRIPT, "utf8").match(/^RELEASED=(.+)$/m)![1]!;
 const K3S_IMAGE = readFileSync(SCRIPT, "utf8").match(/^K3S_IMAGE=(.+)$/m)![1]!;
+const NODE = "k3d-isomux-verify-server-0";
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -29,6 +30,7 @@ type Options = {
   checks?: boolean;
   rollout?: "fail" | "hang";
   createHangs?: boolean;
+  importFails?: "save" | "ctr" | "lost";
 };
 
 // docker, k3d, kubectl, git and openssl stand-ins record their arguments.
@@ -38,7 +40,11 @@ type Options = {
 // get` finds the cluster only when EXISTS is set, and `k3d cluster create`
 // hangs when CREATE says so; `kubectl rollout status` fails or hangs when
 // ROLLOUT says so; `git clone` writes a no-op CSI deploy script; openssl
-// fails, since no key is generated.
+// fails, since no key is generated. `docker save` writes a stream that names
+// its image; a ctr import in the node (`docker exec -i`) keeps the stream in
+// node-images, where crictl looks an image up. IMPORT breaks one of the three:
+// save fails after it wrote the stream, ctr fails after it kept it, or ctr
+// passes and keeps nothing (lost). So each failure has only one sign.
 function setup(options: Options) {
   const dir = mkdtempSync(join(tmpdir(), "isomux-k8s-verify-"));
   dirs.push(dir);
@@ -55,6 +61,15 @@ function setup(options: Options) {
     "docker",
     `[[ "$1 $2" != "image inspect" ]] || [[ -n $PRESENT ]] || exit 1
 [[ $1 != ps || -z $CHECKS ]] || printf '%s\\n' 'check1 "sh -c [ -d /sys/devices/system/edac ]"' 'node1 "/bin/k3d-entrypoint.sh server"'
+if [[ $1 == save ]]; then echo "stream of $2"; [[ $IMPORT != save ]]; exit; fi
+if [[ $1 == exec && $* == *" ${NODE} ctr "*" import "* ]]; then
+  stream=""; [[ $2 != -i ]] || stream=$(cat)
+  [[ $IMPORT == lost ]] || printf '%s\\n' "$stream" >> "${dir}/node-images"
+  [[ $IMPORT != ctr ]]; exit
+fi
+if [[ $1 == exec && $* == *" ${NODE} crictl inspecti "* ]]; then
+  grep -qsxF "stream of \${@: -1}" "${dir}/node-images"; exit
+fi
 [[ "$1 $2" != "network inspect" ]] || [[ -n $NETWORK ]]`,
   );
   stub(
@@ -85,6 +100,7 @@ case $ROLLOUT in fail) exit 1 ;; hang) sleep 30 ;; esac`,
     CHECKS: options.checks ? "1" : "",
     ROLLOUT: options.rollout ?? "",
     CREATE: options.createHangs ? "hang" : "",
+    IMPORT: options.importFails ?? "",
   };
   if (options.image) env.ISOMUX_VERIFY_IMAGE = options.image;
   const events = () =>
@@ -102,10 +118,13 @@ case $ROLLOUT in fail) exit 1 ;; hang) sleep 30 ;; esac`,
   // Runs the script; its events are the calls this run made.
   const run = (args: string[]) => {
     const before = events().length;
-    const result = outcome(
-      Bun.spawnSync(["bash", SCRIPT, ...args], { env }).exitCode,
-    );
-    return { ...result, events: result.events.slice(before) };
+    const child = Bun.spawnSync(["bash", SCRIPT, ...args], { env });
+    const result = outcome(child.exitCode);
+    return {
+      ...result,
+      events: result.events.slice(before),
+      stderr: child.stderr.toString(),
+    };
   };
   return { env, events, outcome, run };
 }
@@ -201,14 +220,47 @@ test("an up interrupted during the create deletes the cluster", async () => {
   expect(fromDelete(result.events)).toEqual([DELETE, NETWORK, CHECKS]);
 }, 15_000);
 
-test("up records no pull for a local image", () => {
+const rollouts = (events: string[]) =>
+  events.filter((e) => /^kubectl .*rollout status/.test(e));
+
+test("up imports a local image into the node and records no pull", () => {
+  // The node finds the image only when the import kept its stream.
   const result = invoke(["up"], { image: "isomux:local" });
-  expect(result.code).toBe(0);
-  expect(result.events).toContain(
-    "k3d image import --cluster isomux-verify isomux:local",
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.events).toContainEqual(
+    expect.stringMatching(
+      new RegExp(`^docker exec ${NODE} crictl inspecti .*isomux:local$`),
+    ),
   );
+  expect(rollouts(result.events)).toHaveLength(1);
   expect(result.marker).toBeNull();
 });
+
+// Task 91aa554f: k3d hid a failed import, and the rollout then waited 10
+// minutes for an image that the node did not have.
+test.each([
+  ["docker save fails", "save"],
+  ["ctr fails", "ctr"],
+  ["ctr passes but the node does not have the image", "lost"],
+] as const)(
+  "up stops before the rollout and deletes the cluster when %s",
+  (_, importFails) => {
+    const result = invoke(["up"], { image: "isomux:local", importFails });
+    expect(result.code).toBe(1);
+    // The phase it reached: the import ran, and no rollout came after it.
+    expect(result.events).toContainEqual(
+      expect.stringMatching(new RegExp(`^docker exec .*${NODE} ctr .*import`)),
+    );
+    expect(rollouts(result.events)).toEqual([]);
+    expect(fromDelete(result.events)).toEqual([DELETE, NETWORK, CHECKS]);
+    // scripts/install-smoke/run.sh reads the start of this line.
+    const line = result.stderr
+      .split("\n")
+      .find((l) => l.startsWith("image import failed:"));
+    expect(line, result.stderr).toContain("isomux:local");
+    expect(line).toContain(NODE);
+  },
+);
 
 test("down removes the check container that k3d leaves, and no node", () => {
   const result = invoke(["down"], { checks: true });

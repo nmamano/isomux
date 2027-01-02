@@ -254,7 +254,8 @@ step() {
 # "<class> (<sign>)". CI runs the stage once more for network and vm (exit
 # 75), never for product (exit 1). The command's own exit code plays no part.
 #   vm       a step that runs before any isomux code (the box, the local
-#            git), or Docker's daemon gone or the disk full.
+#            git), or Docker's daemon gone or the disk full, or the image
+#            import into the k3d node failed.
 #   network  a final message that blames an outside host: install.sh's
 #            GitHub and apt messages, or apt-mirrors.sh's last one. Or a
 #            failed DNS lookup: Go's resolver error (Docker's image pull) or
@@ -269,7 +270,7 @@ step() {
 # install.sh prints its advice also for a failure it survives. A survived
 # network failure and a product failure in the same installer step still
 # read as network.
-# A step stopped at the deadline (third argument) is vm by the two vm rules,
+# A step stopped at the deadline (third argument) is vm by the vm rules,
 # else network when its last line is an apt fetch line (apt still working on
 # a mirror), else product.
 failure_cause() {
@@ -280,7 +281,7 @@ failure_cause() {
       return
       ;;
   esac
-  sign=$(grep -m1 -E 'Cannot connect to the Docker daemon|[Nn]o space left on device' "$file") || sign=""
+  sign=$(grep -m1 -E 'Cannot connect to the Docker daemon|[Nn]o space left on device|^image import failed:' "$file") || sign=""
   if [[ -n $sign ]]; then
     echo "vm (${sign:0:200})"
     return

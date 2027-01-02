@@ -186,8 +186,10 @@ describe("run.sh kubernetes cleanup", () => {
 
   it("deletes the cluster once when up fails after creating it", async () => {
     const r = await run("created-then-fails");
-    expect(r.code).not.toBe(0);
+    // A cluster step with no sign of an infra cause stays product.
+    expect(r.code).toBe(1);
     expect(r.out).toContain("FAIL at step cluster ");
+    expect(r.out).toContain("[smoke:kubernetes] cause: product (");
     expect(r.deletes).toEqual(["k3d cluster delete isomux-verify"]);
   }, 60_000);
 
@@ -770,10 +772,15 @@ describe("run.sh failure cause", () => {
   const MIRRORS_RETRY =
     "apt-mirrors: apt-get update did not get every index (above); trying again in 10s with the fallback mirror first";
 
-  async function failStep(match: string, lines: string[], rc = 1) {
+  async function failStep(
+    match: string,
+    lines: string[],
+    rc = 1,
+    path = "installer-gate",
+  ) {
     const out = join(base, "step-out.txt");
     writeFileSync(out, `${lines.join("\n")}\n`);
-    const r = await run("passes", "installer-gate", {
+    const r = await run("passes", path, {
       STUB_FAIL_MATCH: match,
       STUB_FAIL_OUT: out,
       STUB_FAIL_RC: String(rc),
@@ -781,7 +788,7 @@ describe("run.sh failure cause", () => {
     // The cause lines run.sh printed, as [class, sign].
     const causes = r.out
       .split("\n")
-      .map((l) => /^\[smoke:installer-gate\] cause: (\w+) \((.*)\)$/.exec(l))
+      .map((l) => /^\[smoke:[\w-]+\] cause: (\w+) \((.*)\)$/.exec(l))
       .filter((m) => m !== null)
       .map((m) => [m[1], m[2]]);
     return { ...r, causes };
@@ -1131,6 +1138,22 @@ describe("run.sh failure cause", () => {
     failedAt(r.out, "office-checks");
     expect(r.code, r.out).toBe(75);
     expect(r.causes.map((c) => c[0])).toEqual(["vm"]);
+  }, 60_000);
+
+  // Task 91aa554f: only Docker and the k3d node take part in the import.
+  it("classifies a failed image import into the cluster as vm", async () => {
+    const r = await failStep(
+      "^exec .* ctr .*import",
+      [
+        "ctr: short read: expected 2226327 bytes but got 293344: unexpected EOF",
+      ],
+      1,
+      "kubernetes",
+    );
+    failedAt(r.out, "cluster");
+    expect(r.code, r.out).toBe(75);
+    expect(r.causes.map((c) => c[0])).toEqual(["vm"]);
+    expect(r.deletes).toEqual(["k3d cluster delete isomux-verify"]);
   }, 60_000);
 
   it("keeps a failed office check red as product", async () => {
