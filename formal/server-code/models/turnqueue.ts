@@ -403,6 +403,7 @@ const start = () => {
     syncPendingPrompt: nothing,
     stopConnectorRereads: nothing,
     recordTurnStart: nothing,
+    lateToolCallOpen: () => false, // true only on an engine that starts no turns of its own; here engineTurns is true
     endEngineTurnWait: nothing,
   });
   configureAgentTurn({
