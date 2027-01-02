@@ -33,7 +33,7 @@ Google's permission to send stays when you go back to **Read only**. It ends whe
 
 ## Pass emails on
 
-An agent can pass an email on to any agent that it may message. It chooses which emails, and Isomux sends each one unchanged. Your log shows who passed it on.
+An agent can pass an email on to any agent that it may message, also one with a shell. It chooses which emails, and Isomux sends each one unchanged. Your log shows who passed it on.
 
 A harmful email can make the agent pass on any email it got, a login code too.
 

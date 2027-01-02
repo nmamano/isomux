@@ -612,8 +612,8 @@ export function authorizeRoute(
         : authz.message,
     );
 
-  // A sender with a permission pack writes only to agents that fit inside it
-  // (server/identity/agent-fit.ts).
+  // Which agents the sender may write to and change
+  // (server/policy/rules/fit.cedar).
   const refusal = agentWriteRefusal(identity, route, params, body, guardDeps);
   if (refusal) return fail(refusal.status, refusal.code, refusal.message);
   // A member with their own OS user reaches no office-user process

@@ -816,6 +816,46 @@ describe("the outbox of scheduled messages for a member with a pack", () => {
 });
 
 describe("the member's agents and answers under the pack", () => {
+  // Task 29e18ebc: an agent at Office writes first to each agent in its
+  // manager's rooms, but a manager with a pack that counts gets no shell that
+  // way.
+  it("the member's agent at Office writes first to a Standard agent only with no pack, or with one that reaches everything", async () => {
+    const o = await office();
+    const standard = await spawn(o, "Standard");
+    const fitting = await spawn(o, "Fitting", "Casey");
+    await lower(o, fitting, "office");
+    const sender = await spawn(o, "Sender", "Casey");
+    await lower(o, sender, "office");
+    const reach = async (text: string) => {
+      const send = async (to: AgentInfo) =>
+        outcome(
+          await asBearer(
+            o,
+            tokenOf(sender.id),
+            "POST",
+            `/api/agents/${to.id}/messages`,
+            { text },
+          ),
+        );
+      return { standard: await send(standard), fitting: await send(fitting) };
+    };
+    const SENT = { status: 200, code: undefined };
+    expect(await reach("no pack")).toEqual({ standard: SENT, fitting: SENT });
+    await packCasey(o, TALK);
+    expect(await reach("under the pack")).toEqual({
+      standard: REFUSED,
+      fitting: SENT,
+    });
+    await packCasey(o, {
+      ...TALK,
+      areas: { ...TALK.areas, memory: "write" },
+    });
+    expect(await reach("a pack that reaches everything")).toEqual({
+      standard: SENT,
+      fitting: SENT,
+    });
+  });
+
   it("a reply answers no prompt that waits for a member, where a fitting message does", async () => {
     const o = await office();
     const asker = await spawn(o, "Asker");

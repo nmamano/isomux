@@ -26,6 +26,7 @@ import type { GuardDeps } from "./guards.ts";
 import { decide, type WriterFacts } from "../policy/core.ts";
 import {
   fitRequest,
+  messageRequest,
   placeRequest,
   senderFacts,
   targetFacts,
@@ -41,13 +42,15 @@ export interface AgentWriteRefusal {
 }
 
 export type AgentWriteFit =
-  // The agent in this route param must fit the sender.
-  | { kind: "param"; name: string }
+  // The agent in this route param must fit the sender. message: the route
+  // sends a message, or takes one back (agent.message of rules/fit.cedar).
+  | { kind: "param"; name: string; message?: true }
   // The agent the write creates must fit the sender.
   | { kind: "result" }
   | { kind: "exempt"; reason: string };
 
 const ID: AgentWriteFit = { kind: "param", name: "id" };
+const MESSAGE: AgentWriteFit = { kind: "param", name: "id", message: true };
 
 // By route opId.
 export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
@@ -65,10 +68,10 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
   "agents.move": ID,
   "agents.setTopic": ID,
   "agents.regenerateTopic": ID,
-  "agents.sendMessage": ID,
+  "agents.sendMessage": MESSAGE,
   "agents.respondInteraction": ID,
   "agents.editMessage": ID,
-  "agents.cancelQueued": ID,
+  "agents.cancelQueued": MESSAGE,
   // :id is the sender; an agent cancels only its own (scheduledMessagesOwner).
   "agents.cancelScheduledMessage": ID,
   // :id is the caller itself (agentParamMustEqualTokenAgent).
@@ -164,6 +167,7 @@ export function packSenderOf(identity: Identity): PackSender | null {
       identity.agentAccess ?? "standard",
       identity.apiTokenLimits,
       identity.memberPack,
+      false,
     );
   // An app whose owner agent sits below Standard writes as that agent.
   if (identity.scope === "app" && identity.ownerAgent)
@@ -171,6 +175,7 @@ export function packSenderOf(identity: Identity): PackSender | null {
       identity.ownerAgent.access,
       identity.ownerAgent.limits,
       identity.memberPack,
+      true,
     );
   const areas = identity.apiTokenLimits?.areas;
   const member = identity.memberPack?.pack.agentCeiling;
@@ -190,10 +195,16 @@ export function packSenderOf(identity: Identity): PackSender | null {
   );
   return {
     agent: false,
+    app: identity.scope === "app",
+    memberPack: memberPackCounts(identity.memberPack),
     areas,
     ...(rooms ? { rooms } : {}),
     ceiling,
   };
+}
+
+function memberPackCounts(member: { pack: MemberPack } | undefined): boolean {
+  return member !== undefined && packCountsForRule(member.pack.areas);
 }
 
 // The rooms inside both limits; undefined (every room) when neither has any.
@@ -209,11 +220,13 @@ function bothRooms(
 // The rule's sender for an agent at `access` with token limits `limits`, and
 // the live pack and rooms of its manager when that member has a pack: the
 // agent sends as both (areas and rooms of both, the lower stop as ceiling),
-// also at Standard and on a scheduled message's fire.
+// also at Standard and on a scheduled message's fire. `app`: the sender is an
+// app of that agent.
 export function agentPackSender(
   access: AgentAccess,
   limits: ApiTokenLimits | undefined,
-  member?: { pack: MemberPack; rooms?: readonly string[] },
+  member: { pack: MemberPack; rooms?: readonly string[] } | undefined,
+  app: boolean,
 ): PackSender | null {
   const areas = member
     ? limits?.areas
@@ -228,6 +241,8 @@ export function agentPackSender(
       : access;
   return {
     agent: true,
+    app,
+    memberPack: memberPackCounts(member),
     areas,
     ...(rooms ? { rooms } : {}),
     ceiling,
@@ -308,6 +323,16 @@ function heardFrom(
   if (identity.scope === "user" && identity.userId)
     return deps.memberHeardFrom?.(identity.userId, agentId) ?? false;
   return false;
+}
+
+// Whether the member behind `identity` reaches the room of agent `agentId`.
+function reachesRoomOf(
+  identity: Identity,
+  agentId: string,
+  deps: GuardDeps,
+): boolean {
+  const roomId = deps.roomIdForAgent(agentId);
+  return roomId !== null && deps.hasRoomAccess(identity, roomId);
 }
 
 // The agent a spawn or a revive makes, or null when the body or the killed
@@ -514,17 +539,20 @@ export function agentWriteRefusal(
     return reply && heardFrom(identity, agentId, deps)
       ? null
       : notFit(targetOutside());
+  const principal = senderFacts(facts.sender);
+  const resource = targetFacts(facts.target);
+  const context = {
+    self: facts.self,
+    reply,
+    heardFrom: heardFrom(identity, agentId, deps),
+  };
   return decide(
-    fitRequest(
-      "agent.write",
-      senderFacts(facts.sender),
-      targetFacts(facts.target),
-      {
-        self: facts.self,
-        reply,
-        heardFrom: heardFrom(identity, agentId, deps),
-      },
-    ),
+    fit.message
+      ? messageRequest(principal, resource, {
+          ...context,
+          roomReached: reachesRoomOf(identity, agentId, deps),
+        })
+      : fitRequest("agent.write", principal, resource, context),
   ).allow
     ? null
     : notFit(targetOutside());

@@ -2,7 +2,10 @@
 // real HTTP server. A sender with a pack (an agent below Standard, a limited
 // API token) writes only to agents whose access fits inside that pack; it
 // replies (send, abort, queue cancel) to an agent that wrote to it first; what
-// it spawns or revives must fit it too. Every refusal carries the rule's code.
+// it spawns or revives must fit it too. An agent at Office, Folder or Web also
+// writes first to each agent in the rooms that its manager reaches (task
+// 29e18ebc; not for a manager with a pack: member-pack.test.ts). Every refusal
+// carries the rule's code.
 // Every agent below Standard holds one fixed grant (task 82da687b): agents,
 // tasks and asks write, with no room limit.
 // The fit table's coverage is routes-table-api-tokens.test.ts, the drop at a scheduled
@@ -24,6 +27,7 @@ import {
   API_TOKEN_REPLIES_ONLY,
 } from "../../shared/identity.ts";
 import { API_TOKEN_PRESETS } from "../../shared/api-token-limits.ts";
+import type { AgentAccess } from "../../shared/agent-access.ts";
 import type { AgentInfo, TaskItem } from "../../shared/types.ts";
 import type { ApiTokenCreateRes } from "../../shared/contract-shapes.ts";
 
@@ -88,11 +92,17 @@ async function office() {
 }
 type Office = Awaited<ReturnType<typeof office>>;
 
+interface Manager {
+  username: string;
+  userId: string;
+}
+
 async function spawn(
   o: Office,
   name: string,
-  opts: { room?: string; cwd?: string } = {},
+  opts: { room?: string; cwd?: string; manager?: Manager } = {},
 ): Promise<AgentInfo> {
+  const manager = opts.manager ?? o;
   const agent = await o.srv.agentManager.spawn(
     name,
     opts.cwd ?? freshFolder(),
@@ -103,10 +113,10 @@ async function spawn(
     undefined,
     undefined,
     undefined,
-    o.username,
+    manager.username,
     "claude",
     undefined,
-    o.userId,
+    manager.userId,
   );
   if (!agent) throw new Error(`spawn failed: ${name}`);
   return agent;
@@ -151,6 +161,31 @@ function tokenOf(agentId: string): string {
   return token;
 }
 
+// Mia, a member who reaches the first room, and not the room "other".
+async function twoRooms(o: Office) {
+  const { username } = await o.srv.seedMember("Mia");
+  const mia = { username, userId: getUserByName(username)!.id };
+  const other = o.srv.agentManager.createRoom("Other");
+  const reaches = async (...allowedRooms: string[]): Promise<void> => {
+    const res = await asMember(o, "PUT", `/api/users/${username}/access`, {
+      allowedRooms,
+    });
+    expect(res.status).toBe(200);
+  };
+  await reaches(o.room);
+  return { mia, other, reaches };
+}
+
+// An agent of Mia's at Office, and a Standard agent of Morgan's in a room that
+// Mia does not reach: the first one writes to the other only as a reply.
+async function replyOnlyPair(o: Office) {
+  const { mia, other } = await twoRooms(o);
+  const sender = await spawn(o, "Triage", { manager: mia });
+  await lower(o, sender, "office");
+  const writer = await spawn(o, "Lead", { room: other });
+  return { sender, writer, mia, other };
+}
+
 // The areas a token needs to fit an agent at Office: the fixed grant, with
 // the room chats at read (task 5b055cf3: the agent's posts are its own, but
 // what it reads it can pass on).
@@ -165,7 +200,7 @@ const FIXED_AREAS = {
 async function lower(
   o: Office,
   agent: AgentInfo,
-  access: "chat" | "office" | "folder" | "web" | "standard",
+  access: AgentAccess,
 ): Promise<void> {
   const res = await asMember(o, "PUT", `/api/agents/${agent.id}/access`, {
     access,
@@ -244,59 +279,113 @@ async function sendEach(
 }
 
 describe("an agent below Standard as the sender", () => {
-  it("sends only to an agent at Chat or one whose stop fits inside its own", async () => {
-    const o = await office();
-    const sender = await spawn(o, "Triage");
-    await lower(o, sender, "office");
-    const chat = await spawn(o, "Chat");
-    await lower(o, chat, "chat");
-    // The same fixed grant at the same stop.
-    const equal = await spawn(o, "Equal");
-    await lower(o, equal, "office");
-    const higherStop = await spawn(o, "Higher stop");
-    await lower(o, higherStop, "folder");
-    const standard = await spawn(o, "Standard");
+  for (const access of ["office", "folder", "web"] as const)
+    it(`at ${access}, writes first to each agent in its manager's rooms, at any access, marked limited`, async () => {
+      const o = await office();
+      const { mia } = await twoRooms(o);
+      const sender = await spawn(o, "Sender", { manager: mia });
+      await lower(o, sender, access);
+      const targets: Array<[string, AgentInfo, boolean]> = [];
+      for (const stop of [
+        "chat",
+        "office",
+        "folder",
+        "web",
+        "standard",
+        "privileged",
+      ] as const) {
+        const target = await spawn(o, `At ${stop}`);
+        await lower(o, target, stop);
+        targets.push([stop, target, true]);
+      }
+      await sendEach(o, tokenOf(sender.id), targets);
+      // The sender reads text from strangers, and the label is what tells the
+      // receiver.
+      for (const [stop, target] of targets)
+        expect({
+          stop,
+          limited: received(o, target.id, `to ${stop}`)!.includes(
+            limitedLabel(sender.id),
+          ),
+        }).toEqual({ stop, limited: true });
+    });
 
+  it("outside its manager's rooms, writes first only to an agent that fits, read live", async () => {
+    const o = await office();
+    const { mia, other, reaches } = await twoRooms(o);
+    const sender = await spawn(o, "Triage", { manager: mia });
+    await lower(o, sender, "office");
+    const fits = await spawn(o, "Fits", { room: other });
+    await lower(o, fits, "office");
+    const folder = await spawn(o, "Folder", { room: other });
+    await lower(o, folder, "folder");
+    const standard = await spawn(o, "Standard", { room: other });
     await sendEach(o, tokenOf(sender.id), [
-      ["chat", chat, true],
-      ["equal", equal, true],
-      ["higher stop", higherStop, false],
+      ["office", fits, true],
+      ["folder", folder, false],
       ["standard", standard, false],
     ]);
-    // The sender reads text from strangers: its label says so even where it
-    // fits.
-    for (const target of [chat, equal]) {
-      expect(received(o, target.id, "to ")).toContain(limitedLabel(sender.id));
-    }
+
+    await reaches(o.room, other);
+    await sendEach(o, tokenOf(sender.id), [["standard", standard, true]]);
+    await reaches(o.room);
+    expect(
+      outcome(await send(o, tokenOf(sender.id), standard.id, "again")),
+    ).toEqual(REFUSED);
   });
 
-  it("at Folder or Web, fits no other agent at Folder or Web", async () => {
-    // The folder rules let no agent's folder overlap the folder of an agent at
-    // Folder or Web, so no such target sits inside the sender's folder: each
-    // reads files the sender cannot.
-    const o = await office();
-    const sender = await spawn(o, "Reader");
-    await lower(o, sender, "web");
-    const office_ = await spawn(o, "Office peer");
-    await lower(o, office_, "office");
-    const folder = await spawn(o, "Folder peer");
-    await lower(o, folder, "folder");
-    const web = await spawn(o, "Web peer");
-    await lower(o, web, "web");
-
-    await sendEach(o, tokenOf(sender.id), [
-      ["office", office_, true],
-      ["folder", folder, false],
-      ["web", web, false],
-    ]);
-  });
-
-  it("is refused the same way through /mcp send_message", async () => {
+  it("has only the message: it does not stop the agent that it writes to, and takes back its own waiting message, not another's", async () => {
     const o = await office();
     const sender = await spawn(o, "Triage");
     await lower(o, sender, "office");
-    const chat = await spawn(o, "Chat");
-    await lower(o, chat, "chat");
+    const peer = await spawn(o, "Peer");
+    const target = await spawn(o, "Target");
+    o.parked.add(target.id);
+    const start = await asMember(
+      o,
+      "POST",
+      `/api/agents/${target.id}/messages`,
+      { text: "start a long job" },
+    );
+    expect(start.status).toBe(200);
+    await waitUntil(
+      () => sentTexts(o, target.id).length === 1,
+      "the job started",
+    );
+    const waiting = async (from: AgentInfo, text: string) => {
+      const res = await send(o, tokenOf(from.id), target.id, text);
+      expect(res.body).toMatchObject({ queued: true });
+      return (res.body as { messageId: string }).messageId;
+    };
+    const own = await waiting(sender, "mine");
+    const others = await waiting(peer, "not mine");
+    const queue = async () =>
+      (
+        (await asMember(o, "GET", `/api/agents/${target.id}/queue`)).body as {
+          queue: Array<{ id: string }>;
+        }
+      ).queue.map((m) => m.id);
+    expect(await queue()).toEqual([own, others]);
+
+    const bearer = tokenOf(sender.id);
+    expect(
+      outcome(
+        await asBearer(o, bearer, "POST", `/api/agents/${target.id}/abort`, {}),
+      ),
+    ).toEqual(REFUSED);
+    const cancel = (id: string) =>
+      asBearer(o, bearer, "DELETE", `/api/agents/${target.id}/queue/${id}`);
+    expect(outcome(await cancel(others))).toEqual({
+      status: 404,
+      code: "not_queued",
+    });
+    expect((await cancel(own)).status).toBe(204);
+    expect(await queue()).toEqual([others]);
+  });
+
+  it("gets the same answers through /mcp send_message", async () => {
+    const o = await office();
+    const { sender, writer: hidden } = await replyOnlyPair(o);
     const standard = await spawn(o, "Standard");
 
     const client = new Client({ name: "pack-fit-test", version: "0.0.0" });
@@ -321,44 +410,34 @@ describe("an agent below Standard as the sender", () => {
       };
     };
 
-    expect(await tool(standard.id, "to standard")).toEqual({
+    expect(await tool(hidden.id, "to hidden")).toEqual({
       isError: true,
       code: NOT_FIT,
     });
-    expect(await tool(chat.id, "to chat")).toEqual({
+    expect(await tool(standard.id, "to standard")).toEqual({
       isError: false,
       code: undefined,
     });
     await waitUntil(
-      () => received(o, chat.id, "to chat") !== undefined,
-      "chat received",
+      () => received(o, standard.id, "to standard") !== undefined,
+      "standard received",
     );
-    expect(sentTexts(o, standard.id)).toEqual([]);
+    expect(sentTexts(o, hidden.id)).toEqual([]);
   });
 });
 
 describe("a reply to an agent that wrote first", () => {
-  it("an agent below Standard sends, aborts and cancels to the writer only, and its reply is marked limited", async () => {
+  it("an agent below Standard sends and cancels outside its manager's rooms to the writer only, and its reply is marked limited", async () => {
     const o = await office();
-    const sender = await spawn(o, "Triage");
-    await lower(o, sender, "office");
-    const writer = await spawn(o, "Lead");
-    const bystander = await spawn(o, "Bystander");
+    const { sender, writer, other } = await replyOnlyPair(o);
+    const bystander = await spawn(o, "Bystander", { room: other });
     const bearer = tokenOf(sender.id);
-    const replies = (id: string) =>
-      [
-        ["POST", `/api/agents/${id}/abort`, {}],
-        ["DELETE", `/api/agents/${id}/queue/no-such-message`, undefined],
-      ] as const;
+    const cancel = (id: string) =>
+      asBearer(o, bearer, "DELETE", `/api/agents/${id}/queue/no-such-message`);
 
-    // Before the writer wrote: every reply route is refused by the rule.
+    // Before the writer wrote: refused by the rule.
     expect(outcome(await send(o, bearer, writer.id, "early"))).toEqual(REFUSED);
-    for (const [method, path, body] of replies(writer.id)) {
-      expect({
-        path,
-        ...outcome(await asBearer(o, bearer, method, path, body)),
-      }).toEqual({ path, ...REFUSED });
-    }
+    expect(outcome(await cancel(writer.id))).toEqual(REFUSED);
 
     expect(
       (await send(o, tokenOf(writer.id), sender.id, "please check")).status,
@@ -376,24 +455,41 @@ describe("a reply to an agent that wrote first", () => {
     expect(received(o, writer.id, "checked")).toContain(
       limitedLabel(sender.id),
     );
-    // An idle agent has no turn to stop and no such message: any answer but
-    // a refusal.
-    for (const [method, path, body] of replies(writer.id)) {
-      const res = await asBearer(o, bearer, method, path, body);
-      expect({ path, refused: res.status === 403 }).toEqual({
-        path,
-        refused: false,
-      });
-    }
+    // No such message: the route's own answer, past the rule.
+    expect(outcome(await cancel(writer.id))).toEqual({
+      status: 404,
+      code: "not_queued",
+    });
     // Another agent did not write: still refused.
     expect(outcome(await send(o, bearer, bystander.id, "hi"))).toEqual(REFUSED);
   });
 
-  it("comes at delivery: a message taken back before it reached the agent gives none", async () => {
+  it("an agent below Standard stops the writer only, in its manager's rooms", async () => {
     const o = await office();
     const sender = await spawn(o, "Triage");
     await lower(o, sender, "office");
     const writer = await spawn(o, "Lead");
+    const bystander = await spawn(o, "Bystander");
+    const abort = (id: string) =>
+      asBearer(o, tokenOf(sender.id), "POST", `/api/agents/${id}/abort`, {});
+    expect(outcome(await abort(writer.id))).toEqual(REFUSED);
+    expect(
+      (await send(o, tokenOf(writer.id), sender.id, "please check")).status,
+    ).toBe(200);
+    await waitUntil(
+      () => received(o, sender.id, "please check") !== undefined,
+      "the question delivered",
+    );
+    // An idle agent has no turn to stop: any answer but a refusal.
+    expect({ refused: (await abort(writer.id)).status === 403 }).toEqual({
+      refused: false,
+    });
+    expect(outcome(await abort(bystander.id))).toEqual(REFUSED);
+  });
+
+  it("comes at delivery: a message taken back before it reached the agent gives none", async () => {
+    const o = await office();
+    const { sender, writer } = await replyOnlyPair(o);
 
     // The member starts a long turn, so the writer's message waits.
     o.parked.add(sender.id);
@@ -445,9 +541,7 @@ describe("a reply to an agent that wrote first", () => {
 
   it("survives a restart, and ends when the writer is killed", async () => {
     const o = await office();
-    const sender = await spawn(o, "Triage");
-    await lower(o, sender, "office");
-    const writer = await spawn(o, "Lead");
+    const { sender, writer, other } = await replyOnlyPair(o);
     expect(
       (await send(o, tokenOf(writer.id), sender.id, "please check")).status,
     ).toBe(200);
@@ -473,7 +567,7 @@ describe("a reply to an agent that wrote first", () => {
     expect(
       (
         await asMember(o, "POST", `/api/agents/${writer.id}/revive`, {
-          roomId: o.room,
+          roomId: other,
         })
       ).status,
     ).toBe(200);
@@ -484,9 +578,7 @@ describe("a reply to an agent that wrote first", () => {
 
   it("ends when the agent that may reply is killed", async () => {
     const o = await office();
-    const sender = await spawn(o, "Triage");
-    await lower(o, sender, "office");
-    const writer = await spawn(o, "Lead");
+    const { sender, writer } = await replyOnlyPair(o);
     expect(
       (await send(o, tokenOf(writer.id), sender.id, "please check")).status,
     ).toBe(200);
@@ -886,40 +978,80 @@ describe("what a sender with a pack spawns or revives", () => {
 });
 
 describe("a scheduled message from an agent below Standard", () => {
-  it("is refused at scheduling when it does not fit, and at delivery once the target moved up", async () => {
-    const o = await office();
-    const sender = await spawn(o, "Triage");
-    await lower(o, sender, "office");
-    const target = await spawn(o, "Target");
-    await lower(o, target, "office");
-    const standard = await spawn(o, "Standard");
-    const deliverAt = new Date(Date.now() + 3_600_000).toISOString();
-    const schedule = (toId: string) =>
-      asBearer(o, tokenOf(sender.id), "POST", `/api/agents/${toId}/messages`, {
-        text: "later",
-        deliverAt,
-      });
-
-    expect(outcome(await schedule(standard.id))).toEqual(REFUSED);
-    expect((await schedule(target.id)).status).toBe(200);
-
-    // The member moves the target up before the fire. The fire enqueues the
-    // entry as the agent's message (scheduled-messages.ts tick).
-    await lower(o, target, "standard");
-    const fired = o.srv.agentManager.enqueueMessage(target.id, {
+  // The fire enqueues the entry as the agent's message (scheduled-messages.ts
+  // tick).
+  const fire = (o: Office, sender: AgentInfo, toId: string, text: string) =>
+    o.srv.agentManager.enqueueMessage(toId, {
       sender: {
         kind: "agent",
         agentId: sender.id,
         agentName: sender.name,
         roomName: "Room",
       },
-      text: "later",
+      text,
       scheduledFor: Date.now() - 1_000,
     });
-    expect(fired).toMatchObject({ ok: false, status: 403 });
-    // And at once: the enqueue to the agent at Office before the move.
+
+  it("is held to its manager's rooms at scheduling, and again at delivery", async () => {
+    const o = await office();
+    const { sender, writer: hidden, other } = await replyOnlyPair(o);
+    const target = await spawn(o, "Target");
+    const deliverAt = new Date(Date.now() + 3_600_000).toISOString();
+    const schedule = (toId: string) =>
+      asBearer(o, tokenOf(sender.id), "POST", `/api/agents/${toId}/messages`, {
+        text: "later",
+        deliverAt,
+      });
+    expect(outcome(await schedule(hidden.id))).toEqual(REFUSED);
+    expect((await schedule(target.id)).status).toBe(200);
+
+    expect(fire(o, sender, target.id, "in the room")).toMatchObject({
+      ok: true,
+    });
+    await waitUntil(
+      () => received(o, target.id, "in the room") !== undefined,
+      "the first one delivered",
+    );
+    expect(
+      (
+        await asMember(o, "POST", `/api/agents/${target.id}/move`, {
+          targetRoomId: other,
+        })
+      ).status,
+    ).toBe(200);
+    expect(fire(o, sender, target.id, "after the move")).toMatchObject({
+      ok: false,
+      status: 403,
+      error: NOT_FIT,
+    });
     await Bun.sleep(50);
-    expect(sentTexts(o, target.id)).toEqual([]);
+    expect(received(o, target.id, "after the move")).toBeUndefined();
+  });
+
+  it("whose sender was killed: the same rooms, and the same limited mark", async () => {
+    const o = await office();
+    const { sender, writer: hidden } = await replyOnlyPair(o);
+    const target = await spawn(o, "Target");
+    expect(
+      (await asMember(o, "DELETE", `/api/agents/${sender.id}`)).status,
+    ).toBe(204);
+    // The enabling state: no live token.
+    expect(getAgentTokenRaw(sender.id) ?? null).toBeNull();
+    expect(fire(o, sender, hidden.id, "to hidden")).toMatchObject({
+      ok: false,
+      status: 403,
+      error: NOT_FIT,
+    });
+    expect(fire(o, sender, target.id, "after the kill")).toMatchObject({
+      ok: true,
+    });
+    await waitUntil(
+      () => received(o, target.id, "after the kill") !== undefined,
+      "delivered",
+    );
+    expect(received(o, target.id, "after the kill")).toContain(
+      limitedLabel(sender.id),
+    );
   });
 });
 

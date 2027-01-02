@@ -103,7 +103,10 @@ async function office() {
   const owner = await srv.seedOwner("Morgan");
   const userId = getUserByName(owner.username)!.id;
   const room = srv.agentManager.getRooms()[0].id;
-  async function spawn(name: string): Promise<AgentInfo> {
+  async function spawn(
+    name: string,
+    manager = { username: owner.username, userId },
+  ): Promise<AgentInfo> {
     const cwd = mkdtempSync(join(tmpdir(), "formal-schedules-office-"));
     folders.push(cwd);
     const agent = await srv.agentManager.spawn(
@@ -116,10 +119,10 @@ async function office() {
       undefined,
       undefined,
       undefined,
-      owner.username,
+      manager.username,
       "claude",
       undefined,
-      userId,
+      manager.userId,
     );
     if (!agent) throw new Error(`spawn failed: ${name}`);
     return agent;
@@ -142,13 +145,19 @@ async function office() {
 
 describe("Messages conformance: the office", () => {
   // The tick enqueues a scheduled message as its sender's
-  // (scheduled-messages.ts tick). A sender below Standard does not fit a
-  // receiver at Standard: refused while it lives, and after its kill by its
+  // (scheduled-messages.ts tick). A sender below Standard may not write first
+  // to a receiver at Standard in a room that its manager does not reach:
+  // refused while it lives, and after its kill by its
   // limits when it was killed (task 9bfc25df). MUTANT: agentSendDoesNotFit
   // gives a sender with no live token no pack (dies: "none").
   it("KILLED_SENDER_PACK: a killed sender's scheduled message is held to its kill-time limits", async () => {
     const o = await office();
-    const sender = await o.spawn("Triage");
+    // Mia has no room grant.
+    const { username } = await o.srv.seedMember("Mia");
+    const sender = await o.spawn("Triage", {
+      username,
+      userId: getUserByName(username)!.id,
+    });
     await o.setAccess(sender, "office");
     const receiver = await o.spawn("Target");
     const fire = () =>
@@ -162,7 +171,7 @@ describe("Messages conformance: the office", () => {
         text: "later",
         scheduledFor: Date.now() - 1_000,
       });
-    // The enabling condition: while the sender lives, the pack refuses it.
+    // The enabling condition: while the sender lives, the rule refuses it.
     expect(fire()).toMatchObject({ ok: false, status: 403 });
     await o.srv.agentManager.kill(sender.id);
     expect(o.srv.agentManager.getAgent(sender.id)).toBeFalsy();

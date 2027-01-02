@@ -42,7 +42,7 @@ import { openAttempt, type DeliveryAttempt } from "./delivery-attempt.ts";
 import { agentSenderLabel, decide } from "./policy/core.ts";
 import {
   agentSenderFacts,
-  fitRequest,
+  messageRequest,
   receiverFacts,
   senderFacts,
   targetFacts,
@@ -170,7 +170,8 @@ export interface MessageQueueDeps {
   // also of a killed agent; the app's owner) reaches room `roomId` now.
   // False when there is no such member.
   senderMemberReachesRoom: (
-    sender: Extract<QueuedMessage["sender"], { kind: "agent" | "app" }>,
+    sender:
+      { kind: "agent"; agentId: string } | { kind: "app"; appName: string },
     roomId: string,
   ) => boolean;
   // The clock that bounds the engine's answer in reconcileUnsavedDelivery
@@ -265,24 +266,27 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     }
   }
 
-  // The label marker for an agent sender, from the sender's live token and the
-  // receiver's manager at delivery. A sender with no live token (killed, or gone
-  // before its scheduled message fired) and a side with no manager get none.
-  // The label of an agent's message to another agent (server/policy/
-  // rules/label.cedar): from the sender's live token, never from the text.
+  // The label of an agent's message to another agent at delivery
+  // (server/policy/rules/label.cedar): from the sender's live token and the
+  // receiver's manager, never from the text. A killed sender below Standard
+  // keeps the limited label; one at Standard or above, and a side with no
+  // manager, get none.
   function agentSenderTrust(
     senderAgentId: string,
     receiverAgentId: string,
   ): AgentSenderTrust | undefined {
+    const token = getAgentTokenIdentity(senderAgentId);
     return agentSenderLabel(
-      agentSenderFacts(getAgentTokenIdentity(senderAgentId)),
+      agentSenderFacts(
+        token,
+        token ? null : killedSenderIdentity(senderAgentId),
+      ),
       receiverFacts(agents.get(receiverAgentId)?.info.userId),
     );
   }
 
-  // Whether an agent sender's message to `receiverId` breaks the pack rule
-  // (server/identity/agent-fit.ts): the receiver does not fit the sender's
-  // pack and did not write to the sender first. A sender killed before its
+  // Whether the message rule (agent.message of server/policy/rules/fit.cedar)
+  // refuses an agent sender's message to `receiverId`. A sender killed before its
   // scheduled message fired is held to its settings when it was killed and
   // its member's pack now (task 9bfc25df); a kill drops its reply right. A
   // sender with neither a live token nor a record writes only to itself.
@@ -295,12 +299,12 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       token.access,
       token.limits,
       memberPackOf(token.userId),
+      false,
     );
     const receiver = agents.get(receiverId)?.info;
     const managerRooms = receiver ? managerRoomsOf(receiver.userId) : undefined;
     return !decide(
-      fitRequest(
-        "agent.write",
+      messageRequest(
         senderFacts(sender),
         targetFacts(
           receiver
@@ -317,6 +321,12 @@ export function createMessageQueue(deps: MessageQueueDeps) {
           // passes.
           reply: true,
           heardFrom: agents.get(senderId)?.heardFrom?.has(receiverId) ?? false,
+          roomReached:
+            receiver !== undefined &&
+            senderMemberReachesRoom(
+              { kind: "agent", agentId: senderId },
+              receiver.roomId,
+            ),
         },
       ),
     ).allow;

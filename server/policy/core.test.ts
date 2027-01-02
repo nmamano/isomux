@@ -82,6 +82,7 @@ import {
   agentSenderFacts,
   callerFacts,
   fitRequest,
+  messageRequest,
   placeRequest,
   receiverFacts,
   routeFacts,
@@ -594,7 +595,13 @@ describe("agent.fit, agent.write and label.text.plain: decide() gives today's ru
           for (const stop of AGENT_ACCESS_STOPS) {
             const target = targetAt(stop);
             for (const ceiling of AGENT_ACCESS_STOPS) {
-              const sender: PackSender = { agent, areas, ceiling };
+              const sender: PackSender = {
+                agent,
+                app: false,
+                memberPack: false,
+                areas,
+                ceiling,
+              };
               const fits = fitOracle(sender, target, false);
               const ctx = { self: false, reply: false, heardFrom: false };
               diffs.check(
@@ -611,7 +618,13 @@ describe("agent.fit, agent.write and label.text.plain: decide() gives today's ru
               );
             }
             // agent.write and the label: the highest ceiling, every context.
-            const sender: PackSender = { agent, areas, ceiling: "privileged" };
+            const sender: PackSender = {
+              agent,
+              app: false,
+              memberPack: false,
+              areas,
+              ceiling: "privileged",
+            };
             const fits = fitOracle(sender, target, false);
             for (const c of CONTEXTS)
               diffs.check(
@@ -665,6 +678,8 @@ describe("agent.fit, agent.write and label.text.plain: decide() gives today's ru
           for (const stop of ["chat", "office", "folder", "web"] as const) {
             const sender: PackSender = {
               agent: false,
+              app: false,
+              memberPack: false,
               areas,
               ...(rooms ? { rooms } : {}),
               ceiling: "privileged",
@@ -703,7 +718,13 @@ describe("agent.fit, agent.write and label.text.plain: decide() gives today's ru
   test("no pack that counts, a write to itself and an unknown agent all fit", () => {
     const diffs = new Diffs();
     // A sender that fits nothing with a pack: no areas, ceiling chat.
-    const tight: PackSender = { agent: true, areas: {}, ceiling: "chat" };
+    const tight: PackSender = {
+      agent: true,
+      app: false,
+      memberPack: false,
+      areas: {},
+      ceiling: "chat",
+    };
     for (const stop of AGENT_ACCESS_STOPS) {
       const target = targetAt(stop);
       const cases: [PackSender | null, FitTarget | null, boolean][] = [
@@ -737,6 +758,82 @@ describe("agent.fit, agent.write and label.text.plain: decide() gives today's ru
         }
     }
     diffs.done(140);
+  });
+});
+
+// ------------------------------------------------------------ agent.message
+
+// Task 29e18ebc: an agent at Office, Folder or Web, whose manager has no pack
+// that counts, writes first to each agent in the rooms that its manager
+// reaches. Every other sender keeps the rule of agent.write.
+function mayWriteFirst(sender: PackSender, roomReached: boolean): boolean {
+  return (
+    sender.agent &&
+    !sender.app &&
+    !sender.memberPack &&
+    stopHasPack(sender.ceiling) &&
+    roomReached
+  );
+}
+
+describe("agent.message: agent.write, and the right of an agent with a pack to write first", () => {
+  // The fixed grant, and a pack that fits nothing with tools.
+  test.each([
+    ["the fixed grant", grantAt("office").pack!.areas!],
+    ["no areas", {}],
+  ])("%s", (_name, areas) => {
+    const diffs = new Diffs();
+    let opened = 0;
+    for (const agent of [false, true])
+      for (const app of [false, true])
+        for (const memberPack of [false, true])
+          for (const ceiling of AGENT_ACCESS_STOPS) {
+            const sender: PackSender = {
+              agent,
+              app,
+              memberPack,
+              areas,
+              ceiling,
+            };
+            const s = senderFacts(sender);
+            for (const stop of AGENT_ACCESS_STOPS) {
+              const t = targetFacts(targetAt(stop));
+              const fits = fitOracle(sender, targetAt(stop), false);
+              const none = { self: false, reply: false, heardFrom: false };
+              // The rules beside it do not read who the sender is.
+              for (const action of ["agent.fit", "label.text.plain"] as const)
+                diffs.check(
+                  { action, sender, stop },
+                  decide(fitRequest(action, s, t, none)),
+                  fits,
+                );
+              for (const c of CONTEXTS) {
+                const write = fits || (c.reply && c.heardFrom);
+                diffs.check(
+                  { action: "agent.write", sender, stop, c },
+                  decide(
+                    fitRequest("agent.write", s, t, { self: false, ...c }),
+                  ),
+                  write,
+                );
+                for (const roomReached of [false, true]) {
+                  const want = write || mayWriteFirst(sender, roomReached);
+                  if (want && !write) opened += 1;
+                  diffs.check(
+                    { action: "agent.message", sender, stop, c, roomReached },
+                    decide(
+                      messageRequest(s, t, { self: false, ...c, roomReached }),
+                    ),
+                    want,
+                  );
+                }
+              }
+            }
+          }
+    diffs.done(3_000);
+    // The enabling condition: the grid has requests that only the new right
+    // lets through.
+    expect(opened).toBeGreaterThan(0);
   });
 });
 
@@ -782,6 +879,8 @@ describe("agent.place: decide() gives today's ceiling rule", () => {
 
 // message-queue.ts agentSenderTrust, as of main 8e87bbdeb: the sender's live
 // token (getAgentTokenIdentity) and the receiver's manager.
+// `killed` (task 29e18ebc): with no live token, the access that the sender had
+// when it was killed.
 function todayTrust(
   sender: {
     userId: string | null;
@@ -789,8 +888,10 @@ function todayTrust(
     access: AgentAccess;
   } | null,
   receiverUserId: string | null | undefined,
+  killed: { access: AgentAccess } | null = null,
 ): AgentSenderTrust | undefined {
-  if (sender && belowStandard(sender.access)) return "limited";
+  const access = (sender ?? killed)?.access;
+  if (access && belowStandard(access)) return "limited";
   if (!sender?.userId || sender.userId !== receiverUserId) return undefined;
   return sender.privileged ? "same-manager-privileged" : "same-manager";
 }
@@ -802,22 +903,29 @@ describe("agent sender labels", () => {
       for (const privileged of [false, true])
         for (const access of AGENT_ACCESS_STOPS)
           tokens.push({ userId, privileged, access });
+    const senders = [
+      ...tokens.map((token) => ({ token, killed: null })),
+      ...AGENT_ACCESS_STOPS.map((access) => ({
+        token: null,
+        killed: { access },
+      })),
+    ];
     const wrong: string[] = [];
     let count = 0;
-    for (const token of tokens)
+    for (const { token, killed } of senders)
       for (const receiver of [null, undefined, "u1", "u2"]) {
         count += 1;
         const got = agentSenderLabel(
-          agentSenderFacts(token),
+          agentSenderFacts(token, killed),
           receiverFacts(receiver),
         );
-        const want = todayTrust(token, receiver);
+        const want = todayTrust(token, receiver, killed);
         if (got !== want)
           wrong.push(
-            `${JSON.stringify({ token, receiver })}: ${got} != ${want}`,
+            `${JSON.stringify({ token, killed, receiver })}: ${got} != ${want}`,
           );
       }
-    expect(count).toBe(148);
+    expect(count).toBe(172);
     expect(wrong).toEqual([]);
     expect(cedarLoaded()).toBe(true);
     expect(takePolicyEvents()).toEqual([]);
@@ -1211,6 +1319,12 @@ forbid (principal, action == Action::"route.area", resource);
         reply: false,
         heardFrom: false,
       }),
+      messageRequest(senderFacts(null), targetFacts(null), {
+        self: false,
+        reply: false,
+        heardFrom: false,
+        roomReached: false,
+      }),
       placeRequest(null, "office"),
       {
         action: "label.agent.plain",
@@ -1361,10 +1475,32 @@ describe("facts-invalid: facts no office holds", () => {
       POLICY_IDS.fitFactsInvalid,
       () => ({
         action: "agent.fit",
-        principal: senderFacts({ agent: false, areas: {}, ceiling: "office" }),
+        principal: senderFacts({
+          agent: false,
+          app: false,
+          memberPack: false,
+          areas: {},
+          ceiling: "office",
+        }),
         resource: { ...targetFacts(targetAt("office")), stopRank: 7 },
         context: { self: false, reply: false, heardFrom: false },
       }),
+    ],
+    [
+      "message: a stop rank of 7, from an agent that may write first",
+      POLICY_IDS.fitFactsInvalid,
+      () =>
+        messageRequest(
+          senderFacts({
+            agent: true,
+            app: false,
+            memberPack: false,
+            areas: {},
+            ceiling: "office",
+          }),
+          { ...targetFacts(targetAt("office")), stopRank: 7 },
+          { self: false, reply: false, heardFrom: false, roomReached: true },
+        ),
     ],
     [
       "place: a stop rank of 6",

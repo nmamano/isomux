@@ -20,7 +20,7 @@ It needs Java 11 or newer, and bun for `Trace`. It fetches `tla2tools.jar` (TLA+
 - **Identities:** the browser session of each signed-in member, API tokens (minted only by a browser session, with the presets in `TokenLimit`), agents at each access stop, apps, and schedule runs. Their capability sets are the `*_CAPS` sets of the conformance block, cut by token limits, the office grant of an agent below Standard, and the member's pack, as the server cuts them.
 - **Text:** each agent holds text items. An item has a mark, which the server writes in its label (`member`, `replies only`, `limited`, a webhook, a schedule, a task marked limited), and an origin: the member who really wrote it, or an untrusted class (an agent below Standard, a replies-only token, an outside sender). Shared text reaches every agent in its scope: agent, member, room and office instructions, connection notes, memory, tasks and room chat.
 - **Packs:** the configs give the Work with agents preset. A custom pack with write in a full-access area (memory, files, apps and the like) is outside the messaging rule (`packCountsForRule`), and the model makes no claim for it.
-- **Steps:** spawn, revive, kill, set access (with the member ceiling), set manager (apps, schedules and webhooks move along), message (the pack fit rule, replies, replies-only tokens), asks and answers, writes of shared text, schedules and their runs, webhooks and their deliveries, app registration, shells, member creation, invites, owner edits of role, rooms and pack, and token minting. An agent with a web tool also reads outside text.
+- **Steps:** spawn, revive, kill, set access (with the member ceiling), set manager (apps, schedules and webhooks move along), message (the pack fit rule, `message-first`, replies, replies-only tokens), asks and answers, writes of shared text, schedules and their runs, webhooks and their deliveries, app registration, shells, member creation, invites, owner edits of role, rooms and pack, and token minting. An agent with a web tool also reads outside text.
 
 An agent acts for one item it holds. A manager change starts a new conversation from a hand-off brief of the old one, so the agent keeps its items. The driver of the step is that item's origin, and the text the agent writes carries the same origin. So a chain that passes text through memory or instructions keeps its true author.
 
@@ -48,18 +48,19 @@ Every model also has spawn, set access, message, asks and the writes of shared t
 
 Each property is checked at every step. The bounds are in the next section.
 
-| Property                  | Claim                                                                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `IdentityWithinRoot`      | Each step of an identity is a step its root member's own session may take. Its one exclusion is a message outside the root's rooms. |
-| `DriverWithinCaps`        | Each step driven by a member's text is a step that member may take.                                                                 |
-| `NoTaintedPrivilege`      | Text from an untrusted origin drives only text writes and asks, unless the chain went through a prompt injection (`via`).           |
-| `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                                    |
-| `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                                  |
-| `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.                |
-| `TokenWriteBound`         | An agent below Standard writes to an API token only when that token wrote to it, or when the token's own room limit names its room. |
-| `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).                   |
-| `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                          |
-| `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                                     |
+| Property                  | Claim                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IdentityWithinRoot`      | Each step of an identity is a step its root member's own session may take. Its one exclusion is a message outside the root's rooms.        |
+| `DriverWithinCaps`        | Each step driven by a member's text is a step that member may take.                                                                        |
+| `NoTaintedPrivilege`      | Text from an untrusted origin drives only text writes and asks, unless the chain went through a prompt injection (`via`).                  |
+| `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                                           |
+| `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                                         |
+| `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.                       |
+| `TokenWriteBound`         | An agent below Standard writes to an API token only when that token wrote to it, or when the token's own room limit names its room.        |
+| `LimitedFirstBound`       | An agent below Standard writes first to an agent that does not fit it only in its manager's rooms, and never while its manager has a pack. |
+| `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).                          |
+| `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                                 |
+| `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                                            |
 
 The properties skip these steps, each on the doc line named, and no others:
 
@@ -92,26 +93,29 @@ A property that holds because a step is unreachable proves nothing. Each witness
 | `W_InstructionsOutliveRaise`, `W_MessageOutlivesRaise` | The accepted behaviour below is still reachable, through instructions and through a message.                                                                               |
 | `W_RelayAfterRaise`                                    | An agent the accepted behaviour raised passes the text to another agent of its manager, above the pack's level, in a message or in the instructions of an agent it spawns. |
 | `W_LimitedAnswersToken`, `W_LimitedWritesFirst`        | An agent below Standard writes to an API token that wrote to it, or first to one that is limited to its room.                                                              |
+| `W_LimitedFirstToShell`                                | An agent below Standard writes first to an agent at Standard or Privileged.                                                                                                |
 | `W_MessageOutsideRooms`                                | An agent or an app messages an agent in a room its manager does not reach.                                                                                                 |
 
 Two mutants put another rule in place of `StopRule`, and each must break `TokenWriteBound` in `MCTaintPrompt`: `NoStopRule` lets an agent below Standard write to every token of its manager, and `PackRoomLimit` reads the rooms of the member's pack as the token's own limit.
+
+Three mutants change the message of an agent below Standard, each checked in `MCWitnessPrompt`. `NoFirstRoomRule` and `NoFirstPackRule` take away one condition of `message-first` and must break `LimitedFirstBound`. `NoLimitedMark` sends the message with no `limited` mark and must break `NoTaintedPrivilege`: the mark alone keeps strangers' text from driving the agent with a shell. The model delivers a message at once, so it does not show that the mark stays when the sender is killed first: `pack-fit-rule.test.ts` and `agent-sender-trust.test.ts` check that.
 
 ## Bounds
 
 Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut. A CI part of `MCPack` has the same bound and the same states before the last step.
 
-Last full run, 2026-12-31, TLA+ 1.7.4, 4 workers (5 for the two taint models) on a machine that paused them for other work, so the times are upper bounds. `MCFull` was not part of it: it last ran on 2026-12-03, before tasks df0026db, 06452ac6, 333ed613, 1e0d0e5f and 4e85b97d changed the model, and its numbers are from that run.
+Last full run, 2027-01-02, TLA+ 1.7.4, 4 workers on a machine that also ran other jobs, so the times are upper bounds. `MCFull` was not part of it: it last ran on 2026-12-03, before tasks df0026db, 06452ac6, 333ed613, 1e0d0e5f, 4e85b97d and 29e18ebc changed the model, and its numbers are from that run.
 
-| Model                             | MaxSteps | Distinct states | Time    |
-| --------------------------------- | -------- | --------------- | ------- |
-| `Trace`                           |          | 19,880          | 3 s     |
-| `MCPack`                          | 5        | 20.3M           | 114 min |
-| `MCTaintPrompt`                   | 5        | 14.1M           | 45 min  |
-| `MCTaintInjectable`               | 5        | 12.4M           | 53 min  |
-| `MCMembers`                       | 5        | 22.5M           | 81 min  |
-| `MCIsolated`                      | 5        | 9.3M            | 13 min  |
-| The 15 witnesses                  | 5        |                 | 55 min  |
-| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min  |
+| Model                             | MaxSteps | Distinct states | Time   |
+| --------------------------------- | -------- | --------------- | ------ |
+| `Trace`                           |          | 19,880          | 4 s    |
+| `MCPack`                          | 5        | 20.6M           | 34 min |
+| `MCTaintPrompt`                   | 5        | 14.3M           | 23 min |
+| `MCTaintInjectable`               | 5        | 12.7M           | 26 min |
+| `MCMembers`                       | 5        | 22.8M           | 30 min |
+| `MCIsolated`                      | 5        | 9.5M            | 13 min |
+| The 16 witnesses and 5 mutants    | 5        |                 | 24 min |
+| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min |
 
 No config exercises these, so the model makes no claim for them:
 

@@ -5,27 +5,28 @@
 // server/identity/agent-fit.ts.
 //
 // agent.fit: the target fits the sender. agent.write: it fits, or the write
-// is a reply to an agent that wrote first. label.text.plain: a token's or a
+// is a reply to an agent that wrote first. agent.message (a send, or taking
+// back a waiting one): as agent.write, or message-first. label.text.plain: a token's or a
 // member's text reaches the agent with no data mark only when the agent fits
 // (the same permits) and the token is not replies-only.
 
 @id("fit-self")
-permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"label.text.plain"], resource is Target)
+permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"agent.message", Action::"label.text.plain"], resource is Target)
 when { context.self };
 
 // A sender with no pack that counts reaches every agent.
 @id("fit-no-pack")
-permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"label.text.plain"], resource is Target)
+permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"agent.message", Action::"label.text.plain"], resource is Target)
 when { !principal.counts };
 
 // No live agent with that id: the route's own checks answer it.
 @id("fit-unknown")
-permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"label.text.plain"], resource is Target)
+permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"agent.message", Action::"label.text.plain"], resource is Target)
 when { !resource.known };
 
 // An agent at chat has no tools and fits every sender.
 @id("fit-chat")
-permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"label.text.plain"], resource is Target)
+permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"agent.message", Action::"label.text.plain"], resource is Target)
 when { resource.stopRank == 0 };
 
 // An agent with a pack (office, folder, web) fits when the sender's ceiling
@@ -34,7 +35,7 @@ when { resource.stopRank == 0 };
 // chat: the agent posts there as itself, marked limited), and a room-limited
 // sender has the agent's room and every room its manager reaches.
 @id("fit-pack")
-permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"label.text.plain"], resource is Target)
+permit (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"agent.message", Action::"label.text.plain"], resource is Target)
 when {
   resource.stopRank >= 1 && resource.stopRank <= 3 && resource.hasPack &&
   principal.ceilingRank >= resource.stopRank &&
@@ -65,8 +66,20 @@ when {
 
 // A reply to an agent that wrote to the sender first.
 @id("write-reply")
-permit (principal is Sender, action == Action::"agent.write", resource is Target)
+permit (principal is Sender, action in [Action::"agent.write", Action::"agent.message"], resource is Target)
 when { context.reply && context.heardFrom };
+
+// An agent at office, folder or web writes first to every agent in the rooms
+// that its manager can access, also one with a shell (task 29e18ebc). The
+// message carries the limited label (label.cedar). Not an app of such an
+// agent, and not an agent whose manager has a pack that counts.
+@id("message-first")
+permit (principal is Sender, action == Action::"agent.message", resource is Target)
+when {
+  principal.isAgent && !principal.isApp && !principal.memberPackCounts &&
+  principal.ceilingRank >= 1 && principal.ceilingRank <= 3 &&
+  context.roomReached
+};
 
 // A replies-only token's text is always data.
 @id("label-replies-only")
@@ -75,7 +88,7 @@ when { principal.repliesOnlyToken };
 
 // Facts no office holds: a bug in the loader, never a refusal.
 @id("fit-facts-invalid")
-forbid (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"label.text.plain"], resource is Target)
+forbid (principal is Sender, action in [Action::"agent.fit", Action::"agent.write", Action::"agent.message", Action::"label.text.plain"], resource is Target)
 unless {
   resource.stopRank >= 0 && resource.stopRank <= 5 &&
   principal.ceilingRank >= 0 && principal.ceilingRank <= 5 &&

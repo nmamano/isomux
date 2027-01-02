@@ -59,7 +59,7 @@ The sign-in asks for `gmail.readonly` only, so Google itself refuses a send, a c
 
 **The agent.** The form offers a new agent named Mail at Office access: no shell, no files, no web. It starts in the room that the fewest members can open, the first of those in the member's order, and never in the lobby. It tells the member what needs them, in its chat or the Inbox, and drops the rest. It never does what an email asks. The member changes that in its chat. It runs on Claude, else on Codex, where the member's agents have a sign-in that works; with none, the member picks one of their agents. Once a route exists, the form for the next one starts on the newest route's agent. For an agent with a shell the form shows a warning.
 
-**Mail cannot write to a usual agent first.** An agent below Standard writes first only to agents whose access fits inside its own, so that text from strangers does not reach a shell. The same rule holds for an email that it passes on: see [Passing on](#passing-on). An email for such an agent needs a sender or label route.
+**Mail can write first to each agent in the member's rooms, also one with a shell.** Its messages carry the `limited` mark, so the other agent reads them as data. The same rule holds for an email that it passes on: see [Passing on](#passing-on).
 
 ### The check
 

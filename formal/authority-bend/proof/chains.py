@@ -45,7 +45,7 @@ CHAINS = {
     f"C.Core.msg_room({I}, t)",
     f"C.Core.msg_target_ok({I}, t)",
     f"C.Core.replies_ok({I}, heard)",
-    f"(C.Core.fits_agent({I}, t) || C.Core.heard_counts({I}, heard))",
+    f"((C.Core.fits_agent({I}, t) || C.Core.heard_counts({I}, heard)) || C.Core.messages_first({I}, t))",
     f"Bool.not(C.Core.is_self({I}, t))"]),
   "answer": (["asked"], lambda I: [
     f"(C.Ident.is_user({I}) || C.Ident.is_token({I}))",

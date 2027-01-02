@@ -16,3 +16,13 @@ when {
   !(principal.isAgent && (resource.stopRank == 2 || resource.stopRank == 3)) ||
   (context.reply && context.heardFrom)
 };
+permit (principal is Sender, action == Action::"agent.message", resource is Target)
+when {
+  context.self || !principal.counts || !resource.known ||
+  !(principal.isAgent && (resource.stopRank == 2 || resource.stopRank == 3)) ||
+  (context.reply && context.heardFrom) ||
+  // message-first
+  (principal.isAgent && !principal.isApp && !principal.memberPackCounts &&
+   principal.ceilingRank >= 1 && principal.ceilingRank <= 3 &&
+   context.roomReached)
+};

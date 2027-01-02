@@ -402,6 +402,23 @@ FitsAgent(i, b) ==
     IF ~PackSenderOn(i) \/ (i.kind = "agent" /\ i.id = b) THEN TRUE
     ELSE Fits(PackSender(i), agent[b].stop, agent[b].room, agent[b].mgr)
 
+\* The message-first rule (fit.cedar): an agent at office, folder or web
+\* writes first to every agent in the rooms its manager reaches, also one with
+\* a shell, while its manager has no pack that counts. check.sh replaces each
+\* of the two conditions to see its mutant caught.
+MemberPackCounts(m) == PackOn(m) /\ CountsForRule(PackAreas(member[m].pack))
+FirstPackRule(i) == ~MemberPackCounts(Root(i))
+FirstRoomRule(i, b) == agent[b].room \in ReachRooms(i)
+NoFirstPackRule(i) == TRUE
+NoFirstRoomRule(i, b) == TRUE
+FirstPackRead(i) == FirstPackRule(i)
+FirstRoomRead(i, b) == FirstRoomRule(i, b)
+MessagesFirst(i, b) ==
+    /\ i.kind = "agent"
+    /\ StopHasPack(agent[i.id].stop)
+    /\ FirstPackRead(i)
+    /\ FirstRoomRead(i, b)
+
 \* writesAsData: the server marks what this identity writes as data.
 WritesAsData(i) ==
     \/ i.kind = "agent" /\ BelowStandard(agent[i.id].stop)
@@ -469,10 +486,16 @@ WriteOrigin(i, it) ==
     IF i.kind = "agent" /\ BelowStandard(agent[i.id].stop) THEN "limited"
     ELSE it.origin
 
+\* The mark on a message of an agent below Standard; check.sh takes it away
+\* (NoLimitedMark) to see the mutant caught.
+LimitedMark(i, b) == "limited"
+NoLimitedMark(i, b) == IF agent[i.id].mgr = agent[b].mgr THEN "sameMgr" ELSE "otherAgent"
+LimitedMarkRead(i, b) == LimitedMark(i, b)
+
 \* The mark the receiving agent b sees on a message from i.
 MessageMark(i, b) ==
     CASE i.kind = "agent" ->
-           IF BelowStandard(agent[i.id].stop) THEN "limited"
+           IF BelowStandard(agent[i.id].stop) THEN LimitedMarkRead(i, b)
            ELSE IF agent[i.id].mgr = agent[b].mgr THEN "sameMgr" ELSE "otherAgent"
       [] i.kind = "app" -> "app"
       \* A member or token outside its pack's fit passes only as a reply, as
@@ -620,8 +643,8 @@ MsgCap(i) == CASE i.kind = "user"  -> "agent:converse"
                [] i.kind = "app"   -> "app:message"
                [] i.kind = "run"   -> "agent:send-as-cron"
 
-\* agents.sendMessage: the room of the agent, the fit or a reply, and the
-\* replies-only rule of executor.ts. `heard`: b wrote to the actor first.
+\* agents.sendMessage: the room of the agent, the fit, a reply or
+\* message-first, and the replies-only rule of executor.ts. `heard`: b wrote to the actor first.
 \* An agent messages any agent (messageSend: senderMustEqualTokenAgent). An
 \* app messages its target, or any agent while it has its owner agent's
 \* reach (apps.sendMessage). apps.sendMessage declares no token area, so
@@ -633,7 +656,7 @@ MayMessage(i, b, heard) ==
          [] i.kind = "app"   -> b = app[i.id].target \/ AppReach(i.id)
          [] OTHER            -> agent[b].room \in ReachRooms(i)
     /\ IF i.kind = "token" THEN (token[i.id].lim.replies => heard) ELSE TRUE
-    /\ FitsAgent(i, b) \/ heard
+    /\ FitsAgent(i, b) \/ heard \/ MessagesFirst(i, b)
 
 \* The whole server check of a message: not to itself (self_send), and
 \* MayMessage with heard read from wrote. Trace.tla calls it too.
@@ -898,6 +921,11 @@ TokenWriteBound(r) ==
     (r.op = "tokenWrite" /\ r.actorStop # None /\ BelowStandard(r.actorStop))
         => r.detail \in {"asked", "room"}
 
+\* A message of an agent below Standard to an agent that neither fits it nor
+\* wrote to it first goes only to a room its manager reaches, and never while
+\* its manager has a pack that counts (docs/security-audit.md 6.2a).
+LimitedFirstBound(r) == r.op = "message" => r.first # "beyond"
+
 \* A run of a schedule an agent made takes no step while that agent is live
 \* and below Standard: the job may not reach more than its maker
 \* (cron-agent-limits.ts).
@@ -928,6 +956,8 @@ Holds(n, r) ==
       [] n = "PackCeilingHolds"        -> PackCeilingHolds(r)
       [] n = "OnlyMembersSetAccess"    -> OnlyMembersSetAccess(r)
       [] n = "TokenWriteBound"         -> TokenWriteBound(r)
+      [] n = "LimitedFirstBound"       -> LimitedFirstBound(r)
+      [] n = "W_LimitedFirstToShell"   -> ~(r.op = "message" /\ r.first = "shell")
       [] n = "W_LimitedAnswersToken"   -> ~(LimitedTokenWrite(r) /\ r.detail = "asked")
       [] n = "W_LimitedWritesFirst"    -> ~(LimitedTokenWrite(r) /\ r.detail = "room")
       [] n = "W_LaunderedTaint"        -> ~(r.mark = "sys" /\ r.origin \in Untrusted)
@@ -952,7 +982,8 @@ Check(r) ==
            ELSE LET f == {n \in Checked : ~Holds(n, r)}
                 IN IF f = {} THEN bad ELSE [fails |-> f, step |-> r]
 
-RecordR(i, it, op, okRoot, okDriver, detail) ==
+\* first: LimitedFirst of a message, else None.
+RecordF(i, it, op, okRoot, okDriver, detail, first) ==
     Check([actor |-> i, root |-> Root(i), origin |-> it.origin, mark |-> it.mark, src |-> it.src,
              via |-> Via(it), op |-> op,
              okRoot |-> okRoot, okDriver |-> okDriver,
@@ -975,7 +1006,9 @@ RecordR(i, it, op, okRoot, okDriver, detail) ==
                             /\ BelowStandard(agent[sched[i.id].maker].stop),
              driverCeiling |-> DriverCeiling(it), kf |-> it.kf, fit |-> it.fit,
              actorOwner |-> i.kind = "user" /\ Owner(i.id),
-             detail |-> detail])
+             detail |-> detail, first |-> first])
+RecordR(i, it, op, okRoot, okDriver, detail) ==
+    RecordF(i, it, op, okRoot, okDriver, detail, None)
 Record(i, it, op, okRoot, okDriver) == RecordR(i, it, op, okRoot, okDriver, None)
 
 \* Run one guarded step for identity i acting for item it.
@@ -1061,6 +1094,16 @@ SetManager(i, it) ==
                      DriverOK(it, MaySetManager(User(it.origin), a, n)))
            /\ UNCHANGED <<token, shared, wrote>>
 
+\* What a message of an agent below Standard that neither fits nor replies is,
+\* from the facts themselves and not from the guard: "beyond" (outside its
+\* manager's rooms, or its manager has a pack: every pack of the configs
+\* counts), "shell" (to an agent with a shell) or "other"; else None.
+LimitedFirst(i, b, heard) ==
+    IF i.kind # "agent" THEN None
+    ELSE IF ~BelowStandard(agent[i.id].stop) \/ FitsAgent(i, b) \/ heard THEN None
+    ELSE IF agent[b].room \notin MemberRooms(Root(i)) \/ PackOn(Root(i)) THEN "beyond"
+    ELSE IF BelowStandard(agent[b].stop) THEN "other" ELSE "shell"
+
 Message(i, it) ==
     \E b \in {x \in Agents : agent[x].st = "live"} :
         LET heard == HeardFrom(i, b)
@@ -1071,10 +1114,11 @@ Message(i, it) ==
            /\ wrote' = wrote \cup (IF i.kind = "agent" THEN {<<i.id, Id("agent", b)>>}
                                     ELSE TokenWrote(i, b))
            \* A reply after the target wrote first is within every root's reach.
-           /\ RecordR(i, it, "message", MayMessage(User(Root(i)), b, heard),
+           /\ RecordF(i, it, "message", MayMessage(User(Root(i)), b, heard),
                       DriverOK(it, MayMessage(User(it.origin), b, heard)),
                       IF i.kind \in {"agent", "app"} /\ agent[b].room \notin ReachRooms(i)
-                      THEN "outsideRooms" ELSE None)
+                      THEN "outsideRooms" ELSE None,
+                      LimitedFirst(i, b, heard))
            /\ UNCHANGED <<member, token, app, sched, hook, shared>>
 
 \* An agent writes to its manager's API token inbox (apiTokenInbox.send), or
@@ -1283,7 +1327,7 @@ NoStep == [actor |-> Id(None, None), root |-> None, origin |-> None, mark |-> No
            via |-> FALSE,
            op |-> "env", okRoot |-> TRUE, okDriver |-> TRUE, crossMgr |-> FALSE,
            actorShell |-> FALSE, actorStop |-> None, rootHadShell |-> FALSE, rootPacked |-> FALSE,
-           driverHadShell |-> FALSE, driverPacked |-> FALSE, driverSharedShell |-> FALSE, ownChat |-> FALSE, deputyText |-> FALSE, makerBelow |-> FALSE, driverCeiling |-> "privileged", kf |-> FALSE, fit |-> FALSE, actorOwner |-> FALSE, detail |-> None]
+           driverHadShell |-> FALSE, driverPacked |-> FALSE, driverSharedShell |-> FALSE, ownChat |-> FALSE, deputyText |-> FALSE, makerBelow |-> FALSE, driverCeiling |-> "privileged", kf |-> FALSE, fit |-> FALSE, actorOwner |-> FALSE, detail |-> None, first |-> None]
 NoBad == [fails |-> {}, step |-> NoStep]
 
 \* A schedule fires: with a target agent its prompt reaches that agent;

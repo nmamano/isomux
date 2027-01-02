@@ -5,12 +5,11 @@
 // (core.ts agentSenderLabel). Since slice 2 they decide alone, in place of
 // agentSenderTrust of server/message-queue.ts. Ranks: 4 is standard.
 
-// No marker: a sender at Standard or above, or one with no live token
-// (killed, or gone before its scheduled message fired), as before the
-// policy core.
+// No marker: a sender at Standard or above. A killed sender has the stop it
+// had when it was killed (facts.ts agentSenderFacts).
 @id("label-plain")
 permit (principal is AgentSender, action == Action::"label.agent.plain", resource is Receiver)
-when { !principal.live || principal.stopRank >= 4 };
+when { principal.stopRank >= 4 };
 
 // Sender and receiver have the same manager.
 @id("label-same-manager")

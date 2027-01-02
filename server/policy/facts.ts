@@ -30,6 +30,7 @@ import type {
   Level,
   Levels,
   ManagerFacts,
+  MessageContext,
   PolicyRequest,
   ReceiverFacts,
   RouteFacts,
@@ -106,6 +107,8 @@ export function senderFacts(
   return {
     counts: sender !== null,
     isAgent: sender?.agent ?? false,
+    isApp: sender?.app ?? false,
+    memberPackCounts: sender?.memberPack ?? false,
     lv: levelsOf(sender?.areas),
     allRooms: sender?.rooms === undefined,
     rooms: [...(sender?.rooms ?? [])],
@@ -138,6 +141,19 @@ export function fitRequest(
   return { action, principal: sender, resource: target, context };
 }
 
+export function messageRequest(
+  sender: SenderFacts,
+  target: TargetFacts,
+  context: MessageContext,
+): PolicyRequest {
+  return {
+    action: "agent.message",
+    principal: sender,
+    resource: target,
+    context,
+  };
+}
+
 export function managerFacts(
   manager: Pick<UserRecord, "role" | "pack"> | null | undefined,
 ): ManagerFacts {
@@ -162,16 +178,18 @@ export function placeRequest(
 }
 
 // `token`: the sender's live agent token (getAgentTokenIdentity), or null.
+// `killed`: with no token, what a killed sender had (killedSenderIdentity).
 export function agentSenderFacts(
   token: {
     userId: string | null;
     privileged: boolean;
     access: AgentAccess;
   } | null,
+  killed: { access: AgentAccess } | null = null,
 ): AgentSenderFacts {
   return {
     live: token !== null,
-    stopRank: stopRank(token?.access ?? "standard"),
+    stopRank: stopRank(token?.access ?? killed?.access ?? "standard"),
     privileged: token?.privileged ?? false,
     manager: token?.userId ?? "",
   };

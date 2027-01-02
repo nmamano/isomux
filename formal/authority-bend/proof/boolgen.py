@@ -111,10 +111,16 @@ out.append(lemma("P.msg_shape", ["g", "r", "a", "mr"],
   Imp(g, Or(mr, And(a, Not(r))))))
 a0, a1, a2, a3, a4, hc, b1 = [v(n) for n in ["a0","a1","a2","a3","a4","hc","b1"]]
 T_ = K(True)
-out.append(lemma("P.msg_root", ["a0", "a1", "a2", "a3", "a4", "fa", "hc", "sf", "b1", "r", "far", "hd"],
-  [("hA", Imp(a1, b1)), ("hF", Imp(And(fa, Not(v("sf"))), far)), ("hH", Imp(hc, hd))],
-  Imp(And(And(And(And(And(And(And(a0, a1), a2), a3), a4), Or(fa, hc)), Not(v("sf"))), r),
-      And(And(And(And(And(And(T_, b1), r), T_), T_), Or(far, hd)), T_))))
+mf = v("mf")
+out.append(lemma("P.msg_root", ["a0", "a1", "a2", "a3", "a4", "fa", "hc", "mf", "sf", "b1", "r", "far", "hd"],
+  [("hA", Imp(a1, b1)), ("hF", Imp(And(fa, Not(v("sf"))), far)), ("hH", Imp(hc, hd)), ("hM", Imp(mf, far))],
+  Imp(And(And(And(And(And(And(And(a0, a1), a2), a3), a4), Or(Or(fa, hc), mf)), Not(v("sf"))), r),
+      And(And(And(And(And(And(T_, b1), r), T_), T_), Or(Or(far, hd), K(False))), T_))))
+# mf_shape: message-first asks that the root is no sender of the pack rule,
+# and then every agent fits the root
+hp, rc = v("hp"), v("rc")
+out.append(lemma("P.mf_shape", ["hp", "sor", "rc", "fr"], [],
+  Imp(And(And(hp, Not(sor)), rc), Or(Or(Not(sor), K(False)), fr))))
 out.append(lemma("P.self_or", ["x", "e"], [], Imp(x, Or(x, v("e")))))
 out.append(lemma("P.swap_t", ["c", "f"], [], Imp(And(c, v("f")), And(v("f"), K(True)))))
 if __name__ == "__main__":

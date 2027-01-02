@@ -2409,93 +2409,189 @@ def P.msg_shape(+g: Bool, +r: Bool, +a: Bool, +mr: Bool) ->
                 case True{}:
                   h1 => h2 => {==}
 
-def P.msg_root(+a0: Bool, +a1: Bool, +a2: Bool, +a3: Bool, +a4: Bool, +fa: Bool, +hc: Bool, +sf: Bool, +b1: Bool, +r: Bool, +far: Bool, +hd: Bool) ->
-  {C.Core.imp(a1, b1) == True{} : Bool} -> {C.Core.imp((fa && Bool.not(sf)), far) == True{} : Bool} -> {C.Core.imp(hc, hd) == True{} : Bool} -> {C.Core.imp((((((((a0 && a1) && a2) && a3) && a4) && (fa || hc)) && Bool.not(sf)) && r), ((((((True{} && b1) && r) && True{}) && True{}) && (far || hd)) && True{})) == True{} : Bool}:
+def P.msg_root(+a0: Bool, +a1: Bool, +a2: Bool, +a3: Bool, +a4: Bool, +fa: Bool, +hc: Bool, +mf: Bool, +sf: Bool, +b1: Bool, +r: Bool, +far: Bool, +hd: Bool) ->
+  {C.Core.imp(a1, b1) == True{} : Bool} -> {C.Core.imp((fa && Bool.not(sf)), far) == True{} : Bool} -> {C.Core.imp(hc, hd) == True{} : Bool} -> {C.Core.imp(mf, far) == True{} : Bool} -> {C.Core.imp((((((((a0 && a1) && a2) && a3) && a4) && ((fa || hc) || mf)) && Bool.not(sf)) && r), ((((((True{} && b1) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}:
   match a0:
     case False{}:
-      hA => hF => hH => {==}
+      hA => hF => hH => hM => {==}
     case True{}:
       match a1:
         case False{}:
-          hA => hF => hH => {==}
+          hA => hF => hH => hM => {==}
         case True{}:
           match a2:
             case False{}:
-              hA => hF => hH => {==}
+              hA => hF => hH => hM => {==}
             case True{}:
               match a3:
                 case False{}:
-                  hA => hF => hH => {==}
+                  hA => hF => hH => hM => {==}
                 case True{}:
                   match a4:
                     case False{}:
-                      hA => hF => hH => {==}
+                      hA => hF => hH => hM => {==}
                     case True{}:
                       match fa:
                         case False{}:
                           match hc:
                             case False{}:
-                              hA => hF => hH => {==}
-                            case True{}:
-                              match sf:
+                              match mf:
                                 case False{}:
-                                  match b1:
-                                    case False{}:
-                                      hA => hF => hH => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && (False{} || True{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && (far || hd)) && True{})) == True{} : Bool}, P.absurd(hA))
-                                    case True{}:
-                                      match r:
-                                        case False{}:
-                                          hA => hF => hH => {==}
-                                        case True{}:
-                                          match far:
-                                            case False{}:
-                                              match hd:
-                                                case False{}:
-                                                  hA => hF => hH => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && (False{} || True{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && (False{} || False{})) && True{})) == True{} : Bool}, P.absurd(hH))
-                                                case True{}:
-                                                  hA => hF => hH => {==}
-                                            case True{}:
-                                              hA => hF => hH => {==}
+                                  hA => hF => hH => hM => {==}
                                 case True{}:
-                                  hA => hF => hH => {==}
+                                  match sf:
+                                    case False{}:
+                                      match b1:
+                                        case False{}:
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || False{}) || True{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
+                                        case True{}:
+                                          match r:
+                                            case False{}:
+                                              hA => hF => hH => hM => {==}
+                                            case True{}:
+                                              match far:
+                                                case False{}:
+                                                  hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || False{}) || True{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hM))
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
+                            case True{}:
+                              match mf:
+                                case False{}:
+                                  match sf:
+                                    case False{}:
+                                      match b1:
+                                        case False{}:
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || True{}) || False{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
+                                        case True{}:
+                                          match r:
+                                            case False{}:
+                                              hA => hF => hH => hM => {==}
+                                            case True{}:
+                                              match far:
+                                                case False{}:
+                                                  match hd:
+                                                    case False{}:
+                                                      hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || True{}) || False{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || False{}) || False{})) && True{})) == True{} : Bool}, P.absurd(hH))
+                                                    case True{}:
+                                                      hA => hF => hH => hM => {==}
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
+                                case True{}:
+                                  match sf:
+                                    case False{}:
+                                      match b1:
+                                        case False{}:
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || True{}) || True{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
+                                        case True{}:
+                                          match r:
+                                            case False{}:
+                                              hA => hF => hH => hM => {==}
+                                            case True{}:
+                                              match far:
+                                                case False{}:
+                                                  hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || True{}) || True{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hM))
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
                         case True{}:
                           match hc:
                             case False{}:
-                              match sf:
+                              match mf:
                                 case False{}:
-                                  match b1:
+                                  match sf:
                                     case False{}:
-                                      hA => hF => hH => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && (True{} || False{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && (far || hd)) && True{})) == True{} : Bool}, P.absurd(hA))
-                                    case True{}:
-                                      match r:
+                                      match b1:
                                         case False{}:
-                                          hA => hF => hH => {==}
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || False{}) || False{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
                                         case True{}:
-                                          match far:
+                                          match r:
                                             case False{}:
-                                              hA => hF => hH => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && (True{} || False{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && (False{} || hd)) && True{})) == True{} : Bool}, P.absurd(hF))
+                                              hA => hF => hH => hM => {==}
                                             case True{}:
-                                              hA => hF => hH => {==}
+                                              match far:
+                                                case False{}:
+                                                  hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || False{}) || False{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hF))
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
                                 case True{}:
-                                  hA => hF => hH => {==}
+                                  match sf:
+                                    case False{}:
+                                      match b1:
+                                        case False{}:
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || False{}) || True{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
+                                        case True{}:
+                                          match r:
+                                            case False{}:
+                                              hA => hF => hH => hM => {==}
+                                            case True{}:
+                                              match far:
+                                                case False{}:
+                                                  hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || False{}) || True{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hF))
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
                             case True{}:
-                              match sf:
+                              match mf:
                                 case False{}:
-                                  match b1:
+                                  match sf:
                                     case False{}:
-                                      hA => hF => hH => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && (True{} || True{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && (far || hd)) && True{})) == True{} : Bool}, P.absurd(hA))
-                                    case True{}:
-                                      match r:
+                                      match b1:
                                         case False{}:
-                                          hA => hF => hH => {==}
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || True{}) || False{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
                                         case True{}:
-                                          match far:
+                                          match r:
                                             case False{}:
-                                              hA => hF => hH => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && (True{} || True{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && (False{} || hd)) && True{})) == True{} : Bool}, P.absurd(hF))
+                                              hA => hF => hH => hM => {==}
                                             case True{}:
-                                              hA => hF => hH => {==}
+                                              match far:
+                                                case False{}:
+                                                  hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || True{}) || False{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hF))
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
                                 case True{}:
-                                  hA => hF => hH => {==}
+                                  match sf:
+                                    case False{}:
+                                      match b1:
+                                        case False{}:
+                                          hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || True{}) || True{})) && Bool.not(False{})) && r), ((((((True{} && False{}) && r) && True{}) && True{}) && ((far || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hA))
+                                        case True{}:
+                                          match r:
+                                            case False{}:
+                                              hA => hF => hH => hM => {==}
+                                            case True{}:
+                                              match far:
+                                                case False{}:
+                                                  hA => hF => hH => hM => P.ex_falso({C.Core.imp((((((((True{} && True{}) && True{}) && True{}) && True{}) && ((True{} || True{}) || True{})) && Bool.not(False{})) && True{}), ((((((True{} && True{}) && True{}) && True{}) && True{}) && ((False{} || hd) || False{})) && True{})) == True{} : Bool}, P.absurd(hF))
+                                                case True{}:
+                                                  hA => hF => hH => hM => {==}
+                                    case True{}:
+                                      hA => hF => hH => hM => {==}
+
+def P.mf_shape(+hp: Bool, +sor: Bool, +rc: Bool, +fr: Bool) ->
+  {C.Core.imp(((hp && Bool.not(sor)) && rc), ((Bool.not(sor) || False{}) || fr)) == True{} : Bool}:
+  match hp:
+    case False{}:
+      {==}
+    case True{}:
+      match sor:
+        case False{}:
+          match rc:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+        case True{}:
+          {==}
 
 def P.self_or(+x: Bool, +e: Bool) ->
   {C.Core.imp(x, (x || e)) == True{} : Bool}:
@@ -3132,9 +3228,23 @@ def P.r1.instr_agent(+i: C.Ident, +t: C.Target) -> {Laws.Laws.wf(i) == True{} : 
   {C.Core.imp(C.Core.may_instr_agent(i, t), C.Core.may_instr_agent(C.Core.root(i), t)) == True{} : Bool}:
   hw => P.and_mono((((C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})) && C.Core.in_reach(i, C.Target.room(t))) && C.Core.fits_agent(i, t)), C.Core.reach_ok(i, t), (((C.Core.cap(C.Core.root(i), C.CAgentManage{}) && C.Core.area(C.Core.root(i), C.AAgentManagement{}, C.LWrite{})) && C.Core.in_reach(C.Core.root(i), C.Target.room(t))) && C.Core.fits_agent(C.Core.root(i), t)), C.Core.reach_ok(C.Core.root(i), t), P.capfa(((C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})) && C.Core.in_reach(i, C.Target.room(t))), C.Core.cap(i, C.CAgentManage{}), ((C.Core.cap(C.Core.root(i), C.CAgentManage{}) && C.Core.area(C.Core.root(i), C.AAgentManagement{}, C.LWrite{})) && C.Core.in_reach(C.Core.root(i), C.Target.room(t))), C.Core.fits_agent(i, t), C.Core.fits_agent(C.Core.root(i), t), P.imp_trans(((C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})) && C.Core.in_reach(i, C.Target.room(t))), (C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})), C.Core.cap(i, C.CAgentManage{}), P.proj_l((C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})), C.Core.in_reach(i, C.Target.room(t))), P.imp_trans((C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})), C.Core.cap(i, C.CAgentManage{}), C.Core.cap(i, C.CAgentManage{}), P.proj_l(C.Core.cap(i, C.CAgentManage{}), C.Core.area(i, C.AAgentManagement{}, C.LWrite{})), P.imp_refl(C.Core.cap(i, C.CAgentManage{})))), P.and_mono((C.Core.cap(i, C.CAgentManage{}) && C.Core.area(i, C.AAgentManagement{}, C.LWrite{})), C.Core.in_reach(i, C.Target.room(t)), (C.Core.cap(C.Core.root(i), C.CAgentManage{}) && C.Core.area(C.Core.root(i), C.AAgentManagement{}, C.LWrite{})), C.Core.in_reach(C.Core.root(i), C.Target.room(t)), P.and_mono(C.Core.cap(i, C.CAgentManage{}), C.Core.area(i, C.AAgentManagement{}, C.LWrite{}), C.Core.cap(C.Core.root(i), C.CAgentManage{}), C.Core.area(C.Core.root(i), C.AAgentManagement{}, C.LWrite{}), P.imp_true(C.Core.cap(i, C.CAgentManage{})), P.area_r(i, C.AAgentManagement{}, C.LWrite{})), P.reach_r(i, C.Target.room(t))), P.fa_r_cap(i, t, hw)), P.imp_refl(C.Core.reach_ok(i, t)))
 
+def P.mf_r(+i: C.Ident, +t: C.Target) ->
+  {C.Core.imp(C.Core.messages_first(i, t), C.Core.fits_agent(C.Core.root(i), t)) == True{} : Bool}:
+  match i:
+    case C.User{m}:
+      {==}
+    case C.Token{m, l}:
+      {==}
+    case C.Agent{m, id, st, ar}:
+      P.mf_shape(C.Core.has_pack(st), C.Core.sender_on(C.User{m}), C.Core.in_reach(C.Agent{m, id, st, ar}, C.Target.room(t)), C.Core.fits(C.User{m}, C.Target.stop(t), C.Target.room(t), C.Target.mgr(t)))
+    case C.AppToken{m, o, x}:
+      {==}
+    case C.Run{m, t2}:
+      {==}
+
 def P.r1.message(+i: C.Ident, +t: C.Target, +heard: Bool) ->
   {C.Core.imp(C.Core.may_message(i, t, heard), C.Core.may_message(C.Core.root(i), t, heard) || ((C.Ident.is_agent(i) || C.Ident.is_app(i)) && Bool.not(C.Core.in_reach(C.Core.root(i), C.Target.room(t))))) == True{} : Bool}:
-  P.msg_shape(C.Core.may_message(i, t, heard), C.Core.in_reach(C.Core.root(i), C.Target.room(t)), (C.Ident.is_agent(i) || C.Ident.is_app(i)), C.Core.may_message(C.Core.root(i), t, heard), P.imp_trans(C.Core.may_message(i, t, heard), C.Core.msg_room(i, t), C.Core.in_reach(C.Core.root(i), C.Target.room(t)) || (C.Ident.is_agent(i) || C.Ident.is_app(i)), P.imp_trans(((((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && (C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard))) && Bool.not(C.Core.is_self(i, t))), (((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && (C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard))), C.Core.msg_room(i, t), P.proj_l((((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && (C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard))), Bool.not(C.Core.is_self(i, t))), P.imp_trans((((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && (C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard))), ((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)), C.Core.msg_room(i, t), P.proj_l(((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)), (C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard))), P.imp_trans(((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)), (((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)), C.Core.msg_room(i, t), P.proj_l((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)), C.Core.replies_ok(i, heard)), P.imp_trans((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)), ((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)), C.Core.msg_room(i, t), P.proj_l(((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)), C.Core.msg_target_ok(i, t)), P.proj_r((C.Core.msg_cap(i) && C.Core.msg_area(i)), C.Core.msg_room(i, t)))))), P.msg_room_r(i, t)), P.msg_root(C.Core.msg_cap(i), C.Core.msg_area(i), C.Core.msg_room(i, t), C.Core.msg_target_ok(i, t), C.Core.replies_ok(i, heard), C.Core.fits_agent(i, t), C.Core.heard_counts(i, heard), C.Core.is_self(i, t), C.Core.area(C.Core.root(i), C.AAgents{}, C.LWrite{}), C.Core.in_reach(C.Core.root(i), C.Target.room(t)), C.Core.fits_agent(C.Core.root(i), t), heard, P.msg_area_r(i), P.fa_mono(i, t), P.heard_r(i, heard)))
+  P.msg_shape(C.Core.may_message(i, t, heard), C.Core.in_reach(C.Core.root(i), C.Target.room(t)), (C.Ident.is_agent(i) || C.Ident.is_app(i)), C.Core.may_message(C.Core.root(i), t, heard), P.imp_trans(C.Core.may_message(i, t, heard), C.Core.msg_room(i, t), C.Core.in_reach(C.Core.root(i), C.Target.room(t)) || (C.Ident.is_agent(i) || C.Ident.is_app(i)), P.imp_trans(((((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && ((C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard)) || C.Core.messages_first(i, t))) && Bool.not(C.Core.is_self(i, t))), (((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && ((C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard)) || C.Core.messages_first(i, t))), C.Core.msg_room(i, t), P.proj_l((((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && ((C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard)) || C.Core.messages_first(i, t))), Bool.not(C.Core.is_self(i, t))), P.imp_trans((((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)) && ((C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard)) || C.Core.messages_first(i, t))), ((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)), C.Core.msg_room(i, t), P.proj_l(((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)), ((C.Core.fits_agent(i, t) || C.Core.heard_counts(i, heard)) || C.Core.messages_first(i, t))), P.imp_trans(((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)) && C.Core.replies_ok(i, heard)), (((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)), C.Core.msg_room(i, t), P.proj_l((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)), C.Core.replies_ok(i, heard)), P.imp_trans((((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)) && C.Core.msg_target_ok(i, t)), ((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)), C.Core.msg_room(i, t), P.proj_l(((C.Core.msg_cap(i) && C.Core.msg_area(i)) && C.Core.msg_room(i, t)), C.Core.msg_target_ok(i, t)), P.proj_r((C.Core.msg_cap(i) && C.Core.msg_area(i)), C.Core.msg_room(i, t)))))), P.msg_room_r(i, t)), P.msg_root(C.Core.msg_cap(i), C.Core.msg_area(i), C.Core.msg_room(i, t), C.Core.msg_target_ok(i, t), C.Core.replies_ok(i, heard), C.Core.fits_agent(i, t), C.Core.heard_counts(i, heard), C.Core.messages_first(i, t), C.Core.is_self(i, t), C.Core.area(C.Core.root(i), C.AAgents{}, C.LWrite{}), C.Core.in_reach(C.Core.root(i), C.Target.room(t)), C.Core.fits_agent(C.Core.root(i), t), heard, P.msg_area_r(i), P.fa_mono(i, t), P.heard_r(i, heard), P.mf_r(i, t)))
 
 def P.r1.kill(+i: C.Ident, +t: C.Target) -> {Laws.Laws.wf(i) == True{} : Bool} ->
   {C.Core.imp(C.Core.may_kill(i, t), C.Core.may_kill(C.Core.root(i), t)) == True{} : Bool}:
@@ -3222,6 +3332,10 @@ def Laws.witness_agent():
 def Laws.witness_run():
   (C.Run{Laws.Laws.packed_member(), True{}},
    (C.Message{P.target(Laws.Laws.packed_member()), False{}}, {==}))
+
+def Laws.witness_limited_first():
+  (C.Agent{P.plain(), 5n, C.SOffice{}, 7n},
+   (C.Message{C.Target{9n, C.SStandard{}, 7n, P.plain(), None{}}, False{}}, {==}))
 
 def Laws.witness_app():
   (C.AppToken{P.plain(), Some{4n}, Some{C.SStandard{}}}, (C.RegisterApp{}, {==}))

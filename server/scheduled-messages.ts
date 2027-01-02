@@ -517,13 +517,14 @@ export function createScheduledMessageManager(
           removeAndPersistBestEffort(entry);
           continue;
         }
-        // The receiver no longer fits the sender's pack (it moved up since the
-        // schedule): a retry would only be refused again.
+        // The message rule no longer lets the sender write to the receiver (it
+        // moved up, or to another room, since the schedule): a retry would
+        // only be refused again.
         if (result.status === 403) {
           removeAndPersistBestEffort(entry);
           notify(
             entry.senderAgentId,
-            `Scheduled message ${entry.id} to agent ${entry.receiverAgentId} was dropped: the recipient's access no longer fits inside yours.`,
+            `Scheduled message ${entry.id} to agent ${entry.receiverAgentId} was dropped: you can no longer write to the recipient first.`,
           );
           continue;
         }

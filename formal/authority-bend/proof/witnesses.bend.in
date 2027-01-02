@@ -31,6 +31,10 @@ def Laws.witness_run():
   (C.Run{Laws.Laws.packed_member(), True{}},
    (C.Message{P.target(Laws.Laws.packed_member()), False{}}, {==}))
 
+def Laws.witness_limited_first():
+  (C.Agent{P.plain(), 5n, C.SOffice{}, 7n},
+   (C.Message{C.Target{9n, C.SStandard{}, 7n, P.plain(), None{}}, False{}}, {==}))
+
 def Laws.witness_app():
   (C.AppToken{P.plain(), Some{4n}, Some{C.SStandard{}}}, (C.RegisterApp{}, {==}))
 

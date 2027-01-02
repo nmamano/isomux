@@ -77,6 +77,14 @@ def Laws.is_message(+s: C.Step) -> Bool:
     case _:
       False{}
 
+# A message that is no reply, to an agent at Standard or above.
+def Laws.is_first_to_shell(+s: C.Step) -> Bool:
+  match s:
+    case C.Message{t, heard}:
+      Bool.not(heard) && Bool.not(C.Core.below(C.Target.stop(t)))
+    case _:
+      False{}
+
 def Laws.is_task(+s: C.Step) -> Bool:
   match s:
     case C.Task{sc}:
@@ -212,6 +220,15 @@ law witness_app:
   exs s: C.Step
   {C.Ident.is_app(i) && Bool.not(C.Member.is_owner(C.Ident.member(i)))
      && Laws.is_register_app(s) && Laws.witness(i, s) == True{} : Bool}
+
+# LAW: an agent below Standard writes first to an agent with a shell, as its
+# member's session may too, and the text carries a data mark
+law witness_limited_first:
+  exs i: C.Ident
+  exs s: C.Step
+  {Laws.limited_write(i, s) && Laws.is_first_to_shell(s)
+     && Laws.witness(i, s)
+     && Bool.not(C.Mark.trusted(C.Core.mark(i, s))) == True{} : Bool}
 
 # Each conjunct of wf is needed: without it, an identity escalates.
 def Laws.escalates(+i: C.Ident, +s: C.Step) -> Bool:

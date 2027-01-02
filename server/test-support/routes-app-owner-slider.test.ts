@@ -326,7 +326,7 @@ describe("over HTTP: an app whose owner agent moves below Standard", () => {
     expect((await restart()).status).toBe(200);
   });
 
-  it("names a target only where the owner agent's own send reaches", async () => {
+  it("names a target only where the owner agent's access reaches, and has no right to write first", async () => {
     const srv = await startTestServer();
     server = srv;
     const { owner, appToken } = await seed(srv, "dispatch");
@@ -335,8 +335,9 @@ describe("over HTTP: an app whose owner agent moves below Standard", () => {
     await moveTo(srv, officePeer.id, "office");
 
     // Owner at Office: the office grant has agents write, and the pack rule
-    // lets it write only to agents that fit inside it - an agent at Office
-    // does, an agent at Standard (a shell) does not.
+    // lets the app write only to agents that fit inside it - an agent at
+    // Office does, an agent at Standard (a shell) does not. The agent itself
+    // may write to that one first (pack-fit-rule.test.ts).
     await moveTo(srv, owner.id, "office");
     expect((await sendTo(srv, appToken, officePeer.id, "fits")).status).toBe(
       200,

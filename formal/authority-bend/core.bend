@@ -1326,16 +1326,28 @@ def Core.heard_counts(+i: Ident, +heard: Bool) -> Bool:
     case _:
       False{}
 
+# message-first (fit.cedar): an agent at office, folder or web writes first
+# to every agent in its manager's rooms, while the manager has no pack that
+# counts (the manager's own session is then no sender of the pack rule).
+def Core.messages_first(+i: Ident, +t: Target) -> Bool:
+  match i:
+    case Agent{m, id, s, r}:
+      (Core.has_pack(s) && Bool.not(Core.sender_on(User{m})))
+        && Core.in_reach(Agent{m, id, s, r}, Target.room(t))
+    case _:
+      False{}
+
 # agents.sendMessage, and apps.sendMessage for an app: the scope's
 # capability, the area, the room, the replies-only rule (executor.ts), the
-# fit or a reply. An agent does not message itself.
+# fit, a reply or message-first. An agent does not message itself.
 def Core.may_message(+i: Ident, +t: Target, +heard: Bool) -> Bool:
   Core.msg_cap(i)
     && Core.msg_area(i)
     && Core.msg_room(i, t)
     && Core.msg_target_ok(i, t)
     && Core.replies_ok(i, heard)
-    && (Core.fits_agent(i, t) || Core.heard_counts(i, heard))
+    && ((Core.fits_agent(i, t) || Core.heard_counts(i, heard))
+      || Core.messages_first(i, t))
     && Bool.not(Core.is_self(i, t))
 
 # asks.reply: cap(["agent:converse", "api:send-message"], memberScope), a

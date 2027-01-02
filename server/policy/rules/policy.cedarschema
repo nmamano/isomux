@@ -34,10 +34,12 @@ action "route.call" appliesTo {
 };
 action "route.area" appliesTo { principal: Caller, resource: Route, context: {} };
 
-// agent.fit, agent.write, label.text.plain
+// agent.fit, agent.write, agent.message, label.text.plain
 entity Sender = {
   counts: Bool,
   isAgent: Bool,
+  isApp: Bool,
+  memberPackCounts: Bool,
   lv: Levels,
   allRooms: Bool,
   rooms: Set<String>,
@@ -58,6 +60,11 @@ action "agent.fit", "agent.write", "label.text.plain" appliesTo {
   principal: Sender,
   resource: Target,
   context: { self: Bool, reply: Bool, heardFrom: Bool },
+};
+action "agent.message" appliesTo {
+  principal: Sender,
+  resource: Target,
+  context: { self: Bool, reply: Bool, heardFrom: Bool, roomReached: Bool },
 };
 
 // agent.place

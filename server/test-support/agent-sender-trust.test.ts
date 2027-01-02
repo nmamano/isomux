@@ -285,9 +285,7 @@ describe("the label marker comes from the tokens at delivery", () => {
   });
 
   // Task e77304b1: an agent below Standard reads text from strangers and
-  // carries no trust, whoever its manager is. "limited" is the marker. Task
-  // 134b8f77: it stays on a message to a receiver that fits inside the
-  // sender's grant, the only receiver the pack rule lets it reach.
+  // carries no trust, whoever its manager is. "limited" is the marker.
   it('a sender below Standard gets "limited" and never "same manager"', async () => {
     const fake = fakeBackend();
     const mgr = makeManager(fake);
@@ -375,6 +373,31 @@ describe("the label marker comes from the tokens at delivery", () => {
       },
     );
     expect(labels(text).map((l) => l.marker)).toEqual([NONE]);
+  });
+
+  // Task 29e18ebc: the marker is what tells a receiver with a shell that the
+  // text may come from strangers, so a kill does not take it off.
+  it('a sender below Standard that is killed while its message waits keeps "limited"', async () => {
+    const fake = fakeBackend();
+    const mgr = makeManager(fake);
+    const morgan = createMember("Morgan", { role: "owner" });
+    if (!morgan.ok) throw new Error(morgan.error);
+    const recv = await spawnAs(mgr, "Receiver", morgan.user.id);
+    const sender = await spawnAs(mgr, "Triage", morgan.user.id);
+    expect(await mgr.setAccess(sender.id, { access: "office" })).toMatchObject({
+      access: "office",
+    });
+    const text = await deliver(
+      mgr,
+      fake,
+      recv.id,
+      [{ sender: senderOf(mgr, sender.id), text: "sent before the kill" }],
+      async () => {
+        await mgr.kill(sender.id);
+        expect(mgr.getAgentDisplay(sender.id)).toBeNull();
+      },
+    );
+    expect(labels(text).map((l) => l.marker)).toEqual([", limited"]);
   });
 
   it("a scheduled message carries the marker, and the scheduled note after it", async () => {

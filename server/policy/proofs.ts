@@ -19,6 +19,11 @@ export interface PropertyCheck {
   task?: string;
 }
 
+const REPLY_ESCAPE: Partial<Record<PolicyAction, string>> = {
+  "agent.write": " (except as a reply)",
+  "agent.message": " (except as a reply, or by message-first)",
+};
+
 export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
   {
     name: "route.call: replies-only reaches an agent only as a reply",
@@ -33,7 +38,9 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     expect: "holds",
   },
   // The pack rule's arms, for each action that shares its permits: a write
-  // may still pass as a reply; the text label has no such escape.
+  // may still pass as a reply, and a message also as the first one of an
+  // agent below Standard in its manager's rooms; the text label has no such
+  // escape.
   ...(
     [
       ["fit-ceiling.cedar", "no agent above the sender's ceiling"],
@@ -47,14 +54,14 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
       ],
     ] as const
   ).flatMap(([property, what]) =>
-    (["agent.fit", "agent.write", "label.text.plain"] as const).map(
-      (action): PropertyCheck => ({
-        name: `${action}: ${what}${action === "agent.write" ? " (except as a reply)" : ""}`,
-        action,
-        property,
-        expect: "holds",
-      }),
-    ),
+    (
+      ["agent.fit", "agent.write", "agent.message", "label.text.plain"] as const
+    ).map((action): PropertyCheck => ({
+      name: `${action}: ${what}${REPLY_ESCAPE[action] ?? ""}`,
+      action,
+      property,
+      expect: "holds",
+    })),
   ),
   {
     name: "agent.place: at or below the manager's ceiling",
@@ -69,7 +76,7 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
       "label.agent.plain",
     ] as const
   ).map((action): PropertyCheck => ({
-    name: `${action}: never for a live agent below Standard`,
+    name: `${action}: never for an agent below Standard`,
     action,
     property: "label-limited.cedar",
     expect: "holds",

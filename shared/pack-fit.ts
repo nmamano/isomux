@@ -1,5 +1,7 @@
 // The messaging rule of permission packs (task 134b8f77): a sender with a
-// pack writes only to agents whose access fits inside that pack.
+// pack writes only to agents whose access fits inside that pack. An agent
+// below Standard may also write first in its manager's rooms (message-first in
+// server/policy/rules/fit.cedar).
 
 import { grantAt, stopIncludes, type AgentAccess } from "./agent-access.ts";
 import {
@@ -66,6 +68,12 @@ export interface PackSender {
   // let no other agent's folder overlap it: every other agent at folder or
   // web reads files it cannot.
   agent: boolean;
+  // An app of an agent: it writes as that agent, but has no right to write
+  // first that the pack does not give.
+  app: boolean;
+  // The member behind the sender has a permission pack that counts
+  // (packCountsForRule).
+  memberPack: boolean;
   areas: ApiTokenAreaLevels;
   rooms?: readonly string[];
   ceiling: AgentAccess;

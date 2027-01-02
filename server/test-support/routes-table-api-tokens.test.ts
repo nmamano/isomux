@@ -599,11 +599,19 @@ describe("route table: API token areas", () => {
       "agents.cancelQueued",
       "agents.cancelScheduledMessage",
     ]) {
-      expect({ opId, fit: AGENT_WRITE_FIT_TABLE[opId] }).toEqual({
+      expect({ opId, fit: AGENT_WRITE_FIT_TABLE[opId] }).toMatchObject({
         opId,
         fit: { kind: "param", name: "id" },
       });
     }
+    // Only a send and taking it back have the right of an agent below Standard
+    // to write first (task 29e18ebc).
+    expect(
+      Object.entries(AGENT_WRITE_FIT_TABLE)
+        .filter(([, fit]) => "message" in fit)
+        .map(([opId]) => opId)
+        .sort(),
+    ).toEqual(["agents.cancelQueued", "agents.sendMessage"]);
     for (const opId of ["agents.spawn", "agents.revive"]) {
       expect({ opId, kind: AGENT_WRITE_FIT_TABLE[opId]?.kind }).toEqual({
         opId,

@@ -47,12 +47,16 @@ export interface RouteFacts {
   reply: boolean;
 }
 
-// agent.fit, agent.write and label.text.plain: the sender side of the pack
-// rule (shared/pack-fit.ts PackSender).
+// agent.fit, agent.write, agent.message and label.text.plain: the sender side
+// of the pack rule (shared/pack-fit.ts PackSender).
 export interface SenderFacts {
   // packSenderOf / agentPackSender gave a sender (a pack that counts).
   counts: boolean;
   isAgent: boolean;
+  // An app that writes as its owner agent (isAgent is true too).
+  isApp: boolean;
+  // The manager or member behind the sender has a permission pack that counts.
+  memberPackCounts: boolean;
   lv: Levels;
   // No rooms limit.
   allRooms: boolean;
@@ -84,6 +88,11 @@ export interface FitContext {
   // The target wrote to the sender first.
   heardFrom: boolean;
 }
+// agent.message: a send, or taking back a waiting one.
+export interface MessageContext extends FitContext {
+  // The member behind the sender reaches the target's room now.
+  roomReached: boolean;
+}
 
 // agent.place: the agent's manager and the stop the agent would sit at.
 export interface ManagerFacts {
@@ -95,11 +104,12 @@ export interface PlacementFacts {
   stopRank: number;
 }
 
-// label.agent.*: the sending agent's live token, and the receiver.
+// label.agent.*: the sending agent, and the receiver.
 export interface AgentSenderFacts {
   // The sender has a live token (false: killed, or gone before its
   // scheduled message fired).
   live: boolean;
+  // Of a killed sender, the stop it had when it was killed.
   stopRank: number;
   privileged: boolean;
   // The token's manager user id, "" for none.
@@ -811,6 +821,12 @@ export type PolicyRequest =
       context: FitContext;
     }
   | {
+      action: "agent.message";
+      principal: SenderFacts;
+      resource: TargetFacts;
+      context: MessageContext;
+    }
+  | {
       action: "agent.place";
       principal: ManagerFacts;
       resource: PlacementFacts;
@@ -1034,6 +1050,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "route.area",
   "agent.fit",
   "agent.write",
+  "agent.message",
   "label.text.plain",
   "agent.place",
   ...AGENT_LABEL_ACTIONS,
@@ -1083,6 +1100,7 @@ export const ACTION_TYPES: Readonly<
   "route.area": { principal: "Caller", resource: "Route" },
   "agent.fit": { principal: "Sender", resource: "Target" },
   "agent.write": { principal: "Sender", resource: "Target" },
+  "agent.message": { principal: "Sender", resource: "Target" },
   "label.text.plain": { principal: "Sender", resource: "Target" },
   "agent.place": { principal: "Manager", resource: "Placement" },
   "label.agent.sameManagerPrivileged": {
@@ -1156,6 +1174,7 @@ export const POLICY_IDS = {
   fitUnknown: "fit-unknown",
   fitChat: "fit-chat",
   fitPack: "fit-pack",
+  messageFirst: "message-first",
   writeReply: "write-reply",
   labelRepliesOnly: "label-replies-only",
   fitFactsInvalid: "fit-facts-invalid",

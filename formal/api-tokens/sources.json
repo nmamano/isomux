@@ -61,7 +61,7 @@
     {
       "path": "server/identity/agent-fit.ts",
       "symbols": {
-        "packSenderOf": "c1da47fc8c5799567d15fbdcdb7d60fd1fcbdc4c6a08c50a00def37ba3473460",
+        "packSenderOf": "faf2e07865d28fd18ffa78ded862616a6fc264ff43a508cd595b09e450600ff3",
         "textIsPlain": "7206d1cc89ac2bec92fad397f6e37ed7b89946a5ab4c235c9dfe4e0f887d77e4"
       }
     },
@@ -111,7 +111,7 @@
     },
     {
       "path": "server/policy/rules/fit.cedar",
-      "file": "fdca61f4c522078bd335befa977d72a6b12461a244b6ff20243aa374727d62cf"
+      "file": "592068e4edbf7176f988369c70ae6d4090b575ac8214d181f4a79e666c11febf"
     },
     {
       "path": "server/policy/rules/inbox.cedar",

@@ -602,20 +602,7 @@ describe("gmail: an agent's answer through the office", () => {
       { bearer },
       { messageId: mail.id, agentId: o.helper.id },
     );
-    // Helper is Standard, and Mail may not write to it first.
-    expect(passed.status).toBe(403);
-    await o.srv.agentManager.setAccess(o.helper.id, grantAt("office"));
-    expect(
-      (
-        await call(
-          o.srv,
-          "POST",
-          `/api/messaging/routes/${route.id}/pass-on`,
-          { bearer },
-          { messageId: mail.id, agentId: o.helper.id },
-        )
-      ).status,
-    ).toBeLessThan(300);
+    expect(passed.status).toBe(200);
 
     const listed = await call(o.srv, "GET", "/api/messaging/routes", {
       bearer,

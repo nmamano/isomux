@@ -23,13 +23,13 @@ FIRE_DEDUPE_KEY == "entryId"
 \* a restart loaded it again) answers 404, as for a fired entry.
 CANCEL_DELIVERED == "notFound"
 \* The enqueue results of a scheduled message: what the tick does on each.
-\* 403: the receiver does not fit the sender's pack; 404: no receiver;
+\* 403: the message rule (agent.message of fit.cedar) refuses; 404: no receiver;
 \* 409: the receiver is stopped; 429: its queue is full.
 \* 500: the queue could not save the item (also every enqueue after the
 \* queue stopped saving, at shutdown). A usage cap refusal is a 429.
 DROP_STATUSES == {403, 404}
 RETRY_STATUSES == {409, 429, 500}
-\* The pack fit rule holds a killed sender to its settings when it was
+\* The message rule holds a killed sender to its settings when it was
 \* killed and its member's pack now (message-queue.ts agentSendDoesNotFit,
 \* task 9bfc25df).
 KILLED_SENDER_PACK == "killTime"
@@ -99,8 +99,11 @@ VARIABLES
     unfitKilled, \* the same, s killed
     leapt,       \* a copy reached r while an earlier due entry waited
     recv,        \* r: "live" | "stopped" | "full" | "gone"
-    fits,        \* r fits inside s's pack
-    packed,      \* s's member has a permission pack
+    fits,        \* the message rule lets s write to r: r fits inside s's
+                 \* pack, or s may write first (s is below Standard, its
+                 \* manager has no pack and reaches the room of r)
+    packed,      \* the rule holds for s: its member has a permission pack, or
+                 \* s is below Standard
     senderLive,  \* s is not killed
     switchOn,    \* the office switch of the resume after a usage limit
     resDisk,     \* r's limitResumeAt in agents.json: <<arm, due>> or <<0, 0>>
@@ -286,7 +289,7 @@ RemoveSaved(e) ==
 
 \* enqueueMessage's answers for an agent sender, in its order: no
 \* receiver (404), the key already kept (208 here: ok, deduped), stopped
-\* (409), queue full (429), the pack fit (403).
+\* (409), queue full (429), the message rule (403).
 Deduped(e) == e \in qkeys /\ ~Bug("noDedupeKey")
 FitsNow ==
   \/ ~packed

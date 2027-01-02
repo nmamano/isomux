@@ -10,7 +10,7 @@
     },
     {
       "path": "shared/pack-fit.ts",
-      "file": "ac1018eeee7e7b7d82806f6ab1cf7a67a65c87e43f2b9e76a3140e4129128b9e"
+      "file": "59012eb54687cb3d1afb2e16090645ef092348969177ac0ad1b6cd25ba3476a1"
     },
     {
       "path": "server/identity/index.ts",
@@ -41,14 +41,14 @@
     {
       "path": "server/identity/agent-fit.ts",
       "symbols": {
-        "AGENT_WRITE_FIT_TABLE": "acdc96888a01ad7ba2622af41f4b81caf002dba76c60057423590575092b495e",
+        "AGENT_WRITE_FIT_TABLE": "82af986a12b5435ddf691863172ee3df601f924ee0e1a7eeb78c4192857a232b",
         "FILE_FIT": "c31f591a4f45ff50052acb6c581ab43d563cdd9700897efd741e37beb74b85e7",
         "writesAsData": "5e9529ef0a963feec320089141e9776bc8ba5867d4c94839b29f33592eac0b65",
         "runMessageIsData": "126f859dcbc5440ed352c059bcca3b4c837e4aa1d3585c4eba11fcaedb680441",
         "writerOf": "1e9584bfaac0021c31d67af0635e8bc0045068d7994b33a8b2479eb327c7b45c",
-        "packSenderOf": "c1da47fc8c5799567d15fbdcdb7d60fd1fcbdc4c6a08c50a00def37ba3473460",
+        "packSenderOf": "faf2e07865d28fd18ffa78ded862616a6fc264ff43a508cd595b09e450600ff3",
         "bothRooms": "90cf4c51bc5897b158151f6715b207df5ca5a98b46fd656a3ed4621033f2999d",
-        "agentPackSender": "d0b363ce83eefc0eb2a6350252bb620cd9ec23d5a171b17538452f10f8ca1ba4",
+        "agentPackSender": "2ffc21e06b7a31e1f971f4de7717831c6daf3617d2c7d13b7ec2e671dd781bac",
         "fitFacts": "b9215629e31904628bf8baa22e078442ee6a58a4fa62e4d2f046c4fc42a22b69",
         "identityFitsAgent": "27934fdbebfa458718e8c4c2e60d6251f933a1dab19bace95e80c5f17b8914b9",
         "textIsPlain": "7206d1cc89ac2bec92fad397f6e37ed7b89946a5ab4c235c9dfe4e0f887d77e4",
@@ -57,7 +57,7 @@
         "withManagerRooms": "75bf60638d9006385161f5583d2197a37160ca3a6082980b35b88dab5725752c",
         "agentStopRefusal": "e6fffc6caac1ffd5960718553fca4308146262d7223d32b35fe2bef7c78a9dd6",
         "ceilingRefusal": "1c43e676d4dcd3f5086337542071adfd4e40a008fad63ffc33103759ee440fce",
-        "agentWriteRefusal": "b3f299c2625262805d7204645a8a7171d091c6dd19125ec54ba206469a9a1694"
+        "agentWriteRefusal": "d5f047b095c32e7dad2375ae9d8bd4fd77cfb07a27f8933465b2d0ea3b75b690"
       }
     },
     {

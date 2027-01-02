@@ -202,6 +202,9 @@ describe("the refusal of a send to an agent that does not fit", () => {
   const deps = {
     agentFitTarget: () => ({ ...grantAt("standard"), roomId: "r1" }),
     apiTokenHeardFrom: () => false,
+    // A room that the sender's member does not reach.
+    roomIdForAgent: () => "r1",
+    hasRoomAccess: () => false,
   } as unknown as GuardDeps;
   const refusal = (identity: Identity, opId = "agents.sendMessage") =>
     agentWriteRefusal(

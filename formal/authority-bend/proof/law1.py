@@ -404,14 +404,30 @@ out.append(f'''def P.r1.instr_agent(+i: C.Ident, +t: C.Target) -> {{Laws.Laws.wf
   {EQ(IMP("C.Core.may_instr_agent(i, t)", "C.Core.may_instr_agent(C.Core.root(i), t)"))}:
   hw => P.and_mono({prefix(ci, 4)}, {ci[4]}, {prefix(cr, 4)}, {cr[4]}, {cf}, P.imp_refl({ci[4]}))
 ''')
+def mf_goal(I): return EQ(IMP(f"C.Core.messages_first({I}, t)", f"C.Core.fits_agent(C.Core.root({I}), t)"))
+AGI = "C.Agent{m, id, st, ar}"
+out.append(f'''def P.mf_r(+i: C.Ident, +t: C.Target) ->
+  {mf_goal("i")}:
+  match i:
+    case C.User{{m}}:
+      {{==}}
+    case C.Token{{m, l}}:
+      {{==}}
+    case {AGI}:
+      P.mf_shape(C.Core.has_pack(st), C.Core.sender_on(C.User{{m}}), C.Core.in_reach({AGI}, C.Target.room(t)), C.Core.fits(C.User{{m}}, C.Target.stop(t), C.Target.room(t), C.Target.mgr(t)))
+    case C.AppToken{{m, o, x}}:
+      {{==}}
+    case C.Run{{m, t2}}:
+      {{==}}
+''')
 ci = CHAINS["message"][1]("i")
 G = "C.Core.may_message(i, t, heard)"
 RR = "C.Core.in_reach(C.Core.root(i), C.Target.room(t))"
 AA = "(C.Ident.is_agent(i) || C.Ident.is_app(i))"
 MR = "C.Core.may_message(C.Core.root(i), t, heard)"
 h1 = f"P.imp_trans({G}, {ci[2]}, {RR} || {AA}, {proj2(ci, 2)}, P.msg_room_r(i, t))"
-h2 = (f"P.msg_root({ci[0]}, {ci[1]}, {ci[2]}, {ci[3]}, {ci[4]}, C.Core.fits_agent(i, t), C.Core.heard_counts(i, heard), C.Core.is_self(i, t), "
-      f"C.Core.area(C.Core.root(i), C.AAgents{{}}, C.LWrite{{}}), {RR}, C.Core.fits_agent(C.Core.root(i), t), heard, P.msg_area_r(i), P.fa_mono(i, t), P.heard_r(i, heard))")
+h2 = (f"P.msg_root({ci[0]}, {ci[1]}, {ci[2]}, {ci[3]}, {ci[4]}, C.Core.fits_agent(i, t), C.Core.heard_counts(i, heard), C.Core.messages_first(i, t), C.Core.is_self(i, t), "
+      f"C.Core.area(C.Core.root(i), C.AAgents{{}}, C.LWrite{{}}), {RR}, C.Core.fits_agent(C.Core.root(i), t), heard, P.msg_area_r(i), P.fa_mono(i, t), P.heard_r(i, heard), P.mf_r(i, t))")
 out.append(f'''def P.r1.message(+i: C.Ident, +t: C.Target, +heard: Bool) ->
   {EQ(IMP(G, f"{MR} || ({AA} && Bool.not({RR}))"))}:
   P.msg_shape({G}, {RR}, {AA}, {MR}, {h1}, {h2})

@@ -1,5 +1,5 @@
-// A live agent below Standard reads text from strangers: its messages carry
-// the limited label, whatever its manager.
+// An agent below Standard reads text from strangers: its messages carry the
+// limited label, whatever its manager, also after it was killed.
 permit (
   principal is AgentSender,
   action in [
@@ -9,4 +9,4 @@ permit (
   ],
   resource is Receiver
 )
-when { !principal.live || principal.stopRank >= 4 };
+when { principal.stopRank >= 4 };
