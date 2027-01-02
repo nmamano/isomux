@@ -131,6 +131,7 @@ export const RESERVED_APP_NAMES: ReadonlySet<string> = new Set([
   "integrations",
   "pager",
   "inbox",
+  "chats",
   "overview",
   "users",
   "agents",
